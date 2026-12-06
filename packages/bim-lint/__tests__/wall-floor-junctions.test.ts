@@ -96,6 +96,36 @@ describe("wall base clearance to an explicitly named slab", () => {
     expect(floor(check(withStoredBase(uncovered.head, [[0, 550], [6000, 550]])))).toEqual([]);
   });
 
+  it("names both positions while they fit in the message, and otherwise the larger deviation", () => {
+    // The base is 120 mm low at station 0 and 140 mm high at station 6000.
+    const [both, ...rest] = floor(check(withStoredBase(fixture().head, [[0, 380], [6000, 640]])));
+    expect(rest).toEqual([]);
+    expect(both?.message).toBe(`Wall base is 140 mm above the slab top at station ${lengthText(6000, "metric")} and 120 mm below the slab top at station 0 mm (planned 0 mm).`);
+    marker(both!, 6000, 0, 4140);
+
+    // At a slab edge, against the underside and in imperial lengths, both positions would run past the end of the message.
+    const edge = fixture({ outline: rectangle(-500, 75), baseSurface: { to: "floor", elementId: SLAB_ID, face: "underside", offsetMm: -40 } });
+    const imperial = (mm: number) => lengthText(mm, "imperial");
+    const low = withStoredBase(edge.head, [[0, 100], [6000, 400]]);
+    const high = withStoredBase(edge.head, [[0, 440], [6000, 120]]);
+    for (const [stored, deviation, other, baseMm] of [[low, `${imperial(200)} below`, "high", 3600], [high, `${imperial(140)} above`, "low", 3940]] as const) {
+      const [hit, ...others] = floor(check({ ...stored, settings: { ...stored.settings, unitSystem: "imperial" } }));
+      expect(others).toEqual([]);
+      expect(hit?.message).toBe(`Wall base is ${deviation} the slab underside at its edge, station ${imperial(0)}; also too ${other} elsewhere (planned ${imperial(40)} below).`);
+      expect(hit!.message.length).toBeLessThanOrEqual(160);
+      marker(hit!, 0, 75, baseMm);
+    }
+  });
+
+  it("shows a deviation that rounds to the planned offset in finer units", () => {
+    const m = fixture({ baseSurface: { to: "floor", elementId: SLAB_ID, offsetMm: 100 } });
+    const model = withStoredBase(m.head, [[0, 600.4], [6000, 600.4]]);
+    const [hit, ...others] = floor(check(model, 0));
+    expect(others).toEqual([]);
+    expect(hit?.message).toBe("Wall base is 100.4 mm above the slab top at station 0 mm (planned 100 mm above).");
+    expect(floor(check(model))).toEqual([]);
+  });
+
   it("does not run for automatic floor selection or a non-slab binding target", () => {
     const model = withStoredBase(fixture().head, [[0, 550], [6000, 550]]);
     const wall = element(model, "wall");
