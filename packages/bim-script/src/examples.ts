@@ -150,6 +150,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "roof", "gable", "ridge", "junctions", "surface binding", "coordination", "lint", "coverage", "clearance"],
   },
   {
+    name: "wall-floor-junctions",
+    title: "Wall-to-slab junction",
+    builds: "Checks a 150 mm difference from the intended wall-base height when a raised slab cannot be followed, then verifies the repair with the 40 mm planned offset preserved.",
+    topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",

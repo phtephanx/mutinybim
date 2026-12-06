@@ -66,6 +66,42 @@ describe("createShowcaseDemoModel", () => {
     expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
   });
 
+  it("checks the Level 1 core wall's base against the ground-floor slab shown on sheet A-201", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-a201", { projectName: "Showcase" });
+    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("on the main ground-floor slab");
+
+    const wall = model.elements["w-l1-core"];
+    if (wall?.kind !== "wall" || wall.placement?.kind !== "line" || !wall.placement.baseSurface) {
+      throw new Error("The Showcase core wall has no base binding");
+    }
+    const binding = wall.placement.baseSurface;
+    expect(binding).toMatchObject({ to: "floor", elementId: "slab-l1-main" });
+    expect(binding.offsetMm ?? 0).toBe(0);
+
+    const ruleId = "wall-floor-junction-clearance";
+    const rules = activeLintRules().filter(rule => rule.id === ruleId);
+    expect(rules).toHaveLength(1);
+    const engine = new LintEngine(rules);
+    engine.build(model);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
+
+    // Mimic an imported wall whose stored base has yet to follow its intended offset.
+    const staleWall = { ...wall, placement: { ...wall.placement, baseSurface: { ...binding, offsetMm: 150 } } };
+    engine.build({
+      ...model,
+      elements: { ...model.elements, [wall.id]: staleWall },
+      settings: { ...model.settings, unitSystem: "metric" },
+    });
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([
+      expect.objectContaining({
+        rule: ruleId,
+        elementIds: ["slab-l1-main", wall.id],
+        message: expect.stringMatching(/0 mm from the slab top.+planned 150 mm above/),
+        at: expect.objectContaining({ z_ft: 0 }),
+      }),
+    ]);
+  });
+
   it("passes model validation cleanly with coordinated architecture and MEP elements", () => {
     expect(model.modelId).toBe("showcase-test");
     expect(validateModel(model)).toEqual([]);

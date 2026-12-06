@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { builtinCalcRegistry, type CalcInfo } from "@permitzip/bim-calc";
-import { elementLevel, relianceOfRecord, surfaceBoundPlacement, withoutPrivateNote, type BimElement, type Connection, type ModelSettings, type ModelState, type PartTypeDefinition, type Revision } from "@permitzip/bim-kernel";
-import { installedFirstPartyPacks, modelPackSet, modelStatePackSet, withPackSet } from "@permitzip/bim-kernel/packs";
+import { elementLevel, hostedIds, relianceOfRecord, slabCutKinds, surfaceBoundPlacement, withoutPrivateNote, type BimElement, type Connection, type ModelSettings, type ModelState, type PartTypeDefinition, type Revision } from "@permitzip/bim-kernel";
+import { installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 
 /**
@@ -239,6 +239,7 @@ export function sliceModel(
   }
   // Named surface bindings need the line's own levels as well as each target and its level.
   // Even a missing target's plan marker is located on the line's level (#434).
+  let slabCuts: readonly string[] | undefined;
   for (const el of Object.values(elements)) {
     const bound = surfaceBoundPlacement(el);
     if (!bound || (bound.topSurface?.elementId === undefined && bound.baseSurface?.elementId === undefined)) continue;
@@ -254,6 +255,14 @@ export function sliceModel(
       if (!elements[target.id]) elements[target.id] = target;
       const level = elementLevel(model.elements, target);
       if (level && !elements[level.id]) elements[level.id] = level;
+      if (target.kind === "slab" && bound.baseSurface?.to === "floor" && bound.baseSurface.elementId === id) {
+        const cutKinds = slabCuts ??= withModelStatePacks(model, slabCutKinds);
+        if (cutKinds.length === 0) continue;
+        for (const hostedId of hostedIds(model.elements, id)) {
+          const hosted = model.elements[hostedId];
+          if (hosted && cutKinds.includes(hosted.kind)) elements[hostedId] ??= hosted;
+        }
+      }
     }
   }
   // A part in the slice brings its level (and the level it is planned for), so an edit on it isn't

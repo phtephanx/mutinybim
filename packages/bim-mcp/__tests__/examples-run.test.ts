@@ -127,6 +127,25 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report?.map(({ value }) => (value as ClashReport).total)).toEqual([1, 0, 1, 0]);
   }, 120_000);
 
+  it("wall-floor-junctions reports a stale wall base and saves the restored 40 mm slab offset", async () => {
+    const { model, report } = await run("wall-floor-junctions");
+    expect(report).toEqual([
+      { label: "Before raising the slab", value: expect.objectContaining({ total: 0 }) },
+      { label: "After raising the slab", value: expect.objectContaining({ total: 1, by_rule: { "wall-floor-junction-clearance": 1 } }) },
+      { label: "After correcting the wall head", value: expect.objectContaining({ total: 0 }) },
+    ]);
+    const mismatch = (report?.[1]?.value as ClashReport).findings?.[0];
+    if (!mismatch || !("at" in mismatch)) throw new Error("Expected the full wall-base finding");
+    expect(mismatch.elementIds).toEqual(["junction-slab", "junction-slab-wall"]);
+    expect(mismatch.message).toContain(`${lengthText(110, "imperial")} below the slab top`);
+    expect(mismatch.message).toContain(`planned ${lengthText(40, "imperial")} above`);
+    expect(mismatch.at.z_ft * 304.8).toBeCloseTo(1040, 2);
+    expect(model.elements["junction-slab-wall"]).toMatchObject({ height: 2810, placement: {
+      startOffsetMm: 1190, endOffsetMm: 1190, baseSurface: { to: "floor", elementId: "junction-slab", offsetMm: 40 },
+    } });
+    expect(model.elements["junction-slab-level"]).toMatchObject({ elevationMm: 1150 });
+  }, 120_000);
+
   it("report-only CLI prints the report without saving a model", async () => {
     const out = await mkdtemp(resolve(tmpdir(), "mutinybim-example-report-"));
     try {

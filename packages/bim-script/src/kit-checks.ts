@@ -29,7 +29,7 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   dedicated_space: ["dedicated-space-intrusion"],
   ceiling: ["duct-ceiling-clearance"],
   placement: ["outside-building", "floating-equipment", "buried-equipment", "no-host"],
-  junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-clearance"],
+  junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-clearance", "wall-floor-junction-clearance"],
   connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch"],
 };
 
@@ -48,7 +48,7 @@ export interface ClashCheckSpec {
   readonly level?: string;
   /** Only findings near these elements. */
   readonly ids?: readonly string[];
-  /** Distance threshold for hard clashes and wall-to-roof junction findings (default 1/2"). */
+  /** Distance threshold for hard clashes and wall junction findings (default 1/2"). */
   readonly tolerance?: Measure;
   /** Minimum clearance between MEP services (default 1"). */
   readonly softClearance?: Measure;

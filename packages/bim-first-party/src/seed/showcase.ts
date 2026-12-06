@@ -683,7 +683,16 @@ function buildShowcase(modelId: string): ModelState {
     wall("w-l1-n-main", "L1", W_WEST, D_ALL, W_MAIN, D_ALL, EXT_T, H1, "type-wall-concrete"),
     wall("w-l1-n-west", "L1", 0, D_ALL, W_WEST, D_ALL, EXT_T, H1, "type-wall-concrete"),
     wall("w-l1-w", "L1", 0, 0, 0, D_ALL, EXT_T, H1, "type-wall-concrete"),
-    wall("w-l1-core", "L1", W_WEST, 0, W_WEST, D_ALL, CORE_T, H1, "type-wall-cmu"),
+    {
+      type: "create_element",
+      elementId: "w-l1-core",
+      levelId: "L1",
+      kind: "wall",
+      typeId: "type-wall-cmu",
+      placement: { kind: "line", start: pt(W_WEST, 0), end: pt(W_WEST, D_ALL) },
+      baseSurface: { to: "floor", elementId: "slab-l1-main", offsetMm: 0 },
+      size: { thicknessMm: CORE_T, heightMm: H1 },
+    },
     wall("w-l1-wet", "L1", 0, Y_WET, W_WEST, Y_WET, WET_T, H1, "type-wall-wet"),
     wall("w-l1-studio-div", "L1", W_MAIN, 0, W_MAIN, D_ALL, INT_T, H1, "type-wall-interior"),
     wall("w-l1-print-w", "L1", 47 * FT, 20.5 * FT, 47 * FT, D_ALL, INT_T, H1, "type-wall-interior"),
@@ -2811,6 +2820,8 @@ function buildShowcase(modelId: string): ModelState {
       paragraphs: [
         { runs: [{ text: "WEST WING — LEVEL 2", bold: true }] },
         { runs: [{ text: "Extend wall heads to the underside of the shed roof." }] },
+        { runs: [{ text: "WEST WING — LEVEL 1", bold: true }] },
+        { runs: [{ text: "Seat the core wall on the main ground-floor slab." }] },
       ],
     },
 
