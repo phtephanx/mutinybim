@@ -6,6 +6,7 @@ Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical 
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`plumbing.drainEave`](#plumbingdraineave): Preview a rectangular gutter and a straight gravity downpipe on one native roof eave.
 - [`plumbing.setSystemDesign`](#plumbingsetsystemdesign): Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR (`dhwr` loop settings), storm (`rainfallInPerHr`), and drainage slopes/rules.
 - [`plumbing.sizeSystem`](#plumbingsizesystem): Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings.
 - [`plumbing.placeAccessory`](#plumbingplaceaccessory): Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`.
@@ -19,6 +20,41 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.connectCombustionVent`](#plumbingconnectcombustionvent): Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.
 - [`plumbing.getCodeRules`](#plumbinggetcoderules): Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, trap to vent distance by trap size (IPC Table 909.1), dry vent rise above the flood level rim, air admittance valve limits, water velocities & PRV, drainage slopes).
 - [`plumbing.configureCodeRules`](#plumbingconfigurecoderules): Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards). venting takes the limits the venting lint rules read: trapToVentMaxFtByTrapIn (IPC Table 909.1; replaces the table whole), trapArmMaxFallDiameters (909.2), backToBackWcMinIn (706.3 exception: back-to-back water closets on a double sanitary tee; 0 for none), fixtureOutletToTrapMaxIn (1002.1), wetVentMaxUpstreamFixtures (912.2.1), dryVentMinRiseAboveFloodRimIn (905.4 / 905.5), aavMinAboveDrainIn, aavStackMinAboveFloodRimIn, aavRequireSameFloor and aavRequireOpenAirVent (918), ventUpsizeOverFt (906.2).
+
+## plumbing.drainEave
+
+Preview a rectangular gutter and a straight gravity downpipe on one native roof eave. Give zero-based facetIndex and edgeIndex (outer roof outline), an outlet point on the level low edge, gutter width, depth and wall thickness, and pipe nominal diameter and material. The pipe hangs half the gutter width outside the edge. Choose a free upward-facing storm inlet or matching storm pipe end directly below it with { kind: 'connect', elementId, port }, or { kind: 'open', drop } for an intentionally open end. Returns and reports the gutter, typed outlet, all downpipe pieces and termination. Read levels and selected elements, including load_point for connections. No hydraulic sizing. See eave-drain for a connected example.
+
+```ts
+drainEave(ctx: ScriptContext, spec: EaveDrainSpec): EaveDrainResult
+```
+
+Topics: gutter, downpipe, downspout, eave, roof gutter, rain gutter, roof drainage, drain roof edge, storm outlet, open termination
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["architecture.roof", "part", "part_type", "mep_system", "run_segment", "load_point"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Show one shed eave with an intentionally open downpipe." });
+    const mm = units.mm;
+    const point = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    const roof = building.roof(ctx, { level: "L1", form: "shed", slopeRise: 0.2, slopeDirectionDeg: 90, baseOffset: mm(3000), points: [point(0, 0), point(5000, 0), point(5000, 3000), point(0, 3000)] });
+    plumbing.drainEave(ctx, {
+      id: "south", roof, facetIndex: 0, edgeIndex: 0, outlet: point(2000, 0),
+      gutter: { width: mm(180), depth: mm(120), thickness: mm(2) },
+      pipe: { nominal: mm(76.2), material: "pvc" }, systemId: "roof-storm",
+      termination: { kind: "open", drop: mm(2500) },
+    });
+  },
+});
+```
+
+</details>
 
 ## plumbing.setSystemDesign
 

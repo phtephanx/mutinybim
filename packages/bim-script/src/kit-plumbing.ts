@@ -40,6 +40,8 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { planEaveDrain, type EaveDrainResult, type EaveDrainSpec } from "@permitzip/bim-pack-architecture";
+export type { EaveDrainResult, EaveDrainSpec } from "@permitzip/bim-pack-architecture";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
@@ -52,11 +54,11 @@ import { onWorking, sliceOf } from "./working";
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
  *
- * Keeps `@permitzip/bim-script` strictly free of direct pack imports by issuing
+ * Uses the Architecture add-on for roof facets and gutter geometry. Issues
  * ordinary kernel/pack commands (`set_system_design`, `set_pipe_sizes`,
  * `place_run_accessory`, `save_catalog_entry`, `set_pipe_insulation`,
  * `name_stacks`, `edit_stack`, `delete_stacks`, `set_stack_checks`, `route_run`)
- * and invoking registered plumbing calculations/reads/proposers via `ctx.calc`,
+ * and invokes registered plumbing calculations/reads/proposers via `ctx.calc`,
  * `ctx.read`, and `ctx.propose`.
  */
 
@@ -1299,6 +1301,19 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 // ------------------------------------------------------------------ public API
 
 export const plumbing = {
+  /** Preview a rectangular gutter and a straight gravity downpipe on one selected roof eave. */
+  drainEave(ctx: ScriptContext, spec: EaveDrainSpec): EaveDrainResult {
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "level")) throw new ScriptReadError("Include levels: true in reads for the downpipe's storey crossings.");
+    if (slice && spec.termination?.kind === "connect" && !sliceHoldsAll(slice, "load_point")) {
+      throw new ScriptReadError("Include load_point in reads.kinds to check that the selected storm port is free.");
+    }
+    const { batch, result } = onWorking(ctx, "plumbing.drainEave", model => planEaveDrain(model, spec));
+    ctx.editSteps(batch);
+    ctx.report(result.termination.kind === "intentionally_open" ? "Intentionally open downpipe" : "Connected storm downpipe", result);
+    return result;
+  },
+
   /**
    * Configures design parameters on a pipe system via `set_system_design`:
    * fuel gas (inlet pressure, allowable drop, longest vs branch length, natural gas / propane, heating value),

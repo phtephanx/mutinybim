@@ -63,7 +63,7 @@ import { sourceIntakeShowcaseCommands } from "./source-intake-showcase";
 import { showcaseDeliverableMatrix } from "./showcase-deliverable-matrix";
 import { showcaseSweptTerrain } from "./showcase-swept-terrain";
 import { showcaseCivilTypes } from "./showcase-civil-parts";
-import { DOOR_SCHEDULE, encodeGlazingDividers, GLAZING_DIVIDERS_KEY, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE } from "@permitzip/bim-pack-architecture";
+import { DOOR_SCHEDULE, encodeGlazingDividers, GLAZING_DIVIDERS_KEY, planEaveDrain, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE } from "@permitzip/bim-pack-architecture";
 import {
   BUILD_GRADING_SURFACE,
   CIVIL_CLASS,
@@ -7711,6 +7711,22 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcasePipeIsoSheet(m));
   m = runCmds(m, showcaseDoorClearance(m));
   m = runCmds(m, showcaseDoorClearanceSheet(m));
+  // A-106. The selected south eave drains to an explicitly open end above grade.
+  const mm = (value: number) => measure("length", value, "mm");
+  const eave = planEaveDrain(m, {
+    id: "a106-eave", roof: "roof-west-shed", facetIndex: 0, edgeIndex: 0,
+    outlet: { x: mm(-400), y: mm(-2.5 * FT) },
+    gutter: { width: mm(180), depth: mm(120), thickness: mm(2) },
+    pipe: { nominal: mm(76.2), material: "pvc" }, systemId: PLUMB_STORM_SYS.id,
+    termination: { kind: "open", drop: mm(6600) },
+  });
+  m = runCmds(m, [eave.batch, {
+    type: "create_text_note", itemId: "note-a106-eave", ownerId: "sheet-a106", at: { x: 194, y: 470 }, width: 240,
+    paragraphs: [
+      { runs: [{ text: "SOUTH EAVE  /  WEST WING", bold: true }] },
+      { runs: [{ text: "The rectangular gutter drains through the round outlet at the west end. The gravity downpipe ends intentionally open above grade." }] },
+    ],
+  }]);
   // M-212: rooftop condensers against the modeled footprint; the coordination check reads the wing's roof, not only slabs.
   m = runCmds(m, showcaseRooftopFootprint());
   m = runCmds(m, showcaseRooftopFootprintSheet());
