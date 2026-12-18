@@ -332,6 +332,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.report).toEqual([{ label: "Undo exercise", value: expect.objectContaining({ wallPresent: true, mine: [] }) }]);
   }, 120_000);
 
+  it("gutter-coverage finds the break on Showcase A-106 without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["gutter-coverage"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report?.map(r => r.value)).toMatchObject([
+      { status: "warning", gutterIds: ["gutter-east", "gutter-west"], uncovered: [
+        { from: { value: 5.8 }, to: { value: 6.087 }, length: { kind: "length", value: expect.closeTo(0.287, 10) } },
+      ] },
+      { status: "pass", excludedLength: { value: expect.closeTo(0.287, 10) }, uncovered: [] },
+    ]);
+  }, 120_000);
+
   it("floor-finish-coverage checks the saved pavers on Showcase A-101 without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["floor-finish-coverage"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),

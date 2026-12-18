@@ -6,6 +6,7 @@ Checks a script runs on its own output before a person sees it.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`checks.gutterCoverage`](#checksguttercoverage): Check gutter gaps on one saved roof eave before staging edits.
 - [`checks.floorFinishCoverage`](#checksfloorfinishcoverage): Find gaps in a floor finish before staging edits.
 - [`checks.insulationPenetration`](#checksinsulationpenetration): Check one selected insulation proxy against one solid of any material.
 - [`checks.insulationFit`](#checksinsulationfit): Check a selected insulation and lining pair over a convex plan outline on the insulation top or underside.
@@ -25,6 +26,51 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.collapseHistoryRows`](#checkscollapsehistoryrows): Collapse consecutive repetitive micro-commits on the same lane and actor into expandable groups while preserving branch tips, tags, fork points, and merge endpoints.
 - [`checks.orphanRuns`](#checksorphanruns): Segments and fittings that reach no equipment: by default no part joined to a run of `system`, directly (run_segment.links) or through a fitting port (run_fitting.ports[].link).
 - [`checks.groupedClashReport`](#checksgroupedclashreport): Read-only lint findings on the script's native working model, grouped by rule and level.
+
+## checks.gutterCoverage
+
+Check gutter gaps on one saved roof eave before staging edits. Give roofId, zero-based facetIndex and eave { start, end } as the two PlanPoint corners of a complete low outer edge, in either direction. Supports convex pitched roofs with 3 to 64 corners. Name 1 to 64 known gutter parts from one phase in gutterIds. Each must be a level-placed part with one fixed oriented extrusion (parts.pieceAlong) and two flat lips at the same height. Both ends of the opening centreline must align in plan with the edge and in height with its underside. Other pieces go in ignoredGutterIds. Supply up to 64 exclusions as increasing { from, to } lengths from start. Overlaps count once. Reports uncovered intervals including small gaps. Each gap over gapTolerance gives a warning. alignmentTolerance, elevationTolerance and gapTolerance each default to 1 mm. Read the IDs and levels. For registered cutters use reads.all. Missing reads or unsupported geometry return not_verified. No edits, connectivity check or storm sizing.
+
+```ts
+gutterCoverage(ctx: ScriptContext, spec: GutterCoverageSpec): GutterCoverage
+```
+
+Topics: gutter coverage, gutter gaps, missing gutter, roof edge, roof eave, uncovered eave, gutter alignment, roof drainage, gutter exclusions
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- gutter-coverage --showcase
+ * A-106 shows two 5800 mm channels along the 11887 mm south eave.
+ * Distances start at the west corner. The same 287 mm break is
+ * checked first as a gap and then as an intentional exclusion.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["roof-west-shed", "gutter-west", "gutter-east"] },
+  parameters: {},
+  run(ctx) {
+    const spec = {
+      roofId: "roof-west-shed", facetIndex: 0,
+      eave: { start: { x: mm(-762), y: mm(-762) }, end: { x: mm(11125), y: mm(-762) } },
+      gutterIds: ["gutter-west", "gutter-east"],
+      alignmentTolerance: mm(1), elevationTolerance: mm(1), gapTolerance: mm(1),
+    };
+    ctx.report("South eave", checks.gutterCoverage(ctx, spec));
+    ctx.report("With a planned break", checks.gutterCoverage(ctx, {
+      ...spec, exclusions: [{ from: mm(5800), to: mm(6087) }],
+    }));
+  },
+});
+```
+
+</details>
 
 ## checks.floorFinishCoverage
 

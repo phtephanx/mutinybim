@@ -3166,6 +3166,40 @@ export interface SheetContentLibrarySummary {
   readonly subtitle: string;
   readonly assemblyId?: string;
 }
+export interface GutterCoverageSpec {
+  readonly roofId: string;
+  /** Zero-based index in the native roof facets. */
+  readonly facetIndex: number;
+  /** Both end points of the low outer edge, in either direction. */
+  readonly eave: { readonly start: PlanPoint; readonly end: PlanPoint };
+  readonly gutterIds: readonly string[];
+  /** Increasing distances along the eave from start. */
+  readonly exclusions?: readonly { readonly from: Measure; readonly to: Measure }[];
+  /** Maximum lateral offset of each rim centre from the edge. Default 1 mm. */
+  readonly alignmentTolerance?: Measure;
+  /** Maximum height difference from the eave underside at either end. Default 1 mm. */
+  readonly elevationTolerance?: Measure;
+  /** Maximum length of each uncovered interval. Default 1 mm. */
+  readonly gapTolerance?: Measure;
+}
+
+export type GutterCoverage =
+  | { readonly status: "not_verified"; readonly reason: string }
+  | {
+      readonly status: "pass" | "warning";
+      readonly roofId: string;
+      readonly facetIndex: number;
+      readonly gutterIds: readonly string[];
+      readonly ignoredGutterIds: readonly string[];
+      readonly eaveLength: Measure;
+      readonly excludedLength: Measure;
+      readonly coveredLength: Measure;
+      readonly uncoveredLength: Measure;
+      readonly uncovered: readonly { readonly from: Measure; readonly to: Measure; readonly length: Measure }[];
+      readonly alignmentTolerance: Measure;
+      readonly elevationTolerance: Measure;
+      readonly gapTolerance: Measure;
+    };
 export interface FloorFinishCoverageSpec {
   readonly target: { readonly roomId: string } | {
     readonly zone: { readonly levelId: string; readonly outline: readonly PlanPoint[]; readonly offset?: Measure };

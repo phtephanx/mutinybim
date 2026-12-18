@@ -1484,6 +1484,15 @@ function buildShowcase(modelId: string): ModelState {
             ? { ...t.definition, visualAsset: { format: "glb" as const, uri: DRACO_COFFEE_TABLE_URI } }
             : t.definition,
         })),
+        // A-106. A straight open channel with its rim centred on the insertion line.
+        { typeId: "showcase-eave-channel", definition: {
+          familyName: "Eave gutter", typeName: "5800 mm channel", category: "generic",
+          typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+          geometry: [{ kind: "oriented_extrusion", axis: [1, 0, 0], z: 0, height: 5800,
+            profile: [[-60, 0], [-60, -80], [60, -80], [60, 0], [55, 0], [55, -75], [-55, -75], [-55, 0]] }],
+          symbol: [{ kind: "rect", center: [2900, 0], size: [5800, 120] }],
+          tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "showcase-1" },
+        } },
         { typeId: "showcase-hinge-stop-type", definition: {
           familyName: "Showcase Hinge Stop", typeName: "600 x 300 x 1200", category: "generic",
           typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
@@ -1506,6 +1515,9 @@ function buildShowcase(modelId: string): ModelState {
         },
       ],
     },
+    // Opposite directions from the south eave corners leave a 287 mm break.
+    { type: "place_part", partId: "gutter-west", typeId: "showcase-eave-channel", levelId: "ROOF", position: pt(-2.5 * FT, -2.5 * FT), offsetMm: 0, mark: "G-W" },
+    { type: "place_part", partId: "gutter-east", typeId: "showcase-eave-channel", levelId: "ROOF", position: pt(W_MAIN + 2.5 * FT, -2.5 * FT), offsetMm: 0, rotationDeg: 180, mark: "G-E" },
   ]);
 
   // =========================================================================
@@ -3474,6 +3486,16 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_view", viewId: "view-plan-roof", name: "Roof — Plan", viewType: "floor_plan", crop: { min: pt(-6 * FT, -6 * FT), max: pt(W_ALL + 6 * FT, D_ALL + 6 * FT) }, props: { level: "Roof", scale: 48, viewTemplateId: "vt-arch-plan" } },
     { type: "create_sheet", sheetId: "sheet-a106", number: "A-106", name: "ROOF PLAN", discipline: "architecture", group: "Architectural", sortOrder: 106 },
     { type: "place_viewport", viewportId: "vp-plan-roof", sheetId: "sheet-a106", viewId: "view-plan-roof", center: { x: 410, y: 305 } },
+
+    {
+      type: "create_text_note", itemId: "note-a106-gutters", ownerId: "sheet-a106",
+      at: { x: 65, y: 465 }, width: 120, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "WEST WING — SOUTH EAVE", bold: true }] },
+        { runs: [{ text: "Run gutter-coverage to locate the 287 mm break between G-W and G-E." }] },
+        { runs: [{ text: "Compare the result with a planned exclusion." }] },
+      ],
+    },
 
     { type: "create_sheet", sheetId: "sheet-a201", number: "A-201", name: "BUILDING SECTIONS", discipline: "architecture", group: "Architectural", sortOrder: 201 },
     { type: "place_viewport", viewportId: "vp-sec-ew", sheetId: "sheet-a201", viewId: "view-sec-ew", center: { x: 390, y: 185 } },

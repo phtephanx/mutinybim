@@ -66,7 +66,7 @@ function typeIssue(elements: Elements, el: BimElement): string | null {
   return `Include the referenced type ${el.typeId} for ${el.id}.`;
 }
 
-function readIssue(elements: Elements, el: BimElement | undefined, holdsAll: HoldsAll): string | null {
+export function solidReadIssue(elements: Elements, el: BimElement | undefined, holdsAll: HoldsAll): string | null {
   if (!isLiveElement(el)) return "Read both selected elements.";
   const issue = typeIssue(elements, el);
   if (issue) return issue;
@@ -183,7 +183,7 @@ export function checkInsulationPenetration(elements: Elements, spec: InsulationP
   const toleranceMm = spec.tolerance === undefined ? 1 : mm(spec.tolerance);
   if (!Number.isFinite(toleranceMm) || toleranceMm < 0) return { ...ids, status: "not_verified", reason: "Give a nonnegative length tolerance." };
   const a = elements[insulationId], b = elements[counterpartId];
-  const issue = readIssue(elements, a, holdsAll) ?? readIssue(elements, b, holdsAll);
+  const issue = solidReadIssue(elements, a, holdsAll) ?? solidReadIssue(elements, b, holdsAll);
   if (issue) return { ...ids, status: "not_verified", reason: issue };
   const first = a && plate(elements, a);
   const pieces = b && counterpart(elements, b);
@@ -207,7 +207,7 @@ export function checkInsulationFit(elements: Elements, spec: InsulationFitSpec, 
     return { ...ids, status: "not_verified", reason: "Specify the insulation face and a convex plan outline with 3 to 64 corners in order." };
   }
   const a = elements[insulationId], b = elements[liningId];
-  const issue = readIssue(elements, a, holdsAll) ?? readIssue(elements, b, holdsAll);
+  const issue = solidReadIssue(elements, a, holdsAll) ?? solidReadIssue(elements, b, holdsAll);
   if (issue) return { ...ids, status: "not_verified", reason: issue };
   const first = a && plate(elements, a);
   const second = b && plate(elements, b);

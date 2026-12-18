@@ -1,4 +1,5 @@
 import {
+  checkGutterCoverage, type GutterCoverage, type GutterCoverageSpec,
   asStair, checkInsulationFit, checkInsulationPenetration, checkStairArrival, DOOR_CLEARANCE_RULES, STAIR_ARRIVAL_RULE,
   type DoorLandingBasis, type StairArrivalResult, type InsulationFitResult, type InsulationFitSpec,
   type InsulationPenetrationResult, type InsulationPenetrationSpec,
@@ -53,13 +54,15 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll, type ModelSlice } from "./slice";
-import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { ScriptBuildError, onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { knownOptionKeys } from "./option-keys";
 import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
 
+export type { GutterCoverage, GutterCoverageSpec };
 export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
@@ -991,7 +994,7 @@ export interface SetRoutingZoneRulesResult {
 
 // A level or zone read may omit a cutter hosted from elsewhere even with
 // reads.all or reads.kinds. Levels are global, cutters need a complete slice.
-function insulationReads(ctx: ScriptContext) {
+function solidReads(ctx: ScriptContext) {
   const slice = sliceOf(ctx);
   return (kind: string) => !slice || slice.complete === true || (kind === "level" && sliceHoldsAll(slice, kind));
 }
@@ -1024,18 +1027,33 @@ export interface ConfigureRulesResult {
 
 const LAYER_NAME: Readonly<Record<RuleSettingLayer, "Project" | "Firm">> = { project: "Project", firm: "Firm" };
 
+const gutterOptions = knownOptionKeys<GutterCoverageSpec>({
+  roofId: true, facetIndex: true, eave: true, gutterIds: true, exclusions: true,
+  alignmentTolerance: true, elevationTolerance: true, gapTolerance: true,
+});
+
 export const checks = {
   /** Compare a saved room or explicit zone with the named finish areas, before any script edits. */
   floorFinishCoverage,
+  /** Measure gaps along the explicitly selected eave of a saved roof. */
+  gutterCoverage(ctx: ScriptContext, spec: GutterCoverageSpec): GutterCoverage {
+    return onUneditedInput(ctx, "checks.gutterCoverage", (model, slice) => {
+      if (!model || !slice) return { status: "not_verified", reason: "Check the saved roof and gutters before staging any edits." };
+      if (!spec || Object.keys(spec).some(k => !gutterOptions.has(k))) {
+        return { status: "not_verified", reason: "Give a roofId, facetIndex, eave, gutterIds and only supported exclusions and tolerances." };
+      }
+      return checkGutterCoverage(model.elements, spec, solidReads(ctx));
+    });
+  },
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */
   insulationPenetration(ctx: ScriptContext, spec: InsulationPenetrationSpec): InsulationPenetrationResult {
     return onWorking(ctx, "checks.insulationPenetration", model =>
-      checkInsulationPenetration(model.elements, spec, insulationReads(ctx)));
+      checkInsulationPenetration(model.elements, spec, solidReads(ctx)));
   },
   /** Check an explicit contact or air gap over the requested planar patch. */
   insulationFit(ctx: ScriptContext, spec: InsulationFitSpec): InsulationFitResult {
     return onWorking(ctx, "checks.insulationFit", model =>
-      checkInsulationFit(model.elements, spec, insulationReads(ctx)));
+      checkInsulationFit(model.elements, spec, solidReads(ctx)));
   },
   /**
    * Stage a change to the check rule settings kept in the model: turn a rule
