@@ -78,3 +78,11 @@ export function componentBaseMm(el: Pick<Component, "category" | "placement"> & 
   const p = el.placement;
   return p?.kind === "point" && Number.isFinite(p.offsetMm) ? p.offsetMm : 0;
 }
+
+/** The component box's world elevations in mm, measured from its own level, not the level being reviewed. */
+export function componentBoxSpanMm(el: Component, levelElevationMm: number): { bottomMm: number; topMm: number } | null {
+  const height = componentHeightMm(el);
+  if (height === null || !Number.isFinite(levelElevationMm)) return null;
+  const bottomMm = levelElevationMm + componentBaseMm(el);
+  return { bottomMm, topMm: bottomMm + height };
+}

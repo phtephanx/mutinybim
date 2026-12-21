@@ -12,6 +12,7 @@
 import {
   asElementId,
   componentBaseMm,
+  componentBoxSpanMm,
   componentHeightMm,
   storedComponentHeightMm,
   type Component,
@@ -43,6 +44,13 @@ function exportedZ(m: ModelState, id: string): readonly [number, number] {
 }
 
 describe("a component's own height", () => {
+  it("reads world elevations from the component datum, retaining legacy and non-box behavior", () => {
+    const m = room().head;
+    expect(componentBoxSpanMm(component(m, "upper"), 4000)).toEqual({ bottomMm: 5400, topMm: 6100 });
+    expect(componentBoxSpanMm(component(m, "desk"), 0)).toEqual({ bottomMm: 0, topMm: 760 });
+    expect(componentBoxSpanMm(component(m, "pad"), 0)).toBeNull();
+  });
+
   it("is stored for furniture and casework that state one, and not for a piece that doesn't", () => {
     const m = room().head;
     expect(component(m, "table").height).toBe(740);

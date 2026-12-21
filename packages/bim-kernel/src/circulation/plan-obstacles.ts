@@ -23,7 +23,7 @@
  * Openings are not obstacles: their gap is in the host wall's solid, and a leaf
  * opens. Elements on other levels are not read.
  */
-import { componentBaseMm, componentHeightMm } from "../elements/component-box";
+import { componentBoxSpanMm } from "../elements/component-box";
 import { elementSolid, kindHasBody } from "../drawing/solids";
 import { levelOf } from "../fields/providers/level-room";
 import { componentPlanOutline, convexHullCcw } from "../geometry";
@@ -122,11 +122,10 @@ export function planObstaclesInBand(model: ModelState, levelId: string, band: He
     if (!solid && el.kind === "component") {
       const outline = convexHull2D(componentPlanOutline(el));
       if (outline.length < 3) { unread.push(el.id); continue; }
-      const height = componentHeightMm(el);
+      const span = componentBoxSpanMm(el, floor);
       // No height known: it may stand anywhere in the band, so it fills it.
-      if (height === null) { obstacles.push({ id: el.id, outline, grade: "outer" }); continue; }
-      const base = floor + componentBaseMm(el);
-      if (inBand(base, base + height)) obstacles.push({ id: el.id, outline, grade: "exact" });
+      if (span === null) { obstacles.push({ id: el.id, outline, grade: "outer" }); continue; }
+      if (inBand(span.bottomMm, span.topMm)) obstacles.push({ id: el.id, outline, grade: "exact" });
       continue;
     }
     if (!solid) {

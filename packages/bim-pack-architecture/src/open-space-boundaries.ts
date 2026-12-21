@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  add, boundarySegmentsOnLevel, boxOf, clipPolygonToConvex, componentBaseMm, componentHeightMm, componentPlanOutline,
+  add, boundarySegmentsOnLevel, boxOf, clipPolygonToConvex, componentBoxSpanMm, componentPlanOutline,
   coverageLevels, cross, distance, dot,
   elementLevel, elementsOfKind, findingRefId, findingSubjects, flatSlabTopOffsetMm, isLiveElement, keepsOwnHeight, localFindingId,
   organizationOf, outlineProblem, parseEdgeBoundaryOverrides, perp, phaseStatusAt, planAreaCoverage, pointInPolygon,
@@ -234,12 +234,16 @@ export function checkOpenSpaceBoundaries(model: ModelState, spec: OpenSpaceBound
   // The scene contains native solids and resolved parts. Standing component
   // boxes (furniture and casework) have a separate plan reader.
   for (const el of elementsOfKind(elements, "component")) {
-    if (!keepsOwnHeight(el.category) || !present(el) || elementLevel(elements, el)?.id !== level.id) continue;
-    // Match the solid query's (floor, floor + HEIGHT_MM] band. A level inferred
-    // from the partition alone cannot establish vertical clearance.
-    if (el.placement?.kind === "point" && el.placement.levelId === level.id) {
-      const base = componentBaseMm(el), height = componentHeightMm(el);
-      if (height !== null && (base > HEIGHT_MM || base + height <= 0)) continue;
+    if (!keepsOwnHeight(el.category) || !present(el)) continue;
+    const datum = elementLevel(elements, el);
+    // Point offsets can put a cabinet on a different storey from its datum.
+    // Match the solid query's (floor, floor + HEIGHT_MM] band in world coordinates.
+    if (el.placement?.kind === "point" && datum?.id === el.placement.levelId) {
+      const span = componentBoxSpanMm(el, datum.elevationMm);
+      if (span && (span.bottomMm > level.elevationMm + HEIGHT_MM || span.topMm <= level.elevationMm)) continue;
+    } else if (datum?.id !== level.id) {
+      // A partition alone cannot establish clearance on its own storey.
+      continue;
     }
     barriers.push(componentPlanOutline(el));
   }

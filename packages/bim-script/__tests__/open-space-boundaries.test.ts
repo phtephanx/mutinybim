@@ -175,6 +175,22 @@ it.each([
   expect(await check(m.head)).toMatchObject(blocked ? clear : question(3000));
 });
 
+it.each([
+  { base: 0, blocked: true },
+  { base: 2100, blocked: false },
+  { base: 2000, blocked: true },
+  { base: 2001, blocked: false },
+  { base: -700, blocked: false },
+  { base: -699, blocked: true },
+])("checks casework on another datum at a world base of $base mm", async ({ base, blocked }) => {
+  const m = pair();
+  m.ok({ type: "create_level", levelId: "upper", name: "Upper datum", elevationMm: 3000 });
+  m.ok({ type: "create_element", kind: "component", category: "casework", elementId: "cabinet", levelId: "upper",
+    placement: { kind: "point", position: { x: 3000, y: 1500 } }, baseOffsetMm: base - 3000,
+    size: { widthMm: 400, depthMm: 3000, heightMm: 700 } });
+  expect(await check(m.head)).toMatchObject(blocked ? clear : question(3000));
+});
+
 it("asks beside a pipe elbow and withholds the result only where an unresolved body decides it", async () => {
   const m = pair();
   // The elbow sits at one point: it has a box and no clash pieces.
