@@ -178,7 +178,7 @@ function passage({ start, end }: Edge, a: Region, b: Region, evidence: Evidence)
     if (el?.kind === "slab" && FLOOR_CLASSES.includes(el.classId ?? "") && solid.box.max.z <= evidence.z + STEP_MM) continue;
     const pieces = solid.pieces();
     for (const piece of pieces) block(clipPolygonToConvex(convexHull2(piece.points), strip));
-    // A fitting drawn at one point has a box and no pieces.
+    // A point fitting or an unloaded mesh has bounds but no reliable solid.
     const { min, max } = solid.box;
     if (!pieces.length) {
       block(clipPolygonToConvex([min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }], strip),

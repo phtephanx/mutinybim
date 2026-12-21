@@ -5,7 +5,7 @@ import type { ModelState, PartInstance } from "../types";
 import { elementsOfKind } from "../store";
 import { resolvePartModel } from "./resolve";
 import { boundsOf } from "./resolve-common";
-import { meshFileBodyOf } from "./mesh-file";
+import { MESH_FILE_FORMAT, meshFileBodyOf, meshFileInfoOf, meshFileLoaded } from "./mesh-file";
 import type { RigidContactObstacle } from "./rigid-contact";
 
 type Bounds = { min: Vec3; max: Vec3 };
@@ -20,6 +20,34 @@ function placedBox(part: PartInstance, base: number, box: Bounds): Vec3[] {
     const xy = partToWorld(part, { x, y });
     return [xy.x, xy.y, base + z];
   });
+}
+
+/** World enclosure for a missing mesh body, for ruling out distant objects only.
+ * An intersection with this box supplies no evidence of contact or solid volume. */
+export function unloadedMeshBoundsMm(model: ModelState, part: PartInstance) {
+  if (part.planned !== undefined || part.mount || part.curbMm || part.intakes || part.positionId) return null;
+  const type = model.elements[part.typeId];
+  const level = model.elements[part.levelId];
+  if (type?.kind !== "part_type" || level?.kind !== "level" || type.definition.connectors.some(c => c.intake)) return null;
+  const body = meshFileBodyOf(type.definition);
+  if (!body || body.mmPerUnit !== 1 || body.upAxis !== "z" || meshFileLoaded(type.definition)) return null;
+  const file = model.elements[body.fileId];
+  const info = meshFileInfoOf(file);
+  if (file?.id !== body.fileId || !info || info.digest !== body.contentHash || info.unit !== "mm" || info.format !== MESH_FILE_FORMAT) return null;
+  const box = info.bounds;
+  if (!box || ![0, 1, 2].every(i => Number.isFinite(box.min?.[i]) && Number.isFinite(box.max?.[i]) && box.max[i]! > box.min[i]!)) return null;
+  const vertices = placedBox(part, partBaseMm(model, part), box);
+  if (!vertices.every(v => v.every(Number.isFinite))) return null;
+  const { min, max } = boundsOf(vertices);
+  const pad = enclosurePad({ min, max });
+  return {
+    min: { x: min[0] - pad, y: min[1] - pad, z: min[2] - pad },
+    max: { x: max[0] + pad, y: max[1] + pad, z: max[2] + pad },
+  };
+}
+
+function enclosurePad(bounds: Bounds) {
+  return 0.001 + 2 ** -22 * Math.max(...bounds.min.map(Math.abs), ...bounds.max.map(Math.abs));
 }
 
 export function travelObstacles(model: ModelState, mover: PartInstance, reach: Bounds): RigidContactObstacle[] {
@@ -48,7 +76,7 @@ export function travelObstacles(model: ModelState, mover: PartInstance, reach: B
       const bounds = boundsOf(vertices);
       const valid = vertices.every(v => v.every(Number.isFinite));
       // Include numeric storage error in broad-phase rejection.
-      const pad = 0.001 + 2 ** -22 * Math.max(...bounds.min.map(Math.abs), ...bounds.max.map(Math.abs));
+      const pad = enclosurePad(bounds);
       if (valid && [0, 1, 2].some(k => bounds.max[k]! + pad < reach.min[k]! || bounds.min[k]! - pad > reach.max[k]!)) return;
       out.push(valid && exact && p.kind === "box" && p.size.every(v => v > 0) ? { id: part.id, vertices } : { id: part.id });
     };

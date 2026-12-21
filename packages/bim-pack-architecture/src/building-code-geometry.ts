@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, flatSlabTopOffsetMm, openingSillMm, recordsOfKinds, slabIsSloped, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { elementsOfKind, flatSlabTopOffsetMm, openingSillMm, recordsOfKinds, slabIsSloped, unloadedMeshBoundsMm, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
 import { elementShape, loftConvex, pointInPolygon, prismConvex, verticalSpan, type Aabb, type BodyRecord, type Convex, type P3 } from "@permitzip/bim-lint";
 import { asStair, stairGeometry, stairLayout, STAIR_KIND, type StairLayout, type StairRecord } from "./kinds";
 import { asRailing, railingSpec, RAILING_KIND } from "./railing";
@@ -254,7 +254,11 @@ export function modelScene(model: ModelState, onSkipped?: (el: BimElement) => vo
       shape = null;
     }
     if (!shape) {
-      onSkipped?.(el);
+      // For absence checks only, keep the recorded enclosure of an unloaded
+      // mesh as uncertainty in its own neighbourhood, never as a solid.
+      const box = onSkipped && el.kind === "part" && unloadedMeshBoundsMm(model, el);
+      if (box) grid.add({ id: el.id, kind: el.kind, box, pieces: () => [] });
+      else onSkipped?.(el);
       continue;
     }
     const pieces = shape.pieces;

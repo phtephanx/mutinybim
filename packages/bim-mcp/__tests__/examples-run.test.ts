@@ -15,9 +15,10 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { IFC_MESH_PART_IDS } from "../../bim-first-party/src/seed/showcase-ifc-mesh";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { danglingReferences, entityCounts, exportIfc, importIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, meshFileBodyOf, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, referenceTopic, searchReference, sliceModel, units, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
@@ -736,7 +737,8 @@ describe("examples: every showcase script runs through the core tools", () => {
       expect(result.preview?.apply_with).toBeUndefined();
       return result.preview?.report;
     };
-    expect(await review(freshShowcase())).toMatchObject([{ value: { status: "checked", findings: [] } }]);
+    const showcase = freshShowcase();
+    expect(await review(showcase)).toMatchObject([{ value: { status: "checked", findings: [] } }]);
 
     const rect = (x: number, w: number) => [{ x, y: 0 }, { x: x + w, y: 0 }, { x: x + w, y: 3000 }, { x, y: 3000 }];
     const pair = twoLevels("open-pair");
@@ -751,6 +753,22 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(await review(pair.head)).toMatchObject([{ value: { status: "checked", findings: [
       { severity: "info", subjects: ["sp-103", "sp-104"], words: expect.stringContaining("Is the split intentional?") },
     ] } }]);
+
+    // The runner receives the mesh record but not its triangles. The distant
+    // Showcase planter above must not affect A-101. Across the only remaining
+    // metre of this crossing, its bounds alone cannot prove a clear passage.
+    pair.ok({ type: "create_element", kind: "wall", levelId: "L1", elementId: "partial",
+      placement: { kind: "line", start: { x: 3000, y: 0 }, end: { x: 3000, y: 2000 } },
+      size: { thicknessMm: 150, heightMm: 3000 } });
+    const planter = showcase.elements[IFC_MESH_PART_IDS[1]];
+    const type = planter?.kind === "part" && showcase.elements[planter.typeId];
+    const body = type && type.kind === "part_type" && meshFileBodyOf(type.definition);
+    const file = body && showcase.elements[body.fileId];
+    if (planter?.kind !== "part" || !type || !file) throw new Error("Missing planter mesh");
+    const elements = { ...pair.head.elements, [file.id]: file, [type.id]: type,
+      [planter.id]: { ...planter, position: { x: 3000, y: 2500 } } };
+    expect(await review({ ...pair.head, elements })).toMatchObject([{ value: { status: "not_verified",
+      reason: expect.stringContaining(planter.id) } }]);
   }, 120_000);
 
   it("floor-finish-coverage checks the saved pavers on Showcase A-101 without edits", async () => {

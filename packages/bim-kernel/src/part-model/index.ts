@@ -16,4 +16,5 @@ export { exampleFloorDrain, exampleFoldingLeaves, exampleRooftopUnit, rectangleO
 export { PART_VIEWS, partViewLinework, partViewProjector, partViewSvg, type PartView, type PartViewLinework, type Seg } from "./preview";
 export { partSymbolLines } from "./symbols";
 export { firstRigidContact, type RigidContactMotion, type RigidContactObstacle, type RigidContactResult } from "./rigid-contact";
+export { unloadedMeshBoundsMm } from "./travel-obstacles";
 export { MESH_FILE_FORMAT, MESH_FILE_KIND, MESH_FILE_LIMITS, MESH_SEVERAL_PIECES, MeshFileBodies, checkMesh, decodeMeshFile, encodeMeshFile, faceTriangles, loadMeshFiles, memoryMeshFileStore, meshFileBodies, meshFileBodyOf, meshFileDigestsOf, meshFileExact, meshFileId, meshFileKey, meshFileIdsOf, meshFileInfoOf, meshFileLoaded, meshFileOf, meshFilePartModel, meshFileRecord, type CheckedMesh, type MeshFileBounds, type MeshFileInfo, type MeshFileMesh, type MeshFileRecord, type MeshFileStore, type MeshFilesLoaded } from "./mesh-file";
