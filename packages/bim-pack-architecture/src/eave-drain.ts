@@ -5,7 +5,7 @@ import {
   sameSize, scale, signedPolygonArea, sub, unit, type EditBatchCommand, type ModelState,
   type PartTypeDefinition, type PipeMaterial, type RunSize, type Vec2,
 } from "@permitzip/bim-kernel";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { asRoof, roofFacets } from "./kinds";
 
 export interface EaveDrainSpec {
@@ -30,6 +30,10 @@ export interface EaveDrainResult {
   readonly outlet: { readonly elementId: string; readonly port: "out" };
   readonly downpipeIds: readonly string[];
   readonly systemId: string;
+  /** The selected edge, as saved, from its first corner to its second. */
+  readonly eave: { readonly start: { readonly x: Measure; readonly y: Measure }; readonly end: { readonly x: Measure; readonly y: Measure } };
+  /** Where the gutter's rim centre was designed: outside the edge, and above the underside of the eave. */
+  readonly rim: { readonly outward: Measure; readonly above: Measure };
   readonly termination:
     | { readonly kind: "connected"; readonly elementId: string; readonly port: string }
     | { readonly kind: "intentionally_open"; readonly elementId: string; readonly port: "end" };
@@ -87,8 +91,8 @@ function selectedEave(model: ModelState, spec: EaveDrainSpec) {
   }
   const facets = roofFacets(roof);
   const matches = facets.filter(f => f.outline.some((p, i) => {
-    const q = f.outline[(i + 1) % f.outline.length]!;
-    return (distance(a, p) <= EPS && distance(b, q) <= EPS) || (distance(a, q) <= EPS && distance(b, p) <= EPS);
+    const q = f.outline[(i + 1) % f.outline.length];
+    return q && ((distance(a, p) <= EPS && distance(b, q) <= EPS) || (distance(a, q) <= EPS && distance(b, p) <= EPS));
   }));
   const facet = facets[spec.facetIndex];
   if (!Number.isInteger(spec.facetIndex) || !facet || matches.length !== 1 || matches[0] !== facet) {
@@ -105,7 +109,7 @@ function selectedEave(model: ModelState, spec: EaveDrainSpec) {
   if (station < 0 || station > length || distance(point, projected) > EPS) {
     throw new Error("The outlet is off the selected eave. Place it on that edge between its two ends.");
   }
-  return { roof, axis, inward, station, length, projected };
+  return { roof, a, b, axis, inward, station, length, projected };
 }
 
 /** A straight drop only. Never let the router bridge a mismatch with an unrequested transition. */
@@ -153,7 +157,7 @@ function terminationOf(model: ModelState, spec: EaveDrainSpec, levelId: string, 
 
 /** Preview the same native edits in the script and the synthetic Showcase seed. */
 export function planEaveDrain(model: ModelState, spec: EaveDrainSpec): { batch: EditBatchCommand; result: EaveDrainResult } {
-  const { roof, axis, inward, station, length, projected } = selectedEave(model, spec);
+  const { roof, a, b, axis, inward, station, length, projected } = selectedEave(model, spec);
   const width = mm(spec.gutter?.width, "gutter width"), depth = mm(spec.gutter?.depth, "gutter depth");
   const t = mm(spec.gutter?.thickness, "gutter wall thickness"), diameter = mm(spec.pipe?.nominal, "pipe nominal diameter");
   if (t <= 0 || depth <= t || diameter <= 0 || width <= diameter + 2 * t || Math.min(station, length - station) <= diameter / 2 + t) {
@@ -207,5 +211,10 @@ export function planEaveDrain(model: ModelState, spec: EaveDrainSpec): { batch: 
   const termination: EaveDrainResult["termination"] = target.kind === "open"
     ? { kind: "intentionally_open", elementId: last, port: "end" }
     : { kind: "connected", elementId: target.elementId, port: target.port };
-  return { batch: parsed.data, result: { gutterId, typeId, outlet, downpipeIds, systemId: spec.systemId, termination } };
+  const inMm = (value: number) => measure("length", value, "mm");
+  return { batch: parsed.data, result: {
+    gutterId, typeId, outlet, downpipeIds, systemId: spec.systemId,
+    eave: { start: { x: inMm(a.x), y: inMm(a.y) }, end: { x: inMm(b.x), y: inMm(b.y) } },
+    rim: { outward: inMm(width / 2), above: inMm(roof.thicknessMm) }, termination,
+  } };
 }

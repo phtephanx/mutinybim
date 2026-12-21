@@ -70,7 +70,7 @@ import { showcaseDeliverableMatrix } from "./showcase-deliverable-matrix";
 import { showcaseSweptTerrain } from "./showcase-swept-terrain";
 import { showcaseCivilTypes } from "./showcase-civil-parts";
 import { EXCLUDE_WALL_DEVICE_TRIAL, isShowcaseStudyGroup, showcaseTakeoffSchedule, WALL_DEVICE_TRIAL_GROUP } from "./showcase-takeoff";
-import { DOOR_SCHEDULE, encodeGlazingDividers, GLAZING_DIVIDERS_KEY, planEaveDrain, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE, sprinkleredDecision, sprinkleredEvidence } from "@permitzip/bim-pack-architecture";
+import { DOOR_SCHEDULE, encodeGlazingDividers, GLAZING_DIVIDERS_KEY, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE, sprinkleredDecision, sprinkleredEvidence } from "@permitzip/bim-pack-architecture";
 import {
   BUILD_GRADING_SURFACE,
   CIVIL_CLASS,
@@ -198,7 +198,7 @@ import { STRUCTURAL_FRAME_PARTS_SYSTEMS, showcaseStructuralFrameParts } from "./
 import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
 import { showcaseDeckLoop, showcaseDeckLoopSheet } from "./showcase-deck-loop";
-import { showcaseMediterraneanFacade, showcaseMediterraneanFacadeSheet } from "./showcase-mediterranean-facade";
+import { MEDITERRANEAN_DRAIN_SYSTEM, showcaseMediterraneanFacade, showcaseMediterraneanFacadeDrain, showcaseMediterraneanFacadeSheet } from "./showcase-mediterranean-facade";
 import { showcaseWaterFeatures, showcaseWaterFeaturesSheet } from "./showcase-water-features";
 import { showcaseLandscape, showcaseLandscapeSheet } from "./showcase-landscape";
 import { showcaseProjectMaterials, showcaseProjectMaterialsSheet } from "./showcase-project-materials";
@@ -3116,6 +3116,7 @@ function buildShowcase(modelId: string): ModelState {
     DWV_RULES_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM,
     VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, VENT_HEADER_SLOPE_DRAIN_SYSTEM,
     VENT_HEADER_SYSTEM, VENT_HEADER_DRAIN_SYSTEM, DOOR_CLEARANCE_SYSTEM, ...CLEANOUT_SYSTEMS,
+    MEDITERRANEAN_DRAIN_SYSTEM,
   ];
   // The Level 2 sanitary header's open east end (x = 16 ft), where the typical unit's sanitary load point ties in.
   const sanL2HeaderEastEnd = findSeg(m, "san-stack", (s) => s.start.z > H1 - 600 && Math.abs(s.end.x - Math.round(16.0 * FT)) < 2 && Math.abs(s.end.x - s.start.x) > 100);
@@ -8222,6 +8223,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseDeckLoopSheet());
   // A-1110: a cornice, a sill course and a ridge cap swept along paths, on a clay barrel tile roof.
   m = runCmds(m, showcaseMediterraneanFacade());
+  m = runCmds(m, showcaseMediterraneanFacadeDrain(m));
   m = runCmds(m, showcaseMediterraneanFacadeSheet());
   // A-1095: a pool and a pond, each a basin floor with a water slab at its water line (civil water materials).
   m = runCmds(m, showcaseWaterFeatures());
@@ -8368,22 +8370,6 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcasePipeIsoSheet(m));
   m = runCmds(m, showcaseDoorClearance(m));
   m = runCmds(m, showcaseDoorClearanceSheet(m));
-  // A-106. The selected south eave drains to an explicitly open end above grade.
-  const mm = (value: number) => measure("length", value, "mm");
-  const eave = planEaveDrain(m, {
-    id: "a106-eave", roof: "roof-west-shed", facetIndex: 0, edgeIndex: 0,
-    outlet: { x: mm(-400), y: mm(-2.5 * FT) },
-    gutter: { width: mm(180), depth: mm(120), thickness: mm(2) },
-    pipe: { nominal: mm(76.2), material: "pvc" }, systemId: PLUMB_STORM_SYS.id,
-    termination: { kind: "open", drop: mm(6600) },
-  });
-  m = runCmds(m, [eave.batch, {
-    type: "create_text_note", itemId: "note-a106-eave", ownerId: "sheet-a106", at: { x: 194, y: 470 }, width: 240,
-    paragraphs: [
-      { runs: [{ text: "SOUTH EAVE  /  WEST WING", bold: true }] },
-      { runs: [{ text: "The rectangular gutter drains through the round outlet at the west end. The gravity downpipe ends intentionally open above grade." }] },
-    ],
-  }]);
   // M-212: rooftop condensers against the modeled footprint; the coordination check reads the wing's roof, not only slabs.
   m = runCmds(m, showcaseRooftopFootprint());
   m = runCmds(m, showcaseRooftopFootprintSheet());

@@ -50,6 +50,9 @@ it("previews one edit, returns every storey piece, and lands reciprocal gravity 
     const result = plumbing.drainEave(ctx, spec);
     expect(result).toMatchObject({
       gutterId: "south-gutter", outlet: { elementId: "south-gutter", port: "out" }, downpipeIds: ["south-s1", "south-s2"],
+      eave: { start: point(0, 0), end: point(6000, 0) },
+      // Half the 180 mm gutter outside the edge, flush with the top of the 150 mm roof.
+      rim: { outward: mm(90), above: mm(150) },
       termination: { kind: "connected", elementId: "inlet", port: "in" },
     });
   });
@@ -180,4 +183,25 @@ it("stages neither gutter nor type when the router refuses a short leg, even whe
     ctx.report("Caught refusal", true);
   });
   expect(output).toMatchObject({ report: [{ label: "Caught refusal" }], batches: [] });
+});
+
+it.each([7, 30, 61])("drains the eave of a building turned %s degrees", async deg => {
+  const m = twoLevels(), t = deg * Math.PI / 180;
+  const turn = (x: number, y: number) => ({ x: x * Math.cos(t) - y * Math.sin(t), y: x * Math.sin(t) + y * Math.cos(t) });
+  m.ok({
+    type: "create_element", kind: "architecture.roof", elementId: "shed", levelId: "L2",
+    placement: { kind: "area", outline: [turn(0, 0), turn(6000, 0), turn(6000, 3000), turn(0, 3000)] }, size: { thicknessMm: 150 },
+    values: { "architecture.roof_form": "shed", "architecture.slope_rise": 0.2, "architecture.slope_direction_deg": 90 + deg, "architecture.base_offset_mm": 800 },
+  });
+  const outlet = turn(2000, 0), axis = turn(2000, -90);
+  const output = await preview(m, ctx => {
+    plumbing.drainEave(ctx, { ...spec, outlet: point(outlet.x, outlet.y), termination: { kind: "open", drop: mm(1500) } });
+  });
+  if (output.kind !== "edits") throw new Error("Missing turned preview");
+  m.ok(output.batches[0]!);
+  const gutter = m.head.elements["south-gutter"];
+  if (gutter?.kind !== "part") throw new Error("Missing gutter");
+  expect(gutter.position.x).toBeCloseTo(axis.x, 2);
+  expect(gutter.position.y).toBeCloseTo(axis.y, 2);
+  expect(gutter.rotationDeg).toBeCloseTo(deg, 3);
 });

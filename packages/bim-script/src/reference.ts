@@ -4966,6 +4966,10 @@ export interface EaveDrainResult {
   readonly outlet: { readonly elementId: string; readonly port: "out" };
   readonly downpipeIds: readonly string[];
   readonly systemId: string;
+  /** The selected edge, as saved, from its first corner to its second. */
+  readonly eave: { readonly start: PlanPoint; readonly end: PlanPoint };
+  /** Where the gutter's rim centre was designed: outside the edge, and above the underside of the eave. */
+  readonly rim: { readonly outward: Measure; readonly above: Measure };
   readonly termination:
     | { readonly kind: "connected"; readonly elementId: string; readonly port: string }
     | { readonly kind: "intentionally_open"; readonly elementId: string; readonly port: "end" };

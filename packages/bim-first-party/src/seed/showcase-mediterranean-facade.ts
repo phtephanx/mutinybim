@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { OPENING_SILL_KEY, type Command, type ScheduleDefinitionV2, type Vec2 } from "@permitzip/bim-kernel";
-import { RAILING_KIND, SWEEP_KIND, encodeSweepPoints, trimProfileSection } from "@permitzip/bim-pack-architecture";
+import { OPENING_SILL_KEY, type Command, type ModelState, type ScheduleDefinitionV2, type Vec2 } from "@permitzip/bim-kernel";
+import { RAILING_KIND, SWEEP_KIND, encodeSweepPoints, planEaveDrain, trimProfileSection } from "@permitzip/bim-pack-architecture";
+import { measure } from "@permitzip/bim-units";
 
 /**
  * A-1110: a Mediterranean facade from one primitive, a profile swept along a path (`architecture.sweep`).
@@ -17,8 +18,10 @@ import { RAILING_KIND, SWEEP_KIND, encodeSweepPoints, trimProfileSection } from 
  * - A round bead runs along the foot of the curb's inside face, round the same 40 corners: its section is a circle of
  *   128 corners, the most a section takes, whose text is longer than the 400 characters an undeclared value holds
  *   (the sweep declares its section long enough, `elements:create_long_values`).
+ * - The south eave drains through a rectangular gutter and one downpipe that ends open above grade
+ *   (`plumbing.drainEave`).
  *
- * The same pavilion is the `mediterranean-facade` script example. Synthetic, far from the campus, in its own group
+ * The same pavilion, without its drainage, is the `mediterranean-facade` script example. Synthetic, far from the campus, in its own group
  * shown only on A-1110.
  */
 const FT = 304.8;
@@ -50,6 +53,8 @@ export const MEDITERRANEAN_IDS = {
   basinRail: "a1110-basin-rail",
   basinBead: "a1110-basin-bead",
 } as const;
+/** The south eave's storm drainage, which P-102's building diagrams leave out. */
+export const MEDITERRANEAN_DRAIN_SYSTEM = "sys-a1110-roof-drain";
 const WALL_PREFIX = "a1110-wall";
 
 const W = 24; // ft east-west
@@ -173,6 +178,20 @@ export function showcaseMediterraneanFacade(): readonly Command[] {
   ];
 }
 
+/** The south eave's gutter, its round outlet near the west corner and a downpipe left open above grade. Run after `showcaseMediterraneanFacade`. */
+export function showcaseMediterraneanFacadeDrain(model: ModelState): readonly Command[] {
+  const length = (value: number) => measure("length", value, "mm");
+  const outlet = at(0, -EAVE);
+  const { batch, result } = planEaveDrain(model, {
+    id: "a1110-eave", roof: MEDITERRANEAN_IDS.roof, facetIndex: 0, edgeIndex: 0,
+    outlet: { x: length(outlet.x), y: length(outlet.y) },
+    gutter: { width: length(180), depth: length(120), thickness: length(2) },
+    pipe: { nominal: length(76.2), material: "pvc" }, systemId: MEDITERRANEAN_DRAIN_SYSTEM,
+    termination: { kind: "open", drop: length(2800) },
+  });
+  return [batch, { type: "assign_elements_to_group", groupId: MEDITERRANEAN_GROUP, ids: [result.gutterId, ...result.downpipeIds] }];
+}
+
 /** A-1110's views, trim schedule, sheet and note. Run after `showcaseMediterraneanFacade`. */
 export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
   const show = { [MEDITERRANEAN_GROUP]: "show" } as const;
@@ -228,7 +247,7 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "SHOWCASE: FACADE TRIM AND A BARREL TILE ROOF", bold: true }] },
         { runs: [{ text: "CR-1 is one cornice swept all the way round the outside faces, mitred at each corner. SC-1 is a sloped sill course under the south windows. RC-1 is a half-round ridge cap. BF-1 is a fountain basin's curb, one sweep round all 40 corners of its ring; BR-1, the rail on it, is one closed railing round the same 40 corners. BF-2 is a round bead along the curb's inside foot, its section a circle of 128 corners." }] },
-        { runs: [{ text: "The roof is clay barrel tile, drawn in 3D as half-round courses. The trim schedule reads each sweep's length and section." }] },
+        { runs: [{ text: "The roof is clay barrel tile, drawn in 3D as half-round courses. plumbing.drainEave hung the south gutter; its downpipe ends open above grade. The trim schedule reads each sweep's length and section." }] },
         { runs: [{ text: "In BIMScript, use building.sweep, building.sweepAlongWall and building.trimProfile (examples mediterranean-facade, rotunda-cornice and column-cap-torus), and building.railing with closed: true (curved-balcony-railing). Demonstration only. Do not use for construction." }] },
       ],
     },
