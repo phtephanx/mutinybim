@@ -27,7 +27,13 @@ it("G-058 shows only the retained wall device with a live mark and clear notes",
   if (schedule?.kind !== "view" || !schedule.props?.scheduleV2) throw new Error("A-103 wall schedule missing");
   const rows = openScheduleWithFallback(model, schedule.props.scheduleV2, { viewId: schedule.id, revision: model.revision }).rows();
   expect(rows.rowElementIds?.flat().length).toBeGreaterThan(0);
-  expect(rows.rowElementIds?.flat()).not.toContain("g058-wall");
+  const studyIds = ["g058-wall", "split-wall-a", "split-wall-b"];
+  for (const id of studyIds) {
+    expect(model.elements[id]?.kind).toBe("wall");
+    expect(rows.rowElementIds?.flat()).not.toContain(id);
+  }
+  const seam = buildSheetSceneFor(model, "sheet-a103", { projectName: "Showcase" });
+  expect(seam.textBlocks?.map(b => b.itemId)).toContain("note-a103-type-swap");
   expect(sheetProof(model, "sheet-a103").counts.viewport_overhang).toBe(0);
   for (const id of ["view-sched-campus-takeoff", "view-quantity-handoff"]) {
     const view = model.elements[id];
@@ -37,7 +43,7 @@ it("G-058 shows only the retained wall device with a live mark and clear notes",
     const ids = paper.table.evaluated.elementIds.flat();
     expect(ids.length).toBeGreaterThan(0);
     expect(ids).not.toContain("g058-station");
-    expect(ids).not.toContain("g058-wall");
+    for (const studyId of studyIds) expect(ids).not.toContain(studyId);
   }
   const blocks = scene.textBlocks ?? [];
   const printed = blocks.find((b) => b.itemId === "note-g058-wall-device-trial");
