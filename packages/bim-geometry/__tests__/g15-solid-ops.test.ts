@@ -1,4 +1,7 @@
-/** @jest-environment node */
+/**
+ * @jest-environment node
+ * @mutinybim-bare-kernel
+ */
 import { IDENTITY_MAT4, MeshCache, SolidProgramError, decimateMesh, readGltf, readObj, type Frame, type Loop, type Mat4Tuple, type SolidEngine, type SolidProgram, type SolidStep, type TriangleMesh } from "../src";
 import { nodeManifoldEngine } from "../testing/node-manifold";
 

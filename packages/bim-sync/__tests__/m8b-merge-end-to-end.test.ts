@@ -69,6 +69,49 @@ function result<T extends MergeServerMessage["type"]>(msg: MergeServerMessage, t
 }
 
 describe("m8b-merge-end-to-end", () => {
+  it("lands independent view hides, reveals and dotted link settings only after a current approval", async () => {
+    const records = hostRecords();
+    const host = await InMemoryBranchHost.start(twoDisciplines(), {}, records.source);
+    const main = attach(host.main.hub, avery, "main-view", { modelId: "site-1" });
+    const viewId = "visibility-plan";
+    await settle();
+    main.client.submit({ type: "create_view", viewId, viewType: "floor_plan", name: "Visibility plan",
+      props: { discipline: "architecture", level: "Level 1", scale: 48, hiddenElementIds: ["sd-1"] } });
+    await settle();
+    expect(main.outcomes[0]?.status).toBe("committed");
+    const created = expectAnswer(await main.client.request({ type: "branch_create", name: "View changes" }), "branch_saved");
+    branchIdRef.value = created.branch.branchId;
+    const served = await host.open(created.branch.modelId);
+    if (!served) throw new Error("branch not served");
+    const edit = attach(served.hub, avery, "branch-view", { modelId: created.branch.modelId });
+    await settle();
+    const receiving = { "lead.model": { visible: true, halftone: true } };
+    const incoming = { "lead.model.arch": { visible: false, halftone: false } };
+    main.client.submit({ type: "set_view_properties", viewId, props: { hiddenElementIds: [], references: receiving } });
+    edit.client.submit({ type: "set_view_properties", viewId, props: { hiddenElementIds: ["sd-1", "sd-2"] } });
+    await settle();
+    const preview = async () => result(await edit.client.mergeRequest({ type: "merge_preview" }), "merge_preview_result").preview;
+    const approve = async () => {
+      const plan = await preview();
+      expect(plan.parts.map(p => p.discipline)).toEqual(["architecture"]);
+      records.approve(doe, plan.parts[0]!.deltaDigest, plan.branchHead);
+    };
+    const apply = async () => result(await edit.client.mergeRequest({ type: "merge_apply", proposalId: PROPOSAL }), "merge_apply_result");
+    await approve();
+    edit.client.submit({ type: "set_view_properties", viewId, props: { references: incoming } });
+    await settle();
+    const before = await host.main.store.head();
+    expect((await apply()).allLanded).toBe(false);
+    expect((await host.main.store.head()).revision).toBe(before.revision);
+    await approve();
+    expect((await apply()).allLanded).toBe(true);
+    const after = await host.main.store.head();
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.elements[viewId]).toMatchObject({
+      props: { hiddenElementIds: ["sd-2"], references: { ...receiving, ...incoming } },
+    });
+  });
+
   it("lands only the approved part on Main, refuses a stale digest, then lands the rest", async () => {
     const records = hostRecords();
     const host = await InMemoryBranchHost.start(twoDisciplines(), {}, records.source);
@@ -111,7 +154,7 @@ describe("m8b-merge-end-to-end", () => {
     const afterFirst = await host.main.store.head();
     expect(afterFirst.revision).toBe(mainBefore.revision + 1);
     const landed = (await host.main.store.changesSince(mainBefore.revision))[0];
-    expect(landed?.command).toMatchObject({ type: "merge_branch_part", discipline: "architecture", branchModelId: created.branch.modelId });
+    expect(landed?.command).toMatchObject({ type: "merge_branch_part", discipline: "architecture", sourceRevision: preview.branchHead + 1, branchModelId: created.branch.modelId });
     expect(landed?.actor.id).toBe(avery.id);
     // Main changed by the approved part only.
     expect(landed?.elements.map((e) => e.id)).toEqual(["grp-lobby"]);

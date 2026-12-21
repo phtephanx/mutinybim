@@ -57,7 +57,7 @@ export async function seedShowcaseHistory(host: InMemoryBranchHost) {
       throw new Error(`Unexpected landing scope: ${ref.name}`);
     }
     const result = await sequencerLander({ sequencer: main.sequencer, actor: lead, branchModelId: ref.modelId }).land({
-      writes, discipline, add: [], remove: [], label: `Merge ${ref.name}`,
+      writes, discipline, sourceRevision: head.revision, add: [], remove: [], label: `Merge ${ref.name}`,
     });
     if (!result.ok) throw new Error(result.message);
     if (!partial) registry.markMerged(ref.modelId);

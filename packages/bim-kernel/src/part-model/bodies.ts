@@ -16,9 +16,21 @@ export interface ImportedBodySource {
 }
 
 let source: ImportedBodySource | null = null;
+let epoch = 0;
+
+/** Changes whenever the bodies a host has loaded change (a source set, a fallback added or gone, a file loaded): a drawing cached before is stale. */
+export function importedBodiesEpoch(): number {
+  return epoch;
+}
+
+/** Say that the loaded bodies changed (a source loaded another file). */
+export function importedBodiesChanged(): void {
+  epoch++;
+}
 
 export function setImportedBodySource(next: ImportedBodySource | null): void {
   source = next;
+  epoch++;
 }
 
 // Secondary sources can provide a verified local preview without replacing
@@ -27,7 +39,8 @@ const fallbacks = new Set<ImportedBodySource>();
 
 export function addImportedBodyFallback(fallback: ImportedBodySource): () => void {
   fallbacks.add(fallback);
-  return () => { fallbacks.delete(fallback); };
+  epoch++;
+  return () => { fallbacks.delete(fallback); epoch++; };
 }
 
 export function effectiveImportedBody(ref: ImportedBodyRef, detail: DetailLevel): TriangleMesh | null {

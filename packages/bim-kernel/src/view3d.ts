@@ -5,6 +5,7 @@ import { round } from "./geometry";
 import { modelLevels, viewFloorMm } from "./levels";
 import { levelOf } from "./fields/providers/level-room";
 import { slabTopRange } from "./placement/slab-top";
+import { readSlabEdgeThickenings } from "./placement/slab-edge-thickening";
 import { componentBaseMm, storedComponentHeightMm } from "./elements/component-box";
 import { elementSlots, elementValues, freezeElements } from "./store";
 import { activePackSet } from "./packs/scope";
@@ -365,7 +366,9 @@ function drawnBodyHeights(el: BimElement, floorMm: number): readonly [number, nu
   if (el.kind === "slab") {
     if (el.outline.length === 0 || !Number.isFinite(el.thickness)) return null;
     const top = slabTopRange(el);
-    const lo = floorMm + top.lowMm - Math.max(0, el.thickness);
+    // Turned-down edges hang below the underside, so the lowest point goes down with the deepest.
+    const hang = Math.max(0, ...readSlabEdgeThickenings(el).resolved.map((r) => r.thickening.depthMm));
+    const lo = floorMm + top.lowMm - Math.max(0, el.thickness) - hang;
     const hi = floorMm + top.highMm;
     return Number.isFinite(lo) && Number.isFinite(hi) ? [lo, hi] : null;
   }

@@ -1,7 +1,8 @@
 'use client'
 
 import type { ConnectionStatus, SaveState } from '@permitzip/bim-sync'
-import { CloudCheck, RefreshCw } from 'lucide-react'
+import CloudCheck from 'lucide-react/icons/cloud-check'
+import RefreshCw from 'lucide-react/icons/refresh-cw'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'

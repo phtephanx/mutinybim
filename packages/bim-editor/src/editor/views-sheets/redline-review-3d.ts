@@ -1,4 +1,4 @@
-import { lineJoinsOf, partGeometryReady, type ModelState } from '@permitzip/bim-kernel'
+import { lineJoinsOf, partModelReady, type ModelState } from '@permitzip/bim-kernel'
 import { elementSolids, type Solid } from '@permitzip/bim-viewer-3d/light'
 import { liveRecord, redlineContextRows, redlineTargetRows, restoreRedlineRows, type RedlineHistory } from './redline-review'
 
@@ -31,7 +31,7 @@ function geometry(model: ModelState, id: string): readonly Solid[] | null {
   if (row.kind === 'part' && row.planned === undefined) {
     const type = liveRecord(model.elements[row.typeId])
     // The viewer's loading box for a modeled part isn't historical evidence.
-    if (type?.kind !== 'part_type' || (type.definition.model && !partGeometryReady())) return null
+    if (type?.kind !== 'part_type' || (type.definition.model && !partModelReady(type.definition))) return null
   }
   return elementSolids(row, undefined, model)
 }

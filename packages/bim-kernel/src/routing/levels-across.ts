@@ -133,7 +133,12 @@ export function isRoofDatumLevel(level: Pick<Level, "name" | "buildingStory">): 
  */
 export function floorForPiece(levels: readonly Level[], own: Level, absoluteMm: number): Level {
   const stories = storyLevelsFrom(levels, own);
-  if (absoluteMm < own.elevationMm - FLOOR_TOL_MM) return floorAt(stories, absoluteMm) ?? own;
+  if (absoluteMm < own.elevationMm - FLOOR_TOL_MM) {
+    // Below all stories, floorAt falls back to the first level by id. If
+    // several share the lowest elevation, keep the one the author chose.
+    const lower = floorAt(stories, absoluteMm);
+    return lower && lower.elevationMm < own.elevationMm ? lower : own;
+  }
   const next = stories.find((l) => l.elevationMm > own.elevationMm + FLOOR_TOL_MM);
   if (next && absoluteMm >= next.elevationMm - FLOOR_TOL_MM) return floorAt(stories, absoluteMm) ?? own;
   return own;

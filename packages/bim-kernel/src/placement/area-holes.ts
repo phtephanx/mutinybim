@@ -1,12 +1,12 @@
 import type { Vec2 } from "../types";
-import { polygonAreaAndCentroid } from "./geometric-math";
+import { signedPolygonArea } from "./area-pieces";
 
 /** Geometry tolerance in model millimetres, well below the writer's 0.001 mm rounding. */
 const EPS = 1e-7;
 interface Box { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
 interface Edge extends Box { readonly a: Vec2; readonly b: Vec2; readonly index: number }
 interface Tree extends Box { readonly edges?: readonly Edge[]; readonly left?: Tree; readonly right?: Tree }
-interface Ring { readonly points: readonly Vec2[]; readonly edges: readonly Edge[]; readonly tree: Tree }
+interface Ring { readonly signedAreaMm2: number; readonly points: readonly Vec2[]; readonly edges: readonly Edge[]; readonly tree: Tree }
 
 const same = (a: Vec2, b: Vec2): boolean => a.x === b.x && a.y === b.y;
 const overlaps = (a: Box, b: Box): boolean => a.minX <= b.maxX + EPS && b.minX <= a.maxX + EPS && a.minY <= b.maxY + EPS && b.minY <= a.maxY + EPS;
@@ -46,8 +46,8 @@ function checkedRing(raw: readonly Vec2[], name: string): Ring | string {
   // A repeated closing point is harmless; every other edge must have length.
   const points = raw.length > 1 && same(raw[0]!, raw[raw.length - 1]!) ? raw.slice(0, -1) : raw;
   if (points.length < 3 || points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return `${name} needs at least three finite corners; redraw it`;
-  const area = polygonAreaAndCentroid(points).areaMm2;
-  if (!Number.isFinite(area) || area <= 0) return `${name} has no area; redraw it with at least three different corners`;
+  const signedAreaMm2 = signedPolygonArea(points);
+  if (!Number.isFinite(signedAreaMm2) || Math.abs(signedAreaMm2) < 1e-9) return `${name} has no area; redraw it with at least three different corners`;
   const edges: Edge[] = [];
   for (let i = 0; i < points.length; i++) {
     const a = points[i]!;
@@ -61,7 +61,14 @@ function checkedRing(raw: readonly Vec2[], name: string): Ring | string {
   for (const edge of edges) {
     if (anyEdge(tree, edge, (other) => other.index > edge.index + 1 && !(edge.index === 0 && other.index === edges.length - 1) && touches(edge, other))) return `${name} crosses or touches itself; put its corners in order around one area`;
   }
-  return { points, edges, tree };
+  return { points, edges, tree, signedAreaMm2 };
+}
+
+/** A valid single ring's signed area in mm². Preserves concavity and winding,
+ * and rejects crossings, backtracking and collapsed boundaries. */
+export function simpleRingSignedAreaMm2(points: readonly Vec2[]): number | null {
+  const ring = checkedRing(points, "outline");
+  return typeof ring === "string" ? null : ring.signedAreaMm2;
 }
 
 /** Used only after ring contact has been ruled out, so boundary points cannot be mistaken for inside. */

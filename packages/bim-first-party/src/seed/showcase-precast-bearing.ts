@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command } from "@permitzip/bim-kernel";
+import { OPENING_SILL_KEY, type Command } from "@permitzip/bim-kernel";
+import { showcasePrecastBeam } from "./showcase-precast";
 
 /**
  * S-601 (#1226): structure against structure on a precast bay. Two inverted-tee
@@ -17,6 +18,14 @@ import type { Command } from "@permitzip/bim-kernel";
  * two never stand together and the structure check reports no clash
  * (`phasesCoexist`). The section draws it dashed. Keep it to a later phase and
  * both tees clash with it.
+ *
+ * Beam pocket, south of the bay: an IT42/24 girder (IT-3) bears on two 8 in.
+ * walls at its ends and crosses CMU-1, an 8 in. CMU wall 1 ft taller than
+ * it, at mid-length, through BP-1: a 36 in. pocket cut the wall's full height
+ * (`building.wallOpening`). A PC24X36 column (PC-5) stands in the pocket under
+ * the girder. The girder passes through the void and the column bears it, so
+ * neither clashes with the wall; without the pocket `struct.member_clash`
+ * reports IT-3 through CMU-1 (the beam-pocket-check example shows it).
  */
 
 const FT = 304.8;
@@ -31,13 +40,25 @@ export const SHOWCASE_PRECAST_BAY_IDS = {
   topping: "pc-topping",
   /** Existing, demolished in New Construction: never stands with the tees. */
   existingWall: "pc-existing-wall",
+  /** The beam pocket: IT-3 through CMU-1's pocket BP-1, PC-5 in it on PF-5, IT-3's ends on BW-3 and BW-4. */
+  pocketGirder: "pc-bp-it-3",
+  pocketWalls: ["pc-bp-cmu-1", "pc-bp-bw-3", "pc-bp-bw-4"],
+  pocket: "pc-bp-pocket",
+  pocketColumn: "pc-bp-col-5",
+  pocketFooting: "pc-bp-ftg-5",
 } as const;
+
+export const SHOWCASE_PRECAST_GROUP = "group-s601-precast-bay";
+
+/** Where IT-3 runs (ft from the bay's origin, south of it), and CMU-1's height: 1 ft over the girder's top on Level 2. */
+const POCKET_Y_FT = -30;
+const POCKET_WALL_FT = 13;
 
 /** How far each tee sits on its girder's ledge. */
 export const SHOWCASE_PRECAST_SEAT_IN = 4;
 
 export function showcasePrecastBearing(): readonly Command[] {
-  const groupId = "group-s601-precast-bay";
+  const groupId = SHOWCASE_PRECAST_GROUP;
   const sheetId = "sheet-s601-precast-bearing";
   const planId = "view-s601-precast-plan";
   const sectionId = "view-s601-precast-section";
@@ -65,7 +86,40 @@ export function showcasePrecastBearing(): readonly Command[] {
     placement: { kind: "line", start: at(from[0], from[1]), end: at(to[0], to[1]) },
     size: { widthMm: Math.round(widthIn * IN), depthMm: Math.round(depthIn * IN) }, values: { mark },
   });
-  const members = [...ids.footings, ...ids.columns, ...ids.girders, ...ids.tees, ids.topping, ids.existingWall];
+  const pocketMembers = [ids.pocketGirder, ...ids.pocketWalls, ids.pocket, ids.pocketColumn, ids.pocketFooting];
+  const members = [...ids.footings, ...ids.columns, ...ids.girders, ...ids.tees, ids.topping, ids.existingWall, ...pocketMembers];
+  const pocketSectionId = "view-s601-pocket-section";
+  /** A wall along y at `x` ft, `heightMm` tall, from `y0` to `y1` ft. */
+  const wall = (elementId: string, mark: string, x: number, y0: number, y1: number, heightMm: number): Command => ({
+    type: "create_element", elementId, levelId: "L1", kind: "wall", label: mark,
+    placement: { kind: "line", start: at(x, y0), end: at(x, y1) },
+    size: { thicknessMm: Math.round(8 * IN), heightMm }, values: { mark },
+  });
+  const soffit = Math.round(12 * FT - 42 * IN);
+  const pocketHeight = Math.round(POCKET_WALL_FT * FT);
+  const pocket: readonly Command[] = [
+    // IT-3's ends sit the bearing walls' full 8 in.: their outer faces are its ends.
+    showcasePrecastBeam(ids.pocketGirder, "IT42/24", "IT-3", at(0, POCKET_Y_FT), at(30, POCKET_Y_FT)),
+    wall(ids.pocketWalls[1], "BW-3", 4 / 12, POCKET_Y_FT - 6, POCKET_Y_FT + 6, soffit),
+    wall(ids.pocketWalls[2], "BW-4", 30 - 4 / 12, POCKET_Y_FT - 6, POCKET_Y_FT + 6, soffit),
+    wall(ids.pocketWalls[0], "CMU-1", 15, POCKET_Y_FT - 12, POCKET_Y_FT + 12, pocketHeight),
+    // 36 in. wide, the wall's full height, centred on IT-3: the girder's 36 in. bottom flange and PC-5 pass through it.
+    {
+      type: "create_hosted", elementId: ids.pocket, kind: "opening", openingType: "opening", mark: "BP-1", hostId: ids.pocketWalls[0],
+      s: Math.round(12 * FT), side: 1, size: { widthMm: Math.round(36 * IN), heightMm: pocketHeight }, values: { [OPENING_SILL_KEY]: 0 },
+    },
+    {
+      type: "create_element", elementId: ids.pocketFooting, levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad",
+      placement: { kind: "point", position: at(15, POCKET_Y_FT) }, baseOffsetMm: -Math.round(8 * IN),
+      size: { widthMm: Math.round(7 * FT), depthMm: Math.round(7 * FT) }, values: { mark: "PF-5" },
+    },
+    // 36 in. along the wall, 24 in. across it: it fills the pocket's width.
+    {
+      type: "create_element", elementId: ids.pocketColumn, levelId: "L1", kind: "column", classId: "struct.column_precast", material: "concrete",
+      placement: { kind: "point", position: at(15, POCKET_Y_FT) }, size: { widthMm: Math.round(24 * IN), depthMm: Math.round(36 * IN) },
+      topLevelId: "L2", topOffsetMm: -Math.round(42 * IN), values: { "struct.section": "PC24X36", "material.id": "struct.precast_concrete", mark: "PC-5" },
+    },
+  ];
   return [
     { type: "create_group", groupId, name: "S-601 Precast Bay", defaultVisibility: "hide" },
     ...columns,
@@ -86,6 +140,7 @@ export function showcasePrecastBearing(): readonly Command[] {
       size: { thicknessMm: Math.round(8 * IN), heightMm: Math.round(16 * FT) }, values: { mark: "EW-1" },
     },
     { type: "set_element_phases", ids: [ids.existingWall], phaseCreated: "phase-existing", phaseDemolished: "phase-new" },
+    ...pocket,
     { type: "assign_elements_to_group", groupId, ids: members },
     {
       type: "create_view", viewId: planId, name: "Precast Bearing Bay Framing Plan", viewType: "floor_plan",
@@ -100,12 +155,22 @@ export function showcasePrecastBearing(): readonly Command[] {
         section: { start: at(9, -3), end: at(9, 43), depthMm: Math.round(8 * FT), direction: 1 },
       },
     },
+    // Along CMU-1's west face, looking east at it: IT-3 cut in front, BP-1 and PC-5 under the girder behind.
+    {
+      type: "create_view", viewId: pocketSectionId, name: "Beam Pocket BP-1 in CMU-1 at IT-3", viewType: "section",
+      crop: { min: { x: -1 * FT, y: -2 * FT }, max: { x: 25 * FT, y: 15 * FT } },
+      props: {
+        scale: 48, discipline: "structure", groupDisplay: { [groupId]: "show" },
+        section: { start: at(13, POCKET_Y_FT - 12), end: at(13, POCKET_Y_FT + 12), depthMm: Math.round(4 * FT), direction: -1 },
+      },
+    },
     {
       type: "create_sheet", sheetId, number: "S-601", name: "PRECAST BEARING & MEMBER COORDINATION", discipline: "structure",
       group: "Structural", sortOrder: 360,
     },
     { type: "place_viewport", viewportId: "vp-s601-plan", sheetId, viewId: planId, center: { x: 240, y: 290 } },
     { type: "place_viewport", viewportId: "vp-s601-section", sheetId, viewId: sectionId, center: { x: 600, y: 190 } },
+    { type: "place_viewport", viewportId: "vp-s601-pocket", sheetId, viewId: pocketSectionId, center: { x: 600, y: 480 } },
     {
       type: "create_text_note", itemId: "note-s601-checks", ownerId: sheetId, at: { x: 470, y: 330 }, width: 260, textSize: 2.4,
       paragraphs: [
@@ -116,6 +181,7 @@ export function showcasePrecastBearing(): readonly Command[] {
         { runs: [{ text: "3. FREE END (struct.beam_end_unsupported): A BEAM END WITH NO SEAT, NO MEMBER IT FRAMES INTO AND NO COLUMN UNDER IT IS A WARNING UNDER ITS OWN RULE, SINCE IT MAY BE A CANTILEVER. THE S-202 RAMP SPANDRELS SP-N AND SP-S SHOW IT." }] },
         { runs: [{ text: `4. RUN checks.clashReport(ctx, { types: ["structure"] }) TO CHECK THIS BAY. THE precast-bearing-check EXAMPLE SHOWS A ${dual(1)} SEAT AND A BEAM THROUGH A COLUMN.` }] },
         { runs: [{ text: "5. PHASES: EXISTING WALL EW-1 (DASHED IN THE SECTION) IS DEMOLISHED IN NEW CONSTRUCTION, BEFORE THE TEES ARE SET, SO IT IS NOT A CLASH. TEMPORARY WORK BUILT AND REMOVED IN ONE PHASE CAN STILL CLASH WITH NEW WORK IN THAT PHASE." }] },
+        { runs: [{ text: `6. BEAM POCKET: IT-3 PASSES CMU-1 THROUGH POCKET BP-1, ${dual(36)} WIDE AND THE WALL'S FULL HEIGHT (building.wallOpening), AND PC-5 STANDS IN IT UNDER THE GIRDER. NEITHER CLASHES WITH THE WALL. A POCKET TOO SMALL FOR THE LEDGE STILL CLASHES AND SAYS SO (beam-pocket-check EXAMPLE).` }] },
       ],
     },
   ];

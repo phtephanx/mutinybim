@@ -1,4 +1,4 @@
-import { MAX_PLACE_DEVICES, builtinPartType, elementsOfKind, roomGeometriesFromModel, type ModelState, type PartTypeDefinition, type PartTypeElement, type ProposeCommand, type RoomGeometry } from "@permitzip/bim-kernel";
+import { MAX_PLACE_DEVICES, builtinPartType, derivedId, elementsOfKind, roomGeometriesFromModel, type ModelState, type PartTypeDefinition, type PartTypeElement, type ProposeCommand, type RoomGeometry } from "@permitzip/bim-kernel";
 import type { ReceptacleRules } from "@permitzip/bim-calc";
 import type { ReceptacleProposal } from "./types";
 
@@ -40,7 +40,7 @@ export function acceptProposalCommand(model: Pick<ModelState, "elements">, propo
     ...(partTypes.length > 0 ? { partTypes } : {}),
     devices: devices.map((d) => {
       const zone = model.elements[d.roomId]?.partition?.zone;
-      return { partId: `rcpt-${d.roomId}-${d.kind}-${Math.round(d.position.x)}-${Math.round(d.position.y)}`.slice(0, 200), typeId: d.typeId, position: d.position, rotationDeg: d.rotationDeg, offsetMm: d.heightMm, ...(zone ? { zone } : {}) };
+      return { partId: derivedId(`rcpt-${d.roomId}-${d.kind}-${Math.round(d.position.x)}-${Math.round(d.position.y)}`), typeId: d.typeId, position: d.position, rotationDeg: d.rotationDeg, offsetMm: d.heightMm, ...(zone ? { zone } : {}) };
     }),
   };
 }

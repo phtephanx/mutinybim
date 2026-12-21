@@ -118,6 +118,23 @@ describe("linked IFC properties survive conversion and read back grouped", () =>
     expect(props.attributes).toContainEqual({ name: "Tag", value: "7405481" });
   });
 
+  it("uses a nonblank IFC identity, preferring a valid explicit GlobalId over the fallback", async () => {
+    const pick = async (GlobalId: string, guid: string) => {
+      const row = await readReferenceItem(() => [{
+        _category: { value: "IFCWALL" }, GlobalId: { value: GlobalId }, _guid: { value: guid },
+      }], 100);
+      return row.attributes.find(a => a.name === "GlobalId")?.value;
+    };
+    expect(await pick("actual", "fallback")).toBe("actual");
+    expect(await pick("  ", "fallback")).toBe("fallback");
+    expect(await pick("", "")).toBeUndefined();
+  });
+
+  it("carries the element's IFC GlobalId, which Fragments keeps as _guid", () => {
+    // The editor hides a linked element in a view by this GlobalId (right-click › Hide in this view).
+    expect(props.attributes).toContainEqual({ name: "GlobalId", value: "2CwS2GsarBRvnoKhdQGITK" });
+  });
+
   it("keeps instance values, including enumerated ones", () => {
     expect(rows(props, "Identity Data", "instance")).toEqual({ Mark: "F-1", Status: "NEW" });
     expect(rows(props, "Mechanical", "instance")).toEqual({ "GAS INPUT": "60000" });

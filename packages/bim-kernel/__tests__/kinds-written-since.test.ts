@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * `kindsWrittenSince`: which kinds an edit wrote, from the edit's own
  * pending writes, so a derived read cached per record (a pack's structural

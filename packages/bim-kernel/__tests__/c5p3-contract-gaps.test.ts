@@ -80,7 +80,7 @@ describe("c5p3 S-15: a built-in footing class", () => {
     expect(ids.indexOf("struct.grid")).toBeGreaterThan(ids.indexOf("gen.building_element"));
     expect(ids.slice(ids.indexOf("struct.grid"), ids.indexOf("struct.grid") + 4)).toEqual(["struct.grid", "struct.column", "struct.beam", "struct.footing"]);
     // An imported footing's depth comes in as its thickness (the component rule's depthField).
-    expect(builtinRegistry().getClass("struct.footing")?.ifc).toEqual({ entity: "IfcFooting", import: { rule: "kernel.component", options: { depthField: "struct.footing_thickness_mm" } } });
+    expect(builtinRegistry().getClass("struct.footing")?.ifc).toEqual({ entity: "IfcFooting", import: { rule: "kernel.component", options: { depthField: "struct.footing_thickness_mm", outlineProperty: "MutinyBIM_Structural.FootingOutline" } } });
     const base = createFullBimModel({ ...FULL_BIM_TIERS.XS, modelId: "c5p3-footing" });
     // A component record with only the fields recognition reads; the rest of the shape isn't read here.
     const footing = { id: asElementId("c5p3-footing"), kind: "component", category: "footing" } as unknown as BimElement;

@@ -19,6 +19,7 @@ import {
   type NoteLeader,
   type NoteParagraph,
 } from "./rich-text";
+import { derivedId } from "../derived-id";
 
 /**
  * Reusable 2D detail assemblies (`kernel.detail_assembly` v1).
@@ -220,7 +221,7 @@ function cleanLineStyle(style: DetailAssemblyLineStyle | undefined): DetailAssem
 function makeItemId(prefix: string, suffix: string | undefined, index: number): string {
   const cleanSuffix = suffix?.trim().replace(/[^A-Za-z0-9._:-]+/g, "-") || String(index + 1).padStart(3, "0");
   const full = `${prefix}-${cleanSuffix}`;
-  return full.length <= 200 ? full : full.slice(0, 200);
+  return derivedId(full);
 }
 
 function clampNoteWidth(width: number): number {

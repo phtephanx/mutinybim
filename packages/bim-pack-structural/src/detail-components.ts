@@ -323,6 +323,32 @@ const BEARING_PAD: StructuralComponent = {
   },
 };
 
+/**
+ * A step in a footing or wall, as a plan or detail note: the outline jogs at the riser and the word STEP sits
+ * above. A drafting indication only, drawn where the drafter puts it: the model has no step, and nothing
+ * here checks, sizes or levels one. Rotate it to lie along the run; mirror it to put the high side the other way.
+ */
+const STEP_SYMBOL: StructuralComponent = {
+  sym: { id: "structural.step_symbol", name: "Step symbol (drafting note; no stepped geometry)", category: "structure", widthMm: 24 * IN, heightMm: 12 * IN },
+  form: {
+    options: [
+      { name: "label", label: "Text", kind: "text", maxLength: 12, default: "STEP", help: "Written above the step; leave empty for the line alone." },
+      { name: "crossLine", label: "Cross line at the step", kind: "flag", default: true, help: "A thin dashed line through the riser, across the run, to show where the step falls." },
+    ],
+    draw: (o, s) => {
+      const k = new Sketch(s.widthMm, s.heightMm);
+      const { widthMm: w, heightMm: h } = s;
+      const low = h * 0.3;
+      const high = h * 0.6;
+      k.line([[0, low], [w / 2, low], [w / 2, high], [w, high]], "medium");
+      if (o["crossLine"] === true) k.line([[w / 2, 0], [w / 2, h * 0.8]], "thin", "dashed");
+      const text = str(o, "label");
+      if (text) k.labels.push({ at: [0.5, 0.92], text, sizeMm: 3, anchor: "middle", orientation: "along", mask: true });
+      return k.draft();
+    },
+  },
+};
+
 function drawStud(k: Sketch, cx: number, top: number, length: number, dia: string): void {
   const st = STUD_IN[dia] ?? STUD_IN["3/4"]!;
   const ds = st.shank * IN;
@@ -667,6 +693,7 @@ const COMPONENTS: readonly StructuralComponent[] = [
   GROUT_PAD,
   SEALANT_BACKER_ROD,
   HSS_SECTION,
+  STEP_SYMBOL,
 ];
 
 function defaults(form: Omit<ComponentFormDef, "id">): ComponentOptions {

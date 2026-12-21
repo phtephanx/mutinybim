@@ -3,6 +3,7 @@ import type { TrackedReader } from "../model";
 import { asElementId, type ElementId } from "../types";
 import type { KeynotesTableSpec } from "../annotation/keynotes";
 import { cleanSheetTableGraphics, keynoteBadgeShapeSchema, sheetTableGraphicsSchema, type SheetTableGraphics } from "../drawing/table-graphics";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 /**
  * Computed tables on a field block (r2-ventilation §4): a field block is one
  * subject's text template and can't repeat a line per space or per fan, so a
@@ -136,7 +137,7 @@ export type BlockTableKind = BlockTableSpec["kind"];
 /** Gas loads standing on devices have no zone to read, so a gas schedule lists the model or a level. */
 export const GAS_TABLE_ZONE_REFUSAL = "A gas schedule lists the whole model or one level. Pick one of those.";
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const scope = z.discriminatedUnion("kind", [z.object({ kind: z.literal("model") }).strict(), z.object({ kind: z.literal("level"), levelId: id }).strict(), z.object({ kind: z.literal("zone"), zoneId: id }).strict()]);
 
 /** A table as commands take it and undo restores it (ids as plain strings). */

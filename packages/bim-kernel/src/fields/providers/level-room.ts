@@ -14,20 +14,38 @@ import { DEFAULT_PARTITION, type BimElement, type Level, type Room, type Vec2 } 
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-const levelsByName = new WeakMap<Elements, ReadonlyMap<string, Level>>();
+const levelsByName = new WeakMap<Elements, ReadonlyMap<string, readonly Level[]>>();
 
-function levelNamed(elements: Elements, name: string): Level | null {
+function levelIndex(elements: Elements): ReadonlyMap<string, readonly Level[]> {
   let index = levelsByName.get(elements);
   if (!index) {
-    const map = new Map<string, Level>();
+    const map = new Map<string, Level[]>();
     for (const l of elementsOfKind(elements, "level")) {
-      map.set(normalizeLevelName(l.name), l);
-      map.set(l.id, l);
+      const key = normalizeLevelName(l.name);
+      pushTo(map, key, l);
+      if (l.id !== key) pushTo(map, l.id, l);
     }
     index = map;
     levelsByName.set(elements, index);
   }
-  return index.get(normalizeLevelName(name)) ?? index.get(name) ?? null;
+  return index;
+}
+
+function levelNamed(elements: Elements, name: string): Level | null {
+  // Display keeps the historical last match. Measurements need to detect ambiguity.
+  const index = levelIndex(elements);
+  return index.get(normalizeLevelName(name))?.at(-1) ?? index.get(name)?.at(-1) ?? null;
+}
+
+/** All candidates for a legacy name or ID, without rescanning the levels for each member. */
+export function levelCandidates(elements: Elements, name: string): readonly Level[] {
+  if (!name.trim()) return [];
+  const key = normalizeLevelName(name);
+  const indexed = levelIndex(elements).get(key) ?? [];
+  // Normalization drops non-Latin characters. Empty keys must never equate unrelated names.
+  const matches = key ? indexed : indexed.filter(level => level.name === name);
+  const exact = elements[name];
+  return exact?.kind === "level" && !matches.includes(exact) ? [...matches, exact] : matches;
 }
 
 /** Its own level id, else its geometric placement's (a wall, slab or column placed on a level). */

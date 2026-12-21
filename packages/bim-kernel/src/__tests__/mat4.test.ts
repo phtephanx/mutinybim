@@ -1,4 +1,5 @@
 /** @jest-environment node */
+// @mutinybim-bare-kernel: compare pure matrix helpers without installing trade packs.
 import {
   applyMat4 as geometryApplyMat4,
   IDENTITY_MAT4 as geometryIdentity,

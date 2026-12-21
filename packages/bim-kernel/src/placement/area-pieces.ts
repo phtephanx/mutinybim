@@ -39,6 +39,35 @@ export function signedPolygonArea(points: readonly PlanPoint[]): number {
   return twice / 2;
 }
 
+/** Area shared by two convex polygons (Sutherland-Hodgman clip of one by the other). */
+export function convexIntersectionArea(subject: readonly PlanPoint[], clip: readonly PlanPoint[]): number {
+  if (subject.length < 3 || clip.length < 3) return 0;
+  const sign = Math.sign(signedPolygonArea(clip));
+  if (!sign) return 0;
+  let out: PlanPoint[] = [...subject];
+  for (let i = 0; i < clip.length && out.length > 0; i++) {
+    const a = clip[i];
+    const b = clip[(i + 1) % clip.length];
+    if (!a || !b) throw new RangeError("Missing vertex in clipping polygon.");
+    const side = (p: PlanPoint) => sign * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+    const input = out;
+    out = [];
+    for (let j = 0; j < input.length; j++) {
+      const p = input[j];
+      const q = input[(j + 1) % input.length];
+      if (!p || !q) throw new RangeError("Missing vertex in subject polygon.");
+      const sp = side(p);
+      const sq = side(q);
+      if (sp >= 0) out.push(p);
+      if ((sp >= 0) !== (sq >= 0)) {
+        const t = sp / (sp - sq);
+        out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+      }
+    }
+  }
+  return Math.abs(signedPolygonArea(out));
+}
+
 /** Cut lines closer than this are one line (mm): no sliver pieces from corners that differ by rounding. */
 const SAME_LINE_MM = 1e-6;
 
@@ -193,4 +222,34 @@ export function areaConvexPieces(outline: readonly PlanPoint[], holes: ReadonlyA
   }
   for (const o of open.values()) close(o, y);
   return pieces;
+}
+
+/** A simple outline extruded over an increasing interval along a common vertical axis. */
+export interface PlanPrism {
+  readonly outline: readonly PlanPoint[];
+  readonly fromMm: number;
+  readonly toMm: number;
+}
+
+/**
+ * Keep the portions of a prism outside the union of all cutters. Split only at
+ * actual changes of depth, then subtract all active outlines in the same pass
+ * so an intersection is removed once, independent of cutter order.
+ */
+export function subtractPlanPrisms(host: PlanPrism, cutters: readonly PlanPrism[]): PlanPrism[] {
+  const spans = cutters.filter((c) => c.fromMm < c.toMm && c.fromMm < host.toMm && c.toMm > host.fromMm);
+  const breaks = new Set([host.fromMm, host.toMm]);
+  for (const c of spans) {
+    breaks.add(Math.max(host.fromMm, c.fromMm));
+    breaks.add(Math.min(host.toMm, c.toMm));
+  }
+  const levels = [...breaks].sort((a, b) => a - b);
+  const out: PlanPrism[] = [];
+  for (const [i, toMm] of levels.entries()) {
+    const fromMm = levels[i - 1];
+    if (fromMm === undefined) continue;
+    const holes = spans.filter((c) => c.fromMm < toMm && c.toMm > fromMm).map((c) => c.outline);
+    for (const outline of areaConvexPieces(host.outline, holes)) out.push({ outline, fromMm, toMm });
+  }
+  return out;
 }

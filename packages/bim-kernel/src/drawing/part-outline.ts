@@ -20,6 +20,8 @@ export const DEFAULT_SYMBOL_SCALE = 48;
 export interface PartLabelBox {
   readonly min: Vec2;
   readonly max: Vec2;
+  /** Printed words (a mark, a tag, a size label, a room name), not linework: a label may cross a symbol or wall as a last resort, never words. */
+  readonly words?: boolean;
 }
 
 /** One boundary piece of a placed part's plan representation, in model millimetres. */

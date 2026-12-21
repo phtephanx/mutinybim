@@ -207,7 +207,7 @@ function ReviewDialog({ modelName, modelId, branchId, userId, onOpen, onComparis
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', close)
     }
-  }, [open])
+  }, [open, close])
 
   async function refresh(action?: Action) {
     const selection = action && 'key' in action

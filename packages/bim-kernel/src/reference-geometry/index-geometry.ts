@@ -1,3 +1,4 @@
+import { convexHullCcw } from "../geometry";
 import type { ElementId, Vec2 } from "../types";
 import type { BoundarySegment } from "../spaces/boundaries/rows";
 import { linkedReferenceRules, type LinkedReferenceRule, type LinkedReferenceRules } from "./linked-reference-point";
@@ -108,29 +109,7 @@ export function parseLinkedElementKey(key: string): LinkedElementRef | null {
 
 const cellKey = (ix: number, iy: number): string => `${ix},${iy}`;
 
-function cross(o: Vec2, a: Vec2, b: Vec2): number {
-  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-}
-
-/** Counter-clockwise convex hull (monotone chain); duplicates dropped. */
-export function convexHullCcw(points: readonly Vec2[]): Vec2[] {
-  const pts = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
-  if (pts.length < 3) return pts;
-  const lower: Vec2[] = [];
-  for (const p of pts) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2] as Vec2, lower[lower.length - 1] as Vec2, p) <= 0) lower.pop();
-    lower.push(p);
-  }
-  const upper: Vec2[] = [];
-  for (let i = pts.length - 1; i >= 0; i--) {
-    const p = pts[i] as Vec2;
-    while (upper.length >= 2 && cross(upper[upper.length - 2] as Vec2, upper[upper.length - 1] as Vec2, p) <= 0) upper.pop();
-    upper.push(p);
-  }
-  lower.pop();
-  upper.pop();
-  return [...lower, ...upper];
-}
+export { convexHullCcw } from "../geometry";
 
 function outlineOf(el: LinkedReferenceElement): Vec2[] {
   const [x0, y0, , x1, y1] = el.box;

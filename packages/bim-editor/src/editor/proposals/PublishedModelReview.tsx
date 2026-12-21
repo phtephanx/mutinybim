@@ -52,7 +52,7 @@ export function PublishedModelReviewPanel({ review, connected, branchId, onClose
     ? publishedProposal(props.model, review) : null, [props.model, connected, branchId, review])
   useEffect(() => { if (!proposal) onClose() }, [proposal, onClose])
   const queue = useMemo(() => ({ available: !!proposal, proposals: proposal ? [proposal] : [], pendingCount: proposal ? 1 : 0,
-    loading: false, error: null, refresh: async () => {} }), [proposal])
+    loading: false, error: null, refresh: async () => {}, isCurrent: () => true }), [proposal])
   const { onShowInModel } = props
   const opened = useRef<PublishedModelReview | null>(null)
   useEffect(() => {

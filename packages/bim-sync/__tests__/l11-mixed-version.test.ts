@@ -125,7 +125,7 @@ describe("l11-mixed-version", () => {
     it("makes a copy of the session's copy through a registry that records the parent", async () => {
       const made: ChildLineageInput[] = [];
       class ChildRegistry extends InMemoryBranchRegistry {
-        async createChild(input: ChildLineageInput): Promise<BranchRef> {
+        override async createChild(input: ChildLineageInput): Promise<BranchRef> {
           made.push(input);
           return { ...onBranch, branchId: "prop", modelId: "m-1~prop", name: input.name, baseRevision: input.baseRevision };
         }

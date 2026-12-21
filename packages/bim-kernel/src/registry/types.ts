@@ -142,7 +142,7 @@ export type FieldWriter =
       readonly sourceRef?: string;
     }
   | { readonly kind: "parameter"; readonly scope: "instance" | "type"; readonly name: string }
-  | { readonly kind: "command"; readonly command: string; readonly argument: string };
+  | { readonly kind: "command"; readonly command: string; readonly argument: string; readonly valueUnit?: UnitCode };
 
 /** A field's value as read from the model. Quantities are numbers in the field's unit. */
 export type FieldValue = number | string | boolean | null | readonly ElementId[];
@@ -237,7 +237,14 @@ export interface ParameterConstraint {
 
 /** IFC 4.3 home of a parameter: a property in a set, or a quantity in a quantity set. Never a reserved `Pset_` / `Qto_` name for our own sets. */
 export type ParameterIfc =
-  | { readonly pset: string; readonly property: string; /** Standard enum attribute to read before the property-set fallback, when the source provides it. */ readonly readAttribute?: string }
+  | {
+      readonly pset: string;
+      readonly property: string;
+      /** Standard enum attribute to read before the property-set fallback, when the source provides it. */
+      readonly readAttribute?: string;
+      /** A stored boolean can be true in IFC only for these controlling enum values. */
+      readonly trueWhen?: { readonly key: string; readonly oneOf: readonly string[] };
+    }
   | { readonly qto: string; readonly quantity: string };
 
 /**

@@ -1,5 +1,5 @@
 import { DEFAULT_FIELD_BLOCK_WIDTH_MM, KEYNOTE_FIELD, sheetPaper, type Command, type KeynoteRow, type KeynoteTableSnapshot, type Sheet, type Vec2 } from '@permitzip/bim-kernel'
-import { builtinLibraryBundle, keynoteTableItemSchema, type KeynoteTableItem } from '@permitzip/bim-library'
+import { builtinLibraryBundle, keynoteTableItemSchema, type KeynoteTableItem } from '@permitzip/bim-library/editor'
 import { newId, type SubmitCommand } from './types'
 
 /**

@@ -205,7 +205,7 @@
 .mutiny-grid-find input {
   font: inherit;
   padding: 2px 6px;
-  border: 1px solid var(--mutiny-border, #dde1e4);
+  border: 1px solid var(--mutiny-control-border, #7d858b);
   border-radius: var(--mutiny-radius, 6px);
 }
 .mutiny-grid-find-status {
@@ -252,7 +252,7 @@
 .mutiny-grid-button {
   font: inherit;
   padding: 4px 10px;
-  border: 1px solid var(--mutiny-border, #dde1e4);
+  border: 1px solid var(--mutiny-control-border, #7d858b);
   border-radius: var(--mutiny-radius, 6px);
   background: var(--mutiny-field, #fff);
   cursor: pointer;

@@ -185,6 +185,14 @@ describe("reference-did-you-mean", () => {
     });
   });
 
+  it("looks up active first-party reads without adding them to the opt-in index", async () => {
+    expect((await reference({})).addon_reads).toBeUndefined();
+    expect(await reference({ topic: "struct.load_path" })).toMatchObject({
+      kind: "read", name: "struct.load_path", example: expect.stringContaining('ctx.read<LoadPath>("struct.load_path")'),
+    });
+    expect(await reference({ topic: "electrical.loads" })).toMatchObject({ kind: "recipe", addon_read: { kind: "read", name: "electrical.loads" } });
+  });
+
   it("a server with no opt-in list refuses target_add_ons outside a stage, and says so", async () => {
     expect((await reference({})).opt_in_add_ons).toBeUndefined();
     expect((await reference({ target_add_ons: ["optintest"] })).refused).toBe('This server has no opt-in add-on "optintest". It lists no opt-in add-ons. List each at most once.');

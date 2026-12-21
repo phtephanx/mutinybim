@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONTENT_DIGEST_RE } from "../authorship/canonical";
 import { dimSchema } from "../part-dim";
 import { DETAIL_LEVELS, PLANE_AXES, partTypeRowSchema, referencePlaneSchema, sketchSchema } from "./schema";
 
@@ -58,7 +59,11 @@ export const importedBodyRefSchema = z.object({
   /** Where the host keeps the file (a firm library or project file id). */
   fileId: z.string().min(1).max(200),
   format: z.string().regex(/^[a-z0-9]{2,10}$/, "a file format such as gltf or obj"),
-  contentHash: z.string().min(1).max(100),
+  /**
+   * The file's content hash. A full algorithm-agile digest (`sha256:`, `sha384:` or `sha512:` and its hex, as a mesh
+   * file is named) is always taken, up to sha512's 135 characters; any other text up to 100, as before.
+   */
+  contentHash: z.union([z.string().regex(CONTENT_DIGEST_RE, "a content digest such as sha384:<96 hex>"), z.string().min(1).max(100)]),
   /** Millimetres per file unit (25.4 for a file drawn in inches). */
   mmPerUnit: z.number().positive().max(1e6),
   /** The file's up axis; absent: z. */

@@ -32,7 +32,7 @@ export function CardFooter({ className, ...props }: React.ComponentProps<"div">)
 }
 
 const fieldControl =
-  "w-full min-w-0 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-2.5 text-sm text-(--mutiny-text) outline-none transition-colors placeholder:text-(--mutiny-muted) focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-(--mutiny-danger)";
+  "w-full min-w-0 rounded-(--mutiny-radius) border border-(--mutiny-control-border) bg-(--mutiny-field) px-2.5 text-sm text-(--mutiny-text) outline-none transition-colors placeholder:text-(--mutiny-muted) focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-(--mutiny-danger)";
 
 export function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   return <input data-slot="input" type={type} className={cn(fieldControl, "h-9", className)} {...props} />;

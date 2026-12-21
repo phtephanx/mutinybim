@@ -50,6 +50,7 @@ export interface GradingSurface {
    * the international foot and not the survey foot; `linearUnit` is then `m`.
    */
   readonly sourceLinearUnit: string;
+  readonly sourceNotice?: string;
   readonly points: readonly TinVertex[];
   readonly faces: readonly TinFace[];
 }
@@ -108,6 +109,7 @@ export function decodeGradingRecord(record: object): DecodedSurface {
     role?: unknown;
     linearUnit?: unknown;
     sourceLinearUnit?: unknown;
+    sourceNotice?: unknown;
     points?: unknown;
     faces?: unknown;
   };
@@ -140,6 +142,7 @@ export function decodeGradingRecord(record: object): DecodedSurface {
       role: raw.role,
       linearUnit: unit,
       sourceLinearUnit: source,
+      ...(typeof raw.sourceNotice === "string" ? { sourceNotice: raw.sourceNotice } : {}),
       points: points.map((p) => ({
         id: p.id,
         easting: qty("length", p.easting, unit),
@@ -181,6 +184,7 @@ export function gradingSurfaceRecord(
     role: surface.role,
     linearUnit: unit,
     sourceLinearUnit: surface.sourceLinearUnit,
+    ...(surface.sourceNotice ? { sourceNotice: surface.sourceNotice } : {}),
     points: surface.points.map((p) => storedPoint(unit, p)),
     faces: surface.faces.map((f) => ({ a: f.a, b: f.b, c: f.c })),
   };
@@ -539,6 +543,7 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
       { name: "role", form: "text", authored: true },
       { name: "linearUnit", form: "text", authored: true },
       { name: "sourceLinearUnit", form: "text", optional: true },
+      { name: "sourceNotice", form: "text", optional: true },
       { name: "points", form: "civil.tin_vertices", authored: true },
       { name: "faces", form: "civil.tin_faces", authored: true },
     ],

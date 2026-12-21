@@ -24,6 +24,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Compare duct takeoffs and single- and double-wall turning vanes on a synthetic supply trunk." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
     const sa = { id: "sa-smacna", kind: "supply_air", name: "Supply Air" } as const;
 

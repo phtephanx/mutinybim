@@ -5,6 +5,7 @@ import type { DrawingItem } from "../documents";
 import type { Primitive, SheetScene } from "../drawing/sheet";
 import { printedTextOverlap } from "../drawing/printed-text";
 import type { Vec2 } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Sheet review markups: freehand felt-tip marker and translucent highlighter
@@ -70,7 +71,7 @@ export const markupRevisionSpecSchema = z
     /** Optional script parameter values when `scriptSource` is parameterized. */
     params: z.record(z.string(), z.unknown()).optional(),
     /** Optional affected element ids highlighted when previewing the revision. */
-    targetElementIds: z.array(z.string().min(1).max(200)).max(200).optional(),
+    targetElementIds: z.array(z.string().min(1).max(ELEMENT_ID_MAX_LENGTH)).max(200).optional(),
     /** Optional display label of the author or agent who proposed the revision. */
     proposedBy: z.string().trim().min(1).max(120).optional(),
     /** Optional ISO 8601 timestamp when the executable revision was attached. */

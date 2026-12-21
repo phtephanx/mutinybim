@@ -188,3 +188,13 @@ function boundaryLoops(pieces: readonly MeshFace[]): ImportPoint[][] | null {
   };
   return loops.sort((a, b) => size(b) - size(a));
 }
+
+/** How `overLimit` words start. */
+export const BODY_OF = "a body of ";
+
+/**
+ * Why a body has more than a reader's limit, naming the count and the limit: `a body of 3,002 faces, more than the
+ * 256 searched for a prism`. A room says it as its reason (`roomFacesWhy`); the shape may still be a prism.
+ */
+export const overLimit = (n: number, what: string, max: number, read: string, count: "exact" | "minimum" = "exact"): string =>
+  `${BODY_OF}${count === "minimum" ? "at least " : ""}${n.toLocaleString("en-US")} ${what}, more than the ${max.toLocaleString("en-US")} ${read}`;

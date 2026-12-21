@@ -110,12 +110,17 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
   });
 
   describe("what can't come in stays linked, in plain words", () => {
+    // Share only the exported text and IDs. Each malformed input gets its own parse and import plan.
+    let fixture: { readonly text: string; readonly ids: readonly string[] } | undefined;
     async function planWith(change: (source: ImportSource, inline: ReadonlySet<string>) => ImportSource) {
-      const model = freshShowcase("inline-accessories-less");
-      const out = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
-      const read = readIfcSource(out.text, READ);
-      const inline = new Set(inlineItems(model).map((i) => out.report.globalIds[i.id] ?? ""));
-      return planIfcImport(change(read, inline), { model: empty(), ...PLAN });
+      if (!fixture) {
+        const model = freshShowcase("inline-accessories-less");
+        const out = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
+        const ids = inlineItems(model).map((i) => out.report.globalIds[i.id] ?? "");
+        fixture = { text: out.text, ids: Object.freeze(ids) };
+      }
+      const read = readIfcSource(fixture.text, READ);
+      return planIfcImport(change(read, new Set(fixture.ids)), { model: empty(), ...PLAN });
     }
 
     it("when the file names no make, and no make in force is called what the file calls it", async () => {

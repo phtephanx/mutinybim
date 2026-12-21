@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  */
 import { elevationCut, isElevationSide, nearestTurn, orientationFor, projectAxis, SIDES, sideVector, squareOnSide } from "../src/orientation";
 

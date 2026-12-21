@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 11 lane K11: the files this lane changed name fewer of the five
  * round-1 kinds and fewer trade words. `commands.ts` no longer runs a duct

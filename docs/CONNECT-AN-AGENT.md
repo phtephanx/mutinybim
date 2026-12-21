@@ -46,7 +46,7 @@ assistant learns the kit instead of a hundred tools.
 | `bim_apply_output` | Lands the preview as one undo step after you approve. Re-runs the script, with what the preview ran with, and lands only exactly what was previewed. |
 | `bim_save_part_type` | Saves a part script's part types and the script to the library after you approve. |
 | `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions, and the revision read. |
-| `bim_query_elements` | Elements by kind, class, area and discipline, with the facts an edit needs. |
+| `bim_query_elements` | Elements by kind (the kernel's, like `wall`, or an add-on's, like `architecture.sweep`), class, area and discipline, with the facts an edit needs. |
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
 
@@ -153,7 +153,10 @@ not provide this snapshot receipt.
 Start `npm run demo` and wait for Showcase to connect. In another terminal
 at the repository root run `node --import tsx scripts/bim/showcase-ifc.mjs`.
 Connect to `http://127.0.0.1:3397/mcp`. This opt-in launcher cuts the synthetic
-studio IFC at 1219.2 mm and supplies it to the local Showcase script host.
+studio IFC at 1219.2 mm and supplies the cut wall to the local Showcase script host.
+The launcher also supplies a synthetic ceiling at 2400 mm for the P-108 printed
+3D view. Compare `documents.renderSheet` with and without `linkedModels: false`.
+The ceiling is a demo fixture added separately from the wall cut.
 It uses loopback and asks for approval. Set `BIM_DEV_PORT` and `BIM_MCP_PORT`
 to change the default ports of 3095 and 3397.
 
@@ -164,6 +167,26 @@ A script calling `ctx.model.snapToLinkedWall` at R-IFC with `cutZMm: 1219.2`
 should return the same wall and station. Requesting 1300 mm should return
 `null`. This fixture supplies script geometry only. The editor's live link
 refresh requires a loaded reference.
+
+The same read works on a branch and on a branch made from that branch. Find
+`branch-linked-register`, make a branch with `branches.create`, and preview
+the example with `branch` set to it. The preview returns `linked_revisions`
+(both IFC revisions) and `apply_with.args` carries them. To try a replaced
+link, copy `scripts/bim/studio.ifc` elsewhere, start the launcher with
+`BIM_SHOWCASE_IFC` set to the copy, preview, then save any change to the
+copy. `bim_apply_output` refuses and names the new revision. Main keeps
+reading the file directly. This demo has no sign-in, so it shows the
+revision check only. Hosted access rules are in the MutinyBIM Web README.
+
+The launcher links a second synthetic file, `scripts/bim/rooms.ifc`, 60 m west
+and 60 m north of the origin. It is converted and read the way the hosted app
+reads a link, so a script gets what the file states. Find
+`linked-room-schedule` with `bim_script_reference`, check it and preview it.
+Expect four rooms on Level 1: 101 Classroom and 103 Art Room at 27 m² each,
+six corners, and 102 Storage and 104 Kiln Room at 9 m², all with
+`outlineFrom: "mesh"`. Expect two exterior walls at 0.35 W/(m²·K) and two
+windows at 1.8 W/(m²·K) with a solar heat gain of 0.4, each naming its wall
+with `wallFrom: "ifc"`. Showcase sheet G-913 lists the same rows.
 
 ### Approvals
 

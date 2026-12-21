@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 9 lane A9: the kernel stops knowing what airflow is. Its element
  * types name no airflow field, no kernel source reads one, the terminal

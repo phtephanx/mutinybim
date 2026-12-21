@@ -8,6 +8,7 @@
 import { asElementId, type BimElement, type Column, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { scoreIfcExport } from "../src";
+import { GeometryWriter } from "../src/geometry";
 import { PROJECT_ID, TIME_STAMP, syntheticModel } from "./c5i-model";
 
 beforeAll(() => installFirstPartyAddOns());
@@ -60,7 +61,14 @@ describe("Clean Export P0: scoreIfcExport negative controls", () => {
       version: 0, authoredRev: {}, levelId: "lvl-1",
       start: { x: 0, y: 0 }, end: { x: 6000, y: 0 }, sectionName: "W12x26",
     } as unknown as BimElement;
-    const score = scoreIfcExport(syntheticModel([beam]), { project: { id: PROJECT_ID, name: "Neg beam" }, timeStamp: TIME_STAMP });
+    expect(scoreIfcExport(syntheticModel([beam]), opts).counts.boxedSteel).toBe(0);
+    // Reproduce the old writer's bounding-box error while leaving the model and score untouched.
+    const writer = jest.spyOn(GeometryWriter.prototype, "sweepOutline").mockImplementationOnce(function (this: GeometryWriter, start, end) {
+      return this.sweep(start, end, { width: 6.49 * 25.4, height: 12.2 * 25.4 });
+    });
+    const score = scoreIfcExport(syntheticModel([beam]), opts);
+    expect(writer).toHaveBeenCalledTimes(1);
+    writer.mockRestore();
     expect(score.counts.boxedSteel).toBe(1);
     expect(score.findings.some((f) => f.kind === "boxed_steel_member" && f.elementId === "bm-1")).toBe(true);
   });

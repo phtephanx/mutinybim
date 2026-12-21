@@ -120,8 +120,8 @@ describe("panel view read model", () => {
 
 describe("electrical starter library", () => {
   it.each([
-    ["builtin:panelboard-225-480@2", "panelboard", "277/480 V 3-phase 4-wire"],
-    ["builtin:switchboard-800-480@2", "switchboard", "277/480 V 3-phase 4-wire"],
+    ["builtin:panelboard-225-480@3", "panelboard", "277/480 V 3-phase 4-wire"],
+    ["builtin:switchboard-800-480@3", "switchboard", "277/480 V 3-phase 4-wire"],
     ["builtin:transformer-75kva@1", "transformer", "120/208 V 3-phase 4-wire"],
     ["builtin:panelboard-225@1", "panelboard", "120/208 V 3-phase 4-wire"],
   ])("%s reads as a %s supplying %s", (id, kind, system) => {
@@ -142,7 +142,7 @@ describe("electrical starter library", () => {
       b.ok({ type: "place_part", partId, typeId, partType: entry.definition, levelId: "lvl-1", position: { x: partId.length * 1000, y: 0 }, values, ...(mark ? { mark } : {}) });
     };
     place("l1", "builtin:panelboard-225@1", { panel_name: "L1" });
-    place("h1", "builtin:panelboard-225-480@2", { panel_name: "H1" });
+    place("h1", "builtin:panelboard-225-480@3", { panel_name: "H1" });
     place("mau", "builtin:makeup-air-unit-480@1", {}, "MAU-1");
     const refused = executeCommand(b.head, { type: "create_service_link", linkId: "c", sourceId: "l1", members: [{ elementId: "mau" }] });
     expect(refused.ok ? null : refused.error.message).toBe("MAU-1 needs 480 V 3-phase; L1 is 120/208 V 3-phase 4-wire, so it can't serve it");

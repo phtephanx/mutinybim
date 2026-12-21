@@ -256,6 +256,56 @@ describe("runEnergyPlusEpJson (#306)", () => {
     expect(existsSync(capturedDir)).toBe(false);
   });
 
+  describe("report variables (eplusout.eso)", () => {
+    const ESO = "Program Version,EnergyPlus\nEnd of Data Dictionary\nEnd of Data\n";
+    const WITH_VARIABLES = {
+      Version: { "Version 1": { version_identifier: "26.1" } },
+      "Output:Variable": { "IdealLoadsReport 1": { key_value: "*", variable_name: "Zone Ideal Loads Supply Air Latent Cooling Rate", reporting_frequency: "Timestep" } },
+    };
+    const run = (epJson: Record<string, unknown>, files: Readonly<Record<string, string>>, maxEsoBytes?: number) =>
+      runEnergyPlusEpJson(
+        { epJson },
+        {
+          ...(maxEsoBytes !== undefined ? { maxEsoBytes } : {}),
+          execFileFn: makeFakeEnergyPlusExec({
+            onRun: async (_args, outDir) => {
+              await writeFile(join(outDir, "eplustbl.csv"), "Zone Sensible Cooling\n", "utf8");
+              await writeFile(join(outDir, "eplusout.err"), SAMPLE_ERR_OK, "utf8");
+              for (const [name, text] of Object.entries(files)) await writeFile(join(outDir, name), text, "utf8");
+            },
+          }),
+        },
+      );
+
+    it("returns the time series when the document asked for report variables", async () => {
+      const result = await run(WITH_VARIABLES, { "eplusout.eso": ESO });
+      expect(result.ok).toBe(true);
+      expect(result.variablesEso).toBe(ESO);
+      expect(result.warnings).toHaveLength(1);
+    });
+
+    it("leaves the file out when the document asked for none", async () => {
+      const result = await run({ Version: { "Version 1": { version_identifier: "26.1" } } }, { "eplusout.eso": ESO });
+      expect(result.ok).toBe(true);
+      expect(result).not.toHaveProperty("variablesEso");
+      expect(result.warnings).toHaveLength(1);
+    });
+
+    it("leaves an oversized file out and says the coil loads are not returned", async () => {
+      const result = await run(WITH_VARIABLES, { "eplusout.eso": ESO }, 8);
+      expect(result.ok).toBe(true);
+      expect(result).not.toHaveProperty("variablesEso");
+      expect(result.warnings.join(" ")).toMatch(/over the 8-byte limit \(THERMAL_WORKER_MAX_ESO_BYTES\).*coil and outdoor-air loads are not returned/);
+    });
+
+    it("says so when EnergyPlus wrote no time series at all", async () => {
+      const result = await run(WITH_VARIABLES, {});
+      expect(result.ok).toBe(true);
+      expect(result).not.toHaveProperty("variablesEso");
+      expect(result.warnings.join(" ")).toMatch(/wrote no eplusout.eso/);
+    });
+  });
+
   it("writes in.epw and passes -w when weather file text is supplied", async () => {
     let sawWeatherArg = false;
     let capturedEpw = "";

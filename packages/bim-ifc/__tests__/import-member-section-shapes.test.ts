@@ -86,17 +86,21 @@ const I_SECTION: readonly P2[] = [
 ];
 
 describe("a member whose section isn't a rectangle", () => {
-  it("a concrete L column stays linked whether it is a brep, a face set or an extruded outline", () => {
+  it("a concrete L column stays linked as a brep or a face set, and comes in with its outline when extruded", () => {
     const f = start();
     f.product("Level 1", "IFCCOLUMN", "L brep", [0, 0, 0], f.body([brep(f, tubeFaces(upward([0, 3000], L)))], "Body", "Brep"), ".COLUMN.");
     f.product("Level 1", "IFCCOLUMN", "L mesh", [2000, 0, 0], f.body([faceSet(f, tubeFaces(upward([0, 3000], L)))], "Body", "Tessellation"), ".COLUMN.");
     f.product("Level 1", "IFCCOLUMN", "L extruded", [4000, 0, 0], f.body([f.extrude(f.polygon(L), 3000)]), ".COLUMN.");
     const plan = importIfc(f.text(), opts);
-    expect(plan.records.filter((r) => r.kind === "column")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(Array(3).fill("its section isn't a rectangle"));
+    const columns = plan.records.filter((r): r is Column => r.kind === "column");
+    expect(columns.map((c) => c.position)).toEqual([{ x: 4000, y: 0 }]);
+    // Around the file's own point, the L's corner: its outline keeps that offset.
+    expect(columns[0]!.sectionOutline).toHaveLength(L.length);
+    expect(columns[0]!.size).toEqual({ x: 600, y: 600 });
+    expect(linkedReasons(plan)).toEqual(Array(2).fill("its section isn't a rectangle"));
   });
 
-  it("a concrete L column whose inside corner is an arc stays linked, as the same L with a straight corner does", () => {
+  it("a concrete L column whose inside corner is an arc comes in with that outline, as the same L with a straight corner does", () => {
     const f = start();
     // The L above, its inside corner rounded to 50 about (250, 250).
     const lines = (points: readonly P2[]) => f.add("IFCPOLYLINE", `(${points.map(([x, y]) => `#${f.pt(x, y)}`).join(",")})`);
@@ -107,20 +111,22 @@ describe("a member whose section isn't a rectangle", () => {
     const profile = f.add("IFCARBITRARYCLOSEDPROFILEDEF", `.AREA.,'L600',#${f.add("IFCCOMPOSITECURVE", `(${segs.map((s) => `#${s}`).join(",")}),.F.`)}`);
     f.product("Level 1", "IFCCOLUMN", "L arc", [0, 0, 0], f.body([f.extrude(profile, 3000)]), ".COLUMN.");
     const plan = importIfc(f.text(), opts);
-    expect(plan.records.filter((r) => r.kind === "column")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its section isn't a rectangle"]);
+    const columns = plan.records.filter((r): r is Column => r.kind === "column");
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(columns).toHaveLength(1);
+    expect(columns[0]!.sectionOutline!.length).toBeGreaterThan(L.length);
   });
 
-  it("a concrete T beam stays linked whether it is a brep or an extruded outline", () => {
+  it("a concrete T beam stays linked as a brep, and comes in with its outline when extruded", () => {
     const f = start();
     f.product("Level 1", "IFCBEAM", "T brep", [0, 0, 3000], f.body([brep(f, tubeFaces(along([0, 8000], () => T)))], "Body", "Brep"), ".BEAM.");
     const extruded = f.extrude(f.polygon(T), 8000, f.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]));
     f.product("Level 1", "IFCBEAM", "T extruded", [0, 2000, 3000], f.body([extruded]), ".BEAM.");
     const plan = importIfc(f.text(), opts);
-    expect(plan.records.filter((r) => r.kind === "beam")).toEqual([]);
-    const reasons = linkedReasons(plan);
-    expect(reasons).toHaveLength(2);
-    expect(reasons[0]).toBe(reasons[1]);
+    const beams = plan.records.filter((r): r is Beam => r.kind === "beam");
+    expect(beams.map((b) => [b.start, b.end, b.widthMm, b.depthMm])).toEqual([[{ x: 0, y: 2000 }, { x: 8000, y: 2000 }, 1200, 600]]);
+    expect(beams[0]!.placement).toMatchObject({ startOffsetMm: 3000, endOffsetMm: 3000, vertical: "top" });
+    expect(linkedReasons(plan)).toEqual(["its section isn't a solid rectangle or circle"]);
   });
 
   it("a slim T beam stays linked in steel, concrete or unknown material", () => {

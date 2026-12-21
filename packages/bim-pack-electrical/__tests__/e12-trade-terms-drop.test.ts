@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 12 lane E: trade words in the kernel files this lane owns only go
  * down. Counted exactly as the kernel's ratchet counts them

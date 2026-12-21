@@ -12,11 +12,12 @@ import { familyMismatch, fittingFamily, paramIssue, resolveParams } from "./fitt
 import { straightPiece } from "./fittings/geometry";
 import { add3, angleBetween, connectorRunFit, dot3, len3, partConnector, p3, round3, scale3, segmentAxis, sub3, withLink } from "./geometry";
 import { shortestStraightMm } from "./pipe/geometry";
-import { RunPropagator } from "./propagate";
+import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
 import { branchFitMessage, systemRules, domainWord, fittingLabel, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { branchClearance, partLabelOf, runLabel } from "./validate";
 import { hostedPipeLayout, hostedSlidePlan, hostedSlideWords, type HostedPipeSlide, type HostedSlidePlan } from "./pipe/run-checks";
 import { runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Splitting a run, and changing the size or shape of a stretch of it.
@@ -35,7 +36,7 @@ import { runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunP
  *   short for its fittings.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const paramsSchema = z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)]));
 
 export const stretchCommandSchemas = [
@@ -449,6 +450,8 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
 
   let added = 0;
   let dropped = 0;
+  /** Words for a run brought back in line where an eccentric transition was taken out. */
+  const unshifted: string[] = [];
   const transitionFamilies = new Set<string>();
   const hosts: RunSegment[] = [];
   const refits: string[] = [];
@@ -503,6 +506,9 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         const bothSegments = pa?.link && pb?.link && ctx.working[pa.link.elementId]?.kind === "run_segment" && ctx.working[pb.link.elementId]?.kind === "run_segment";
         if (pa && pb && sameSize(pa.size, pb.size) && bothSegments && pa.link && pb.link) {
           // Equal on both sides now: take it out and join the two pieces end to end.
+          // An eccentric one held them apart by its centre shift: with equal ends that is nothing, so the far piece comes back in line first.
+          put(ctx, { ...other, ports });
+          unshifted.push(...settledShiftWords(ctx.reader, ctx.working, settleTransitionShifts(ctx.reader, ctx.working, ctx.touched, [other.id])));
           const la = pa.link;
           const lb = pb.link;
           const a = withLink(current(ctx, la.elementId), la.port, lb);
@@ -536,11 +542,14 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
             const tPorts = far.ports.map((p) => (p.id === op.link!.port ? { ...p, size } : p));
             const [ta, tb] = tPorts;
             if (ta && tb && sameSize(ta.size, tb.size) && ta.link && tb.link) {
+              put(ctx, { ...far, ports: tPorts });
+              unshifted.push(...settledShiftWords(ctx.reader, ctx.working, settleTransitionShifts(ctx.reader, ctx.working, ctx.touched, [far.id])));
               const a = withLink(current(ctx, ta.link.elementId), ta.link.port, tb.link);
               if (a) put(ctx, a);
               const b = withLink(current(ctx, tb.link.elementId), tb.link.port, ta.link);
               if (b) put(ctx, b);
               delete ctx.working[far.id];
+              ctx.touched.delete(far.id);
               removed.push(far.id);
               dropped += 1;
             } else {
@@ -570,6 +579,13 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
       hosts.push(seg);
     }
   }
+
+  // Transitions placed or resized here: an eccentric one keeps a side flat, so the piece beyond its far end (the resized one, for a new transition) goes onto its shifted centreline.
+  const reseated = [...ctx.touched].filter((id) => {
+    const el = ctx.working[id];
+    return el?.kind === "run_fitting" && el.fittingType === "transition";
+  });
+  const shifted = [...unshifted, ...settledShiftWords(ctx.reader, ctx.working, settleTransitionShifts(ctx.reader, ctx.working, ctx.touched, reseated))];
 
   const prop = new RunPropagator(ctx.reader, ctx.working, ctx.touched);
   for (const host of hosts) {
@@ -658,7 +674,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     summary.push(`Added ${plural(added, "transition")}${names.length > 0 ? ` (${names.join(", ")})` : ""}`);
   }
   if (dropped > 0) summary.push(`Removed ${plural(dropped, "transition")} no longer needed`);
-  summary.push(...refits, ...slid);
+  summary.push(...refits, ...shifted, ...slid);
   return finish(
     ctx.reader,
     ctx.working,

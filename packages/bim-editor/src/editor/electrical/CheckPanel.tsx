@@ -36,7 +36,7 @@ export function CheckPanel({ model, engine, rulesLabel, onSelect, onOpenPanel, o
         <h2 className="text-sm font-medium">Electrical check</h2>
         {counts.error > 0 && <Badge variant="destructive">{counts.error} to fix</Badge>}
         {counts.warning > 0 && <Badge variant="outline">{counts.warning} to check</Badge>}
-        <span className="text-xs text-muted-foreground">{rulesLabel}</span>
+        <span className="text-xs text-muted-foreground">{items.some((item) => item.kind === 'demand_override') && 'Default for panels without an advisory comparison. '}{rulesLabel}</span>
         <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Close the electrical check" onClick={onClose}>
           <X />
         </Button>

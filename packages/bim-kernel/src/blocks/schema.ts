@@ -2,6 +2,7 @@ import { z } from "zod";
 import { asElementId } from "../types";
 import { cleanSheetTableGraphics, sheetTableGraphicsSchema } from "../drawing/table-graphics";
 import { blockTableInputSchema, blockTableSpec } from "./table-spec";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /** A calculation block as stored and sent (`CalcBlockSpec`): a template id and its options. */
 export const calcBlockInputSchema = z
@@ -15,7 +16,7 @@ export const calcBlockInputSchema = z
 export const fieldBlockSpecSchema = z
   .object({
     template: z.string().min(1).max(8000),
-    subjectId: z.string().min(1).max(200).transform(asElementId).optional(),
+    subjectId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH).transform(asElementId).optional(),
     title: z.string().trim().min(1).max(120).optional(),
     table: blockTableInputSchema.transform(blockTableSpec).optional(),
     calc: calcBlockInputSchema.optional(),

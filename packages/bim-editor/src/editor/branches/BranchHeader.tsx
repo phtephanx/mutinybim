@@ -4,17 +4,21 @@ import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import type { BranchRef } from '@permitzip/bim-kernel'
-import { Archive, GitPullRequest, RefreshCw } from 'lucide-react'
+import Archive from 'lucide-react/icons/archive'
+import GitPullRequest from 'lucide-react/icons/git-pull-request'
+import RefreshCw from 'lucide-react/icons/refresh-cw'
 import { DropdownMenuItem } from '../../ui/dropdown-menu'
 import { useWorkspace } from '../layout/Workspace'
 import { toast } from 'sonner'
 import { withBranch } from '../../contracts/building-model/branch-href'
 import type { VersionEntry } from '../../contracts/building-model/branch-versions'
 import { BranchBanner, type BranchRebaseConflictBanner } from './BranchBanner'
+import type { BranchApprovalControl } from './BranchApprovalDialog'
 import { BranchPicker } from './BranchPicker'
 import { branchParent, isOpenBranch, useBranches, type BranchChannel } from './useBranches'
 import { useBranchProposals, type BranchProposal } from './useBranchProposals'
 
+const BranchApprovalDialog = dynamic(() => import('./BranchApprovalDialog').then((m) => m.BranchApprovalDialog), { ssr: false })
 const CloseBranchDialog = dynamic(() => import('./CloseBranchDialog').then((m) => m.CloseBranchDialog), { ssr: false })
 const MergeIntoBranchDialog = dynamic(() => import('./MergeIntoBranchDialog').then((m) => m.MergeIntoBranchDialog), { ssr: false })
 const NewBranchDialog = dynamic(() => import('./NewBranchDialog').then((m) => m.NewBranchDialog), { ssr: false })
@@ -27,6 +31,7 @@ export interface BranchHeaderProps {
   readonly connected: boolean
   /** The person may edit the model (starting and closing branches needs it). */
   readonly canEdit: boolean
+  readonly approvals?: BranchApprovalControl
   /** The open session's revision (unmerged work = a branch past its base). */
   readonly revision: number | null
   readonly versionError?: string
@@ -79,7 +84,7 @@ const NO_BRANCHES: readonly BranchRef[] = []
  * a branch writes `?branch=` into the page address, which the Building Model
  * reads to connect, and which the thread's workspace bookmark keeps for its agent.
  */
-export function BranchHeader({ channel, connected, canEdit, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, projectId, onReviewProposal, proposalsRefreshKey, railWidth, children }: BranchHeaderProps) {
+export function BranchHeader({ channel, connected, canEdit, approvals, revision, versions, versionError, retryVersions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, mergeBlocked, projectName, projectId, onReviewProposal, proposalsRefreshKey, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
   const { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto } = useBranches(channel, connected, projectId)
   const canRefresh = state.status !== 'unavailable' && connected
@@ -120,6 +125,9 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
     ? { ...entry, state: welcomed.state }
     : entry ?? welcomed
   const parent = branchParent(current, listed)
+  const [approvalChannel, setApprovalChannel] = useState<BranchChannel | null>(null)
+  const canChoose = channel && !current && connected && canEdit && approvals
+  if (approvalChannel && (!canChoose || approvalChannel !== channel)) setApprovalChannel(null)
   const currentProposal = current && isOpenBranch(current) ? proposals.get(current.branchId) : undefined
   // The session hears its own branch close or merge (branch_state): the list says so too.
   const [seenState, setSeenState] = useState(current?.state)
@@ -223,6 +231,7 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
             }}
             onOpen={open}
             onRetry={refresh}
+            {...(canChoose ? { onApprovals: () => setApprovalChannel(channel) } : {})}
             cantStartReason={canEdit ? null : CANT_START_BRANCHES}
             onNewBranch={() => {
               setFromKey(undefined)
@@ -251,6 +260,7 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
           />
         </div>
       ) : null}
+      {canChoose && approvalChannel === channel && <BranchApprovalDialog key={approvals.main.modelId} {...approvals} onClose={() => setApprovalChannel(null)} />}
       <NewBranchDialog
         open={newOpen}
         onOpenChange={setNewOpen}

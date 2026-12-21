@@ -8,6 +8,7 @@ Use dependencies for the current OS and architecture. Check `git status -sb`,
 current target. Run relevant regressions and the repository checks. For kit
 changes regenerate docs, check reference declarations, examples, search and
 the [tool budget](../../../../packages/bim-mcp/__tests__/core-tool-budget.test.ts).
+For a new or renamed Showcase sheet or level, run `npm run showcase:outline -- --check`.
 
 Use two terminals in the repo root. Pick free ports and update both commands
 together. Start with a clean environment without external authority, sign-in

@@ -12,6 +12,7 @@
 import {
   DEFAULT_SETTINGS,
   executeCommand,
+  kindRowOf,
   withUpgradePolicy,
   type Command,
   type ModelState,
@@ -93,6 +94,18 @@ describe("unequal two-flight stairs and value updates", () => {
     expect(layout.flights[0]!.riserMm).toBeCloseTo(3600 / 23, 6);
     expect(layout.flights[1]!.riserMm).toBeCloseTo(3600 / 23, 6);
     expect(layout.landings[0]!.zTop).toBeCloseTo((3600 / 23) * 14, 6);
+
+    // The 3D and clearance readers share both flights' supplemental pieces.
+    const row = withPackSet(PACKS, () => kindRowOf("architecture.stair"));
+    for (const whole of [false, true]) {
+      const extra = row?.displaySupplement?.(model.elements.st1!, { elements: model.elements, floorMm: 0, whole });
+      if (extra?.form !== "prisms") throw new Error("Missing stair supplement");
+      const caps = extra.blocks.filter(block => block.finishRole === "body");
+      expect(caps).toHaveLength(2);
+      expect(caps[0]!.z1).toBeCloseTo((3600 / 23) * 14, 6);
+      expect(caps[1]!.z1).toBeCloseTo(3600, 6);
+      expect(extra.blocks.some(block => block.tilt1 && block.finishRole !== "body")).toBe(true);
+    }
   });
 
   it("updates stair risers and flight split in place via set_element_values", () => {

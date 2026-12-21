@@ -21,7 +21,7 @@ export function lastOpenStorageKey(scope: LastOpenScope): string {
   return `${STORAGE_PREFIX}${proj}:${model}:${user}`
 }
 
-const HUB_SECTIONS = new Set(['storybook', 'schedule', 'pricing', 'coordination', 'change-orders', 'governance', 'versions'])
+const HUB_SECTIONS = new Set(['storybook', 'schedule', 'pricing', 'coordination', 'change-orders', 'governance', 'versions', 'pull-requests'])
 
 function isOpenItem(value: unknown): value is OpenItem {
   if (typeof value !== 'object' || value === null || !('kind' in value)) return false

@@ -18,6 +18,10 @@ export interface ProceduralMaps {
 
 const CACHE = new Map<string, ProceduralMaps | null>();
 
+/** A tile material laid as half-round roof courses (barrel, mission or Spanish tile), not a flat grid. */
+export const BARREL_TILE_ID = /(barrel|mission|spanish)[_ -]?(roof[_ -]?)?tile|clay[_ -]barrel/i;
+
+
 function disposeProceduralMaps(maps: ProceduralMaps | null): void {
   if (!maps) return;
   for (const tex of [maps.map, maps.bumpMap]) {
@@ -116,9 +120,10 @@ function fillFineGrain(
 export function proceduralMaterialMaps(pattern: MaterialPattern | undefined, colorHex: string, materialId?: string): ProceduralMaps | null {
   if (!pattern || pattern === "solid" || pattern === "glass" || pattern === "water") return null;
   const isStandingSeam = pattern === "metal" && Boolean(materialId && /(standing|roof|cladding|zinc)/i.test(materialId));
+  const isBarrelTile = pattern === "tile" && Boolean(materialId && BARREL_TILE_ID.test(materialId));
   const constrained = getDeviceBudgets().tier === "constrained";
   const size = constrained ? 256 : 512;
-  const key = `${pattern}:${isStandingSeam ? "seam" : "flat"}:${colorHex.toLowerCase()}:${size}`;
+  const key = `${pattern}:${isStandingSeam ? "seam" : isBarrelTile ? "barrel" : "flat"}:${colorHex.toLowerCase()}:${size}`;
   if (CACHE.has(key)) {
     const existing = CACHE.get(key) ?? null;
     // Touch LRU order.
@@ -321,6 +326,44 @@ export function proceduralMaterialMaps(pattern: MaterialPattern | undefined, col
       break;
     }
     case "tile": {
+      if (isBarrelTile) {
+        // Half-round clay roof courses: six barrels across, four courses down, a shadow under each course's butt.
+        bumpScale = 0.02;
+        const cols = 6;
+        const rows = 4;
+        const cw = size / cols;
+        const rh = size / rows;
+        for (let row = 0; row < rows; row++) {
+          for (let col = 0; col < cols; col++) {
+            const x0 = col * cw;
+            const y0 = row * rh;
+            const tone = (hash2(col + 3, row + 41, 811) - 0.5) * 30;
+            const grad = ac.createLinearGradient(x0, 0, x0 + cw, 0);
+            grad.addColorStop(0, rgbCss(r * 0.45, g * 0.45, b * 0.45));
+            grad.addColorStop(0.18, rgbCss(r * 0.85, g * 0.85, b * 0.85, tone));
+            grad.addColorStop(0.5, rgbCss(r * 1.06, g * 1.06, b * 1.06, tone));
+            grad.addColorStop(0.82, rgbCss(r * 0.85, g * 0.85, b * 0.85, tone));
+            grad.addColorStop(1, rgbCss(r * 0.45, g * 0.45, b * 0.45));
+            ac.fillStyle = grad;
+            ac.fillRect(x0, y0, cw, rh);
+            const bgrad = bc.createLinearGradient(x0, 0, x0 + cw, 0);
+            bgrad.addColorStop(0, "rgb(40,40,40)");
+            bgrad.addColorStop(0.5, "rgb(230,230,230)");
+            bgrad.addColorStop(1, "rgb(40,40,40)");
+            bc.fillStyle = bgrad;
+            bc.fillRect(x0, y0, cw, rh);
+          }
+          // The next course laps over this one: a soft shadow along its top edge.
+          const shadow = ac.createLinearGradient(0, row * rh, 0, row * rh + rh * 0.12);
+          shadow.addColorStop(0, "rgba(0,0,0,0.42)");
+          shadow.addColorStop(1, "rgba(0,0,0,0)");
+          ac.fillStyle = shadow;
+          ac.fillRect(0, row * rh, size, rh * 0.12);
+          bc.fillStyle = "rgba(30,30,30,0.6)";
+          bc.fillRect(0, row * rh, size, 3);
+        }
+        break;
+      }
       bumpScale = 0.012;
       // Single canonical acoustic ceiling / architectural tile cell (1x1 so UV scaling matches exact real-world grid dimensions!)
       fillFineGrain(ac, bc, size, r, g, b, 7, 1.1, 113);

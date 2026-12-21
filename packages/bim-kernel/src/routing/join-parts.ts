@@ -7,12 +7,15 @@ import { loadPointLabel } from "../load-points/model";
 import type { LoadPointElement } from "../load-points/types";
 import { TrackedReader } from "../model";
 import { runEndOf } from "../requirements/anchor";
+import { isMemberPort } from "../services/registry";
+import { memberPortRefusal } from "../services/write-gate";
 import { draftElements } from "../store";
 import { asElementId, type BimElement, type ModelState, type PartInstance } from "../types";
 import { dot3, len3, sub3, withLink } from "./geometry";
 import { heightFrameOf, portInfoIn } from "./levels-across";
 import type { PortRef } from "./types";
 import { partLabelOf } from "./validate";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Joining parts end to end, with no run between them (round 9 J9): two part
@@ -22,7 +25,8 @@ import { partLabelOf } from "./validate";
  *
  * Refused only when the join can't exist: one side isn't there or isn't
  * placed, an end is already joined, the two ends don't meet or don't face each
- * other. A size, shape, end-type or system mismatch is joined and reported as
+ * other. Member faces require the same service and world elevation. For
+ * other connectors a size, shape, end-type or system mismatch is reported as
  * advice (connections/integrity.ts), never refused. Undone like any edit.
  * Written only when every peer reads `JOIN_PARTS_FEATURE`.
  */
@@ -33,7 +37,7 @@ export const JOIN_PARTS_FEATURE = "parts:direct_joins";
 /** The port a load point is joined on (it has one). */
 export const LOAD_POINT_PORT = "load";
 
-const end = z.object({ elementId: z.string().min(1).max(200), port: z.string().min(1).max(40) });
+const end = z.object({ elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH), port: z.string().min(1).max(40) });
 export const joinPartsCommandSchema = z.object({ type: z.literal("join_parts"), a: end, b: end });
 export type JoinPartsCommand = z.infer<typeof joinPartsCommandSchema>;
 
@@ -43,14 +47,21 @@ function nameOf(elements: Readonly<Record<string, BimElement>>, el: PartInstance
   return el.kind === "part" ? partLabelOf(elements, el) : loadPointLabel(elements, el);
 }
 
+interface JoinableEnd {
+  readonly words: string;
+  readonly memberService?: string;
+}
+
 /** The connector as a person names it ("A's out"); refuses when the part can't take a join there. */
-function requirePart(el: PartInstance, port: string, elements: Readonly<Record<string, BimElement>>): string {
+function requirePart(el: PartInstance, port: string, elements: Readonly<Record<string, BimElement>>): JoinableEnd {
   const name = partLabelOf(elements, el);
   if (el.planned !== undefined) refuse("unsupported_geometry", `${name} isn't placed yet, so nothing can be joined to it; place it first (Not placed yet › Place)`, [el.id]);
   const end = integrityPortsOf(elements, el).find((p) => p.ref.port === port);
   if (!end) refuse("element_not_found", `${name} has no connector ${port}`, [el.id]);
   if (el.links?.[port]) refuse("already_exists", `${end.words} is already joined; disconnect it first`, [el.id]);
-  return end.words;
+  const problem = memberPortRefusal(end);
+  if (problem) refuse("invalid_value", problem, [el.id]);
+  return isMemberPort(end) && end.systemKind ? { words: end.words, memberService: end.systemKind } : { words: end.words };
 }
 
 function requireLoadPoint(lp: LoadPointElement, elements: Readonly<Record<string, BimElement>>): void {
@@ -60,10 +71,10 @@ function requireLoadPoint(lp: LoadPointElement, elements: Readonly<Record<string
 }
 
 /** How a person names this end; refuses when it can't take a join. */
-function joinableEnd(el: PartInstance | LoadPointElement, port: string, elements: Readonly<Record<string, BimElement>>): string {
+function joinableEnd(el: PartInstance | LoadPointElement, port: string, elements: Readonly<Record<string, BimElement>>): JoinableEnd {
   if (el.kind === "part") return requirePart(el, port, elements);
   requireLoadPoint(el, elements);
-  return nameOf(elements, el);
+  return { words: nameOf(elements, el) };
 }
 
 export function joinParts(model: ModelState, cmd: Pick<JoinPartsCommand, "a" | "b">): ExecuteResult {
@@ -81,8 +92,11 @@ export function joinParts(model: ModelState, cmd: Pick<JoinPartsCommand, "a" | "
   }
   const ra: PortRef = { elementId: a.id, port: a.kind === "load_point" ? LOAD_POINT_PORT : cmd.a.port };
   const rb: PortRef = { elementId: b.id, port: b.kind === "load_point" ? LOAD_POINT_PORT : cmd.b.port };
-  const wa = joinableEnd(a, ra.port, working);
-  const wb = joinableEnd(b, rb.port, working);
+  const { words: wa, memberService: sa } = joinableEnd(a, ra.port, working);
+  const { words: wb, memberService: sb } = joinableEnd(b, rb.port, working);
+  if (sa !== sb) {
+    refuse("invalid_value", "A bearing needs two member faces on the same service", [a.id, b.id]);
+  }
 
   if (a.kind === "part" && b.kind === "part") {
     const ia = portInfoIn(working, ra, heightFrameOf(a));

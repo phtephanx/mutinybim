@@ -40,12 +40,12 @@ export default defineScript({
     // Round the light well: the first corner repeated last closes it too.
     const guard = building.railing(ctx, { level, points: [...well, well[0]!], style: "glass", height: units.in(42), baseOffset: deckTop });
 
-    const path = (id: string) => String((ctx.model.get(id) as { values?: Record<string, unknown> }).values?.["architecture.railing_path"] ?? "")
-      .split(";").map((p) => p.split(",").map(Number) as [number, number]);
+    // A railing keeps its path as plan points in mm; a closed one repeats its first point last.
+    const path = (id: string) => (ctx.model.get(id) as { points?: readonly { x: number; y: number }[] }).points ?? [];
     const railing = (id: string) => {
       const pts = path(id);
-      const mm = pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i]![0], p[1] - pts[i]![1]), 0);
-      return { id, corners: pts.length - 1, closed: pts[0]![0] === pts[pts.length - 1]![0] && pts[0]![1] === pts[pts.length - 1]![1], lengthFt: Math.round((mm / 304.8) * 100) / 100 };
+      const mm = pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y), 0);
+      return { id, corners: pts.length - 1, closed: pts[0]!.x === pts[pts.length - 1]!.x && pts[0]!.y === pts[pts.length - 1]!.y, lengthFt: Math.round((mm / 304.8) * 100) / 100 };
     };
     const area = building.planArea(ctx, deck);
     ctx.report("Deck railings", { fence: railing(fence), guard: railing(guard), deckNetSf: Math.round(units.in_(area.netArea, "ft2") * 100) / 100 });

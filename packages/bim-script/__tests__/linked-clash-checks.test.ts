@@ -26,6 +26,7 @@ import {
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { linkedIndexesFromSources, type Finding } from "@permitzip/bim-lint";
+import { serverProtocol } from "@permitzip/bim-sync";
 import {
   checks,
   defineScript,
@@ -34,6 +35,7 @@ import {
   evaluateSelfClashesOnModel,
   kitDeclarations,
   modelSliceSchema,
+  parts,
   routes,
   runScript,
   searchReference,
@@ -182,6 +184,178 @@ describe("bim-script linked-IFC clash detection", () => {
     });
   });
 
+  it("reviews part and duct overlaps with linked bounds without flagging bearing or small gaps", async () => {
+    const linkedSources: LinkedSurfaceSource[] = [{
+      modelId: "arch", label: "Synthetic shell", discipline: "architecture",
+      elements: [
+        { globalId: "roof", name: "Roof", ifcClass: "IfcRoof", kind: "roof", box: [0, 0, 3800, 10000, 2000, 4000] },
+        { globalId: "slab", name: "Deck", ifcClass: "IfcSlab", kind: "slab", box: [0, 3000, 3800, 10000, 5000, 4000] },
+        { globalId: "finish", name: "Ceiling", ifcClass: "IfcCovering", kind: "covering", box: [0, 6000, 2700, 10000, 8000, 2718] },
+        { globalId: "space", name: "Room", ifcClass: "IfcSpace", kind: "space", box: [0, 0, 0, 10000, 8000, 5000] },
+      ],
+    }];
+    const script = defineScript({
+      kind: "layout", reads: { all: true, linked: true }, parameters: {},
+      run(ctx) {
+        const { mm } = units;
+        const types = (["mechanical_equipment", "air_terminal"] as const).map(category => ({
+          typeId: "test." + category,
+          definition: parts.part("Sample", { type: category, category })
+            .box({ length: mm(500), width: mm(500), height: mm(400) }).build(),
+        }));
+        ctx.edit({ type: "save_part_types", types });
+        for (const [id, x, y, z] of [
+          ["sunken", 1000, 1000, 3900], ["seated", 3000, 1000, 4000], ["shallow", 5000, 1000, 3995],
+          ["above", 7000, 1000, 4020], ["through-deck", 1000, 4000, 3900], ["terminal", 1000, 7000, 2600],
+        ] as const) {
+          equipment.place(ctx, {
+            id, level: "L1", type: id === "terminal" ? "test.air_terminal" : "test.mechanical_equipment",
+            mark: id, at: { x: mm(x), y: mm(y) }, height: mm(z),
+          });
+        }
+        routes.along(ctx, {
+          id: "duct", level: "L1", domain: "duct", size: routes.round(mm(150)), height: mm(2700),
+          system: { id: "sa", kind: "supply_air", name: "Supply" },
+          points: [3000, 7000].map(x => ({ x: mm(x), y: mm(7000) })),
+        });
+        const options = { types: ["hard", "soft"], scope: "all", detail: "compact" } as const;
+        ctx.report("linked", checks.clashReport(ctx, options));
+        ctx.report("native", checks.clashReport(ctx, { ...options, includeLinked: false }).total);
+      },
+    });
+    const slice = sliceModel(baseModel(), script.manifest.reads, [], serverProtocol().features, {}, { linkedSources });
+    const result = await runScript(script, { slice, values: {}, scriptHash: "linked-surface-pairs" });
+    expect(result.kind).toBe("edits");
+    if (result.kind !== "edits") return;
+    expect(result.report?.find(r => r.label === "native")?.value).toBe(0);
+    const report = result.report?.find(r => r.label === "linked")?.value as ClashReport;
+    expect(report.by_rule).toEqual({ "clash-hard": 4 });
+    const findings = report.findings as readonly CompactClashFinding[];
+    expect(findings.map(f => [f.elementIds[0], f.linked?.[0]?.globalId]).sort()).toEqual([
+      ["duct-s1", "finish"], ["sunken", "roof"], ["terminal", "finish"], ["through-deck", "slab"],
+    ]);
+    for (const f of findings) expect(f.message).toMatch(/linked bounds/i);
+  });
+
+  it("keeps only the uphill panel clearance against a closed sloping slab in both script reports", async () => {
+    // At the slab top, z = 1000 - (x + y)/5. Both zones overlap the index bounds.
+    const a = [0, 0, -1000], b = [10000, 0, -1000], c = [0, 10000, -1000], d = [0, 0, 1000];
+    const linkedSources: LinkedSurfaceSource[] = [{ modelId: "structure", label: "Structure", elements: [{
+      globalId: "deck", name: "Slope", kind: "slab", ifcClass: "IfcSlab",
+      box: [0, 0, -1000, 10000, 10000, 1000], trianglesMm: [a,c,b, a,b,d, b,c,d, c,a,d].flat(),
+    }] }];
+    const script = defineScript({
+      kind: "layout", reads: { all: true, linked: true }, parameters: {},
+      run(ctx) {
+        for (const [id, x] of [["uphill", 2000], ["downhill", 7500]] as const) {
+          equipment.place(ctx, { id, type: "builtin:panelboard-225-480@3", mark: id,
+            level: "L1", at: { x: units.mm(x), y: units.mm(1000) } });
+        }
+        const options = { onlyRules: ["clearance-intrusion"], scope: "all" } as const;
+        ctx.report("full", checks.clashes(ctx, options).map(f => [f.elementIds, f.message]));
+        ctx.report("compact", checks.clashReport(ctx, { ...options, detail: "compact" }).findings?.map(f => [f.elementIds, f.message]));
+      },
+    });
+    const slice = modelSliceSchema.parse(sliceModel(baseModel(), script.manifest.reads, [], serverProtocol().features, {}, { linkedSources }));
+    const result = await runScript(script, { slice, values: {}, scriptHash: "linked-zone" });
+    expect(result.kind).toBe("edits");
+    if (result.kind !== "edits") return;
+    for (const label of ["full", "compact"]) expect(result.report?.find(r => r.label === label)?.value).toEqual([
+      [["uphill"], expect.stringMatching(/^Linked bounds overlap .*Verify in section.*Slope/)],
+    ]);
+  });
+
+  it("uses the linked slab height at a seat and still detects local movement in a script slice", async () => {
+    const linkedSources: LinkedSurfaceSource[] = [{ modelId: "structure", label: "Structure", elements: [{
+      globalId: "deck", name: "Slope", kind: "slab", ifcClass: "IfcSlab",
+      box: [0, 0, 1500, 4000, 4000, 2500],
+      trianglesMm: [0,0,1500, 4000,0,2500, 4000,4000,2500, 0,0,1500, 4000,4000,2500, 0,4000,1500],
+    }] }];
+    const script = defineScript({
+      kind: "layout", reads: { all: true, linked: true }, parameters: {},
+      run(ctx) {
+        const { mm } = units;
+        const definition = parts.part("Sample", { type: "Unit", category: "mechanical_equipment" })
+          .box({ length: mm(500), width: mm(500), height: mm(400) }).build();
+        ctx.edit({ type: "save_part_types", types: [{ typeId: "test.unit", definition }] });
+        for (const [id, x] of [["seated", 2000], ["moved", 3000]] as const) {
+          equipment.place(ctx, { id, level: "L1", type: "test.unit", mark: id, at: { x: mm(x), y: mm(1000) }, height: mm(2000) });
+          ctx.edit({ type: "set_part_host", ids: [id], host: {
+            kind: "linked", referenceId: "structure", globalId: "deck", surface: "roof", name: "Slope", topMm: 2000,
+          } });
+        }
+        const options = { onlyRules: ["floating-equipment"], scope: "all" } as const;
+        ctx.report("seats", checks.clashes(ctx, options).map(f => f.elementIds));
+        ctx.report("local", checks.clashes(ctx, { ...options, includeLinked: false }).length);
+      },
+    });
+    const slice = sliceModel(baseModel(), script.manifest.reads, [], serverProtocol().features, {}, { linkedSources });
+    const result = await runScript(script, { slice, values: {}, scriptHash: "linked-seat" });
+    expect(result.kind).toBe("edits");
+    if (result.kind !== "edits") return;
+    expect(result.report?.find(r => r.label === "seats")?.value).toEqual([["moved"]]);
+    expect(result.report?.find(r => r.label === "local")?.value).toBe(0);
+  });
+
+  it("checks the swept service against linked deck faces, including drops, lateral offsets and bounds-only links", async () => {
+    // Two pitched faces at z = 1500 + x/4 over a 4 m square. The same bounding
+    // box also covers a low duct and a high drop that both miss the slope.
+    const face = {
+      globalId: "slope", name: "Slope", ifcClass: "IfcRoof", kind: "roof",
+      box: [0, 0, 1500, 4000, 4000, 2500] as const,
+      trianglesMm: [0,0,1500, 4000,0,2500, 4000,4000,2500, 0,0,1500, 4000,4000,2500, 0,4000,1500],
+    };
+    const linkedSources: LinkedSurfaceSource[] = [{ modelId: "building", label: "Test", elements: [
+      face,
+      // Repeat the drop against a flat surface and a sheet with a 2 mm rise.
+      // Neither box is deep enough to qualify as a solid overlap. Both faces
+      // pass through the core of the duct, far from either end.
+      ...[0, 2].map(rise => ({
+        globalId: "deck-" + rise, name: "Deck", ifcClass: "IfcSlab", kind: "slab",
+        box: [1500, 1500, 2100, 2500, 2500, 2100 + rise] as const,
+        trianglesMm: [1500,1500,2100, 2500,1500,2100 + rise, 2000,2500,2100],
+      })),
+      { globalId: "bounds", name: "Slab", ifcClass: "IfcSlab", kind: "slab", box: [5000, 0, 1700, 9000, 4000, 1900] },
+    ] }];
+    const script = defineScript({
+      kind: "layout", reads: { all: true, linked: true }, parameters: {},
+      run(ctx) {
+        const { mm } = units;
+        for (const [id, x, y, z, x2, z2] of [
+          ["drop", 2000, 2000, 3000, 2000, 1000],
+          ["offset", 500, 600, 3000, 500, 2200],
+          ["low", 2800, 1100, 1700, 4500, 1700],
+          ["cross", 300, 2800, 1850, 3700, 1850],
+          ["fallback", 6200, 3500, 3000, 6200, 1000],
+        ] as const) {
+          routes.along(ctx, {
+            id, level: "L1", domain: "duct", size: routes.rect(mm(200), mm(160)), height: mm(z),
+            system: { id: "air", kind: "supply_air", name: "Supply" },
+            points: [{ x: mm(x), y: mm(y), height: mm(z) }, { x: mm(x2), y: mm(y), height: mm(z2) }],
+          });
+        }
+        const options = { types: ["hard"], scope: "all", detail: "compact" } as const;
+        ctx.report("linked", checks.clashReport(ctx, options));
+        ctx.report("no-clearance", checks.clashReport(ctx, { ...options, structureClearance: mm(0) }).total);
+        ctx.report("soft", checks.clashes(ctx, { ...options, types: ["soft"] }).filter(f =>
+          f.linked?.some(link => link.globalId.startsWith("deck-"))).length);
+        ctx.report("native", checks.clashReport(ctx, { ...options, includeLinked: false }).total);
+      },
+    });
+    const slice = modelSliceSchema.parse(sliceModel(baseModel(), script.manifest.reads, [], serverProtocol().features, {}, { linkedSources }));
+    const output = await runScript(script, { slice, values: {}, scriptHash: "service-crossings" });
+    if (output.kind !== "edits") throw new Error("Expected a preview");
+    expect(output.report?.find(r => r.label === "native")?.value).toBe(0);
+    const report = output.report?.find(r => r.label === "linked")?.value as ClashReport;
+    expect(output.report?.find(r => r.label === "no-clearance")?.value).toBe(5);
+    expect(output.report?.find(r => r.label === "soft")?.value).toBe(0);
+    const findings = report.findings as readonly CompactClashFinding[];
+    expect(findings.map(f => [f.elementIds[0], f.linked?.[0]?.globalId]).sort()).toEqual([
+      ["cross-s1", "slope"], ["drop-s1", "deck-0"], ["drop-s1", "deck-2"], ["drop-s1", "slope"], ["fallback-s1", "bounds"],
+    ]);
+    for (const f of findings) expect(f.message).toMatch(f.linked?.[0]?.globalId === "bounds" ? /linked bounds/i : /mesh face/i);
+  });
+
   it("detects multi-trade clash-hard, clash-soft, and clearance-intrusion against linked IFC wall, beam, column, and slab, and respects includeLinked: false", async () => {
     const model = baseModel();
     const script = defineScript({
@@ -231,7 +405,7 @@ describe("bim-script linked-IFC clash detection", () => {
         // 4. Electrical panelboard whose NEC 110.26 working clearance is intruded by linked IFC column -> clearance-intrusion
         equipment.place(ctx, {
           level: "L1",
-          type: "builtin:panelboard-225-480@2",
+          type: "builtin:panelboard-225-480@3",
           at: { x: units.mm(2000), y: units.mm(1000) },
           mark: "HP-1",
         });

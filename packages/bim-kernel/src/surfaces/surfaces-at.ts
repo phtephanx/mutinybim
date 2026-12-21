@@ -1,3 +1,4 @@
+import { OutlineGrid } from "../outline-grid";
 import { lengthText, unitSystemOf } from "../display-units";
 import { ceilingHeightAt } from "../ceilings/ceiling-index";
 import { asCeiling, ceilingLabel } from "../ceilings/read";
@@ -41,8 +42,35 @@ export interface LinkedSurfaceElement {
   readonly box: readonly [number, number, number, number, number, number];
   /** Plan hull, flat [x0, y0, x1, y1, …]. Absent: the box's footprint. */
   readonly hull?: readonly number[];
+  /** All faces of this occurrence in the host frame, nine coordinates per triangle. Missing means bounds only. */
+  readonly trianglesMm?: readonly number[];
   /** Host-mm exterior segments [x1,y1,x2,y2,...] at a known plan cut. */
   readonly wallCuts?: readonly { readonly zMm: number; readonly segments: readonly number[] }[];
+  // What the linked file states about this occurrence. Every field below is
+  // optional: a host that did not read it, or an index built before a host
+  // read it, leaves it out, and a reader treats absent as "not stated".
+  /** A room's number or short tag (IfcSpace Name) when `name` holds its long name. */
+  readonly number?: string;
+  /** The occurrence's type as the file names it (an IfcWallType's Name). */
+  readonly typeName?: string;
+  /** IsExternal from the element's common property set (its own, else its type's). */
+  readonly isExternal?: boolean;
+  /** ThermalTransmittance as the file states it, W/(m²·K), the unit IFC gives the measure. */
+  readonly uValueWPerM2K?: number;
+  /** Solar heat gain coefficient as the file states it, 0 to 1. */
+  readonly shgc?: number;
+  /** GlobalId of the element an opening, door or window sits in (IfcRelVoidsElement, through IfcRelFillsElement for a door or window). */
+  readonly hostGlobalId?: string;
+  /** A room's stated occupancy type (Pset_SpaceOccupancyRequirements OccupancyType), as written. */
+  readonly occupancyType?: string;
+  /** A room's stated number of occupants (OccupancyNumber). */
+  readonly occupants?: number;
+  /** A room's plan outline in host mm: one simple ring that may be concave, flat [x0, y0, x1, y1, …]. `hull` stays convex. */
+  readonly footprint?: readonly number[];
+  /** Rings cut out of `footprint` (a core a ring of floor goes round), each flat like it. */
+  readonly footprintHoles?: readonly (readonly number[])[];
+  /** How the host got `footprint`: "mesh" is the body's faces projected to plan. Open: a reader keeps a value it does not know. */
+  readonly footprintSource?: string;
 }
 
 export interface LinkedSurfaceSource {
@@ -62,6 +90,12 @@ export interface LinkedSurfaceSource {
   readonly discipline?: string;
   /** Optional storey elevations carried from the host's linked index. */
   readonly storeys?: readonly { readonly name: string; readonly elevationMm: number }[];
+  /**
+   * The host read this source and it has no bodies. Only meaningful when the host also
+   * attests a complete move inventory: without it, a source with no elements is unloaded,
+   * and a travel check stays Not proven.
+   */
+  readonly verifiedEmpty?: true;
 }
 
 export type SurfaceRole = "floor" | "ceiling" | "roof" | "structure";
@@ -119,66 +153,14 @@ interface LinkedFace {
 
 /** Plan grid cell, mm (about a 16 ft bay, as the space index uses). */
 const GRID_MM = 5000;
-/** A surface spanning more cells than this sits in the grid's wide list (a whole roof, a podium slab). */
-const MAX_CELLS = 256;
 
-/** Items bucketed by the plan cells their outline's box covers; the wide ones listed apart. */
-class PlanGrid<T extends { readonly outline: readonly Vec2[] }> {
-  private readonly cells = new Map<number, T[]>();
-  private readonly wide: T[] = [];
-
-  constructor(items: Iterable<T>) {
-    for (const item of items) {
-      let x0 = Infinity;
-      let y0 = Infinity;
-      let x1 = -Infinity;
-      let y1 = -Infinity;
-      for (const p of item.outline) {
-        x0 = Math.min(x0, p.x);
-        y0 = Math.min(y0, p.y);
-        x1 = Math.max(x1, p.x);
-        y1 = Math.max(y1, p.y);
-      }
-      if (!Number.isFinite(x0)) continue;
-      const i0 = Math.floor(x0 / GRID_MM);
-      const i1 = Math.floor(x1 / GRID_MM);
-      const j0 = Math.floor(y0 / GRID_MM);
-      const j1 = Math.floor(y1 / GRID_MM);
-      if ((i1 - i0 + 1) * (j1 - j0 + 1) > MAX_CELLS) {
-        this.wide.push(item);
-        continue;
-      }
-      for (let i = i0; i <= i1; i++) {
-        for (let j = j0; j <= j1; j++) {
-          const k = cellKey(i, j);
-          const list = this.cells.get(k);
-          if (list) list.push(item);
-          else this.cells.set(k, [item]);
-        }
-      }
-    }
-  }
-
-  /** The items whose outline holds the point. */
-  at(p: Vec2): T[] {
-    const out: T[] = [];
-    for (const item of this.cells.get(cellKey(Math.floor(p.x / GRID_MM), Math.floor(p.y / GRID_MM))) ?? []) if (containsPoint(item.outline, p)) out.push(item);
-    for (const item of this.wide) if (containsPoint(item.outline, p)) out.push(item);
-    return out;
-  }
-}
-
-function cellKey(i: number, j: number): number {
-  return i * 1_000_003 + j;
-}
-
-const facesBySource = new WeakMap<LinkedSurfaceSource, PlanGrid<LinkedFace>>();
+const facesBySource = new WeakMap<LinkedSurfaceSource, OutlineGrid<LinkedFace>>();
 /** Grids of sources that name their revision, most recently used last. */
-const facesByRevision = new Map<string, PlanGrid<LinkedFace>>();
+const facesByRevision = new Map<string, OutlineGrid<LinkedFace>>();
 /** About a project's linked models several times over; a 250k model's grid is tens of MB. */
 const MAX_REVISIONS = 16;
 
-function linkedFaceGrid(source: LinkedSurfaceSource): PlanGrid<LinkedFace> {
+function linkedFaceGrid(source: LinkedSurfaceSource): OutlineGrid<LinkedFace> {
   const hit = facesBySource.get(source);
   if (hit) return hit;
   // The label is in every answer's source, so a renamed reference is a different grid.
@@ -192,7 +174,7 @@ function linkedFaceGrid(source: LinkedSurfaceSource): PlanGrid<LinkedFace> {
       return known;
     }
   }
-  const grid = new PlanGrid(linkedFaces(source));
+  const grid = new OutlineGrid(GRID_MM, containsPoint, linkedFaces(source));
   facesBySource.set(source, grid);
   if (revisionKey !== null) {
     facesByRevision.set(revisionKey, grid);
@@ -227,14 +209,14 @@ interface NativeFace {
 
 interface NativeFaceGrid {
   readonly records: readonly BimElement[];
-  readonly grid: PlanGrid<NativeFace>;
+  readonly grid: OutlineGrid<NativeFace>;
 }
 
 /** Our faced elements in a plan grid per elements record; a revision whose faced elements are the same objects as the last one's reuses its grid. */
 const facedByElements = new WeakMap<object, NativeFaceGrid>();
 let lastFaceGrid: NativeFaceGrid | null = null;
 
-function nativeFaceGrid(model: Pick<ModelState, "elements">): PlanGrid<NativeFace> {
+function nativeFaceGrid(model: Pick<ModelState, "elements">): OutlineGrid<NativeFace> {
   const hit = facedByElements.get(model.elements);
   if (hit) return hit.grid;
   const kinds = surfaceFaceKinds().filter((k) => surfaceFaceRow(k)?.role !== "ceiling");
@@ -250,7 +232,7 @@ function nativeFaceGrid(model: Pick<ModelState, "elements">): PlanGrid<NativeFac
       const outline = row?.footprint(el, model.elements);
       if (row && outline) faced.push({ el, row, outline });
     }
-    entry = { records, grid: new PlanGrid(faced) };
+    entry = { records, grid: new OutlineGrid(GRID_MM, containsPoint, faced) };
   }
   facedByElements.set(model.elements, entry);
   lastFaceGrid = entry;

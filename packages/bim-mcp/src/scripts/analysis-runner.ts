@@ -3,7 +3,8 @@
 import { asElementId, siteOf, type Command, type ModelState, type WeatherAssetData } from "@permitzip/bim-kernel";
 import {
   HttpThermalSolver,
-  buildThermalLoadWritebackCommands,
+  planThermalLoadWriteback,
+  thermalLoadBasisOf,
   findBuiltInWeatherStation,
   resolveSiteClimate,
   registerEpJsonExportTarget,
@@ -281,6 +282,11 @@ function resolveAnnualAndEpw(
  * with Bearer auth when set) via `HttpThermalSolver` (which compiles epJSON once),
  * builds deterministic per-space load writeback commands tagged with
  * `energyplus_native`, and fails closed when no worker is configured.
+ *
+ * Each space in the summary says what its loads cover (`loadBasis`) and names
+ * the values EnergyPlus did not report (`unavailable`) instead of filling them
+ * in. Only coil-side loads with outdoor air are proposed for writeback; the
+ * spaces left out are listed in `writebackSkipped` with the reason.
  */
 export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandlerConfig = {}): AnalysisEngineHandler {
   return {
@@ -325,6 +331,15 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       const supplyAirDeltaTC = readFiniteNumber(opts, "supplyAirDeltaTC");
       const infiltrationAch = readFiniteNumber(opts, "infiltrationAch");
       const timeoutMs = readFiniteNumber(opts, "timeoutMs") ?? config.timeoutMs;
+
+      if (indoorRelativeHumidity !== undefined && !(indoorRelativeHumidity > 0 && indoorRelativeHumidity < 1)) {
+        return {
+          engine: ENERGYPLUS_NATIVE_ENGINE,
+          ...(request.label ? { label: request.label } : {}),
+          status: "failed",
+          error: `indoorRelativeHumidity must be a fraction between 0 and 1 (0.5 is 50 %); got ${indoorRelativeHumidity}.`,
+        };
+      }
 
       const compileOptions: EpJsonCompileOptions = {
         ...(levelIdRaw ? { levelId: asElementId(levelIdRaw) } : {}),
@@ -382,7 +397,8 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         };
       }
 
-      const writebackCommands = buildThermalLoadWritebackCommands(model, solved);
+      const writebackPlan = planThermalLoadWriteback(model, solved);
+      const writebackCommands = writebackPlan.commands;
       const wantsWriteback = request.writeback === true;
 
       const summary: Record<string, unknown> = {
@@ -398,12 +414,17 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(weatherId ? { weatherId } : {}),
         ...(syntheticWeatherRef !== undefined ? { syntheticWeatherRef } : {}),
         ...(runPeriod ? { runPeriod } : {}),
+        // What the loads cover: the coil (room plus outdoor air) or the room alone. "mixed" when spaces differ.
+        ...(solved.totals.loadBasis !== undefined ? { loadBasis: solved.totals.loadBasis } : {}),
         totals: solved.totals,
+        sizingNote: "Totals sum individual space peaks, which can occur at different times. Native coil loads exclude sizing factors. Supply flow is from the zone sizing tables and can occur at another time.",
         spaces: solved.spaces.map((s) => ({
           spaceId: s.spaceId,
           zoneName: s.zoneName,
           calculationMethod: ENERGYPLUS_NATIVE_ENGINE,
+          loadBasis: thermalLoadBasisOf(s),
           coolingSensibleW: s.coolingSensibleW,
+          // null = EnergyPlus did not report it; `unavailable` says why. Never a share of the sensible load.
           coolingLatentW: s.coolingLatentW,
           coolingTotalW: s.coolingTotalW,
           heatingTotalW: s.heatingTotalW,
@@ -411,9 +432,13 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
           outdoorAirM3PerS: s.outdoorAirM3PerS,
           peakCoolingConditionId: s.peakCoolingConditionId,
           peakHeatingConditionId: s.peakHeatingConditionId,
+          ...(s.peakCoolingAt !== undefined ? { peakCoolingAt: s.peakCoolingAt } : {}),
+          ...(s.peakHeatingAt !== undefined ? { peakHeatingAt: s.peakHeatingAt } : {}),
+          ...(s.unavailable !== undefined ? { unavailable: s.unavailable } : {}),
         })),
         writebackRequested: wantsWriteback,
         proposedWritebackCommandCount: writebackCommands.length,
+        writebackSkipped: writebackPlan.skipped,
       };
 
       if (!dryRun && wantsWriteback) {

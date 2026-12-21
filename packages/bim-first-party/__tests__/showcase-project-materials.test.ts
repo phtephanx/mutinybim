@@ -29,9 +29,11 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
   it("saves the materials and layer sets as project records the kernel resolves", () => {
     const materials = projectMaterials(model).map((m) => m.id);
     expect(materials).toEqual(expect.arrayContaining(["project.white_stucco", "project.shellstone_veneer", "project.cypress_siding", "project.cement_tile", "project.pool_plaster", "project.xps_ci", "project.cool_roof_membrane"]));
+    const a501 = ["project.cement_tile_terrace", "project.cool_roof_polyiso", "project.cypress_cmu_ci", "project.shellstone_cmu_ci", "project.stucco_cmu_ci"];
+    // G-917's two came in from a synthetic IFC file, with no thermal data (an IFC layer set gives none).
     const sets = projectLayerSets(model).map((s) => s.id).sort();
-    expect(sets).toEqual(["project.cement_tile_terrace", "project.cool_roof_polyiso", "project.cypress_cmu_ci", "project.shellstone_cmu_ci", "project.stucco_cmu_ci"]);
-    for (const set of projectLayerSets(model)) expect(assemblyThermalSummary(set, { elements: model.elements }).missingThermalMaterials).toEqual([]);
+    expect(sets).toEqual([...a501, "project.brick_cavity_wall_300", "project.concrete_floor_with_screed"].sort());
+    for (const set of projectLayerSets(model).filter((s) => a501.includes(s.id))) expect(assemblyThermalSummary(set, { elements: model.elements }).missingThermalMaterials).toEqual([]);
   });
 
   it("renders each pavilion element with the outer layer of its assembly", () => {

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { PERMITZIP_DESIGN_CRITERIA } from "./packs/design-criteria";
 import { IFGC_EDITIONS, ifgcEdition, isIfgcYear } from "./packs/ifgc/pack";
 import { IPC_EDITIONS, ipcEdition, isIpcYear } from "./packs/ipc/pack";
-import { CODE_ADOPTIONS, ELECTRICAL_ADOPTIONS, ELECTRICAL_ADOPTIONS_SOURCE, adoptionFor, adoptionTableKey, codeBookFor, isNecYear, modelYearFromAdoption, necYearFromAdoption, type CodeDiscipline, type ProjectCodeAdoption, type ProjectElectricalAdoption } from "./packs/jurisdictions";
+import { CODE_ADOPTIONS, ELECTRICAL_ADOPTIONS, ELECTRICAL_ADOPTIONS_SOURCE, adoptionFor, adoptionTableKey, codeBookFor, isNecYear, modelYearFromAdoption, necYearFromAdoption, noTablesForCode, recordedCodeOutsideNec, type CodeDiscipline, type ProjectCodeAdoption, type ProjectElectricalAdoption } from "./packs/jurisdictions";
 import { NEC_EDITIONS, isNecEdition, necEdition, type NecEdition, type NecEditionYear } from "./packs/nec/pack";
 import type { CalcContext, CalcDomain, CalcPlugin, CalcRun, CalcStep, Citation, CodeEdition, DesignCriteria } from "./types";
 
@@ -265,6 +265,9 @@ function resolveNec(request: CodeRequest): CodeResolution {
   }
   if (request.projectAdoption) {
     const a = request.projectAdoption;
+    const projectPlace = a.jurisdiction ?? requestJurisdiction(request);
+    const other = recordedCodeOutsideNec(projectPlace ? { ...a, jurisdiction: projectPlace } : a);
+    if (other) return { ok: false, reason: `${noTablesForCode(other)} Verify the adopted base code and local amendments. Give nec_edition (2020 or 2023) for an explicit NEC comparison.` };
     const found = necYearFromAdoption(a);
     if (found && "unsupported" in found) return { ok: false, reason: `This project's electrical code is ${a.codeName} ${a.edition} (NEC ${found.unsupported}); the NEC pack covers 2020 and 2023. Give nec_edition to run it under one of those, knowing it isn't the adopted edition.` };
     if (found) {
@@ -308,6 +311,11 @@ function resolveModelCode(discipline: "plumbing" | "fuel_gas", asked: string | u
     return { ok: true, code: make("2021", va ? (discipline === "plumbing" ? "VPC" : "VFGC") : book.model, va), step: null };
   }
   if (project) {
+    // A matching publication year does not make the Uniform Plumbing Code an IPC adoption.
+    if (discipline === "plumbing" && [project.codeName, project.instrument, project.edition].some((s) => s && /\bUPC\b|Uniform Plumbing Code/i.test(s))) {
+      const label = project.codeName.includes(project.edition) ? project.codeName : `${project.codeName} ${project.edition}`;
+      return { ok: false, reason: `This project's plumbing code is ${label}. MutinyBIM has no UPC tables. Give plumbing_edition: "2021" for an explicit IPC comparison.` };
+    }
     const year = modelYearFromAdoption(project);
     if (year && !supported(year)) return refuseYear(year, `This project's ${book.words} (${project.codeName} ${project.edition})`);
     if (year) {

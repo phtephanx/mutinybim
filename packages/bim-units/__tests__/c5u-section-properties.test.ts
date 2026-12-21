@@ -32,4 +32,21 @@ describe("section properties", () => {
     expect(formatQuantity(ix, "second_moment_of_area", PROFILE_US_DECIMAL_FEET)).toBe("301.0 in⁴");
     expect(formatQuantity(ix, "second_moment_of_area", PROFILE_METRIC_MM)).toBe("12 528.6 cm⁴");
   });
+
+  it("carries the warping constant as length to the sixth, with its own kind", () => {
+    expect(KINDS.warping_constant.dimension).toEqual({ ...KINDS.volume.dimension, L: 6 });
+    expect(unitAllowed("warping_constant", "in6")).toBe(true);
+    expect(unitAllowed("warping_constant", "in4")).toBe(false);
+    expect(unitAllowed("second_moment_of_area", "in6")).toBe(false);
+    // 1 in⁶ = 25.4⁶ mm⁶; a W-shape Cw of 3 000 in⁶ is 3 000 · 25.4⁶ mm⁶
+    expect(convert(1, "in6", "mm6")).toBeCloseTo(25.4 ** 6, 0);
+    expect(convert(1, "in6", "cm6")).toBeCloseTo(2.54 ** 6, 6);
+    expect(convert(2.54 ** 6, "cm6", "in6")).toBeCloseTo(1, 9);
+  });
+
+  it("formats a warping constant in each built-in profile", () => {
+    const cw = qty("warping_constant", 3000, "in6");
+    expect(formatQuantity(cw, "warping_constant", PROFILE_US_DECIMAL_FEET)).toBe("3,000.0 in⁶");
+    expect(formatQuantity(cw, "warping_constant", PROFILE_METRIC_MM)).toContain("cm⁶");
+  });
 });

@@ -1,5 +1,6 @@
-import { hostLineOf, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
-import { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
+import { hostLineOf, openingCutOf, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
+import { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
+import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM } from "./opening-dimensions";
 import { valueOf } from "./values";
 
 /**
@@ -16,7 +17,7 @@ import { valueOf } from "./values";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-export { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY };
+export { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY };
 /** The opening's side, as `create_hosted` stores it. */
 const HOST_SIDE_KEY = "host.side";
 
@@ -55,6 +56,11 @@ export function resolveDoorSide(el: BimElement, elements: Elements): 1 | -1 {
     if (h === "LH" || h === "RH") return 1;
   }
   return 1;
+}
+
+/** Whether a door is a pocket door: `architecture.door_pocket` is set and its operation slides (a swing door with the flag is drawn as it swings). */
+export function isPocketDoor(el: BimElement, elements: Elements): boolean {
+  return valueOf(el, elements, DOOR_POCKET_KEY) === true && POCKET_OPERATIONS.includes(resolveDoorOperation(el, elements));
 }
 
 /**
@@ -113,6 +119,9 @@ interface OpeningFrame {
   readonly face: number;
   readonly width: number;
   readonly mark: string;
+  /** How far the hole reaches past it toward the wall's start (before `a`) and end (past `b`), mm: the frame fills that. */
+  readonly pastA: number;
+  readonly pastB: number;
 }
 
 function frameOf(el: BimElement, elements: Elements): OpeningFrame | null {
@@ -128,7 +137,8 @@ function frameOf(el: BimElement, elements: Elements): OpeningFrame | null {
   const side = resolveDoorSide(el, elements);
   const n = { x: -u.y * side, y: u.x * side };
   const centre = el.position;
-  return { a: add(centre, mul(u, -el.width / 2)), b: add(centre, mul(u, el.width / 2)), centre, u, n, face: line.widthMm / 2, width: el.width, mark: el.mark };
+  const cut = openingCutOf(el, elements);
+  return { a: add(centre, mul(u, -el.width / 2)), b: add(centre, mul(u, el.width / 2)), centre, u, n, face: line.widthMm / 2, width: el.width, mark: el.mark, pastA: cut.start, pastB: cut.end };
 }
 
 /** Build a closed rectangle in opening-local (along `u`, across `n`) coordinates relative to `origin`. */
@@ -181,6 +191,24 @@ function bifoldPair(anchor: Vec2, dir: Vec2, f: OpeningFrame, spanW: number, out
   // Dashed track line across the remaining closed span
   out.push({ form: "line", a: p1, b: add(anchor, mul(dir, spanW)), pen: "thin", dash: "dashed" });
 }
+
+/** The same host mask and jambs as a door, without a leaf, swing or track. */
+export const CASED_OPENING_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
+  classId: "arch.cased_opening",
+  label: "Cased opening",
+  planGraphics(el, ctx) {
+    const f = frameOf(el, ctx.elements);
+    if (!f) return null;
+    const jamb = Math.min(FRAME_FACE_MM, f.width / 2);
+    const out: PlanGraphic[] = [
+      { form: "polyline", points: boxPoly(f.centre, f.u, f.n, -f.width / 2 - f.pastA, f.width / 2 + f.pastB, -f.face, f.face), closed: true, pen: "none", fill: "#ffffff" },
+      { form: "polyline", points: boxPoly(f.a, f.u, f.n, -f.pastA, jamb, -f.face, f.face), closed: true, pen: "thin" },
+      { form: "polyline", points: boxPoly(f.b, f.u, f.n, -jamb, f.pastB, -f.face, f.face), closed: true, pen: "thin" },
+    ];
+    mark(f, ctx.elements, el.id, out);
+    return out;
+  },
+};
 
 /** One leaf's swept quarter disc in plan: hinged at `hinge`, closed along `toward`, open along `out`, `r` long. */
 export interface DoorLeafSweep {
@@ -240,8 +268,10 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const f = frameOf(el, ctx.elements);
     if (!f) return null;
     const op = resolveDoorOperation(el, ctx.elements);
-    const jamb = Math.min(JAMB_MM, f.width * 0.12);
-    const clearW = Math.max(100, f.width - 2 * jamb);
+    const pocket = isPocketDoor(el, ctx.elements);
+    const jamb = pocket ? FRAME_FACE_MM : Math.min(JAMB_MM, f.width * 0.12);
+    const clearW = pocket ? f.width - 2 * jamb : Math.max(100, f.width - 2 * jamb);
+    if (clearW <= (op === "DOUBLE_DOOR_SLIDING" ? LEAF_GAP_MM : 0)) return null;
     const innerA = add(f.a, mul(f.u, jamb));
     const innerB = add(f.b, mul(f.u, -jamb));
     const onFace = (p: Vec2): Vec2 => add(p, mul(f.n, f.face));
@@ -251,7 +281,7 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     // White opening mask across wall thickness so wall fill never bleeds into the doorway.
     out.push({
       form: "polyline",
-      points: boxPoly(f.centre, f.u, f.n, -f.width / 2, f.width / 2, -f.face, f.face),
+      points: boxPoly(f.centre, f.u, f.n, -f.width / 2 - f.pastA, f.width / 2 + f.pastB, -f.face, f.face),
       closed: true,
       pen: "none",
       fill: "#ffffff",
@@ -261,20 +291,33 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const jambDepth = Math.max(f.face - 4, 36);
     out.push({
       form: "polyline",
-      points: boxPoly(f.a, f.u, f.n, 0, jamb, -jambDepth, jambDepth),
+      points: boxPoly(f.a, f.u, f.n, -f.pastA, jamb, -jambDepth, jambDepth),
       closed: true,
       pen: "thin",
       fill: "#ffffff",
     });
     out.push({
       form: "polyline",
-      points: boxPoly(f.b, f.u, f.n, -jamb, 0, -jambDepth, jambDepth),
+      points: boxPoly(f.b, f.u, f.n, -jamb, f.pastB, -jambDepth, jambDepth),
       closed: true,
       pen: "thin",
       fill: "#ffffff",
     });
 
-    if (op === "DOUBLE_DOOR_SLIDING") {
+    if (pocket) {
+      // Pocket door: the leaf, closed, sits in the middle of the wall; a dashed pocket inside the wall past the frame, as long as the leaf, on each side it slides to.
+      const leafT = LEAF_MM;
+      const cavity = Math.min(f.face * 0.6, 40);
+      const sides: readonly ("left" | "right")[] = op === "DOUBLE_DOOR_SLIDING" ? ["left", "right"] : [op === "SLIDING_TO_RIGHT" ? "right" : "left"];
+      const leafW = (clearW - (sides.length - 1) * LEAF_GAP_MM) / sides.length;
+      for (const side of sides) {
+        const fromA = side === "left";
+        out.push({ form: "polyline", points: fromA ? boxPoly(innerA, f.u, f.n, 0, leafW, -leafT / 2, leafT / 2) : boxPoly(innerB, f.u, f.n, -leafW, 0, -leafT / 2, leafT / 2), closed: true, pen: "medium", fill: "#ffffff" });
+        out.push({ form: "polyline", points: fromA ? boxPoly(f.a, f.u, f.n, -f.pastA - leafW, -f.pastA, -cavity, cavity) : boxPoly(f.b, f.u, f.n, f.pastB, f.pastB + leafW, -cavity, cavity), closed: true, pen: "thin", dash: "dashed" });
+        const arrowLen = Math.min(300, leafW * 0.5);
+        slideArrow(add(add(fromA ? innerA : innerB, mul(f.u, fromA ? leafW * 0.5 : -leafW * 0.5)), mul(f.n, f.face + 120)), fromA ? negU : f.u, f.n, arrowLen, out);
+      }
+    } else if (op === "DOUBLE_DOOR_SLIDING") {
       // Bi-parting sliding door: two active center leaves sliding outward + staggered outer fixed leaves
       const panelW = clearW * 0.27;
       const trackOff = Math.min(f.face * 0.32, 24);
@@ -367,27 +410,29 @@ export const WINDOW_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     // White opening mask across wall thickness.
     out.push({
       form: "polyline",
-      points: boxPoly(f.centre, f.u, f.n, -f.width / 2, f.width / 2, -f.face, f.face),
+      points: boxPoly(f.centre, f.u, f.n, -f.width / 2 - f.pastA, f.width / 2 + f.pastB, -f.face, f.face),
       closed: true,
       pen: "none",
       fill: "#ffffff",
     });
 
     // Continuous outer and inner wall-face sill lines.
-    out.push({ form: "line", a: add(f.a, mul(f.n, f.face)), b: add(f.b, mul(f.n, f.face)), pen: "thin" });
-    out.push({ form: "line", a: add(f.a, mul(f.n, -f.face)), b: add(f.b, mul(f.n, -f.face)), pen: "thin" });
+    const holeA = add(f.a, mul(f.u, -f.pastA));
+    const holeB = add(f.b, mul(f.u, f.pastB));
+    out.push({ form: "line", a: add(holeA, mul(f.n, f.face)), b: add(holeB, mul(f.n, f.face)), pen: "thin" });
+    out.push({ form: "line", a: add(holeA, mul(f.n, -f.face)), b: add(holeB, mul(f.n, -f.face)), pen: "thin" });
 
     // Frame jamb rectangles at both ends of the opening.
     out.push({
       form: "polyline",
-      points: boxPoly(f.a, f.u, f.n, 0, jamb, -frameHalf, frameHalf),
+      points: boxPoly(f.a, f.u, f.n, -f.pastA, jamb, -frameHalf, frameHalf),
       closed: true,
       pen: "medium",
       fill: "#e6e4df",
     });
     out.push({
       form: "polyline",
-      points: boxPoly(f.b, f.u, f.n, -jamb, 0, -frameHalf, frameHalf),
+      points: boxPoly(f.b, f.u, f.n, -jamb, f.pastB, -frameHalf, frameHalf),
       closed: true,
       pen: "medium",
       fill: "#e6e4df",
@@ -428,4 +473,4 @@ export const WINDOW_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   },
 };
 
-export const ARCHITECTURE_PLAN_GRAPHICS: readonly ClassPlanGraphicsRow[] = [DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS];
+export const ARCHITECTURE_PLAN_GRAPHICS: readonly ClassPlanGraphicsRow[] = [DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS];

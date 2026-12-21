@@ -1,6 +1,6 @@
 import { qty, to } from "@permitzip/bim-units";
 import { CALC_POINT, CHART_KIND_POINT, CLASS_POINT, COMMAND_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PACK_READ_POINT, PARAMETER_SET_POINT, SERVICE_POINT, ZONE_PURPOSE_POINT, EXISTING_CONDITIONS_POINT, contribute, defineCalc, definePack, type BimElement, type Pack, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
-import { FORM_SCHEDULE_POINT, MATERIAL_POINT, MEASURE_RULE_POINT, slabClassMeasureRule, PIPE_MATERIAL_POINT, VIEW_GRAPHICS_POINT, unitSystemOf, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
+import { FORM_SCHEDULE_POINT, MATERIAL_POINT, PART_TYPE_POINT, MEASURE_RULE_POINT, slabClassMeasureRule, PIPE_MATERIAL_POINT, VIEW_GRAPHICS_POINT, unitSystemOf, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
 import { CIVIL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { IMPORT_LANDXML_SURFACES_COMMAND, SURFACE_CUT_FILL_CALC } from "./grading-command";
 import { GRADING_SURFACE_KIND_ROW } from "./surfaces";
@@ -41,6 +41,7 @@ import { CIVIL_FIELD_PROVIDER } from "./fields";
 import { CIVIL_CLASS, CIVIL_PACK_ID, CIVIL_PARAM } from "./ids";
 import { CIVIL_STORM_NETWORK, solveStormNetwork, stormOptionsIn, type StormNetworkResult } from "./network";
 import { CIVIL_MATERIALS } from "./materials";
+import { CIVIL_LANDSCAPE_PART_TYPE_ROWS } from "./landscape-library";
 import { CIVIL_SITE_GRAPHICS_ROW } from "./site-plan-overlay";
 import { CIVIL_PACK_READS } from "./pack-reads";
 import { CIVIL_PARAMETER_SETS } from "./parameters";
@@ -185,6 +186,7 @@ export const CIVIL_PACK: Pack = definePack(CIVIL_MANIFEST, [
   contribute(FIELD_PROVIDER_POINT, [{ id: "civil.site", provider: CIVIL_FIELD_PROVIDER, rank: 10 }]),
   contribute(PARAMETER_SET_POINT, [...CIVIL_PARAMETER_SETS, ...CIVIL_UTILITY_PARAMETER_SETS, ...CIVIL_SITE_LAYOUT_PARAMETER_SETS]),
   contribute(MATERIAL_POINT, CIVIL_MATERIALS),
+  contribute(PART_TYPE_POINT, CIVIL_LANDSCAPE_PART_TYPE_ROWS),
   contribute(PIPE_MATERIAL_POINT, [...CIVIL_PIPE_MATERIALS, ...CIVIL_UTILITY_PIPE_MATERIALS]),
   contribute(VIEW_GRAPHICS_POINT, [CIVIL_SITE_GRAPHICS_ROW]),
   contribute(LINT_RULE_POINT, [

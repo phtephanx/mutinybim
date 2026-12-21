@@ -11,6 +11,8 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   workflow_dispatch:
@@ -23,6 +25,8 @@ on:
 permissions:
   contents: read
 
+# A merge queue run keys on its own queue branch (github.ref) and is never
+# cancelled by another.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -51,13 +55,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # A merge group can contain several commits above its base.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
-      - name: ESLint (open-source boundary, layer rules) and package license check
+      - name: Check that ESLint suppressions only decrease
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          # Main can advance after the PR event. Compare to the base actually merged.
+          BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+        run: $REPORT --kind lines --name "ESLint suppressions" -- node eslint/check-suppressions.mjs "$BASE_SHA"
+      - name: ESLint (types, hooks, boundaries and layers) and package license check
         run: $REPORT --kind eslint --name "ESLint and package license check" -- npm run lint
       # Fast tier about 2 s, mutation tests about 1 min. Any non-zero exit fails, including 2: a known gap now passes, so update answers.json in this PR.
       - name: Station 9 benchmark, fast tier
@@ -99,7 +111,7 @@ jobs:
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
       - name: Typecheck the web app
-        run: $REPORT --kind tsc --name "Web typecheck" -- node --max-old-space-size=6144 node_modules/typescript/bin/tsc -p apps/mutinybim-web/tsconfig.json
+        run: $REPORT --kind tsc --name "Web typecheck" -- npm run typecheck:web
       - name: Typecheck the packages
         run: $REPORT --kind tsc --name "Typecheck the packages" -- npm run typecheck
       - name: Upload the full log
@@ -112,19 +124,23 @@ jobs:
           if-no-files-found: ignore
 
   test:
-    name: Unit tests (${{ matrix.shard }}/3)
+    name: Unit tests (${{ matrix.shard }}/4)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        # Three shards of about 22 minutes each (tools/jest/sequencer.cjs splits by measured time),
-        # so a runner 1.5x slower than usual still finishes inside the limit.
-        shard: [1, 2, 3]
+        # tools/jest/sequencer.cjs splits the suites by their CI time (tools/jest/durations.json;
+        # refresh it with `node tools/jest/durations.cjs --from-ci`). The suites take about 210
+        # worker-minutes on a usual runner, which runs two workers at full speed (a third only
+        # slows the other two). Four shards of about 26 minutes leave a runner 1.5x slower than
+        # usual inside the limit; three were about 35, and slow runners reached 45.
+        # The "Unit tests" job below passes only when every shard passed, whatever their number.
+        shard: [1, 2, 3, 4]
     env:
       CI_JOB_KEY: test-${{ matrix.shard }}
-      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/3)
+      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/4)
       MUTINYBIM_TEST_S3_ENDPOINT: http://127.0.0.1:19000
       MUTINYBIM_TEST_S3_KEY: &s3key testkey
       MUTINYBIM_TEST_S3_SECRET: &s3secret testsecret123
@@ -157,7 +173,7 @@ jobs:
           MUTINYBIM_PERF_BUDGETS: relative
         run: |
           $REPORT --kind jest --name "Jest" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
-            npx jest --shard=${{ matrix.shard }}/3 --maxWorkers=2 --workerIdleMemoryLimit=1GB \
+            npx jest --shard=${{ matrix.shard }}/4 --maxWorkers=2 --workerIdleMemoryLimit=1GB \
               --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
       - name: Upload the full log
         if: failure() || cancelled()
@@ -167,6 +183,25 @@ jobs:
           path: ${{ runner.temp }}/ci-artifacts
           retention-days: 14
           if-no-files-found: ignore
+
+  # One check that stands for every unit-test shard, so the repository ruleset can require
+  # "Unit tests" and the shard count can change without editing the ruleset.
+  test-gate:
+    name: Unit tests
+    needs: [test]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every unit-test shard passed
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: |
+          if [ "$RESULT" != "success" ]; then
+            echo "::error title=Unit tests::A unit-test shard did not pass (result: $RESULT). Open the failing \"Unit tests (N/4)\" job above."
+            exit 1
+          fi
+          echo "Every unit-test shard passed."
 
   model-server:
     name: Model server (typecheck, Docker build)
@@ -228,6 +263,54 @@ jobs:
         run: |
           $REPORT --kind jest --name "Sealed container test" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
             npx jest packages/bim-script-runner/__tests__/container-sealed.test.ts \
+              --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
+      - name: Upload the full log
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-logs-${{ env.CI_JOB_KEY }}
+          path: ${{ runner.temp }}/ci-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  energyplus:
+    name: EnergyPlus smoke run (epJSON HVAC)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI_JOB_KEY: energyplus
+      CI_JOB_NAME: EnergyPlus smoke run (epJSON HVAC)
+      # The version the thermal worker runs (services/thermal-worker/Dockerfile), pinned by digest.
+      ENERGYPLUS_URL: https://github.com/NatLabRockies/EnergyPlus/releases/download/v26.1.0/EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64.tar.gz
+      ENERGYPLUS_SHA256: b651f4197bfc147a0f66dc92c58895d1748bdadb7a0288145fa9d50375edfbca
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install EnergyPlus 26.1.0
+        run: |
+          $REPORT --kind lines --name "Install EnergyPlus" -- bash -c '
+            set -euo pipefail
+            curl -fsSL -o "$RUNNER_TEMP/energyplus.tar.gz" "$ENERGYPLUS_URL"
+            echo "$ENERGYPLUS_SHA256  $RUNNER_TEMP/energyplus.tar.gz" | sha256sum -c -
+            mkdir -p "$RUNNER_TEMP/energyplus"
+            tar -xzf "$RUNNER_TEMP/energyplus.tar.gz" -C "$RUNNER_TEMP/energyplus" --strip-components=1
+            "$RUNNER_TEMP/energyplus/energyplus" --version'
+      - name: Install
+        run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
+      # A ducted split as one air loop, a PTAC and a PTHP, then the full Showcase export, simulated on design days: no severe error.
+      - name: EnergyPlus smoke test
+        env:
+          MUTINYBIM_ENERGYPLUS: required
+        run: |
+          export MUTINYBIM_ENERGYPLUS_BIN="$RUNNER_TEMP/energyplus/energyplus"
+          $REPORT --kind jest --name "EnergyPlus smoke test" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
+            npx jest packages/bim-mcp/__tests__/energyplus-smoke.test.ts \
               --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
       - name: Upload the full log
         if: failure() || cancelled()
@@ -340,7 +423,7 @@ jobs:
 
   summary:
     name: CI summary
-    needs: [lint, typecheck, test, model-server, script-runner, secret-scan]
+    needs: [lint, typecheck, test, model-server, script-runner, energyplus, secret-scan]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 5

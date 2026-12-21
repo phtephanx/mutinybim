@@ -15,6 +15,7 @@
 import {
   DEFAULT_SETTINGS,
   executeCommand,
+  OPENING_SILL_KEY,
   planAutoTags,
   withUpgradePolicy,
   type Command,
@@ -347,10 +348,10 @@ export function createArchOverhaulDemoModel(modelId = "arch-overhaul-demo"): Mod
     ...opening("door-l1-patio", "L1", "w-l1-n-west", "door", 21.5 * FT, 6 * FT, 8 * FT, "D104", { "architecture.door_operation": "SLIDING_TO_LEFT", "architecture.door_swing": "OUTWARD" }),
     ...opening("door-l1-bifold", "L1", "w-l1-stor-s", "door", 4.5 * FT, 5 * FT, 7.5 * FT, "D105", { "architecture.door_operation": "FOLDING_TO_LEFT", "architecture.door_swing": "OUTWARD" }),
     ...opening("door-l1-gar-int", "L1", "w-l1-mudroom", "door", 13.5 * FT, 3 * FT, 7 * FT, "D106", { "architecture.door_operation": "SINGLE_SWING_LEFT", "architecture.door_swing": "INWARD" }),
-    ...opening("win-l1-w1", "L1", "w-l1-w-main", "window", 26 * FT, 4.5 * FT, 5.5 * FT, "W101", { "architecture.window_partition": "DOUBLE_PANEL_HORIZONTAL", "architecture.sill_height": Math.round(3 * FT) }),
-    ...opening("win-l1-n1", "L1", "w-l1-n-west", "window", 9 * FT, 6 * FT, 5.5 * FT, "W102", { "architecture.window_partition": "DOUBLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(3 * FT) }),
-    ...opening("win-l1-n2", "L1", "w-l1-n-east", "window", 4.5 * FT, 6 * FT, 6.5 * FT, "W103", { "architecture.window_partition": "TRIPLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(2.5 * FT) }),
-    ...opening("win-l1-e1", "L1", "w-l1-e-stucco", "window", 2.5 * FT, 4.5 * FT, 6 * FT, "W104", { "architecture.window_partition": "DOUBLE_PANEL_HORIZONTAL", "architecture.sill_height": Math.round(2.5 * FT) }),
+    ...opening("win-l1-w1", "L1", "w-l1-w-main", "window", 26 * FT, 4.5 * FT, 5.5 * FT, "W101", { "architecture.window_partition": "DOUBLE_PANEL_HORIZONTAL", [OPENING_SILL_KEY]: Math.round(3 * FT) }),
+    ...opening("win-l1-n1", "L1", "w-l1-n-west", "window", 9 * FT, 6 * FT, 5.5 * FT, "W102", { "architecture.window_partition": "DOUBLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(3 * FT) }),
+    ...opening("win-l1-n2", "L1", "w-l1-n-east", "window", 4.5 * FT, 6 * FT, 6.5 * FT, "W103", { "architecture.window_partition": "TRIPLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(2.5 * FT) }),
+    ...opening("win-l1-e1", "L1", "w-l1-e-stucco", "window", 2.5 * FT, 4.5 * FT, 6 * FT, "W104", { "architecture.window_partition": "DOUBLE_PANEL_HORIZONTAL", [OPENING_SILL_KEY]: Math.round(2.5 * FT) }),
 
     // ── 7. Level 1 Ceilings (Floating 2'×4' ACT Cloud inset cleanly from storefront glass + Enclosed Gypsum Soffit flush to walls) ──
     {
@@ -494,11 +495,11 @@ export function createArchOverhaulDemoModel(modelId = "arch-overhaul-demo"): Mod
     ...opening("door-l2-balc", "L2", "w-l2-s-cedar", "door", 10 * FT, 10 * FT, 8 * FT, "D201", { "architecture.door_operation": "SLIDING_TO_LEFT", "architecture.door_swing": "OUTWARD" }),
     ...opening("door-l2-suite", "L2", "w-l2-int-suite", "door", 15 * FT, 3 * FT, 7.5 * FT, "D202", { "architecture.door_operation": "SINGLE_SWING_LEFT", "architecture.door_swing": "INWARD" }),
     ...opening("door-l2-bath", "L2", "w-l2-int-bath", "door", 14 * FT, 2.75 * FT, 7.5 * FT, "D203", { "architecture.door_operation": "SINGLE_SWING_RIGHT", "architecture.door_swing": "INWARD" }),
-    ...opening("win-l2-s1", "L2", "w-l2-s-west", "window", 5.5 * FT, 4.5 * FT, 7 * FT, "W201", { "architecture.window_partition": "DOUBLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(1.5 * FT) }),
-    ...opening("win-l2-s2", "L2", "w-l2-s-west", "window", 12.5 * FT, 4.5 * FT, 7 * FT, "W202", { "architecture.window_partition": "DOUBLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(1.5 * FT) }),
-    ...opening("win-l2-e1", "L2", "w-l2-e-cedar", "window", 10 * FT, 7 * FT, 6.5 * FT, "W203", { "architecture.window_partition": "TRIPLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(2.5 * FT) }),
-    ...opening("win-l2-n1", "L2", "w-l2-n-main", "window", 9 * FT, 8 * FT, 6.5 * FT, "W204", { "architecture.window_partition": "TRIPLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(2.5 * FT) }),
-    ...opening("win-l2-n2", "L2", "w-l2-n-main", "window", 28 * FT, 10 * FT, 5 * FT, "W205", { "architecture.window_partition": "TRIPLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(6 * FT) }),
+    ...opening("win-l2-s1", "L2", "w-l2-s-west", "window", 5.5 * FT, 4.5 * FT, 7 * FT, "W201", { "architecture.window_partition": "DOUBLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(1.5 * FT) }),
+    ...opening("win-l2-s2", "L2", "w-l2-s-west", "window", 12.5 * FT, 4.5 * FT, 7 * FT, "W202", { "architecture.window_partition": "DOUBLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(1.5 * FT) }),
+    ...opening("win-l2-e1", "L2", "w-l2-e-cedar", "window", 10 * FT, 7 * FT, 6.5 * FT, "W203", { "architecture.window_partition": "TRIPLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(2.5 * FT) }),
+    ...opening("win-l2-n1", "L2", "w-l2-n-main", "window", 9 * FT, 8 * FT, 6.5 * FT, "W204", { "architecture.window_partition": "TRIPLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(2.5 * FT) }),
+    ...opening("win-l2-n2", "L2", "w-l2-n-main", "window", 28 * FT, 10 * FT, 5 * FT, "W205", { "architecture.window_partition": "TRIPLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(6 * FT) }),
 
     // ── 12. Spaces / Rooms (Level 1 + Level 2) ─────────────────────────────
     {

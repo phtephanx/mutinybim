@@ -267,18 +267,7 @@ export function clearCorners(run: PerimeterSpan, existing: readonly number[], fr
   return out;
 }
 
-export { distanceToOutline } from "../geometry";
-
-export function pointInOutline(q: Vec2, outline: readonly Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
-    const a = outline[i];
-    const b = outline[j];
-    if (!a || !b) continue;
-    if (a.y > q.y !== b.y > q.y && q.x < ((b.x - a.x) * (q.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
-}
+export { distanceToOutline, pointInOutline } from "../geometry";
 
 export function centroid(outline: readonly Vec2[]): Vec2 {
   const n = outline.length || 1;

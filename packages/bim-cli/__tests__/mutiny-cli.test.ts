@@ -123,6 +123,15 @@ describe("mutiny new, info, query and examples", () => {
     expect(json(r).rows).toHaveLength(3);
   });
 
+  it("query refuses a kind it can't find in words that name the close ones, as bim_query_elements does", async () => {
+    const r = await mutiny("query", at("office.model.json"), "--kind", "wal");
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/No element kind wal\. Close: [^.]*\bwall\b/);
+    const sweeps = await mutiny("query", at("office.model.json"), "--kind", "architecture.sweep", "--json");
+    expect(sweeps.code).toBe(0);
+    expect(json(sweeps)).toMatchObject({ total: 0 });
+  });
+
   it("writes a whole JSON response to a pipe through the bin", () => {
     const office = modelAt(at("office.model.json"));
     const wall = Object.values(office.elements).find((element) => element.kind === "wall");

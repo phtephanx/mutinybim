@@ -144,6 +144,13 @@ describe("an imported element keeps the add-on class it came in as (#286)", () =
           continue;
         }
         expect([el.id, classOf(after, got)]).toEqual([el.id, cls]);
+        if (cls === "struct.column_steel" && el.kind === "column" && el.sectionOutline) {
+          // S-506's columns with their own section (#923) come back with it: the same outline, the same box.
+          expect(got.kind === "column" ? got.sectionOutline?.length : null).toBe(el.sectionOutline.length);
+          expect(got.kind === "column" ? got.size : null).toEqual(el.size);
+          sized += 1;
+          continue;
+        }
         if (cls === "struct.column_steel") {
           const section = sectionById(String(elementTypeValue(source.elements, el, "struct.section")));
           const box = elementsAabb(after, [got.id]);

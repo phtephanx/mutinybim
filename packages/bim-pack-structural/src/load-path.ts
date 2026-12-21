@@ -1,3 +1,4 @@
+import { containsPoint, toLocal } from "./footing-outline";
 import { activePackSet, elementPlacementOf, serviceNetworkTotals, type NetworkAdapter, type NetworkAdapterItem, type NetworkAggregation, type NetworkQuantities } from "@permitzip/bim-pack/runtime";
 import { derivedZoneRule, derivedZonesOfHost } from "@permitzip/bim-kernel/spaces";
 import { lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
@@ -9,6 +10,9 @@ import { liveLoadRate } from "./live-loads";
 import { simpleBeam, SimpleBeamInputError, type PointLoad } from "./simple-beam";
 import { carriesDeck, deckPointShares } from "./tributary";
 import { TRIBUTARY_RULE_ID } from "./tributary-zone";
+
+/** Shared by field invalidation and the script guard against incomplete frames. */
+export const LOAD_PATH_READ_KINDS = ["level", "beam", "column", "slab", "component", "part", "part_type", "element_type"] as const;
 
 /**
  * The gravity load path (KERNEL-FOUNDATION §3.5): a `struct.gravity_load`
@@ -81,7 +85,7 @@ export interface BeamLoadResult {
 export interface ColumnLoadResult {
   readonly id: string;
   readonly label: string;
-  /** What it bears on: a footing, the column below, or nothing. */
+  /** What it bears on: a footing, a pedestal on a footing, the column below, or nothing. */
   readonly bearsOn: Bearing;
   /** Everything it carries down, its own weight included. */
   readonly load: CaseLoads;
@@ -94,10 +98,18 @@ export interface FootingLoadResult {
   readonly load: CaseLoads;
 }
 
+/** An empty network sum gives zero even when no bearing was established.
+ * Keep zero components of an actual reaction and withhold a missing reaction. */
+export function hasFootingReaction(footing: FootingLoadResult): boolean {
+  return footing.columnIds.length > 0;
+}
+
 export interface LoadPathResult {
   readonly beams: readonly BeamLoadResult[];
   readonly columns: readonly ColumnLoadResult[];
+  /** Foundation reactions only. Intermediate pedestal forces are reported separately. */
   readonly footings: readonly FootingLoadResult[];
+  readonly pedestals: readonly FootingLoadResult[];
   /** Beam ends that bear on no column, and their reactions (they reach no footing). */
   readonly unsupportedBeamEnds: readonly { readonly beamId: string; readonly end: "start" | "end"; readonly load: CaseLoads }[];
   /** What the walk could not count, in plain words. */
@@ -105,10 +117,10 @@ export interface LoadPathResult {
   readonly basis: string;
 }
 
-export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Load combinations are not applied.";
+export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes self-weight only for beams and columns with catalogue sections. Deck and footing self-weight are excluded. Pedestal self-weight is also excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Only equipment with a modeled weight and a load path contributes. Load combinations are not applied. A licensed structural engineer must check the loads and supports before design use.";
 
 /** A beam end this far beyond a column's half-size, in plan, still bears on it. */
-const BEARING_SLACK_MM = 50;
+export const BEARING_SLACK_MM = 50;
 /** Heights this close are the same bearing elevation (a beam's depth below its top, a base plate). */
 const BEARING_HEIGHT_MM = 600;
 
@@ -125,12 +137,16 @@ function onBeam(beam: FrameBeam, p: Vec2): { readonly station: number; readonly 
   return { station, off, length };
 }
 
+const FOOTING_SLACK_MM = 25;
 function onFooting(f: FrameFooting, p: Vec2): boolean {
+  // A stated polygon footprint: the point is in it (25 mm of slack, as the rectangle has).
+  if (f.outline) return containsPoint(f.outline, toLocal(p, f.position, f.rotationDeg), FOOTING_SLACK_MM);
+  if (f.pedestal?.round) return dist(p, f.position) <= f.size.x / 2 + FOOTING_SLACK_MM;
   const r = (-f.rotationDeg * Math.PI) / 180;
   const q = sub(p, f.position);
   const x = q.x * Math.cos(r) - q.y * Math.sin(r);
   const y = q.x * Math.sin(r) + q.y * Math.cos(r);
-  return Math.abs(x) <= f.size.x / 2 + 25 && Math.abs(y) <= f.size.y / 2 + 25;
+  return Math.abs(x) <= f.size.x / 2 + FOOTING_SLACK_MM && Math.abs(y) <= f.size.y / 2 + FOOTING_SLACK_MM;
 }
 
 /** Plan buckets so a bearing search reads the few nearby supports, not all of them. */
@@ -159,6 +175,37 @@ class Buckets<T extends { readonly position: Vec2 }> {
   }
 }
 
+type FootingIndex = Pick<Buckets<FrameFooting>, "near"> & { readonly byId: ReadonlyMap<string, FrameFooting> };
+const footingIndexes = new WeakMap<readonly FrameFooting[], FootingIndex>();
+
+/**
+ * A joined footing keeps its insertion point, which can be far from the bearing.
+ * Group by reach so the nine-cell search covers every turned corner and one long
+ * foundation does not enlarge the search for all the ordinary pads.
+ */
+function footingBuckets(footings: readonly FrameFooting[]): FootingIndex {
+  const cached = footingIndexes.get(footings);
+  if (cached) return cached;
+  const groups = new Map<number, FrameFooting[]>();
+  for (const f of footings) {
+    const reach = f.outline
+      ? f.outline.reduce((r, p) => Math.max(r, Math.hypot(p.x, p.y)), 0) + FOOTING_SLACK_MM
+      : Math.hypot(f.size.x / 2 + FOOTING_SLACK_MM, f.size.y / 2 + FOOTING_SLACK_MM);
+    const cell = reach <= 4000 ? 4000 : 4000 * 2 ** Math.ceil(Math.log2(reach / 4000));
+    const group = groups.get(cell);
+    if (group) group.push(f);
+    else groups.set(cell, [f]);
+  }
+  const indexes = Array.from(groups, ([cell, items]) => new Buckets(items, cell));
+  const [single] = indexes;
+  const index: FootingIndex = {
+    byId: new Map(footings.map(f => [f.id, f])),
+    near: single && indexes.length === 1 ? p => single.near(p) : p => indexes.flatMap(group => group.near(p)),
+  };
+  footingIndexes.set(footings, index);
+  return index;
+}
+
 function bearingColumn<C extends FrameSupportColumn>(columns: Buckets<C>, beam: Pick<FrameBeam, "levelId">, at: Vec2, z: number): C | null {
   let best: C | null = null;
   let bestD = Infinity;
@@ -173,7 +220,7 @@ function bearingColumn<C extends FrameSupportColumn>(columns: Buckets<C>, beam: 
   return best;
 }
 
-export type Bearing = { readonly kind: "footing" | "column"; readonly id: string } | null;
+export type Bearing = { readonly kind: "footing" | "pedestal" | "column"; readonly id: string } | null;
 
 const supportBucketCache = new WeakMap<FrameSupports, Buckets<FrameSupportColumn>>();
 
@@ -236,11 +283,70 @@ export function supportBearings(supports: FrameSupports): ReadonlyMap<string, Be
   return out;
 }
 
+/** Select the nearest bearing elevation. Equal matches are ambiguous, never resolved by element order. */
+function bearingAt(near: readonly FrameFooting[], point: Vec2, z: number, matches?: FrameFooting[]): FrameFooting | undefined {
+  let best: FrameFooting | undefined;
+  let gap = Infinity;
+  for (const candidate of near) {
+    const distance = Math.abs(candidate.topZMm - z);
+    if (distance > BEARING_HEIGHT_MM || distance > gap || !onFooting(candidate, point)) continue;
+    if (matches) {
+      if (distance < gap) matches.length = 0;
+      matches.push(candidate);
+    }
+    best = distance < gap ? candidate : undefined;
+    gap = distance;
+  }
+  return best;
+}
+
+/** Use the load path's elevation and footprint rules but keep ties for the designer to resolve.
+ * The column key names a foundation, never the intermediate pedestal. */
+export function foundationCandidates(footings: readonly FrameFooting[], column: FrameSupportColumn): readonly FrameFooting[] {
+  const matches: FrameFooting[] = [];
+  const index = footingBuckets(footings);
+  const only = bearingAt(index.near(column.position), column.position, column.baseZMm, matches);
+  if (!only?.pedestal) return matches;
+  const pads: FrameFooting[] = [];
+  bearingAt(index.near(only.position).filter(f => !f.pedestal), only.position, only.pedestal.baseZMm, pads);
+  return pads;
+}
+
+/** A named pad is not interchangeable with a column or its intermediate pedestal. */
+export function foundationPad(footings: readonly FrameFooting[], id: string): FrameFooting | undefined {
+  const entry = footingBuckets(footings).byId.get(id);
+  return entry?.pedestal ? undefined : entry;
+}
+
+const padCache = new WeakMap<readonly FrameFooting[], ReadonlyMap<string, string>>();
+/** Pad under each pedestal, shared by the load path and the schedule. */
+export function pedestalFootings(list: readonly FrameFooting[]): ReadonlyMap<string, string> {
+  const cached = padCache.get(list);
+  if (cached) return cached;
+  const out = new Map<string, string>();
+  if (list.some(f => f.pedestal)) {
+    const pads = footingBuckets(list);
+    for (const p of list) {
+      if (!p.pedestal) continue;
+      const pad = bearingAt(pads.near(p.position).filter(f => !f.pedestal), p.position, p.pedestal.baseZMm);
+      if (pad) out.set(p.id, pad.id);
+    }
+  }
+  padCache.set(list, out);
+  return out;
+}
+
 function bearingsOf<C extends FrameSupportColumn>(list: readonly C[], columns: Buckets<C>, footingList: readonly FrameFooting[]): Map<string, Bearing> {
-  const footings = new Buckets(footingList, 4000);
+  const footings = footingBuckets(footingList);
+  const pads = pedestalFootings(footingList);
   const out = new Map<string, Bearing>();
   for (const c of list) {
-    const footing = footings.near(c.position).find((f) => onFooting(f, c.position) && Math.abs(f.topZMm - c.baseZMm) <= BEARING_HEIGHT_MM);
+    const footing = bearingAt(footings.near(c.position), c.position, c.baseZMm);
+    // A free-standing pier cannot establish a path to a foundation.
+    if (footing?.pedestal) {
+      out.set(c.id, pads.has(footing.id) ? { kind: "pedestal", id: footing.id } : null);
+      continue;
+    }
     const below = footing ? null : columns.near(c.position).find((o) => o !== c && Math.abs(o.topZMm - c.baseZMm) <= BEARING_HEIGHT_MM && dist(o.position, c.position) <= o.radiusMm + BEARING_SLACK_MM);
     out.set(c.id, footing ? { kind: "footing", id: footing.id } : below ? { kind: "column", id: below.id } : null);
   }
@@ -505,7 +611,10 @@ function build(model: ModelState): Built {
     if (on) addChild(on.id, c.id);
     else roots.push(c.id);
   }
-  roots.unshift(...frame.footings.filter((f) => children.has(f.id)).map((f) => f.id));
+  // Each loaded pedestal passes its column reactions to its own foundation.
+  const pedestalOn = pedestalFootings(frame.footings);
+  for (const [pedestalId, footingId] of pedestalOn) if (children.has(pedestalId)) addChild(footingId, pedestalId);
+  roots.unshift(...frame.footings.filter((f) => children.has(f.id) && !pedestalOn.has(f.id)).map((f) => f.id));
 
   const network: NetworkAdapter<string, NetworkQuantities> = {
     roots: () => roots,
@@ -559,14 +668,21 @@ export function structuralLoadPath(model: ModelState): LoadPathResult {
   const total = (n: string) => loads(fromQuantities(walked.ok ? walked.totals.get(n) : undefined));
   const frame = frameOf(model);
   const onFooting = new Map<string, string[]>();
+  const pedestalOn = pedestalFootings(frame.footings);
   for (const c of frame.columns) {
     const on = built.bearsOn.get(c.id);
-    if (on?.kind === "footing") onFooting.set(on.id, [...(onFooting.get(on.id) ?? []), c.id]);
+    if (!on || on.kind === "column") continue;
+    onFooting.set(on.id, [...(onFooting.get(on.id) ?? []), c.id]);
+    // A column on a pedestal also reaches the footing under it.
+    const under = pedestalOn.get(on.id);
+    if (under) onFooting.set(under, [...(onFooting.get(under) ?? []), c.id]);
   }
+  const reaction = (f: FrameFooting): FootingLoadResult => ({ id: f.id, label: f.label, columnIds: onFooting.get(f.id) ?? [], load: total(f.id) });
   return {
     beams: built.beams,
     columns: frame.columns.map((c) => ({ id: c.id, label: c.label, bearsOn: built.bearsOn.get(c.id) ?? null, load: total(c.id) })),
-    footings: frame.footings.map((f) => ({ id: f.id, label: f.label, columnIds: onFooting.get(f.id) ?? [], load: total(f.id) })),
+    footings: frame.footings.filter(f => !f.pedestal).map(reaction),
+    pedestals: frame.footings.filter(f => f.pedestal).map(reaction),
     unsupportedBeamEnds: built.unsupportedEnds.map((u) => ({ beamId: u.beamId, end: u.end, load: loads(walked.ok ? u.load : ZERO) })),
     problems,
     basis: LOAD_PATH_BASIS,

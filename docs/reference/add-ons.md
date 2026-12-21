@@ -10,7 +10,7 @@ Installed together by `@permitzip/bim-first-party`.
 
 ### Electrical
 
-Id `electrical`, version 1.0.0, written for kernel contract ^1.14.0.
+Id `electrical`, version 1.0.0, written for kernel contract ^1.15.0.
 
 Panels, circuits, feeders and their loads; dedicated equipment space; electrical calcs and checks.
 
@@ -20,10 +20,10 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Agent tools | 17 |
 | Block dependencies | 1 |
 | Block hops | 1 |
-| Built-in part types | 104 |
+| Built-in part types | 109 |
 | Calculations | 11 |
 | Catalog record types | 5 |
-| Commands | 1 |
+| Commands | 2 |
 | Connection fields | 3 |
 | Demand rule sets | 12 |
 | Derived-zone rules | 1 |
@@ -42,7 +42,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 15 |
+| Pack reads | 17 |
 | Parameter sets | 5 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -56,7 +56,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 
 ### Plumbing and gas
 
-Id `plumbing_gas`, version 1.0.0, written for kernel contract ^1.14.0.
+Id `plumbing_gas`, version 1.0.0, written for kernel contract ^1.15.0.
 
 Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas sizing.
 
@@ -67,7 +67,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Block tables | 1 |
 | Built-in part types | 118 |
 | Calculation sheets | 5 |
-| Calculations | 15 |
+| Calculations | 16 |
 | Catalog record types | 2 |
 | Commands | 4 |
 | Connection quantity checks | 1 |
@@ -90,7 +90,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Network couplings | 1 |
-| Pack reads | 1 |
+| Pack reads | 2 |
 | Parameter sets | 1 |
 | Pipe products | 15 |
 | Pipe run checks | 1 |
@@ -107,7 +107,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 
 ### Mechanical
 
-Id `mechanical`, version 1.0.0, written for kernel contract ^1.14.0.
+Id `mechanical`, version 1.0.0, written for kernel contract ^1.15.0.
 
 Air and hydronic networks served by equipment; ventilation and pressurization.
 
@@ -139,13 +139,13 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
 | Pack reads | 3 |
-| Parameter sets | 2 |
+| Parameter sets | 3 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
 | Schematic role glyphs | 32 |
 | Service inline codes | 8 |
 | Services | 15 |
-| Space-use rate values | 20 |
+| Space-use rate values | 26 |
 | Space-use rates | 2 |
 | Symbols | 12 |
 | Tag field aliases | 1 |
@@ -154,7 +154,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 
 ### Fire protection
 
-Id `fire_protection`, version 1.0.0, written for kernel contract ^1.14.0.
+Id `fire_protection`, version 1.0.0, written for kernel contract ^1.15.0.
 
 Fire protection and its two disciplines, fire alarm and fire suppression, each with its own engineer of record.
 
@@ -167,7 +167,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 
 ### Architecture
 
-Id `architecture`, version 1.0.0, written for kernel contract ^1.14.0.
+Id `architecture`, version 1.0.0, written for kernel contract ^1.15.0.
 
 Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and stairs with their types; clean corners, openings cut in their hosts, rooms bounded by walls, and the building in IFC.
 
@@ -175,63 +175,73 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | --- | --- |
 | Add-on library rows | 5 |
 | Assembly rating kinds | 2 |
-| Bodies by class | 3 |
-| Element classes | 11 |
-| Element kinds | 4 |
+| Bodies by class | 5 |
+| Derived-zone rules | 1 |
+| Element classes | 14 |
+| Element kinds | 5 |
 | Field providers | 1 |
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
 | Lint rules | 13 |
 | Material layer sets | 9 |
-| Materials | 41 |
+| Materials | 42 |
 | Parameter sets | 1 |
-| Plan graphics by class | 2 |
+| Plan graphics by class | 3 |
 | Starter element types | 7 |
 | Surface faces | 1 |
 | Tag style presets | 5 |
 
 ### Structural
 
-Id `struct`, version 0.1.0, written for kernel contract ^1.14.0.
+Id `struct`, version 0.1.0, written for kernel contract ^1.15.0.
 
 Steel and precast concrete beams, columns and pad footings, wide-flange and precast section catalogues, live load by use, tributary areas and the gravity load path to the footings. One service-level load case.
 
 | What it contributes | Items |
 | --- | --- |
-| Add-on library rows | 6 |
+| Add-on library rows | 9 |
 | Block dependencies | 1 |
-| Bodies by class | 5 |
+| Bodies by class | 10 |
 | Calculation sheets | 2 |
 | Calculations | 5 |
+| Catalog record types | 1 |
+| Commands | 1 |
 | Derived-zone rules | 1 |
-| Element classes | 11 |
-| Field providers | 1 |
+| Element classes | 17 |
+| Element kinds | 1 |
+| Field providers | 2 |
+| Field resolvers | 2 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
-| Lint rules | 4 |
+| Lint rules | 11 |
 | Materials | 6 |
-| Measure rules | 5 |
+| Measure rules | 8 |
 | Network adapters | 1 |
+| Pack reads | 2 |
 | Parameter sets | 1 |
-| Parametric detail components | 13 |
-| Plan graphics by class | 7 |
+| Parametric detail components | 14 |
+| Plan graphics by class | 12 |
+| Section parameters | 1 |
 | Services | 1 |
 | Space uses | 1 |
 | Space-use rate values | 4 |
 | Space-use rates | 1 |
-| Symbols | 13 |
+| Symbols | 14 |
+| Tag style presets | 3 |
+| View graphics | 1 |
 | Zone purposes | 1 |
 
 ### Civil
 
-Id `civil`, version 0.1.0, written for kernel contract ^1.14.0.
+Id `civil`, version 0.1.0, written for kernel contract ^1.15.0.
 
 Storm catchments, inlets, manholes, outfalls and alignments; rational-method runoff on a gravity network; existing and proposed TIN surfaces from LandXML with prismoidal cut and fill.
 
 | What it contributes | Items |
 | --- | --- |
 | Add-on library rows | 11 |
+| Built-in part types | 17 |
 | Calculations | 16 |
 | Commands | 6 |
 | Element classes | 48 |
@@ -240,7 +250,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Field providers | 1 |
 | Form schedules | 3 |
 | Lint rules | 26 |
-| Materials | 17 |
+| Materials | 35 |
 | Measure rules | 3 |
 | Network adapters | 1 |
 | Pack reads | 12 |

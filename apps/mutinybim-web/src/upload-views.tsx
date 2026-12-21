@@ -35,7 +35,7 @@ export function StorageCard({ usage }: { usage: Usage }) {
           </form>}
           <form action="/settings/storage" method="post" autoComplete="off" className="mt-3 grid gap-3">
             <label>Provider
-              <select name="provider" className="block rounded-md border p-2">
+              <select name="provider" className="block rounded-md border border-(--mutiny-control-border) p-2">
                 <option value="r2">Cloudflare R2</option><option value="aws">Amazon S3</option>
                 <option value="supabase">Supabase Storage (S3)</option>
               </select>

@@ -42,6 +42,7 @@ export function branchProposalsShowcaseCommands(): readonly Command[] {
         paragraph("4. A branch another person or agent starts or proposes appears the next time the menu opens or the page regains focus; a branch you start shows at once."),
         paragraph("5. For script status, run the branch-proposals example. A standalone server sees only its own proposals. Check Merges in the editor for the full review list."),
         paragraph("6. On a model server without merge reviews, branches.proposeMerge is refused at the preview with the editor's advice: no proposal is claimed that no one could review. This demo server reviews merges."),
+        paragraph("7. On hosted MutinyBIM a pull request stopped by merge conflicts names them. Its blocker lists the first element ids, and pullRequests.conflicts(ctx) (the model-pull-requests example, step \"conflicts\") reports each element with its kind and name and the conflicting fields. Fix them on the branch; its author or the owner then submits the latest revisions. G-708 step 4 shows the same conflict answer on this demo server."),
       ],
     },
   ];

@@ -1,6 +1,6 @@
 import { fieldProviderRegistry } from "../fields/providers";
-import { fieldPaths, type FieldPathInfo } from "../fields/resolver";
-import { recognizes } from "../registry/recognition";
+import { fieldPaths, hasFieldSource, type FieldPathInfo } from "../fields/resolver";
+import { directClassesOf } from "../registry/recognition";
 import type { Registry } from "../registry/types";
 import type { ElementId, ModelState } from "../types";
 import { SERVICE_HOP, serviceOf } from "./render";
@@ -27,9 +27,10 @@ function registryChoices(registry: Registry, model: Pick<ModelState, "elements">
   const el = model.elements[id];
   if (!el) return [];
   const out: BlockFieldChoice[] = [];
-  for (const cls of registry.listClasses({ includeAbstract: true })) {
-    if (!recognizes(cls, el, model.elements)) continue;
-    for (const f of registry.fieldsFor(cls.id)) {
+  for (const id of directClassesOf(registry, model.elements, el)) {
+    const cls = registry.getClass(id);
+    if (!cls) continue;
+    for (const f of registry.fieldsFor(id)) {
       const path = `${prefix}${f.path}`;
       if (seen.has(path) || !f.read) continue;
       seen.add(path);
@@ -57,7 +58,11 @@ export function blockFieldChoices(model: Pick<ModelState, "elements">, subjectId
     out.push(...registryChoices(registry, model, service, `${SERVICE_HOP}.`, seen));
   }
   if (subjectId !== undefined && subjectId !== service) {
-    fromResolver("", () => true, "This element");
+    const subject = model.elements[subjectId];
+    const classes = subject ? directClassesOf(registry, model.elements, subject) : [];
+    fromResolver("", (field) => field.on !== "class" || classes.some((id) =>
+      registry.ancestors(id).some((parent) => field.classes.includes(parent)) &&
+      hasFieldSource(registry, id, field.sourcePath ?? field.path)), "This element");
     out.push(...registryChoices(registry, model, subjectId, "", seen));
   }
   return out;

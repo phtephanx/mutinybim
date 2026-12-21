@@ -1,6 +1,7 @@
 import type { ArchitectureCommand } from "../commands/architecture";
 import { distance, dot, sub, unit } from "../geometry";
 import type { Vec2 } from "../types";
+import { derivedId } from "../derived-id";
 
 /**
  * Rooms as a person (or the agent reading the architect's plan) describes
@@ -51,7 +52,7 @@ export function traceRoomsCommand(levelId: string, prefix: string, rooms: readon
       const k = key(a, b);
       if (seen.has(k)) return;
       seen.add(k);
-      walls.push({ wallId: `${prefix}-w${i + 1}-${j + 1}`, start: a, end: b, thicknessMm: wallThicknessMm });
+      walls.push({ wallId: derivedId(`${prefix}-w${i + 1}-${j + 1}`), start: a, end: b, thicknessMm: wallThicknessMm });
     });
   });
   const placed: ArchitectureCommand["openings"] = [];
@@ -67,14 +68,14 @@ export function traceRoomsCommand(levelId: string, prefix: string, rooms: readon
     }
     if (!best) return `The ${o.kind} at (${Math.round(o.at.x)}, ${Math.round(o.at.y)}) mm isn't on any room edge; put it on the wall it is in.`;
     const offset = Math.min(Math.max(best.offset, o.widthMm / 2), best.len - o.widthMm / 2);
-    placed.push({ openingId: `${prefix}-o${i + 1}`, wallId: best.wallId, kind: o.kind, offsetMm: Math.round(offset), widthMm: o.widthMm, ...(o.mark ? { mark: o.mark } : {}) });
+    placed.push({ openingId: derivedId(`${prefix}-o${i + 1}`), wallId: best.wallId, kind: o.kind, offsetMm: Math.round(offset), widthMm: o.widthMm, ...(o.mark ? { mark: o.mark } : {}) });
   }
   return {
     type: "add_architecture",
     levelId,
     walls,
     openings: placed,
-    rooms: rooms.map((r, i) => ({ roomId: `${prefix}-r${i + 1}`, number: r.number, name: r.name, outline: [...r.outline] })),
-    casework: boxes.map((b, i) => ({ componentId: `${prefix}-c${i + 1}`, typeName: b.typeName, position: b.at, size: b.size, ...(b.rotationDeg !== undefined ? { rotationDeg: b.rotationDeg } : {}) })),
+    rooms: rooms.map((r, i) => ({ roomId: derivedId(`${prefix}-r${i + 1}`), number: r.number, name: r.name, outline: [...r.outline] })),
+    casework: boxes.map((b, i) => ({ componentId: derivedId(`${prefix}-c${i + 1}`), typeName: b.typeName, position: b.at, size: b.size, ...(b.rotationDeg !== undefined ? { rotationDeg: b.rotationDeg } : {}) })),
   };
 }

@@ -12,7 +12,7 @@ import type { Space } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUsePressureTarget } from "@permitzip/bim-library";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { makeupAirHeatCalc, pressurizationCalc } from "../src";
-import { sampleGrill, withTargets } from "../../bim-kernel/__tests__/m1-fixtures";
+import { KITCHEN_EXHAUST_FAN, PressurizationBuilding, sampleGrill, withTargets } from "../../bim-kernel/__tests__/m1-fixtures";
 
 const catalog = spaceUseCatalog().catalog;
 const fromLibrary = (space: Space) => (space.use && space.use.libraryId === catalog.libraryId ? spaceUsePressureTarget(catalog, space.use.useId) : null);
@@ -41,6 +41,38 @@ describe("mech.makeup_air_heat", () => {
 });
 
 describe("mech.pressurization", () => {
+  it("does not report a model-wide empty warning for the selected empty zone", () => {
+    const b = new PressurizationBuilding();
+    b.ok({ type: "create_zone", zoneId: "dining", name: "Dining", purpose: "thermal" });
+    const messages = () => {
+      const result = builtinCalcRegistry().run({ calc: "mech.pressurization", inputs: { scope: "zone", zone_id: "dining" }, model: b.head });
+      if (!result.ok) throw new Error(result.reason);
+      return result.run.issues.map((i) => i.message);
+    };
+    const before = messages();
+    b.place("fan", "fan-type", KITCHEN_EXHAUST_FAN, "KEF-1", { exhaust_cfm: 3000 });
+    expect(messages()).toEqual(before);
+    expect(before).toEqual(["This zone has nothing that moves air in or out yet."]);
+  });
+
+  it("limits makeup load detail to the contributors shown in the selected zone or level", () => {
+    const b = sampleGrill();
+    b.ok({ type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 4000 });
+    const run = (inputs: Record<string, string>) => {
+      const r = builtinCalcRegistry().run({ calc: "mech.pressurization", inputs, model: b.head });
+      if (!r.ok) throw new Error(r.reason);
+      return r.run;
+    };
+    const dining = run({ scope: "zone", zone_id: "z-dining" });
+    expect(dining.steps.map((s) => s.label)).toEqual(["RTU-1", "Zone 1 Dining"]);
+    expect(dining.detail).toMatchObject({ building: null, heat: [] });
+    expect(run({ scope: "level", level_id: "L2" }).detail).toMatchObject({ contributors: [], heat: [] });
+    for (const result of [run({ scope: "zone", zone_id: "z-kitchen" }), run({ scope: "level", level_id: "L1" }), run({ scope: "model" })]) {
+      expect(result.detail).toMatchObject({ heat: [{ partId: "mua1", heat: { cfm: 2400 } }] });
+      expect(result.steps.map((s) => s.label)).toContain("MUA-1 makeup air load");
+    }
+  });
+
   it("7303 balances from the model: building +100 cfm positive, kitchen −220 negative against the library's kitchen target", () =>
     withTargets(fromLibrary, () => {
       const model = sampleGrill().head;

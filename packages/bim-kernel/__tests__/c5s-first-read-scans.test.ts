@@ -28,7 +28,7 @@ function run(m: ModelState, c: Command): ModelState {
 }
 
 function model(): ModelState {
-  const types = ["builtin:rtu-5-ton@1", "builtin:panelboard-225-480@2", "builtin:switchboard-800-480@2", "builtin:transformer-75kva@1"].map((id) => {
+  const types = ["builtin:rtu-5-ton@1", "builtin:panelboard-225-480@3", "builtin:switchboard-800-480@3", "builtin:transformer-75kva@1"].map((id) => {
     const t = builtinPartType(id);
     if (!t) throw new Error(`starter library is missing ${id}`);
     return t;

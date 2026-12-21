@@ -6,13 +6,13 @@ Photorealistic PBR material inspection and multi-face finish assignment, glTF/GL
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`rendering.materials`](#renderingmaterials): Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern or search filter.
+- [`rendering.materials`](#renderingmaterials): Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern, search or `emissive: true` (self-lit dusk materials) filter.
 - [`rendering.material`](#renderingmaterial): Looks up one registered PBR material by id or case-insensitive name/alias, returning null if unknown.
 - [`rendering.layerSets`](#renderinglayersets): Lists registered multi-layer material assemblies (`kernel.material_layer_set`), then the model's own project layer sets (`project: true`), with total thickness, ISO 6946 R-value / U-value, exterior/interior finish material ids, and any layer material with no conductivity.
-- [`rendering.setMaterial`](#renderingsetmaterial): Validates a registered material id and assigns `values["material.id"]` on one or more elements.
-- [`rendering.setLayerSet`](#renderingsetlayerset): Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on one or more elements, driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
+- [`rendering.setMaterial`](#renderingsetmaterial): Validates a registered material id and assigns `values["material.id"]` on any number of elements (sent 500 ids per edit).
+- [`rendering.setLayerSet`](#renderingsetlayerset): Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
 - [`rendering.defineMaterial`](#renderingdefinematerial): Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence.
-- [`rendering.defineLayerSet`](#renderingdefinelayerset): Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function.
+- [`rendering.defineLayerSet`](#renderingdefinelayerset): Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`).
 - [`rendering.libraryEntry`](#renderinglibraryentry): The material library save body for one of the model's own materials: the definition, credit and licence, never the project.
 - [`rendering.removeMaterial`](#renderingremovematerial): Deletes one of the model's own materials.
 - [`rendering.removeLayerSet`](#renderingremovelayerset): Deletes one of the model's own layer sets.
@@ -29,11 +29,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.setViewAtmosphere`](#renderingsetviewatmosphere): Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.
 - [`rendering.stillSpec`](#renderingstillspec): Validates and builds a deterministic high-resolution still render specification (1080p/1440p/4K UHD, PNG/JPEG/WebP or 16-bit HDR EXR, realtime or progressive studio/path-traced samples).
 - [`rendering.cameraPath`](#renderingcamerapath): Validates and builds a smooth multi-keyframe Catmull-Rom `CameraPath` with typed eye/target coordinates, FOV, easing, and optional solar/atmosphere transitions for flythrough previews and video export.
+- [`rendering.renderStill`](#renderingrenderstill): Renders a final still on the server from the saved revision: path traced on the CPU (sun, sky, soft shadows, indirect light; glowing emissive materials draw bright and light the scene, so a dusk or night still shows its lights), saved as a PNG export row with `download_url` like a GLB.
+- [`rendering.renderFlythrough`](#renderingrenderflythrough): Renders a camera path on the server as a ZIP of path-traced PNG frames (with `flythrough.json` and an ffmpeg line), saved as an export row with `download_url`.
 - [`rendering.saveFlythrough`](#renderingsaveflythrough): Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target), travel and hold seconds, a caption per shot, full-frame title cards and a soundtrack address.
 - [`rendering.flythroughs`](#renderingflythroughs): Lists the model's saved presentation flythroughs with their video length, shots (label, caption, time, hold, camera), title cards and soundtrack.
 - [`rendering.setMaterialUv`](#renderingsetmaterialuv): Sets or clears per-element texture UV scale, offset, and rotation overrides (`material.uv_*`) to align brick courses, tile joints, or wood grain in 3D rendering.
 - [`rendering.importSiteBuildingsGeoJson`](#renderingimportsitebuildingsgeojson): Ingests a WGS84 GeoJSON FeatureCollection of surrounding building footprints into `site.visualContext.surroundingMassing`, parsing OSM height/levels tags and anchoring to `site.location` + `trueNorthDeg`.
-- [`rendering.importSiteDemGrid`](#renderingimportsitedemgrid): Converts a WGS84 gridded DEM elevation raster into a native `civil.grading_surface` TIN anchored to `site.location`.
+- [`rendering.importSiteDemGrid`](#renderingimportsitedemgrid): Import a WGS84 DEM as a Civil grading surface.
 - [`rendering.setSiteImageryGeoBounds`](#renderingsetsiteimagerygeobounds): Anchors a georeferenced aerial/ortho photo to the site (`site.visualContext.imageryDrape`): it drapes on the grading surface/terrain in 3D, draws under a floor plan's linework where `documents.setView(ctx, plan, { siteImagery: { opacityPct, halftone } })` switches it on, and prints on that plan's sheets with its credit line.
 - [`rendering.addSurfaceDecal`](#renderingaddsurfacedecal): Places or updates a projected 3D surface decal (signage, artwork, striping, or pavement marking) on `site.visualContext.decals`.
 - [`rendering.removeSurfaceDecal`](#renderingremovesurfacedecal): Removes a projected 3D surface decal by id from `site.visualContext.decals`.
@@ -41,13 +43,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## rendering.materials
 
-Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern or search filter. Thermal fields (conductivity, density, specific heat, solar reflectance, emittance) come along when set. Filter by water to inspect ripples and placement settings (example water-features).
+Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern, search or `emissive: true` (self-lit dusk materials) filter. Thermal fields (conductivity, density, specific heat, solar reflectance, emittance) come along when set. Filter by water to inspect ripples and placement settings (example water-features).
 
 ```ts
 materials(ctx: ScriptContext, filter?: RenderingMaterialFilter): readonly RenderingMaterialInfo[]
 ```
 
-Topics: rendering, pbr, materials, textures, realistic, clearcoat, sheen, water, water material
+Topics: rendering, pbr, materials, textures, realistic, clearcoat, sheen, water, water material, emissive, glow, dusk
 
 <details><summary>Example script</summary>
 
@@ -121,7 +123,7 @@ export default defineScript({
 
 ## rendering.setMaterial
 
-Validates a registered material id and assigns `values["material.id"]` on one or more elements.
+Validates a registered material id and assigns `values["material.id"]` on any number of elements (sent 500 ids per edit).
 
 ```ts
 setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void
@@ -149,7 +151,7 @@ export default defineScript({
 
 ## rendering.setLayerSet
 
-Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on one or more elements, driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
+Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
 
 ```ts
 setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void
@@ -325,7 +327,7 @@ export default defineScript({
 
 ## rendering.defineLayerSet
 
-Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function. Assign it with `rendering.setLayerSet`; the outer layer is the rendered surface and the layers give R and U. Returns its id.
+Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`). A built-in set's layers (`rendering.layerSets`) copy straight in. Assign it with `rendering.setLayerSet`; the outer layer is the rendered surface and the layers give R and U. Returns its id.
 
 ```ts
 defineLayerSet(ctx: ScriptContext, spec: RenderingProjectLayerSetSpec): string
@@ -982,6 +984,72 @@ export default defineScript({
 
 </details>
 
+## rendering.renderStill
+
+Renders a final still on the server from the saved revision: path traced on the CPU (sun, sky, soft shadows, indirect light; glowing emissive materials draw bright and light the scene, so a dusk or night still shows its lights), saved as a PNG export row with `download_url` like a GLB. Name a saved 3D view, give eye and target, or pass `stillSpec`'s result; set time of day, preset and exposure. `timeOfDay` reads on `dayOfYear` (default the view's, else 172, June 21, when 18:00 is still daylight at most sites): for a winter dusk give both, such as `timeOfDay: 16.5, dayOfYear: 355`. Over a size, samples or time limit it is refused in words. A render still running after about 40 s answers `status: "pending"`: send the same call again to read the file. The trace runs at the server's lowest processor priority, so other runs on the server stay quick; when the server gives it less than half the processor time its threads ask (a busy or throttled machine), the file's warnings, and a render stopped at the time limit, say so. A host that renders on a render machine of its own refuses in words when that machine is busy or out of reach: nothing is saved; send the call again in a minute. Modeled parts are traced from their solids, as the 3D viewer draws them; if the server can't load its solid geometry engine, the file's warnings say so.
+
+```ts
+renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo
+```
+
+Topics: rendering, render, still, final render, presentation render, path tracing, pathtracer, path traced, photorealistic, image, png, picture, hero shot, time of day, sun, exposure, download, export image, dusk, night, emissive, glow, lights, pending
+
+Search phrases: render a still, final quality render, path traced still, presentation render, dusk render with lights, long render pending
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["view"] },
+  parameters: {},
+  run(ctx) {
+    const entry = rendering.realisticView(ctx, { name: "Entry at dusk", eye: [units.ft(-30), units.ft(-40), units.ft(6)], target: [units.ft(20), units.ft(10), units.ft(8)] });
+    const still = rendering.renderStill(ctx, { view: entry, width: 1280, height: 720, samples: 32, timeOfDay: 16.5, dayOfYear: 355, exposure: 0.3, fileName: "entry-dusk.png" });
+    ctx.report("Still", still);
+  },
+});
+```
+
+</details>
+
+## rendering.renderFlythrough
+
+Renders a camera path on the server as a ZIP of path-traced PNG frames (with `flythrough.json` and an ffmpeg line), saved as an export row with `download_url`. Glowing emissive materials light the frames as in a still. Frames, fps, size and samples are capped; over a cap it is refused in words. A render still running after about 40 s answers `status: "pending"`: send the same call again to read the file.
+
+```ts
+renderFlythrough(ctx: ScriptContext, spec: RenderFlythroughSpec): RenderJobInfo
+```
+
+Topics: rendering, render, flythrough, fly-through, animation, video, frames, image sequence, png sequence, zip, camera path, path tracing, download, mp4, webm
+
+Search phrases: render a flythrough, render camera path frames
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const path = rendering.cameraPath(ctx, {
+      name: "Approach",
+      keyframes: [
+        { timeSec: 0, eye: [units.ft(-80), units.ft(-60), units.ft(30)], target: [units.ft(20), units.ft(10), units.ft(8)] },
+        { timeSec: 4, eye: [units.ft(-20), units.ft(-50), units.ft(8)], target: [units.ft(20), units.ft(10), units.ft(8)] },
+      ],
+    });
+    const video = rendering.renderFlythrough(ctx, { path, width: 640, height: 360, samples: 4, fps: 12, timeOfDay: 10 });
+    ctx.report("Flythrough", video);
+  },
+});
+```
+
+</details>
+
 ## rendering.saveFlythrough
 
 Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target), travel and hold seconds, a caption per shot, full-frame title cards and a soundtrack address. It is stored on a 3D view that Render Export lists, previews and exports as WebM with captions burned in and the soundtrack mixed in. Returns the view id; the same id replaces it.
@@ -1102,7 +1170,7 @@ export default defineScript({
 
 ## rendering.importSiteDemGrid
 
-Converts a WGS84 gridded DEM elevation raster into a native `civil.grading_surface` TIN anchored to `site.location`.
+Import a WGS84 DEM as a Civil grading surface. A complete demSource grid keeps every point, source resolution and sample spacing. Open-Elevation stays at 7 by 7. The opt-in Copernicus GLO-30 DSM targets 30 m with 7 to 61 samples per axis. Both are approximate and unsuitable for survey. Missing coverage withholds terrain. Use site-dem-grid for the offline C-001 comparison.
 
 ```ts
 importSiteDemGrid(ctx: ScriptContext, demGrid: DemElevationGrid, opts?: ImportSiteDemGridOptions): { readonly surfaceId: string; readonly pointCount: number }
@@ -1110,18 +1178,44 @@ importSiteDemGrid(ctx: ScriptContext, demGrid: DemElevationGrid, opts?: ImportSi
 
 Topics: rendering, site, context, dem, terrain, elevation, tin, grading
 
+Search phrases: site elevation grid, live DEM, terrain grid spacing, import terrain, open elevation, sample existing ground, DEM resolution, ridge profile, SRTM terrain
+
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+// Run with npm run example -- site-dem-grid. This fixed, synthetic DEM
+// matches the sampling exercise on C-001. It never contacts a provider.
+import { defineScript, rendering } from "@permitzip/bim-script";
+
 export default defineScript({
   kind: "layout",
-  reads: {},
   parameters: {},
+  reads: { levels: true, kinds: ["site", "civil.grading_surface"] },
   run(ctx) {
-    const demGrid = { cols: 2, rows: 2, boundsWgs84: { south: 37.5404, west: -77.4364, north: 37.541, east: -77.4356 }, elevationsM: [0, 0.5, 0.2, 0.8] };
-    const res = rendering.importSiteDemGrid(ctx, demGrid, { origin: { latitudeDeg: 37.5407, longitudeDeg: -77.436 }, name: "Existing Ground (DEM)", role: "existing" });
-    ctx.report("DEM TIN points", res.pointCount);
+    const id = "dem-ridge-fixture";
+    ctx.label("Compare terrain spacing on a synthetic ridge");
+    if (ctx.model.find(id)) {
+      ctx.report("Existing example retained", id);
+      return;
+    }
+    ctx.note({ publicNote: "Add the synthetic C-001 ridge as a proposed example surface. No surveyed elevations are implied." });
+    const ridge = [40, 42, 45, 48, 51, 49, 50, 53, 76, 66, 54, 50, 47, 43, 40, 39, 38, 39, 40, 42, 43];
+    const grid = {
+      cols: 21, rows: 21,
+      boundsWgs84: { south: 42.99729955341574, west: -80.00367913219884, north: 43.00270044658426, east: -79.99632086780116 },
+      elevationsM: Array.from({ length: 21 }, (_, r) => ridge.map(z => z + (r - 10) / 10)).flat(),
+      demSource: { kind: "synthetic" as const, provider: "Synthetic ridge", resolutionM: 30, spacingM: 30 },
+    };
+    const surface = rendering.importSiteDemGrid(ctx, grid, {
+      id, origin: { latitudeDeg: 43, longitudeDeg: -80 }, name: "C-001 ridge example", role: "proposed",
+    });
+    const peakM = Math.max(...ridge);
+    const coarsePeakM = Math.max(...Array.from({ length: 7 }, (_, k) => {
+      const i = k * 20 / 6;
+      const left = ridge[Math.floor(i)]!;
+      return left + (ridge[Math.ceil(i)]! - left) * (i % 1);
+    }));
+    ctx.report("Centre profile", { ...surface, peakM, coarsePeakM, missedRiseM: peakM - coarsePeakM });
   },
 });
 ```

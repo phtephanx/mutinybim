@@ -1,4 +1,4 @@
-import { elementsOfKind, hostVoidsOf, nextStoryLevel, type TrackKindRead, type BimElement, type ElementKindItem, type FacePair, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
+import { elementsOfKind, hostVoidsOf, nextStoryLevel, type TrackKindRead, type BimElement, type ElementKindItem, type FacePair, type KindSolidContext, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
 import { creationOnlyValueRefusal } from "./creation-only";
 
 /**
@@ -337,6 +337,125 @@ export function stairLayout(s: StairRecord, g: StairGeometry, z0: number): Stair
 }
 
 // ── geometry ────────────────────────────────────────────────────────────────
+
+/** The same native accessory blocks for the viewer and read-only coordination;
+ * the IFC body intentionally stays with its normal treads, risers and landings. */
+function stairDisplaySupplement(el: BimElement, ctx: KindSolidContext): KindSolidShape | null {
+  const raw: Record<string, unknown> = { ...el };
+  const values = typeof raw.values === "object" && raw.values !== null ? raw.values as Record<string, unknown> : undefined;
+  const specified = (key: string, legacy: string): unknown => values?.[key] ?? raw[legacy];
+  const supported = (v: unknown, choices: ReadonlySet<string>) => v === undefined || typeof v === "string" && choices.has(v.toLowerCase());
+  const nonnegative = (v: unknown) => v === undefined || typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const count = (v: unknown) => v === undefined || typeof v === "number" && Number.isInteger(v) && v >= 2 && v <= 10000;
+  // The viewer historically drew a default rail from legacy values. Only a
+  // complete-geometry caller refuses unknown or invalid authored inputs.
+  if (ctx.whole && (!supported(specified("architecture.stair_form","form"), STAIR_FORM_SET) ||
+    !supported(specified("architecture.stair_turn","turn"), STAIR_TURN_SET) ||
+    !nonnegative(specified("architecture.landing_depth_mm","landingDepthMm")) ||
+    !nonnegative(specified("architecture.well_gap_mm","wellGapMm")) ||
+    !count(specified("architecture.risers","risers")) || !count(specified("architecture.flight1_risers","flight1Risers")))) return null;
+  const stair = asStair(el);
+  if (!stair) return null;
+  const string = (key: string, field: string, fallback: string): string =>
+    (typeof values?.[key] === "string" ? String(values[key]) : typeof raw[field] === "string" ? String(raw[field]) : fallback).toLowerCase();
+  const number = (key: string, field: string) => typeof values?.[key] === "number" ? Number(values[key]) : typeof raw[field] === "number" ? Number(raw[field]) : undefined;
+  const form = string("architecture.stair_form","form","straight");
+  const risers = number("architecture.risers","risers");
+  const flight1 = number("architecture.flight1_risers","flight1Risers");
+  const landingDepthMm = number("architecture.landing_depth_mm","landingDepthMm");
+  const wellGapMm = number("architecture.well_gap_mm","wellGapMm");
+  const {landingDepthMm:_landing,wellGapMm:_gap,risers:_risers,flight1Risers:_flight,...base} = stair;
+  const display: StairRecord = {...base, form:form==="straight"||form==="l_shape"?form:"u_shape",
+    turn:string("architecture.stair_turn","turn","right")==="left"?"left":"right",
+    ...(risers!==undefined && risers>=2?{risers:Math.round(risers)}:{}),
+    ...(flight1!==undefined && flight1>=2?{flight1Risers:Math.round(flight1)}:{}),
+    ...(landingDepthMm!==undefined && (form!=="straight" || landingDepthMm>0)?{landingDepthMm}:{}),
+    ...(wellGapMm!==undefined?{wellGapMm}:{}),
+  };
+  const geom = stairGeometry(display, ctx.elements);
+  if (!geom || geom.runMm < 100) return null;
+  const floor = elevationOf(ctx.elements, stair.levelId);
+  if (floor === null) return null;
+  if (ctx.whole && (!(stair.widthMm > 0 && geom.risers <= 10000) ||
+    ![geom.runMm, geom.heightMm, stair.widthMm, floor].every(Number.isFinite))) return null;
+  const layout = stairLayout(display, geom, floor);
+  const railEdges = layout.landings.flatMap((land) => {
+    // Preserve the straight resting landing edges' original orientation for post placement.
+    const [a,b,c,d] = land.outline;
+    const edges = layout.form === "straight" && a && b && c && d ? [[a,d],[b,c]] as const : land.openEdges;
+    return edges.map(([a,b]) => ({a,b,z:land.zTop}));
+  });
+
+  const railH = 915; // 36" code handrail height
+  const barHalf = 18;
+  const blocks: Array<Extract<KindSolidShape,{form:"prisms"}>["blocks"][number]> = [];
+
+  for (const f of layout.flights) {
+    const halfW = f.widthMm / 2;
+    const fRise = f.z1 - f.z0;
+    const pitch = fRise / Math.max(1, f.runMm);
+    const tilt = { at: f.start, rise: { x: f.u.x * pitch, y: f.u.y * pitch } };
+    const railW = Math.min(36 / Math.max(1, halfW), 0.09);
+    const at = (d: number, side: number): Vec2 => ({
+      x: f.start.x + f.u.x * d + f.n.x * halfW * side,
+      y: f.start.y + f.u.y * d + f.n.y * halfW * side,
+    });
+    // Close the top riser solidly up to f.z1 in 3D (flush with the landing / upper floor slab)
+    // without adding an extra block to the kernel/IFC body so IFC round-trip preserves exact step counts.
+    const capMm = Math.min(60, f.runMm * 0.05);
+    if (capMm > 1) {
+      blocks.push({
+        outline: [at(f.runMm - capMm, 1), at(f.runMm, 1), at(f.runMm, -1), at(f.runMm - capMm, -1)],
+        z0: Math.max(f.z0, f.z1 - 215),
+        z1: f.z1,
+        finishRole: "body",
+      });
+    }
+    for (const side of [-1, 1] as const) {
+      const sOut = side;
+      const sIn = side * (1 - railW * 2);
+      blocks.push({ outline: [at(0, sOut), at(f.runMm, sOut), at(f.runMm, sIn), at(0, sIn)], z0: f.z0 + railH - 42, z1: f.z0 + railH, tilt0: tilt, tilt1: tilt });
+      blocks.push({ outline: [at(0, sOut), at(f.runMm, sOut), at(f.runMm, sIn), at(0, sIn)], z0: f.z0 + railH * 0.52 - 16, z1: f.z0 + railH * 0.52 + 16, tilt0: tilt, tilt1: tilt });
+      const posts = Math.max(3, Math.round(f.runMm / 1100) + 1);
+      const stepDrop = Math.min(200, fRise / Math.max(2, Math.round(f.runMm / 280) + 1));
+      for (let i = 0; i < posts; i++) {
+        const frac = i / (posts - 1);
+        const d0 = Math.max(0, frac * f.runMm - barHalf);
+        const d1 = Math.min(f.runMm, d0 + barHalf * 2);
+        const baseZ = f.z0 + frac * fRise;
+        blocks.push({ outline: [at(d0, sOut), at(d1, sOut), at(d1, sIn), at(d0, sIn)], z0: Math.max(f.z0, baseZ - stepDrop - 20), z1: baseZ + railH - 36 });
+      }
+    }
+  }
+
+  for (const edge of railEdges) {
+    const ex = edge.b.x - edge.a.x;
+    const ey = edge.b.y - edge.a.y;
+    const elen = Math.hypot(ex, ey);
+    if (elen < 40) continue;
+    const eux = ex / elen;
+    const euy = ey / elen;
+    const enx = -euy * barHalf;
+    const eny = eux * barHalf;
+    const rect = (d0: number, d1: number): Vec2[] => [
+      { x: edge.a.x + eux * d0 + enx, y: edge.a.y + euy * d0 + eny },
+      { x: edge.a.x + eux * d1 + enx, y: edge.a.y + euy * d1 + eny },
+      { x: edge.a.x + eux * d1 - enx, y: edge.a.y + euy * d1 - eny },
+      { x: edge.a.x + eux * d0 - enx, y: edge.a.y + euy * d0 - eny },
+    ];
+    blocks.push({ outline: rect(0, elen), z0: edge.z + railH - 42, z1: edge.z + railH });
+    blocks.push({ outline: rect(0, elen), z0: edge.z + railH * 0.52 - 16, z1: edge.z + railH * 0.52 + 16 });
+    const posts = Math.max(2, Math.round(elen / 1100) + 1);
+    for (let i = 0; i < posts; i++) {
+      const d = (i / (posts - 1)) * elen;
+      const d0 = Math.max(0, d - barHalf);
+      const d1 = Math.min(elen, d0 + barHalf * 2);
+      blocks.push({ outline: rect(d0, d1), z0: edge.z - 20, z1: edge.z + railH - 36 });
+    }
+  }
+
+  return blocks.length ? {form:"prisms",blocks,category:"structure",role:"architecture"} : null;
+}
 
 function hull(points: readonly Vec2[]): Vec2[] {
   const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
@@ -807,6 +926,7 @@ function checkedStairRun(s: StairRecord, elements: Elements, trackRead?: TrackKi
 }
 
 export const STAIR_KIND_ROW: ElementKindItem = {
+  displaySupplement: stairDisplaySupplement,
   kind: STAIR_KIND,
   label: "Stair",
   nature: "physical",

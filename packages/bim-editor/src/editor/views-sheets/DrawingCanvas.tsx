@@ -1,5 +1,7 @@
 'use client'
 
+import { AlignmentGuides } from './AlignmentGuides'
+import { sheetAlignmentGuides, snapSheetDelta, viewportFrameSize } from '@permitzip/bim-kernel'
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -30,6 +32,8 @@ import { useDrawingZoom } from './drawing-zoom'
 import { NoteHandles, type NoteEdge } from './notes/NoteHandles'
 import { useNoteFonts } from './notes/note-fonts'
 import { PrintedPdfLayer } from './PrintedPdfLayer'
+import { SheetPdfDialog, usePdfPreviews } from './SheetPdf'
+import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { FigureProperties } from './FigureProperties'
 import type { SheetImages } from './use-sheet-images'
 import { EditingViewIndicator } from './EditingViewIndicator'
@@ -108,7 +112,7 @@ import { useRedlineReview } from './use-redline-review'
 import { redlineReviewRequest, type RedlineReviewRequest } from './redline-review'
 import type { BranchChannel } from '../branches/useBranches'
 import { DEFAULT_MARKUP_BRUSH, SHEET_MARKUP_SHORTCUT, applyMarkupShortcut, hitTestMarkupStroke, recognizeSmartShape, simplifyMarkupStroke, type MarkupBrushState } from './markup-tools'
-import { printSheetPdf } from './print-sheet'
+import { printSheetPdf, type PrintBackgrounds } from './print-sheet'
 
 const NoteEditor = dynamic(() => import('./notes/NoteEditor').then((m) => m.NoteEditor), { ssr: false })
 const CalcBlockProperties = dynamic(() => import('../calc-sheets/CalcBlockProperties').then((m) => m.CalcBlockProperties), { ssr: false })
@@ -219,6 +223,8 @@ interface Props {
   readonly onActivity?: (activity: Presence['activity']) => void
   /** Linked-model linework per view id, drawn under each view as it prints. */
   readonly backgrounds?: ViewBackgrounds
+  readonly printBackgrounds?: PrintBackgrounds
+  readonly backgroundNotice?: string
   /** Show the printed PDF itself over the paper (same writer as Print PDF). */
   readonly printedPreview?: boolean
   /** Draft settings and the pending modify operation, shared with the ribbon; the canvas keeps its own when absent. */
@@ -232,6 +238,7 @@ interface Props {
   /** Extra properties for the view of a selected viewport (a schedule's panel and template), under the viewport's own. */
   readonly viewportProperties?: (viewId: string) => React.ReactNode
   /** Pictures on sheets: their screen links, print bytes and upload (the host app workspace files). */
+  readonly pdfProject?: { projectId: string; files?: EditorDataHost['drawingFiles'] }
   readonly sheetImages?: SheetImages | null
   /** Select this drawn item (a chart or picture just placed); a new object each time asks again. */
   readonly focusItem?: { readonly id: string } | null
@@ -356,7 +363,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, pdfProject, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
   const [printStatus, setPrintStatus] = useState<HTMLDivElement | null>(null)
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -397,6 +404,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   /** Active graphics snap indicator while dragging callout grips, editing a boundary, or sketching a P-line. */
   const [activeSnap, setActiveSnap] = useState<GraphicsSnapHit | null>(null)
   const noteFonts = useNoteFonts()
+  const [pdfDrop, setPdfDrop] = useState<{ file: File; at: Vec2; sheetId: string } | null>(null)
   const [dropHint, setDropHint] = useState(false)
   /** The viewport opened for editing in place on the sheet (double-click). If it leaves the sheet, sheet editing resumes. */
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -435,8 +443,9 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
         : drag?.kind === 'items-move' && drag.started && drag.ids.length === 1 && model.elements[drag.ids[0]!]?.kind === 'drawing_item' && Boolean((model.elements[drag.ids[0]!] as DrawingItem).dim)
           ? drag.ids[0]!
           : null)
+  const previews = usePdfPreviews(drawn.scene?.images)
   const imageHref = sheetImages?.url
-  const svg = useMemo(() => (drawn.scene ? sceneToSvg(drawn.scene, { ...(liveNoteId ? { hideNoteIds: new Set([liveNoteId]) } : {}), ...(imageHref ? { imageHref } : {}) }) : ''), [drawn.scene, liveNoteId, imageHref])
+  const svg = useMemo(() => (drawn.scene ? sceneToSvg(drawn.scene, { pdfPreview: id => previews.get(id)?.url ?? null, ...(liveNoteId ? { hideNoteIds: new Set([liveNoteId]) } : {}), ...(imageHref ? { imageHref } : {}) }) : ''), [drawn.scene, liveNoteId, imageHref, previews])
   const paper = drawn.scene?.paper ?? { x: 1, y: 1 }
   const frame = drawn.frame
   const zoomControl = useDrawingZoom(scrollRef, paperRef, paper)
@@ -550,6 +559,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   }, [model, sheet])
 
   const active = activeId ? placed.find((p) => p.viewport.id === activeId) ?? null : null
+  const grid = useMemo(() => sheet?.kind === 'sheet' && !active ? sheetAlignmentGuides(sheet) : null, [sheet, active])
   const activeDrafting = active?.view.viewType === 'detail'
   const targetView = target.kind === 'detail' ? model.elements[target.viewId] : undefined
   const openView = targetView?.kind === 'view' && !targetView.deleted ? targetView : null
@@ -630,13 +640,17 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   const draftingSnapActive = isDraftShape(tool) || draft.pending !== null
   const snaps = useMemo<SnapPoint[]>(() => {
     if (!annotatedView || (tool !== 'dimension' && !dimSelected && !draftingSnapActive)) return []
-    const own = snapPoints(model, annotatedView, items, toPaperPoint)
+    const own = snapPoints(model, annotatedView, items, toPaperPoint, { serverFeatures: modelEdit?.serverFeatures })
     // A linked model's walls too: dimensions and detail lines snap to linked walls cleanly.
     return linkedReference.status === 'ready' ? [...own, ...linkedDimensionAnchors(linkedReference.index, model, annotatedView, toPaperPoint)] : own
-  }, [model, annotatedView, items, toPaperPoint, tool, dimSelected, draftingSnapActive, linkedReference])
+  }, [model, annotatedView, items, toPaperPoint, tool, dimSelected, draftingSnapActive, linkedReference, modelEdit?.serverFeatures])
   const [hoverSnap, setHoverSnap] = useState<SnapPoint | null>(null)
   const [tagHover, setTagHover] = useState<{ readonly hit: TagTargetHit; readonly head: Vec2; readonly label: string } | null>(null)
   const snapReach = SNAP_REACH_MM / Math.max(zoom, 0.25)
+  const snapTravel = (box: Rect, from: Vec2, to: Vec2): Vec2 => {
+    const delta = snapSheetDelta(grid, box, { x: to.x - from.x, y: to.y - from.y }, snapReach)
+    return { x: from.x + delta.x, y: from.y + delta.y }
+  }
   /** Drawn items picked besides the selection (Shift+click), for modify operations on several. */
   const [alsoPicked, setAlsoPicked] = useState<readonly string[]>([])
   /** Sheet viewports picked besides the selection (Shift+click), for moving or removing several together. */
@@ -1806,6 +1820,11 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
       case 'note-new':
         setDrag({ ...drag, b: at })
         break
+      case 'move': {
+        const box = grid && !e.altKey && dragStarted(drag.from, at, pxPerMm) ? placed.find(p => p.viewport.id === drag.id)?.rect : null
+        setDrag({ ...drag, to: box ? snapTravel(box, drag.from, at) : at })
+        break
+      }
       case 'items-move': {
         if (!drag.started && !dragStarted(drag.from, at, pxPerMm)) break
         if (!canEdit) {
@@ -1822,13 +1841,30 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
           if (Math.abs(dy) < 1.5 && Math.abs(dx) > 3) snappedTo = { x: snappedTo.x, y: drag.from.y }
           else if (Math.abs(dx) < 1.5 && Math.abs(dy) > 3) snappedTo = { x: drag.from.x, y: snappedTo.y }
         }
+        if (grid && !e.altKey) {
+          const firstId = drag.ids[0]
+          const item = firstId === undefined ? undefined : model.elements[firstId]
+          const box = item?.kind === 'drawing_item' && item.shape !== 'markup' ? itemHitBox(item) : null
+          if (box) {
+            const snapped = snapTravel({ min: box, max: { x: box.x + box.w, y: box.y + box.h } }, drag.from, snappedTo)
+            if (!orthoOn || trackBaseDeg === 0) snappedTo = {
+              x: orthoOn && snappedTo.x === drag.from.x ? drag.from.x : snapped.x,
+              y: orthoOn && snappedTo.y === drag.from.y ? drag.from.y : snapped.y,
+            }
+          }
+        }
         setDrag({ ...drag, started: true, to: snappedTo })
         break
       }
       case 'note-size':
         setDrag({ ...drag, frame: resizeFrame(drag.start, drag.edge, { x: at.x - drag.from.x, y: at.y - drag.from.y }) })
         break
-      case 'frame':
+      case 'frame': {
+        const grip = handlePoint(drag.start, drag.handle, false)
+        const delta = snapSheetDelta(e.altKey ? null : grid, { min: grip, max: grip }, { x: at.x - drag.from.x, y: at.y - drag.from.y }, snapReach)
+        setDrag({ ...drag, rect: dragRect(drag.start, drag.handle, delta, MIN_FRAME_MM, false) })
+        break
+      }
       case 'crop':
         setDrag({ ...drag, rect: dragRect(drag.start, drag.handle, { x: at.x - drag.from.x, y: at.y - drag.from.y }, MIN_FRAME_MM, false) })
         break
@@ -1938,7 +1974,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
             : d.grip.kind.startsWith('callout-')
               ? 'resize callout and sync enlarged plan crop'
               : d.grip.kind === 'frame-corner'
-                ? `resize ${item.figure?.kind === 'image' ? 'picture' : 'chart'}`
+                ? `resize ${item.figure?.kind === 'pdf' ? 'PDF' : item.figure?.kind === 'image' ? 'picture' : 'chart'}`
                 : d.grip.kind === 'tag-head'
                   ? 'move the tag'
                   : d.grip.kind.startsWith('leader')
@@ -2129,6 +2165,16 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
 
   const onDrop = (e: React.DragEvent<HTMLDivElement>) => {
     setDropHint(false)
+    const file = e.dataTransfer.files?.[0]
+    if (file && target.kind === 'sheet' && !active) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!canEdit) { toast.error(blockedReason); return }
+      if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { toast.error('Drop a PDF file on the sheet.'); return }
+      const at = paperAt(e.clientX, e.clientY)
+      if (at) setPdfDrop({ file, at, sheetId: target.sheetId })
+      return
+    }
     const viewId = e.dataTransfer.getData(VIEW_DRAG_TYPE)
     if (!viewId || target.kind !== 'sheet') return
     e.preventDefault()
@@ -2140,7 +2186,8 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
     const view = model.elements[viewId]
     if (!at || view?.kind !== 'view') return
     const id = newId('vp')
-    if (send({ type: 'place_viewport', viewportId: id, sheetId: target.sheetId, viewId, center: at }, `place ${view.name}`)) {
+    const center = grid && !e.altKey ? snapTravel(rectFromCenter(at, viewportFrameSize(model, view, view.props?.scale ?? DEFAULT_PLAN_SCALE)), at, at) : at
+    if (send({ type: 'place_viewport', viewportId: id, sheetId: target.sheetId, viewId, center }, `place ${view.name}`)) {
       setSelection({ kind: 'viewport', id })
       toast.success(`${view.name} placed at ${scaleLabel(view.props?.scale ?? DEFAULT_PLAN_SCALE, unitSystemOf(model))}. Double-click it to edit the view on the sheet.`)
     }
@@ -2437,6 +2484,11 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   return (
     <div className="flex h-full min-h-0">
       <div className="relative flex min-w-0 flex-1 flex-col">
+        {target.kind === 'sheet' && backgroundNotice && (
+          <div className="shrink-0 border-b border-warning-300 bg-warning-50 px-3 py-1.5 text-xs text-warning-800" role="alert" data-testid="sheet-background-notice">
+            {backgroundNotice}
+          </div>
+        )}
         <DrawingTools>
           {!onToolChange && (
           <ToggleGroup type="single" size="sm" variant="outline" value={tool} onValueChange={(v) => v && setTool(tools.find((t) => t.tool === v)?.tool ?? 'select')} aria-label="Drawing tools">
@@ -2505,7 +2557,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
                           onSelect={() => {
                             if (target.kind !== 'sheet') return
                             checkMarkupOwners(true)
-                            void printSheetPdf(model, target.sheetId, sheetTitle, backgrounds, sheetImages?.source ?? null, undefined, {
+                            void printSheetPdf(model, target.sheetId, sheetTitle, printBackgrounds ?? backgrounds, sheetImages?.source ?? null, undefined, {
                               includeMarkups: true,
                               includeResolvedMarkups: markupBrush.showResolved,
                             })
@@ -2688,7 +2740,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
           ref={scrollRef}
           className="relative min-h-0 flex-1 touch-none overflow-hidden overscroll-contain data-[space-pan=true]:cursor-grab data-[panning]:cursor-grabbing"
           onDragOver={(e) => {
-            if (target.kind === 'sheet' && !active && e.dataTransfer.types.includes(VIEW_DRAG_TYPE)) {
+            if (target.kind === 'sheet' && !active && (e.dataTransfer.types.includes(VIEW_DRAG_TYPE) || e.dataTransfer.types.includes('Files'))) {
               e.preventDefault()
               e.dataTransfer.dropEffect = 'copy'
               setDropHint(true)
@@ -2706,6 +2758,12 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
           }}
         >
           {drawingMenu.element}
+          {pdfDrop && sheet?.kind === 'sheet' && pdfDrop.sheetId === sheet.id && (
+            <SheetPdfDialog sheet={sheet} initial={pdfDrop} projectId={pdfProject?.projectId ?? ''} files={pdfProject?.files}
+              submit={submit} close={() => setPdfDrop(null)} placed={id => { setPdfDrop(null); setSelection({ kind: 'item', id }) }} />
+          )}
+          {drawn.scene?.images?.some(im => im.pdf?.fileId && sheetImages?.errors.has(im.pdf.fileId)) && <p role="alert" className="absolute z-20 bg-background p-2">Source PDF missing or inaccessible. Printing uses the saved page.</p>}
+          {[...previews].some(([, value]) => !value.url) && <p role="alert" className="absolute z-20 bg-background p-2">PDF preview unavailable. Check the source before printing.</p>}
           <SelectionContextMenu at={tagMenuAt} onClose={() => setTagMenuAt(null)} selectionLabel={selectedIds.length === 1 ? 'Tag' : `${selectedIds.length} items`} tags={tagElbows.menu} />
           <div
             className={`bg-white shadow-lg ring-1 ${dropHint ? 'ring-2 ring-primary' : 'ring-border'}`}
@@ -2728,6 +2786,11 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
                   frame={`${zoomControl.paperStyle.left}:${zoomControl.paperStyle.top}:${zoomControl.paperStyle.width}`}
                 />
               </div>
+            )}
+            {grid && (
+              <svg className="pointer-events-none absolute inset-0 h-full w-full print:hidden" viewBox={`0 0 ${paper.x} ${paper.y}`}>
+                <AlignmentGuides grid={grid} />
+              </svg>
             )}
             {target.kind === 'sheet' && (
               <SheetMarkupLayer

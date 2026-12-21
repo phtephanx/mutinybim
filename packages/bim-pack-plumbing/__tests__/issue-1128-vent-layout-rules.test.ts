@@ -375,6 +375,27 @@ describe("wet-vent-order (IPC 912.2.1)", () => {
 });
 
 describe("wet-vent-connections (IPC 912.1)", () => {
+  it.each([6, 18])("a P-trap on the arm dry vented at %i ft preserves the other floor sink's wet-vent finding", (first) => {
+    const b = new VentBuilding();
+    trunk(b);
+    const sink = fixtureType("Floor sink", { dfu: 2, wasteIn: 3 });
+    for (const x of [6, 18]) {
+      onTrunk(b, `sink-${x}`, "pt-floor-sink", sink, x * FT, 5, { sizeIn: 3 });
+      b.ok({ type: "place_run_accessory", accessoryId: `trap-${x}`, segmentId: `sink-${x}-d-s2`, atMm: 20 * IN, family: "dwv.p_trap" });
+    }
+    const vent = (x: number) => b.ok({
+      type: "route_run", idPrefix: `vent-${x}`, levelId: "lvl-1", domain: "pipe", size: PVC(2), system: VENT, elevationMm: 12 * FT,
+      from: { kind: "run_branch", segmentId: `sink-${x}-d-s2`, face: "top" }, points: [{ x: x * FT, y: -2 * FT, elevationMm: 12 * FT }],
+    });
+    const other = first === 6 ? 18 : 6;
+    vent(first);
+    const found = of(checkVentLayout(b.head), "wet-vent-connections");
+    expect(found.map((f) => f.anchorId).sort()).toEqual(["sink-18", "sink-6"]);
+    expect(lint(b.head).filter((f) => f.rule === "wet-vent-connections")).toHaveLength(2);
+    vent(other);
+    expect(codes(b.head, "wet-vent-connections")).toEqual([]);
+  });
+
   it("two fixture drains that join each other before the wet vent are reported; each on its own is not", () => {
     const shared = new VentBuilding();
     trunk(shared);

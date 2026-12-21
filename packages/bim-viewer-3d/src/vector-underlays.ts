@@ -110,7 +110,7 @@ export function buildVectorUnderlayBatches(
 }
 
 /** Materialize `VectorUnderlayBatch` items into Three.js `LineSegments` children under `root`. */
-export function mountVectorUnderlays(root: THREE.Group, batches: readonly VectorUnderlayBatch[], foregroundRenderOrder: number): number {
+export function mountVectorUnderlays(root: THREE.Group, batches: readonly VectorUnderlayBatch[], foregroundRenderOrder: number, adapt: (material: THREE.LineBasicMaterial) => THREE.LineBasicMaterial = (m) => m): number {
   for (const child of [...root.children]) {
     root.remove(child);
     if (child instanceof THREE.LineSegments) {
@@ -125,13 +125,13 @@ export function mountVectorUnderlays(root: THREE.Group, batches: readonly Vector
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(batch.positions, 3));
     geometry.setAttribute("color", new THREE.BufferAttribute(batch.colors, 3));
-    const material = new THREE.LineBasicMaterial({
+    const material = adapt(new THREE.LineBasicMaterial({
       vertexColors: true,
-      transparent: batch.opacity < 0.99,
+      transparent: true,
       opacity: batch.opacity,
       depthTest: !batch.foreground,
       depthWrite: false,
-    });
+    }));
     const lines = new THREE.LineSegments(geometry, material);
     lines.name = `cad-underlay:${batch.underlayId}`;
     lines.renderOrder = batch.foreground ? foregroundRenderOrder : 1;

@@ -3,12 +3,11 @@
 import { z } from "zod";
 import { defineCalc, type CalcIssue, type CalcStep, type CalcValue } from "@permitzip/bim-calc";
 import { siteOf, spacesOfZone, zonesServedBy, type ElementId } from "@permitzip/bim-kernel";
-import { convert, to } from "@permitzip/bim-units";
+import { convert } from "@permitzip/bim-units";
 import {
   evaluateAnalyticalDesignDaySpaces,
   extractThermalEnvelopeAndAssumptions,
 } from "@permitzip/bim-pack-thermal";
-import { registeredVentilationReader } from "./ventilation/kernel-seam";
 
 function round2(v: number): number {
   const r = Math.round(v * 100) / 100;
@@ -81,7 +80,7 @@ const input = z.object({
 
 export const thermalDesignDayLoadsCalc = defineCalc({
   id: "mech.thermal_design_day_loads",
-  version: "1.0.0",
+  version: "1.0.1",
   domain: "mechanical",
   title: "Design-day HVAC heating & cooling loads (ASHRAE heat-balance reference)",
   summary:
@@ -97,7 +96,6 @@ export const thermalDesignDayLoadsCalc = defineCalc({
     }
     const site = siteOf(model);
     const allConds = site.designConditions ?? [];
-    const ventReader = registeredVentilationReader();
 
     let allowedIds: Set<string> | null = null;
     if (args.space_ids && args.space_ids.length > 0) {
@@ -123,13 +121,8 @@ export const thermalDesignDayLoadsCalc = defineCalc({
       ...(args.indoor_rh_pct !== undefined ? { indoorRelativeHumidity: args.indoor_rh_pct / 100 } : {}),
       ...(args.supply_delta_t_f !== undefined ? { supplyAirDeltaTC: (args.supply_delta_t_f * 5) / 9 } : {}),
       ...(args.infiltration_ach !== undefined ? { infiltrationAch: args.infiltration_ach } : {}),
-      outdoorAirM3PerSForSpace: (spaceId) => {
-        const sv = ventReader?.space(model.elements, spaceId);
-        const gov = sv ? sv.standards[sv.governing.standard] : null;
-        return gov?.voz !== null && gov?.voz !== undefined
-          ? convert(Math.max(0, to(gov.voz, "cfm")), "cfm", "m3/s")
-          : undefined;
-      },
+      // Design outdoor air is the evaluator's default: the governing ventilation result (Voz) from the
+      // registered outdoor-air reader, the same figure the EnergyPlus export writes for each zone.
     });
 
     const boundariesBySpace = new Map(evaluated.boundaries.spaces.map((s) => [s.spaceId, s]));

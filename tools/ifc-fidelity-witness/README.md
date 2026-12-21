@@ -20,8 +20,21 @@ python tools/ifc-fidelity-witness/verify.py synthetic-ifc-witness
 |---|---|
 | Native structure | A deck subclass, steel beam section, beam placement at +750 mm, original IFC classes and IDs, and retained world-space bounds. |
 | Native rooftop runs | Four duct bodies and their distribution systems, and six connector relations checked by owning product. |
-| Foreign structure | A level slab whose bounds match, a raised slab that now lands at its own height (it landed 400 mm low before #700), a source property not carried, and an unknown beam section left linked instead of fabricating its body. |
+| Foreign structure | A level slab whose bounds match, a raised slab that now lands at its own height (it landed 400 mm low before #700), a source property carried through the import, and an unknown beam section read as a measured rectangle without a guessed steel section. |
 | Foreign runs | Two converted duct shapes and system memberships, their expected native axes and lack of guessed connections, and a pipe without material that remains linked. |
+
+Each focused capture below has its own checker. Give every capture a new directory.
+
+| Capture | Checker | It checks |
+|---|---|---|
+| `run.ts <dir> --beams` | `verify_beams.py` | Level beams in feet and millimetres; sloped beams stay linked. |
+| `run.ts <dir> --pressure` | `verify_pressure.py` | Valve pressure settings and their units. |
+| `run.ts <dir> --classes` | `verify_classes.py` | Pump, meter, damper and proxy types. |
+| `run.ts <dir> --inline` | `verify_inline.py` | Inline accessories, their settings and their two links. |
+| `run.ts <dir> --campus` | `verify_campus.py` | Plumbing across three buildings, and a sloped native drain. |
+| `records.ts <dir>` | `verify_records.py` | Nonphysical records make no product. |
+| `terrain.ts <dir>` | `verify_terrain.py` | Both faces of two imported ground surfaces. |
+| `services.ts <dir>` | `verify_services.py`, then `mutate_services.py` | Pipes, accessories and insulation in four example exports, then altered copies that must be rejected. |
 
 The checker verifies every captured file against its SHA-256. It also alters
 actual IFC data in memory to confirm that a removed port relation, removed

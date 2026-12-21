@@ -1,4 +1,4 @@
-import { LampCeiling } from 'lucide-react'
+import LampCeiling from 'lucide-react/icons/lamp-ceiling'
 import { containsPoint, planeHeightAt, spaceAt, spaceLabel, spaceOutlines, type CeilingSlope, type Command, type ElementId, type ModelState, type Vec2 } from '@permitzip/bim-kernel'
 import { feetInches } from '../placement'
 import { parseFeet } from '../parse-feet'

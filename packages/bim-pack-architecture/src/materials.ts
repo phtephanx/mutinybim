@@ -327,6 +327,24 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     specificHeatJPerKgK: 1000,
   },
   {
+    // Interlocking half-round clay tiles laid in courses down the slope (mission, Spanish or barrel tile).
+    // The viewer draws a "tile" pattern on a barrel-tile id as rounded courses, not a flat grid.
+    id: "architecture.clay_barrel_tile",
+    name: "Clay Barrel Roof Tile",
+    category: "roof",
+    color: "#b5643c",
+    roughness: 0.82,
+    metalness: 0,
+    pattern: "tile",
+    planCutFill: "#c8a08a",
+    planCutHatch: "diagonal",
+    // Thermal properties: ISO 10456:2007 Table 3, clay tiles.
+    thermalConductivityWPerMK: 1,
+    densityKgPerM3: 2000,
+    specificHeatJPerKgK: 800,
+    reflectance: 0.24,
+  },
+  {
     id: "architecture.batt_insulation",
     name: "Mineral Wool Batt Insulation",
     category: "insulation",

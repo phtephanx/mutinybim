@@ -9,6 +9,41 @@ export const cross = (a: Vec2, b: Vec2): number => a.x * b.y - a.y * b.x;
 export const length = (a: Vec2): number => Math.hypot(a.x, a.y);
 export const distance = (a: Vec2, b: Vec2): number => length(sub(a, b));
 
+function turn(o: Vec2, a: Vec2, b: Vec2): number {
+  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+/** Counter-clockwise convex hull (monotone chain); duplicates dropped. */
+export function convexHullCcw(points: readonly Vec2[]): Vec2[] {
+  const pts = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  if (pts.length < 3) return pts;
+  const lower: Vec2[] = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && turn(lower[lower.length - 2] as Vec2, lower[lower.length - 1] as Vec2, p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: Vec2[] = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i] as Vec2;
+    while (upper.length >= 2 && turn(upper[upper.length - 2] as Vec2, upper[upper.length - 1] as Vec2, p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return [...lower, ...upper];
+}
+
+export function pointInOutline(q: Vec2, outline: readonly Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const a = outline[i];
+    const b = outline[j];
+    if (!a || !b) continue;
+    if (a.y > q.y !== b.y > q.y && q.x < ((b.x - a.x) * (q.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
 /** Shortest distance from a point to a polygon's edges (0 inside is not special: the edge distance). */
 export function distanceToOutline(q: Vec2, outline: readonly Vec2[]): number {
   let best = Number.POSITIVE_INFINITY;
@@ -22,6 +57,20 @@ export function distanceToOutline(q: Vec2, outline: readonly Vec2[]): number {
     best = Math.min(best, distance(q, { x: a.x + d.x * t, y: a.y + d.y * t }));
   }
   return best;
+}
+
+/** A rigid plan rotation. Preserve exact quarter turns so parallel faces
+ * remain parallel even when a closed contact is tested far along a rail. */
+export function rotatePlanVector(v: Vec2, degrees: number): Vec2 {
+  switch (degrees % 360) {
+    case 0: return { x: v.x, y: v.y };
+    case 90: case -270: return { x: -v.y, y: v.x };
+    case 180: case -180: return { x: -v.x, y: -v.y };
+    case 270: case -90: return { x: v.y, y: -v.x };
+  }
+  const angle = degrees * Math.PI / 180;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
 }
 
 export function unit(a: Vec2): Vec2 {

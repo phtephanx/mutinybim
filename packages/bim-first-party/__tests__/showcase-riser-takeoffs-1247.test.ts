@@ -29,6 +29,13 @@ describe("Showcase M-203: opposed takeoffs on a shaft riser (#1247)", () => {
     ]);
   });
 
+  it("the separate round riser connects to both sides of VD-203", () => {
+    const part = m.elements["m203-ea-vd-part"];
+    expect(part).toMatchObject({ kind: "part", mark: "VD-203" });
+    expect(m.elements["m203-ea-vd-riser-s1"]).toMatchObject({ links: { end: { elementId: part?.id, port: "in" } } });
+    expect(m.elements["m203-ea-vd-cut-s1"]).toMatchObject({ links: { start: { elementId: part?.id, port: "out" } } });
+  });
+
   it("the model holds them with no tap_spacing issue", () => {
     expect(validateModel(m).filter((i) => i.code === "tap_spacing")).toEqual([]);
   });

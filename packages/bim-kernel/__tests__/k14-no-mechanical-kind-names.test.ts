@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 14 guard (K14 step 5): the kernel's sources name no Mechanical
  * element kind. The unit, duct, tap, elbow and air terminal records are read

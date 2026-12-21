@@ -4,7 +4,7 @@ import { localShortcut } from '../escape-step'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Box, Cylinder, PenLine, Scissors, Rotate3D, ZoomIn, ZoomOut, Maximize2, Zap, Wind, Droplets, MousePointer2, GripVertical, Scan, ArrowLeft, ChevronLeft, ChevronRight, Copy, FlipVertical2, Plus, Redo2, RotateCcw, RotateCw, Save, Trash2, Undo2 } from 'lucide-react'
 import {
-  CONNECTOR_ROLES, PART_CATEGORIES, PART_CATEGORY_LABELS, allMaterials, connectorEndTypeTable, localBounds, materialOf,
+  CONNECTOR_ROLES, PART_CONNECTOR_LIMIT, PART_CATEGORIES, PART_CATEGORY_LABELS, allMaterials, connectorEndTypeTable, localBounds, materialOf,
   partTypeDefinitionSchema, partTypeImportReport, partTypeIssues, resolveDim, resolveGeometry, routeServiceChoices,
   type Dim, type ParamDef, type PartConnector, type PartPrimitive, type PartTypeDefinition as Definition,
 } from '@permitzip/bim-kernel'
@@ -350,7 +350,7 @@ function Ports({ def, update, index, pick, place, placing, report }: EditorField
     <Pager name="Port" items={list.map(conn => conn.label)} index={index} pick={pick} />
     <div className="flex flex-wrap gap-1">
       {(['duct','pipe','electrical'] as const).map(domain =>
-        <Button type="button" key={domain} size="sm" variant="outline" className="capitalize" disabled={list.length >= 24} onClick={() => {
+        <Button type="button" key={domain} size="sm" variant="outline" className="capitalize" disabled={list.length >= PART_CONNECTOR_LIMIT} onClick={() => {
           update({ connectors: [...list, newPort(domain, nextId(domain + '_',list), def)] })
           pick(list.length)
         }}><Plus />{domain}</Button>)}
@@ -533,7 +533,7 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
       update({ geometry: [...def.geometry,shape] })
       select('solid',def.geometry.length)
     } else if (id === 'duct' || id === 'pipe' || id === 'electrical') {
-      if (def.connectors.length >= 24) return
+      if (def.connectors.length >= PART_CONNECTOR_LIMIT) return
       const c = newPort(id, nextId(id + '_',def.connectors),def)
       if (hit) {
         const snapped = placeOnSurface(def,c,hit,tolerance ? snapMm : 0,tolerance)
@@ -604,7 +604,7 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
             </>}
             {onOpenSketch && <MoreShapes disabled={!!check.error} onChoose={action => setFailure(onOpenSketch(def,action))} />}
             {tools.map(({id,label,icon:Icon},i) => {
-              const full = i < 2 ? def.geometry.length >= 64 : def.connectors.length >= 24
+              const full = i < 2 ? def.geometry.length >= 64 : def.connectors.length >= PART_CONNECTOR_LIMIT
               return <Button type="button" size="sm" variant="ghost" key={id} data-testid={'add-' + id}
                 draggable={!!check.extent && !full} disabled={full || !check.extent} onClick={() => add(id)}
                 title={full ? 'No more space for this component' : 'Drag onto the part or click to add ' + label.toLowerCase()}

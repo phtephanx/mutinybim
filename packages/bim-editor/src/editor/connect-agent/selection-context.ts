@@ -41,3 +41,12 @@ export function assistantSelectionPrompt(context: AssistantSelectionContext): st
     'My request: ',
   ].join('\n')
 }
+
+/** Drop a draft as soon as its visible target changes, even before a copy attempt. */
+export function sameAssistantTarget(context: AssistantSelectionContext, projectId: string, modelId: string | null, open: OpenItem, ids: readonly string[]): boolean {
+  if (context.project_id !== projectId || context.model_id !== modelId) return false
+  const view = context.view
+  if (open.kind === 'model' ? view.kind !== open.mode : !('id' in view) || open.kind !== view.kind || open.id !== view.id) return false
+  const selected = new Set(ids)
+  return selected.size === context.element_ids.length && context.element_ids.every((id) => selected.has(id))
+}

@@ -28,6 +28,7 @@ import { DISTRIBUTION_FORM_ROWS } from "./schedules/distribution-forms";
 import { electricalAdapter, freePositionGroups } from "./connections/adapter";
 import { existingCircuitRefusal } from "./connections/panel";
 import { executeServiceLayoutCommand, isServiceLayoutCommand, serviceLayoutCommandSchemas } from "./connections/service-layout";
+import { copyWallFaceDeviceCommandSchema, executeCopyWallFaceDeviceCommand, isCopyWallFaceDeviceCommand } from "./connections/wall-face-device-copy";
 import { electricalDiagramGraph, utilityNodeFor } from "./diagrams/electrical-graph";
 import { LINK_TYPE_CATALOG_POINT, type LinkTypeCatalogRow } from "./fields/feeder-types";
 import { ELECTRICAL_FIELD_RESOLVER } from "./fields/electrical-resolver";
@@ -165,6 +166,15 @@ const SERVICE_LAYOUT_COMMAND: PackCommandDef = {
   execute(model, command) {
     if (!isServiceLayoutCommand(command)) refuse("invalid_value", `${command.type} isn't a service layout`);
     return executeServiceLayoutCommand(model, command);
+  },
+};
+
+const WALL_FACE_DEVICE_COPY_COMMAND: PackCommandDef = {
+  type: "copy_wall_face_device_with_branch",
+  schema: copyWallFaceDeviceCommandSchema,
+  execute(model, command) {
+    if (!isCopyWallFaceDeviceCommand(command)) refuse("invalid_value", `${command.type} isn't a wall-face device copy`);
+    return executeCopyWallFaceDeviceCommand(model, command);
   },
 };
 
@@ -319,7 +329,7 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DISCIPLINE_POINT, ELECTRICAL_DISCIPLINES),
   contribute(CLASS_POINT, ELECTRICAL_CLASSES),
   contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET]),
-  contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND]),
+  contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND, WALL_FACE_DEVICE_COPY_COMMAND]),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(DERIVED_ZONE_RULE_POINT, [DEDICATED_SPACE]),
   contribute(LINK_TYPE_CATALOG_POINT, [FEEDER_TYPES]),

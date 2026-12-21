@@ -56,6 +56,25 @@ export class CameraPlacement {
     this.opened3d.add(viewer)
   }
 
+  /** Guard an opening while the saved view loads and while its camera moves.
+   * A cancelled download can never move the viewer, so release it immediately.
+   * An issued move can still settle and must keep its gate until it finishes. */
+  startView() {
+    const token = this.start()
+    const finish = () => this.finish(token)
+    let cancelled = false
+    let moving = false
+    return {
+      get cancelled() { return cancelled },
+      beginMove() { moving = true },
+      cancel() {
+        cancelled = true
+        if (!moving) finish()
+      },
+      finish,
+    }
+  }
+
   start(): number {
     const token = ++this.next
     this.active.add(token)

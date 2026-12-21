@@ -564,6 +564,19 @@ describe("OS bedrock: #849 upgradePolicy on rebaseCommands, #848 Tarjan SCC land
     expect(() => settingsAt(m, 1, log.filter((cs) => cs.revision !== 3))).toThrow(ForkHistoryError);
   });
 
+  test("a merge cannot restore unattended work from a stale branch snapshot", () => {
+    const base: ModelSettings = { ...DEFAULT_SETTINGS };
+    const stale: ModelSettings = { ...base, branchApprovals: "none" };
+    const revoked: ModelSettings = { ...base, branchApprovals: "each_step" };
+    // Policy changes remain visible for history and conflict detection.
+    expect(changedSettingsKeys(base, stale)).toEqual(["branchApprovals"]);
+    expect(threeWayMergeSettings(base, revoked, stale).nextSettings).toBeNull();
+    const merged = threeWayMergeSettings(base, revoked, { ...stale, unitSystem: "metric" });
+    expect(merged.nextSettings).toMatchObject({ branchApprovals: "each_step", unitSystem: "metric" });
+    expect(merged.changedKeys).toEqual(["unitSystem"]);
+    expect(threeWayMergeSettings(stale, stale, revoked).nextSettings).toBeNull();
+  });
+
   test("#828 threeWayMergeSettings handles disjoint auto-merge, revert-to-base, conflicts, resolutions, and stable digest", () => {
     const base: ModelSettings = { ...DEFAULT_SETTINGS };
 

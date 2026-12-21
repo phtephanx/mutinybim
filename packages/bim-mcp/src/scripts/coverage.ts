@@ -146,7 +146,7 @@ export const LEGACY_TOOL_SCRIPT_EQUIVALENTS: Readonly<Record<string, string>> = 
   bim_set_phase_filter: "ctx.edit: create_phase_filter, update_phase_filter",
   bim_delete_phase: "ctx.edit: delete_phase",
   bim_delete_phase_filter: "ctx.edit: delete_phase_filter",
-  bim_set_element: "ctx.edit: set_element_class, set_element_type (building.setType), set_element_values",
+  bim_set_element: "ctx.edit: set_element_class (equipment.setClass for parts), set_element_type (building.setType), set_element_values",
 
   // parts (6 covered)
   bim_part_definition_example: "bim_script_reference (Part definition recipe)",

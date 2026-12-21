@@ -31,8 +31,8 @@ async function fileStat(file: string) {
   }
 }
 
-async function syncDirectory(dir: string): Promise<void> {
-  const handle = await open(dir, "r");
+async function syncPath(file: string, mode: "r" | "r+"): Promise<void> {
+  const handle = await open(file, mode);
   try {
     await handle.sync();
   } finally {
@@ -171,13 +171,17 @@ export class ModelCreator {
         }
       } else {
         // A previous process may have died after writing the stage but before syncing it.
-        const handle = await open(stage, "r+");
-        try { await handle.sync(); } finally { await handle.close(); }
+        await syncPath(stage, "r+");
       }
-      await syncDirectory(this.work);
+      // Windows cannot flush directory handles. The stage file itself is already synced above.
+      if (process.platform !== "win32") await syncPath(this.work, "r");
       await link(stage, target);
     }
-    await syncDirectory(this.volume);
+    // Also run on recovery after link succeeded but publication was interrupted.
+    // On Windows flush the linked file through its final name with write access.
+    // Never swallow a flush failure: the reservation must stay pending.
+    if (process.platform === "win32") await syncPath(target, "r+");
+    else await syncPath(this.volume, "r");
     return true;
   }
 }

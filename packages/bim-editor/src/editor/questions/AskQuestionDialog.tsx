@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import type { ElementId } from '@permitzip/bim-kernel'
+import type { ElementId, ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
@@ -11,9 +11,11 @@ import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Textarea } from '../../ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
-import { NAMED_AUDIENCES, QUESTION_TYPES, type QuestionCommand, type KnownQuestionType as QuestionType } from '../../contracts/bim/questions/kernel'
+import { NAMED_AUDIENCES, QUESTION_TYPES, type QuestionCommand, type QuestionDocumentRef, type KnownQuestionType as QuestionType } from '../../contracts/bim/questions/kernel'
 import { newElementId } from '../placement'
 import { AUDIENCE_LABEL, TYPE_LABEL } from './question-rows'
+import { QuestionDrawingRefs } from './QuestionDrawingRefs'
+import { drawingRefCommandInputs } from './drawing-refs'
 
 const TYPE_HINT: Readonly<Record<QuestionType, string>> = {
   question: 'Someone has to tell us. It stays open until answered.',
@@ -35,16 +37,19 @@ interface Props {
   readonly onClose: () => void
   /** Asking a closed question anew: the new question links back ("Asked before: Q-12, closed: not in scope"). */
   readonly askedBefore?: { readonly id: ElementId; readonly words: string } | null
+  /** The model, for naming the sheets, views and details it is about. Absent: that row isn't shown. */
+  readonly model?: Pick<ModelState, 'elements'> | null
 }
 
 /** Ask about what is selected: the question, who it is for, and whether it holds the issue. Esc or Cancel closes with nothing added. */
-export function AskQuestionDialog({ open, elementIds, aboutLabel, submit, onClose, askedBefore }: Props) {
+export function AskQuestionDialog({ open, elementIds, aboutLabel, submit, onClose, askedBefore, model }: Props) {
   const [text, setText] = useState('')
   const [type, setType] = useState<QuestionType>('question')
   const [askOf, setAskOf] = useState<string>('client')
   const [holds, setHolds] = useState(false)
   const [closeBy, setCloseBy] = useState('')
   const [refusal, setRefusal] = useState<string | null>(null)
+  const [documentRefs, setDocumentRefs] = useState<readonly QuestionDocumentRef[]>([])
 
   const missing = text.trim() === '' ? 'Type the question first.' : elementIds.length === 0 ? 'Select what it is about on the plan first.' : null
 
@@ -54,6 +59,7 @@ export function AskQuestionDialog({ open, elementIds, aboutLabel, submit, onClos
     setHolds(false)
     setCloseBy('')
     setRefusal(null)
+    setDocumentRefs([])
   }
 
   const save = () => {
@@ -67,7 +73,7 @@ export function AskQuestionDialog({ open, elementIds, aboutLabel, submit, onClos
             type,
             text: text.trim(),
             askOf,
-            anchor: { elementIds: [...elementIds] },
+            anchor: { elementIds: [...elementIds], ...(documentRefs.length > 0 ? { documentRefs: drawingRefCommandInputs(documentRefs) } : {}) },
             ...(holds && type !== 'assumption' ? { blocksIssue: true } : {}),
             ...(closeBy.trim() ? { closeBy: closeBy.trim() } : {}),
             ...(askedBefore ? { askedBefore: askedBefore.id } : {}),
@@ -141,6 +147,18 @@ export function AskQuestionDialog({ open, elementIds, aboutLabel, submit, onClos
             <FieldLabel htmlFor="question-close-by">Needed by (optional)</FieldLabel>
             <Input id="question-close-by" value={closeBy} onChange={(e) => setCloseBy(e.target.value)} placeholder="DD" maxLength={40} />
           </Field>
+          {model ? (
+            <QuestionDrawingRefs
+              model={model}
+              refs={documentRefs}
+              onChange={(next) => {
+                setDocumentRefs(next)
+                return true
+              }}
+              editReason={null}
+              idPrefix="questions-ask"
+            />
+          ) : null}
         </FieldGroup>
         {refusal ? (
           <Alert variant="destructive" data-testid="questions-ask-refusal">

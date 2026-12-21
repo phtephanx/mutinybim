@@ -186,6 +186,38 @@ describe("library title block", () => {
   const row: TitleBlockRow = { id: "test:title_block:d", revision: 1, name: "Test 24x36", definition: def };
   const room = 3.5 * 25.4 - 8;
 
+  it("flags the printed lines of a sheet note crossing the ARCH D binding margin once", () => {
+    const base = sheet("PLAN", {}, { titleBlockRow: row });
+    const note = (x: number, align = "left", rotation = 0) => run(base, {
+      type: "create_text_note", itemId: "note", ownerId: "s1", at: { x, y: 90 }, width: 165, rotation,
+      paragraphs: ["GENERAL NOTES", "Verify clearances before installation."].map(text => ({ align, runs: [{ text }] })),
+    });
+    const bad = note(28);
+    const proof = sheetProof(bad, "s1");
+    expect(proof.findings).toEqual([expect.objectContaining({
+      kind: "note_overhang", ids: ["note"], at: expect.objectContaining({ x: 28 }), message: expect.stringContaining("S-601"),
+    })]);
+    expect(proof.counts.note_overhang).toBe(1);
+    expect(sheetProof(bad, "s1", { labelsOnly: true }).findings).toEqual([]);
+    // A blank part of the box may cross the line. A note within the 0.5 mm tolerance is clear.
+    expect(sheetProof(note(28, "right"), "s1").findings).toEqual([]);
+    expect(sheetProof(note(37.6), "s1").findings).toEqual([]);
+    expect(sheetProof(note(40), "s1").findings).toEqual([]);
+    expect(sheetProof(note(40, "left", 90), "s1").counts.note_overhang).toBe(1);
+    const line = run(base, { type: "add_drawing_item", ownerId: "s1", itemId: "border", shape: "line", points: [{ x: 28, y: 50 }, { x: 80, y: 50 }] });
+    expect(sheetProof(line, "s1").findings).toEqual([]);
+  });
+
+  it("leaves a detail note to its viewport's overhang check", () => {
+    let m = sheet("PLAN", {}, { titleBlockRow: row });
+    m = run(m, { type: "create_view", viewId: "detail", name: "Detail", viewType: "detail", props: { scale: 1 } });
+    m = run(m, { type: "create_text_note", itemId: "label", ownerId: "detail", at: { x: 0, y: 0 }, width: 65, paragraphs: [{ runs: [{ text: "SECTION" }] }] });
+    m = run(m, { type: "place_viewport", viewportId: "vp", sheetId: "s1", viewId: "detail", center: { x: 28, y: 110 } });
+    const block = buildSheetSceneFor(m, "s1", { projectName: "Test" }).textBlocks?.find(b => b.itemId === "label");
+    expect(block?.origin.x).toBeLessThan(38.1);
+    expect(sheetProof(m, "s1").counts).toMatchObject({ viewport_overhang: 1, note_overhang: 0 });
+  });
+
   it("fits the project and sheet identifiers while keeping the sheet number right aligned", () => {
     const number = "S-PARKING-LEVEL-0102";
     const project = "TRANSIT-2026-SOUTH-PARKING-PHASE-1";

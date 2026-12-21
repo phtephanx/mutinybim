@@ -260,7 +260,7 @@ export function applySelfClashGuard(
   } catch {
     return result;
   }
-  if (!report.evaluated) return result;
+  if (!report.evaluated && !report.scopeWarning) return result;
   const fail = request.failOnSelfClash ?? defaults.failOnSelfClash ?? false;
   if (fail && report.total > 0) {
     return {

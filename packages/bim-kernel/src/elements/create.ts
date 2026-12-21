@@ -5,9 +5,9 @@ import { nextGridLabel } from "../datums/grid-labels";
 import type { ReferencePlane } from "../datums/reference-plane";
 import { lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
-import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
+import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { TrackedReader } from "../model";
-import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingWallFit } from "../hosting/rows";
+import { OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingWallFit } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { SURFACE_BIND_TARGETS, type GeometricPlacement, type LinePlacement, type PointPlacement, type SurfaceBinding } from "../placement/geometric";
 import { surfaceFaceRow } from "../surfaces/faces";
@@ -17,16 +17,19 @@ import { areaHolesProblem } from "../placement/area-holes";
 import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
 import { kindRowOf } from "../kinds/rows";
-import type { KindCreateInput } from "../registry/kind-row-faces";
+import { kindCreateValueMax, type KindCreateInput } from "../registry/kind-row-faces";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { elementsOfKind } from "../store";
-import { MARK_MAX_LENGTH, asElementId, type BimElement, type Beam, type Column, type Component, type ElementId, type ElementTypeElement, type GridLine, type Level, type Opening, type ParamValue, type Partition, type Slab, type Vec2, type Wall } from "../types";
-import { ELEMENTS_CREATE_FEATURE } from "./create-feature";
+import { MARK_MAX_LENGTH, asElementId, type BimElement, type Beam, type Column, type Component, type ElementId, type ElementTypeElement, type GridLine, type Level, type Opening, type ParamValue, type Partition, type SectionPoint, type Slab, type Vec2, type Wall } from "../types";
+import { ELEMENTS_CREATE_FEATURE, ELEMENTS_CREATE_LONG_VALUES_FEATURE, ELEMENTS_CREATE_POLYLINE_FEATURE } from "./create-feature";
+import { PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX } from "../text-limits";
 import { ELEMENT_TYPES_FEATURE, isCoreElement, peerReads, type CoreElement } from "./feature";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm } from "./component-box";
 import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { upgradeToElementCore } from "./upgrade";
+import { incompatibleSection } from "./member-catalogue";
+import { counterClockwise, SECTION_BOX_MATCH_MM, SECTION_OUTLINE_MAX_POINTS, sectionOutlineBox, sectionOutlineProblem } from "./member-section";
 
 /**
  * The create family (contract 1.11.0, feature `elements:create`): draw a
@@ -36,14 +39,24 @@ import { upgradeToElementCore } from "./upgrade";
  * `elements:create`; undo removes exactly what was made.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const kindSchema = z.string().min(1).max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "an element kind (wall, grid, reference_plane, a pack's zz.partition)");
 const paramKey = z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a parameter key (zz.section, material.layer_set)");
 const valuesSchema = z
-  .record(paramKey, z.union([z.number().finite(), z.string().max(400), z.boolean()]))
+  .record(paramKey, z.union([z.number().finite(), z.string().max(PARAM_TEXT_DEFAULT_MAX), z.boolean()]))
+  .refine((v) => Object.keys(v).length <= 80, { message: "at most 80 values" });
+/**
+ * A drawn element's values. Each text holds 400 characters unless the add-on kind's create face declares a longer
+ * `maxLength` for it (`elements:create_long_values`), up to the ceiling here; `checkValueLengths` holds each value to
+ * its own limit before the kind's make runs.
+ */
+const drawValuesSchema = z
+  .record(paramKey, z.union([z.number().finite(), z.string().max(PARAM_TEXT_LONG_MAX), z.boolean()]))
   .refine((v) => Object.keys(v).length <= 80, { message: "at most 80 values" });
 const MAX_POINTS = 500;
+/** Most points a `polyline` placement carries. The kind may take fewer (a sweep: `SWEEP_PATH_MAX_POINTS`). */
+export const POLYLINE_MAX_POINTS = 2000;
 
 /** Sizes a drawn element takes, in mm. Which apply depends on the kind (a wall's thickness and height, a column's width and depth). */
 const sizeSchema = z
@@ -92,6 +105,8 @@ export function checkSurfaceBindings(reader: TrackedReader, kind: string, name: 
 const drawPlacementSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("point"), position: vec2Schema, rotationDeg: z.number().finite().min(-3600).max(3600).optional() }).strict(),
   z.object({ kind: z.literal("line"), start: vec2Schema, end: vec2Schema }).strict(),
+  /** An add-on kind drawn along a path through every point (`elements:create_polyline`); `closed` runs back from the last to the first, which is not repeated. */
+  z.object({ kind: z.literal("polyline"), points: z.array(vec2Schema).min(2).max(POLYLINE_MAX_POINTS), closed: z.boolean().optional() }).strict(),
   z
     .object({
       kind: z.literal("area"),
@@ -109,7 +124,8 @@ const common = {
   /** Optional explicit class id (`zz.partition`). Absent: recognised from kind and values. */
   classId: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a namespaced class id").optional(),
   typeId: idSchema.optional(),
-  values: valuesSchema.optional(),
+  /** Text holds 400 characters, or the longer `maxLength` an add-on kind's create face declares for that value. */
+  values: drawValuesSchema.optional(),
   size: sizeSchema.optional(),
   /** A name or label (a grid's "A", a beam's section name, a component's type name). Absent: a grid takes the next label. */
   label: z.string().trim().min(1).max(120).optional(),
@@ -129,6 +145,12 @@ const common = {
   baseOffsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
   /** A sloped beam: its end's offset above the level, mm, when it differs from the start's (`baseOffsetMm`). Beams drawn one at a time only. */
   endOffsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
+  /**
+   * Beams and columns: the member's own cross-section, one closed outline with no holes, mm (`elements/member-section.ts`).
+   * A beam's is across its line (x to its left, y up, top at 0); a column's is its plan around its point. Its box is the
+   * member's width and depth, so `size` may be left out; one given must match it.
+   */
+  sectionOutline: z.array(vec2Schema).min(3).max(SECTION_OUTLINE_MAX_POINTS).optional(),
 };
 
 export const createCommandSchemas = [
@@ -174,10 +196,10 @@ type CreateElements = z.infer<(typeof createCommandSchemas)[1]>;
 type CreateHosted = z.infer<(typeof createCommandSchemas)[2]>;
 export type CreateCommand = CreateElement | CreateElements | CreateHosted;
 
-export const CREATE_COMMAND_TYPES: readonly string[] = ["create_element", "create_elements", "create_hosted"];
+export const CREATE_COMMAND_TYPES: readonly string[] = createCommandSchemas.map(schema => schema.shape.type.value);
 
 type DrawPlacement = CreateElement["placement"];
-type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm">;
+type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm" | "sectionOutline">;
 
 /** How each kernel kind is drawn: on a line, an area or a point. Kinds missing here are made by their own commands. */
 const DRAWN: Readonly<Record<string, "line" | "area" | "point">> = {
@@ -220,8 +242,8 @@ function plural(n: number, word: string): string {
 }
 
 /** The kernel kind as drawn here, or a refusal that says how it is made instead. */
-function drawnAs(kind: string, as: "line" | "area" | "point" | "chain"): "line" | "area" | "point" {
-  let drawn: "line" | "area" | "point" | undefined = DRAWN[kind];
+function drawnAs(kind: string, as: "line" | "polyline" | "area" | "point" | "chain"): "line" | "polyline" | "area" | "point" {
+  let drawn: "line" | "polyline" | "area" | "point" | undefined = DRAWN[kind];
   if (drawn === undefined) {
     const row = kindRowOf(kind);
     if (!row) refuse("invalid_value", `There is no "${kind}" kind in this model; draw a wall, grid, reference plane, beam, slab or column, or add the add-on that defines ${kind}`);
@@ -237,9 +259,28 @@ function drawnAs(kind: string, as: "line" | "area" | "point" | "chain"): "line" 
     drawn = wanted;
     return drawn;
   }
+  if (as === "polyline") refuse("unsupported_geometry", `${article(words(kind))} is drawn ${drawn === "area" ? "as an area" : `on a ${drawn}`}, not along a polyline${drawn === "line" ? "; draw a chain (create_elements) for one per leg" : ""}`);
   if (as === "chain" && drawn !== "line") refuse("unsupported_geometry", `${words(kind)}s aren't drawn as a chain; a chain is for elements drawn on a line (walls, beams, grid lines, reference planes)`);
   if (as !== "chain" && as !== drawn) refuse("unsupported_geometry", `${article(words(kind))} is drawn ${drawn === "area" ? "as an area" : `on a ${drawn}`}, not ${as === "area" ? "as an area" : `on a ${as}`}`);
   return drawn;
+}
+
+/**
+ * Refuses, in words, a text value longer than it may be: the `maxLength` the add-on kind's create face declares for
+ * it, else 400 characters (every kernel kind's value, and every value a face doesn't list). A value over 400 goes only
+ * to a peer advertising `elements:create_long_values`.
+ */
+function checkValueLengths(kind: string, values: Readonly<Record<string, unknown>> | undefined): void {
+  if (!values) return;
+  const face = DRAWN[kind] === undefined ? kindRowOf(kind)?.create : undefined;
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value !== "string") continue;
+    const limit = kindCreateValueMax(face, key, PARAM_TEXT_DEFAULT_MAX);
+    if (value.length > limit) refuse("invalid_value", `${article(words(kind))}'s ${key} holds at most ${limit} characters, and this one has ${value.length}`);
+    if (value.length > PARAM_TEXT_DEFAULT_MAX && !peerReads(ELEMENTS_CREATE_LONG_VALUES_FEATURE)) {
+      refuse("invalid_value", `${article(words(kind))}'s ${key} can't take text longer than ${PARAM_TEXT_DEFAULT_MAX} characters yet: the model server this model is open on is an older version. Try again once the server is updated`);
+    }
+  }
 }
 
 function gate(kind: string): void {
@@ -387,6 +428,15 @@ export function checkedKindPlacement(p: DrawPlacement, id: ElementId): KindCreat
     if (sameVec(start, end)) refuse("invalid_value", "The run would start and end at the same point. Give two different points", [id]);
     return { kind: "line", start, end };
   }
+  if (p.kind === "polyline") {
+    const points = p.points.map(roundVec);
+    const closed = p.closed === true;
+    if (closed && points.length > 1 && sameVec(points[0]!, points[points.length - 1]!)) refuse("invalid_value", "The last point is the first one again; leave it out and pass closed: true", [id]);
+    const repeat = points.findIndex((q, i) => i > 0 && sameVec(q, points[i - 1]!));
+    if (repeat > 0) refuse("invalid_value", `Points ${repeat} and ${repeat + 1} are the same point; remove the repeated one`, [id]);
+    if (closed && points.length < 3) refuse("invalid_value", "A closed path needs at least three corners", [id]);
+    return { kind: "polyline", points, closed };
+  }
   const outline = p.outline.map(roundVec);
   const holes = (p.holes ?? []).map((h) => h.map(roundVec));
   if (areaOf({ outline, holes }).planAreaMm2 <= 0) refuse("invalid_value", "The outline has no area. Give corners that enclose an area", [id]);
@@ -416,6 +466,7 @@ function checkedFloorSlope(slope: { readonly directionDeg: number; readonly rise
 /** One drawn record, built and written. `start`/`end` for line kinds, the placement otherwise. */
 function draw(d: Draft, id: string, level: Level, input: Common, placement: DrawPlacement): BimElement {
   const eid = fresh(d, id);
+  if (input.sectionOutline !== undefined && input.kind !== "beam" && input.kind !== "column") refuse("invalid_value", `Only a beam or a column takes a section outline; leave sectionOutline out of ${article(words(input.kind)).toLowerCase()}`, [eid]);
   const type = typeFor(d, input.typeId, input.kind);
   if (input.classId !== undefined) checkClassId(input.classId, input.kind);
   const base = { id: eid, version: 0, authoredRev: {} };
@@ -432,6 +483,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
   if (input.baseOffsetMm !== undefined && (face || !OFFSET_KINDS.has(input.kind))) refuse("invalid_value", `${article(words(input.kind))} keeps no height, so its base can't be raised off its level; leave the base offset out`);
   if (input.endOffsetMm !== undefined && (face || input.kind !== "beam")) refuse("invalid_value", `Only a beam slopes from one end to the other; ${article(words(input.kind)).toLowerCase()} takes no end offset, so leave it out`);
   if (placement.kind === "area" && placement.slope && (face || input.kind !== "slab")) refuse("invalid_value", `Only a floor takes a slope here; ${article(words(input.kind)).toLowerCase()} is drawn level, so leave the slope out`);
+  if (placement.kind === "polyline" && !peerReads(ELEMENTS_CREATE_POLYLINE_FEATURE)) refuse("invalid_value", `${article(words(input.kind))} can't be drawn along a path of points yet: the model server this model is open on is an older version. Try again once the server is updated`);
   if (face) {
     if (input.topLevelId !== undefined) refuse("invalid_value", `${article(words(input.kind))}'s top is set by the add-on that defines it, not a top level here; leave the top level out`);
     if (placement.kind === "area" && placement.spanDirectionDeg !== undefined) refuse("invalid_value", "This add-on accepts only plan geometry here. Draw its outline and omit the span direction", [eid]);
@@ -474,6 +526,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         break;
       }
       case "beam": {
+        const outline = checkedSectionOutline(d, input, size, eid);
         const beam: Beam = {
           ...base,
           ...core,
@@ -481,8 +534,9 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
           sectionName: type?.name ?? input.label ?? "Beam",
           start,
           end,
-          ...(size.widthMm !== undefined ? { widthMm: size.widthMm } : {}),
-          ...(size.depthMm !== undefined ? { depthMm: size.depthMm } : {}),
+          ...(outline ? { widthMm: outline.widthMm, depthMm: outline.depthMm, sectionOutline: outline.points } : {}),
+          ...(!outline && size.widthMm !== undefined ? { widthMm: size.widthMm } : {}),
+          ...(!outline && size.depthMm !== undefined ? { depthMm: size.depthMm } : {}),
           placement: p,
         };
         el = finished(beam, level);
@@ -499,6 +553,8 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         el = plane;
       }
     }
+  } else if (placement.kind === "polyline") {
+    refuse("unsupported_geometry", `${article(words(input.kind))} isn't drawn along a polyline`);
   } else if (placement.kind === "area") {
     topLevelFor(d, level, input);
     const outline = placement.outline.map(roundVec);
@@ -554,38 +610,82 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
     };
     const tiedHeight = top ? tiedHeightMm({ ...p, topLevelId: top.level.id, ...(top.offsetMm ? { topOffsetMm: top.offsetMm } : {}) }, (lid) => (lid === level.id ? level.elevationMm : lid === top.level.id ? top.level.elevationMm : null)) : null;
     const resolvedHeight = tiedHeight ?? (size.heightMm !== undefined ? Math.round(size.heightMm * 10) / 10 : undefined);
+    const outline = checkedSectionOutline(d, input, size, eid);
     const column: Column = {
       ...base,
       ...core,
       kind: "column",
       material: input.material ?? DEFAULTS.columnMaterial,
       position,
-      size: { x: size.widthMm ?? DEFAULTS.columnSizeMm, y: size.depthMm ?? size.widthMm ?? DEFAULTS.columnSizeMm },
+      size: outline ? { x: outline.widthMm, y: outline.depthMm } : { x: size.widthMm ?? DEFAULTS.columnSizeMm, y: size.depthMm ?? size.widthMm ?? DEFAULTS.columnSizeMm },
+      ...(outline ? { sectionOutline: outline.points } : {}),
       ...(resolvedHeight !== undefined ? { height: resolvedHeight } : {}),
       placement: p,
     };
     el = finished(column, level);
+  }
+  if ((el.kind === "beam" || el.kind === "column") && el.sectionOutline) {
+    const wrong = incompatibleSection(el, d.working);
+    if (wrong) refuse("invalid_value", `The section outline does not match ${wrong.name}. Use its catalogue profile or omit the section name to draw a custom shape.`, [eid]);
   }
   d.working[eid] = el;
   d.touched.push(eid);
   return el;
 }
 
+/**
+ * A beam's or column's own section outline as it will be stored (counterclockwise, rounded to 0.01 mm) with its box,
+ * or null when none is given. Refused on any other kind, when it isn't one simple outline, or when a stated width or
+ * depth isn't its box.
+ */
+function checkedSectionOutline(d: Draft, input: Common, size: { readonly widthMm?: number; readonly depthMm?: number }, eid: ElementId): { readonly points: readonly SectionPoint[]; readonly widthMm: number; readonly depthMm: number } | null {
+  if (input.sectionOutline === undefined) return null;
+  const points = counterClockwise(input.sectionOutline.map((q) => ({ x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 })));
+  const problem = sectionOutlineProblem(points);
+  if (problem) refuse("invalid_value", `${article(words(input.kind))}'s ${problem.replace(/^a /, "")}`, [eid]);
+  const box = sectionOutlineBox(points);
+  const widthMm = Math.round(box.width * 100) / 100;
+  const depthMm = Math.round(box.depth * 100) / 100;
+  for (const [stated, own, what] of [[size.widthMm, widthMm, "width"], [size.depthMm, depthMm, "depth"]] as const) {
+    if (stated !== undefined && Math.abs(stated - own) > SECTION_BOX_MATCH_MM) refuse("invalid_value", `The section outline is ${lengthText(own, unitSystemOf(d.reader.model))} in ${what}, not the ${lengthText(stated, unitSystemOf(d.reader.model))} given; leave size out and the outline sets it`, [eid]);
+  }
+  return { points, widthMm, depthMm };
+}
+
 function createOne(d: Draft, c: CreateElement): string {
   drawnAs(c.kind, c.placement.kind);
   gate(c.kind);
+  checkValueLengths(c.kind, c.values);
   const level = levelOf(d, c.levelId, c.kind);
   const el = draw(d, c.elementId, level, c, c.placement);
   return `Drew ${el.kind === "grid" ? `grid line ${el.label}` : `${words(c.kind).toLowerCase()} ${el.id}`} on ${level.name}`;
 }
 
+/**
+ * A chain's ids are `<idPrefix>-1` … `<idPrefix>-<n>`. Refuse, before anything
+ * is drawn, a prefix whose longest id in this batch would pass the element-id
+ * limit, naming the longest prefix this batch allows. Ids are never cut short.
+ */
+function chainIdsFit(idPrefix: string, n: number, word: string): void {
+  const suffix = `-${n}`;
+  const longest = idPrefix.length + suffix.length;
+  if (longest <= ELEMENT_ID_MAX_LENGTH) return;
+  const whose = n === 1 ? `the ${word.toLowerCase()}` : `the last of the ${plural(n, word)}`;
+  refuse(
+    "invalid_value",
+    `The id prefix is ${idPrefix.length} characters, so ${whose} would get an id of ${longest} characters (the prefix, then "${suffix}"); an element id holds at most ${ELEMENT_ID_MAX_LENGTH}. Use a prefix of ${ELEMENT_ID_MAX_LENGTH - suffix.length} characters or fewer`,
+  );
+}
+
 function createChain(d: Draft, c: CreateElements): string {
   drawnAs(c.kind, "chain");
   gate(c.kind);
+  checkValueLengths(c.kind, c.values);
   const level = levelOf(d, c.levelId, c.kind);
   const corners = c.points.map(roundVec);
   const n = c.closed ? corners.length : corners.length - 1;
   if (c.closed && corners.length < 3) refuse("invalid_value", "A closed chain needs at least three corners");
+  chainIdsFit(c.idPrefix, n, words(c.kind));
   if (c.closed && corners.length > 0 && sameVec(corners[0] as Vec2, corners[corners.length - 1] as Vec2)) refuse("invalid_value", "The last corner is the first one again; leave it out and close the chain instead");
   if (c.endOffsetMm !== undefined) refuse("invalid_value", "Beams in a chain share their ends, so one end offset can't slope them all; draw each sloped beam on its own");
   if (c.kind === "grid" && c.label !== undefined) refuse("invalid_value", "Grid lines in a chain take the next labels by themselves; leave the label out, or draw the grid line on its own");
@@ -623,20 +723,26 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const height = c.size?.heightMm ?? typeSize?.heightMm ?? (openingType === "window" ? 1219 : 2134);
   // If it inherits a sill, include that type in the command's read set.
   if (type && values[OPENING_SILL_KEY] === undefined) d.reader.find(type.id);
+  const source = { kind: "opening", openingType, ...(type ? { typeId: type.id } : {}), values };
   const { sillMm: newLo, problem } = openingWallFit(
-    { kind: "opening", openingType, ...(type ? { typeId: type.id } : {}), values },
+    source,
     d.working,
     { what, heightMm: height, hostName: `${words(host.kind).toLowerCase()} ${host.id}`, hostHeightMm: host.kind === "wall" ? host.height : null, units, rejectNonLengthSill: true },
   );
   if (problem) refuse("invalid_value", problem, [host.id]);
-  const newHi = newLo + height;
+  // The hole around it, when the values give one: a length of 0 or more on each side, inside the wall.
+  const cutWhy = openingCutValuesProblem(what, values);
+  if (cutWhy) refuse("invalid_value", cutWhy, [host.id]);
+  const cut = openingCutOf(source, d.working);
+  const hole = { a: c.s - width / 2 - cut.start, b: c.s + width / 2 + cut.end, lo: newLo - cut.below, hi: newLo + height + cut.above };
+  const holeWhy = openingHoleProblem(what, hole, len, units);
+  if (holeWhy) refuse("invalid_value", holeWhy, [host.id]);
   for (const id of hostedIds(d.reader.model.elements, host.id)) {
     const other = d.reader.model.elements[id];
     if (other?.kind !== "opening") continue;
-    const otherLo = openingSillMm(other, d.reader.model.elements);
-    const otherHi = otherLo + other.height;
-    const horizOverlap = Math.abs(other.offset - c.s) < (other.width + width) / 2;
-    const vertOverlap = newLo < otherHi && otherLo < newHi;
+    const o = openingHoleSpan(other, d.reader.model.elements);
+    const horizOverlap = hole.a < o.b && o.a < hole.b;
+    const vertOverlap = hole.lo < o.hi && o.lo < hole.hi;
     if (horizOverlap && vertOverlap) refuse("invalid_value", `The ${what} would overlap ${other.mark ? `${other.openingType.replace(/_/g, " ")} ${other.mark}` : `the ${other.openingType.replace(/_/g, " ")} already there`} in this wall; move it along the wall`, [other.id]);
   }
   const eid = fresh(d, c.elementId);

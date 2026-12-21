@@ -1,10 +1,11 @@
 /**
  * @jest-environment node
  *
- * Fillets belong to the section. Preserve rolled profiles on the link until a member can
- * carry their actual shape (#923). A section whose arcs make one circle reads as that circle.
- * Synthetic STEP only.
+ * Fillets belong to the section. A rolled profile comes in with its actual shape, fillets
+ * drawn as short lines, as the member's own section outline (#923). A section whose arcs make
+ * one circle reads as that circle. Synthetic STEP only.
  */
+import { sectionProperties, type Beam, type Column } from "@permitzip/bim-kernel";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -66,22 +67,37 @@ function start(): IfcText {
 }
 
 describe("a member whose section is a rolled shape with fillet arcs", () => {
-  it("a rolled beam stays linked with a section reason", () => {
+  /** The W250×67 above with its fillets: the flanges and web, plus the four root fillets (a square less a quarter circle each). */
+  const AREA = 2 * B * TF + TW * (D - 2 * TF) + 4 * (1 - Math.PI / 4) * R * R;
+
+  it("a rolled beam comes in with its fillets in its own section outline", () => {
     const f = start();
     // Along +x, the section's y up, its top at 3000.
     f.product("Level 1", "IFCBEAM", "B1", [0, 0, 3000 - D / 2], f.body([f.extrude(iSection(f), 6000, f.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]))]), ".BEAM.");
     const plan = importIfc(f.text(), opts);
-    expect(plan.records.filter((r) => r.kind === "beam")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its section isn't a solid rectangle or circle"]);
+    const beams = plan.records.filter((r): r is Beam => r.kind === "beam");
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(beams).toHaveLength(1);
+    const b = beams[0]!;
+    expect([b.widthMm, b.depthMm]).toEqual([B, D]);
+    // The profile's own name isn't read yet: the beam is named by its size.
+    expect(b.sectionName).toBe(`${B}×${D}`);
+    // The fillets come in as short chords across each arc, which keep a sliver more steel than the arc: within 1%.
+    const area = sectionProperties(b.sectionOutline!).areaMm2;
+    expect(area).toBeGreaterThanOrEqual(AREA);
+    expect(area).toBeLessThan(AREA * 1.01);
+    expect(b.placement).toMatchObject({ kind: "line", startOffsetMm: 3000, vertical: "top" });
   });
 
-  it("both rolled columns stay linked", () => {
+  it("both rolled columns come in with their own section outline", () => {
     const f = start();
     f.product("Level 1", "IFCCOLUMN", "C1", [1000, 2000, 0], f.body([f.extrude(iSection(f), 3000)]), ".COLUMN.");
     f.product("Level 1", "IFCCOLUMN", "C2", [5000, 2000, 0], f.body([f.extrude(iSection(f), 3000)]), ".COLUMN.");
     const plan = importIfc(f.text(), opts);
-    expect(plan.records.filter((r) => r.kind === "column")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(Array(2).fill("its section isn't a rectangle"));
+    const columns = plan.records.filter((r): r is Column => r.kind === "column");
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(columns.map((c) => [c.position, c.size])).toEqual([[{ x: 1000, y: 2000 }, { x: B, y: D }], [{ x: 5000, y: 2000 }, { x: B, y: D }]]);
+    expect(sectionProperties(columns[0]!.sectionOutline!).areaMm2).toBeLessThan(AREA * 1.01);
   });
 
   it("a column whose arcs make one circle reads as that circle, not a box", () => {

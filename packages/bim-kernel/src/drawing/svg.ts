@@ -1,14 +1,14 @@
 import { MARKUP_LABEL_COLOR, MARKUP_LABEL_FRAME_MM, smoothStrokeSvgPath } from "../annotation/markups";
 import { textBlockToSvg } from "../annotation/text-note";
 import { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot } from "./plan-graphics";
-import { TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
+import { TEXT_TONE_GREY, TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
 
 export { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot };
 
-function stroke(tone: Tone | undefined, color?: string): string {
+function stroke(tone: Tone | undefined, color?: string, greys: Record<Tone, number> = TONE_GREY): string {
   if (color && (!tone || tone === "ink")) return color;
   if (!tone || tone === "ink") return "#000";
-  const v = Math.round(TONE_GREY[tone] * 255).toString(16).padStart(2, "0");
+  const v = Math.round(greys[tone] * 255).toString(16).padStart(2, "0");
   return `#${v}${v}${v}`;
 }
 
@@ -20,7 +20,7 @@ function esc(text: string): string {
  * Render a sheet scene to SVG in paper millimetres. Same scene graph as the
  * PDF writer, so what the engineer sees is what prints.
  */
-export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: ReadonlySet<string>; readonly imageHref?: (fileId: string) => string | null; /** Every colour black, as a black-only plotter prints it. */ readonly monochrome?: boolean } = {}): string {
+export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: ReadonlySet<string>; readonly pdfPreview?: (itemId: string) => string | null; readonly imageHref?: (fileId: string) => string | null; /** Every colour black, as a black-only plotter prints it. */ readonly monochrome?: boolean } = {}): string {
   const parts: string[] = [];
   const ink = (color: string | undefined) => (opts.monochrome ? undefined : color);
   const fonts = new Map((scene.fonts ?? []).map((f) => [f.id, f]));
@@ -50,7 +50,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
   // Pictures under the linework, as printed; one the host hasn't loaded yet shows as a labelled frame.
   let pictureDefs = 0;
   for (const im of scene.images ?? []) {
-    const href = im.uri ?? opts.imageHref?.(im.fileId) ?? null;
+    const href = im.pdf ? opts.pdfPreview?.(im.itemId) : im.uri ?? opts.imageHref?.(im.fileId) ?? null;
     const box = `x="${im.at.x.toFixed(2)}" y="${im.at.y.toFixed(2)}" width="${im.size.x.toFixed(2)}" height="${im.size.y.toFixed(2)}"`;
     if (href && (im.corners || im.clip || im.opacity !== undefined || im.grayscale)) {
       // A site aerial: turned with its plan, cut to the viewport's crop, screened and (halftone or a black-only print) greyed.
@@ -75,7 +75,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
     else
       parts.push(
         `<rect ${box} fill="none" stroke="#9ca3af" stroke-width="0.25" stroke-dasharray="1.5 1" data-figure-id="${esc(im.itemId)}"/>`,
-        `<text x="${(im.at.x + im.size.x / 2).toFixed(2)}" y="${(im.at.y + im.size.y / 2).toFixed(2)}" font-size="3" text-anchor="middle" fill="#6b7280">${esc(im.name)} (loading)</text>`,
+        `<text x="${(im.at.x + im.size.x / 2).toFixed(2)}" y="${(im.at.y + im.size.y / 2).toFixed(2)}" font-size="3" text-anchor="middle" fill="#6b7280">${esc(im.name)} ${im.pdf ? "(PDF page " + (im.pdf.originalPage ?? im.pdf.page) + ")" : "(loading)"}</text>`,
       );
   }
   const emitStroke = (p: Extract<SheetScene["primitives"][number], { kind: "stroke" }>) => {
@@ -159,7 +159,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       const weight = face ? ` font-weight="${face.weight}"` : p.bold ? ' font-weight="bold"' : "";
       const styleAttr = p.italic ? ' font-style="italic"' : "";
       const safeHref = p.href && /^https?:\/\//i.test(p.href.trim()) ? p.href.trim() : null;
-      const fill = safeHref && !opts.monochrome ? ' fill="#1d4ed8"' : p.tone && p.tone !== "ink" ? ` fill="${stroke(p.tone)}"` : ink(p.color) ? ` fill="${ink(p.color)}"` : "";
+      const fill = safeHref && !opts.monochrome ? ' fill="#1d4ed8"' : p.tone && p.tone !== "ink" ? ` fill="${stroke(p.tone, undefined, TEXT_TONE_GREY)}"` : ink(p.color) ? ` fill="${ink(p.color)}"` : "";
       const baselineY = p.vAlign === "middle" ? p.at.y + p.size * 0.35 : p.at.y;
       const transform = p.rotate ? ` transform="rotate(${p.rotate.toFixed(2)} ${p.at.x.toFixed(2)} ${p.at.y.toFixed(2)})"` : "";
       if (p.mask && p.text.length > 0) {

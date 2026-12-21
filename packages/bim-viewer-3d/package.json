@@ -17,6 +17,7 @@
     "./ifc-import": "./src/ifc-import.ts",
     "./native-geometry": "./src/native-geometry.ts",
     "./light": "./src/light.ts",
+    "./startup": "./src/startup.ts",
     "./pan-buttons": "./src/pan-buttons.ts",
     "./wheel-zoom": "./src/wheel-zoom.ts",
     "./realistic-pipeline": "./src/realistic-pipeline.ts",

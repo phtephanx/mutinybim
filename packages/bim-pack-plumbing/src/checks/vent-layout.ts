@@ -386,6 +386,9 @@ class Dwv {
     }
     const el = this.els[node];
     if (el?.kind === "run_segment") return this.segs.get(el.id)?.kind === "drain";
+    // A hosted fitting with no ports (e.g. a P-trap) sits on the drain. It adds no
+    // tributary or junction that would end the single-fixture path to a wet vent.
+    if (el?.kind === "run_fitting" && el.host && el.ports.length === 0) return false;
     return el?.kind === "run_fitting" && el.domain === "pipe" && this.pipes.kindOfSystem(el.systemId) === "drain";
   }
 

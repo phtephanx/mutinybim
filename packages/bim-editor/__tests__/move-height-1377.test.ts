@@ -41,3 +41,15 @@ it('keeps other kinds selected, preserves plan moves and checks the expanded pie
   const view = { elements: { ...elements, ...Object.fromEntries(walls.map((id) => [id, elements.wall!])) } }
   expect(moveCommandFor(view, ['run', ...walls], delta, 250)).toMatch(/501 pieces/)
 })
+
+it('keeps openings in the move so the kernel can check the full holes and carry doors with their host', () => {
+  const view = { elements: {
+    ...elements,
+    door: { id: 'door', kind: 'opening', hostId: 'wall' },
+    window: { id: 'window', kind: 'opening', hostId: 'wall' },
+  } as unknown as ModelState['elements'] }
+  const delta = { x: 500, y: 0 }
+  for (const ids of [['door'], ['door', 'window'], ['wall', 'door'], ['door', 'terminal']]) {
+    expect(moveCommandFor(view, ids, delta)).toEqual({ type: 'move_elements', ids, delta })
+  }
+})

@@ -16,6 +16,7 @@ export {
   defaultRoleForForm,
   isCeiling,
   isKnownCeilingForm,
+  isOpenToStructure,
   planeHeightAt,
   storedCeilingThicknessMm,
   surfaceRoles,

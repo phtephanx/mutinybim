@@ -13,11 +13,18 @@ empty folder does not count as a received document.
 
 ```sh
 mutiny intake board inventory.json
+mutiny intake board inventory.json --v2
 mutiny intake brief structural-brief-input.json --markdown > structural-brief.md
 ```
 
-The first input supplies the project name, file inventory, requirements and
-confirmations. The second includes that inventory plus the receiving
+By default the board keeps its v1 receipt. To name a requirement's `owner`
+or count inputs by category, requirement status and supplement revision, use
+`--v2` or `documents.projectIntakeBoard(intake, "v2")`. The v1 board refuses
+named owners. A v2 review claim can still have an incomplete read or lack
+signature evidence. Only a `confirmed` status counts as reviewed.
+
+The inventory input supplies the project name, file inventory, requirements and
+confirmations. The brief input includes that inventory plus the receiving
 discipline, scope, permitted actions, facts, decision requests and whether
 the instructions were read completely. Only eligible facts backed by a
 confirmed source revision enter the brief. If an import is truncated or

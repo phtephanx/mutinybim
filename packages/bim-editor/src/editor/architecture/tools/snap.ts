@@ -1,4 +1,4 @@
-import { datumSnapLines, hostLineOf, joinLinesNear, type BimElement, type ElementId, type ModelState, type ReferenceSnapCandidates, type Vec2 } from '@permitzip/bim-kernel'
+import { lineIntersection, datumSnapLines, hostLineOf, joinLinesNear, type BimElement, type ElementId, type ModelState, type ReferenceSnapCandidates, type Vec2 } from '@permitzip/bim-kernel'
 
 /**
  * Where an Architecture tool's next point lands for the pointer, and what it
@@ -60,7 +60,7 @@ interface Line {
 
 const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y)
 
-function closestOn(l: { readonly start: Vec2; readonly end: Vec2 }, p: Vec2, clamp: boolean): Vec2 {
+export function closestOn(l: { readonly start: Vec2; readonly end: Vec2 }, p: Vec2, clamp: boolean): Vec2 {
   const dx = l.end.x - l.start.x
   const dy = l.end.y - l.start.y
   const len2 = dx * dx + dy * dy
@@ -71,14 +71,7 @@ function closestOn(l: { readonly start: Vec2; readonly end: Vec2 }, p: Vec2, cla
 }
 
 function crossing(a: Line, b: Line): Vec2 | null {
-  const d1x = a.end.x - a.start.x
-  const d1y = a.end.y - a.start.y
-  const d2x = b.end.x - b.start.x
-  const d2y = b.end.y - b.start.y
-  const den = d1x * d2y - d1y * d2x
-  if (Math.abs(den) < 1e-9) return null
-  const t = ((b.start.x - a.start.x) * d2y - (b.start.y - a.start.y) * d2x) / den
-  return { x: a.start.x + d1x * t, y: a.start.y + d1y * t }
+  return lineIntersection(a.start, a.end, b.start, b.end)
 }
 
 /** Walls (any line-joined kind) on the level within reach of `p`: the join index's cells round it. */

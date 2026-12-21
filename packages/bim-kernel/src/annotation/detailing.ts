@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readableAngleDeg } from "./text-layout";
 import type { DrawingItem } from "../documents";
 import type { Pen, Primitive, Tone } from "../drawing/sheet";
 import type { Vec2 } from "../types";
@@ -808,9 +809,24 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       drawSymbol(ctx.prims, shaped.sym, map, ctx.toPaper, ctx.scale);
       for (const label of shaped.labels) {
         const p = ctx.toPaper(map(label.at));
-        // Paper runs y down: a hanging label drops by its cap height. A mirrored component reads its labels from the other side.
-        const anchor = item.component.mirror && label.anchor !== "middle" ? (label.anchor === "start" ? "end" : "start") : label.anchor;
-        ctx.prims.push({ kind: "text", at: label.below ? { x: p.x, y: p.y + label.sizeMm } : p, text: label.text, size: label.sizeMm, anchor });
+        // Keep legacy labels level. For aligned labels use the projected axes, including
+        // mirrors and rotated views. A half turn swaps the baseline side, never the glyphs.
+        let rotate = 0;
+        let reverse = item.component.mirror;
+        let below = label.below;
+        if (label.orientation === "along") {
+          const origin = ctx.toPaper(map([0, 0]));
+          const u = sub(ctx.toPaper(map([1, 0])), origin);
+          const v = sub(ctx.toPaper(map([0, 1])), origin);
+          rotate = readableAngleDeg((Math.atan2(u.y, u.x) * 180) / Math.PI);
+          const radians = (rotate * Math.PI) / 180;
+          reverse = u.x * Math.cos(radians) + u.y * Math.sin(radians) < 0;
+          if (v.y * Math.cos(radians) - v.x * Math.sin(radians) > 0) below = !below;
+        }
+        const anchor = reverse && label.anchor !== "middle" ? (label.anchor === "start" ? "end" : "start") : label.anchor;
+        const radians = (rotate * Math.PI) / 180;
+        const baseline = below ? { x: p.x - Math.sin(radians) * label.sizeMm, y: p.y + Math.cos(radians) * label.sizeMm } : p;
+        ctx.prims.push({ kind: "text", at: baseline, text: label.text, size: label.sizeMm, anchor, ...(rotate ? { rotate } : {}), ...(label.mask ? { mask: true } : {}) });
       }
       if ((tone && tone !== "ink") || dash) {
         for (let i = before; i < ctx.prims.length; i++) {

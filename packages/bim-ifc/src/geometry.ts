@@ -1,5 +1,5 @@
 import { tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
-import { $, bool, en, int, list, real, str, type StepGraph, type StepRef, type StepValue } from "./step";
+import { $, bool, en, int, list, real, realExact, str, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
  * Placements and simple bodies. Coordinates are millimetres (the project
@@ -199,14 +199,17 @@ export class GeometryWriter {
    * solid marked closed. A mesh with no triangle is left out. Null when none
    * is left.
    */
-  meshes(parts: ReadonlyArray<{ readonly positions: ArrayLike<number>; readonly indices: ArrayLike<number> }>, closed: boolean): StepRef | null {
-    const sets = parts.filter((p) => p.indices.length >= 3 && p.positions.length >= 9).map((p) => this.faceSet(p.positions, p.indices, closed));
+  meshes(parts: ReadonlyArray<{ readonly positions: ArrayLike<number>; readonly indices: ArrayLike<number> }>, closed: boolean, exact = false): StepRef | null {
+    const sets = parts.filter((p) => p.indices.length >= 3 && p.positions.length >= 9).map((p) => this.faceSet(p.positions, p.indices, closed, exact));
     return sets.length > 0 ? this.tessellated(...sets) : null;
   }
 
-  /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm) and zero-based triangle indices. */
-  private faceSet(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean): StepRef {
-    const r = (n: number) => real(Math.round(n * 100) / 100);
+  /**
+   * One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm) and zero-based triangle indices. `exact`:
+   * corners as given, written in full (a mesh file's own numbers, so an export read back is the same file).
+   */
+  private faceSet(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean, exact = false): StepRef {
+    const r = exact ? realExact : (n: number) => real(Math.round(n * 100) / 100);
     const coords: StepValue[] = [];
     for (let i = 0; i + 2 < positions.length; i += 3) coords.push(list([r(positions[i] ?? 0), r(positions[i + 1] ?? 0), r(positions[i + 2] ?? 0)]));
     const tris: StepValue[] = [];
@@ -253,9 +256,37 @@ export class GeometryWriter {
     return this.shape(this.extrude(profile, this.axis({ x: 0, y: 0, z: base.z }), height));
   }
 
+  /** Upright class bodies are in storey coordinates. Transform every profile into
+   * the product's own frame so placement and rotation are applied exactly once.
+   * A partial assembly would misrepresent the model, so reject it as a whole. */
+  classPrisms(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+    const a = angleDeg * Math.PI / 180;
+    const c = Math.cos(a), s = Math.sin(a);
+    const solids: StepRef[] = [];
+    for (const { shape } of parts) {
+      if (shape.form !== "prism" && shape.form !== "prisms") return null;
+      const blocks: readonly Block[] = shape.form === "prism" ? [shape] : shape.blocks;
+      if (!blocks.length) return null;
+      for (const block of blocks) {
+        const depth = block.z1 - block.z0;
+        if (block.tilt0 || block.tilt1 || !(depth > EPS)) return null;
+        const ring = this.ring(block.outline.map(({ x, y }) => ({
+          x: (x - origin.x) * c + (y - origin.y) * s,
+          y: (y - origin.y) * c - (x - origin.x) * s,
+        })));
+        const first = ring?.[0];
+        if (!ring || !first) return null;
+        const item = this.uprightPrism(ring, first, block.z0 - origin.z, depth, { x: 0, y: 0 });
+        if (!item) return null;
+        solids.push(item);
+      }
+    }
+    return solids.length ? this.shape(...solids) : null;
+  }
+
   /** Registered rectangular frame and glass parts in the opening's local coordinates. */
-  glazedOpening(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
-    if (!parts.some((p) => p.look === "glazing")) return null;
+  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+    if (!parts.length) return null;
     const a = angleDeg * Math.PI / 180;
     const c = Math.cos(a), s = Math.sin(a);
     const boxes = [];
@@ -270,6 +301,7 @@ export class GeometryWriter {
       if (xs.some((x) => between(x, min.x, max.x)) || ys.some((y) => between(y, min.y, max.y))) return null;
       boxes.push({ min, max, glass: look === "glazing" });
     }
+    const glazed = boxes.some(box => box.glass);
     // The native look distinguishes clear and opaque parts. These presentation
     // styles carry that distinction without inventing optical property values.
     const style = (rgb: number[], transparency: number) => {
@@ -277,13 +309,17 @@ export class GeometryWriter {
       const shade = this.g.add("IFCSURFACESTYLESHADING", [colour, real(transparency)]);
       return this.g.add("IFCSURFACESTYLE", [$, en("BOTH"), list([shade])]);
     };
-    const glass = style([0.55, 0.8, 0.92], 0.72);
-    const frame = style([0.12, 0.12, 0.12], 0);
-    return this.shape(...boxes.map((box) => {
-      const item = this.boxItem(box.min, box.max)!;
-      this.g.add("IFCSTYLEDITEM", [item, list([box.glass ? glass : frame]), $]);
-      return item;
-    }));
+    const glass = glazed ? style([0.55, 0.8, 0.92], 0.72) : null;
+    const frame = glazed ? style([0.12, 0.12, 0.12], 0) : null;
+    const items: StepRef[] = [];
+    for (const box of boxes) {
+      const item = this.boxItem(box.min, box.max);
+      if (!item) return null;
+      const appearance = box.glass ? glass : frame;
+      if (appearance) this.g.add("IFCSTYLEDITEM", [item, list([appearance]), $]);
+      items.push(item);
+    }
+    return this.shape(...items);
   }
 
   /** A plan outline's distinct corners, without a repeated closing point. Null for fewer than three. */
@@ -554,15 +590,31 @@ export class GeometryWriter {
     return solid ? this.shape(solid) : null;
   }
 
-  /** A plumb rectangular end swept obliquely along the beam. Its width is horizontal and its height stays vertical. */
-  plumbSweep(start: Vec3, end: Vec3, section: { readonly width: number; readonly height: number }): StepRef | null {
+  /** Sweep a plumb rectangle, optionally rotated about the line through its stated face.
+   * The roll turns the profile frame and leaves the local extrusion direction unchanged. */
+  plumbSweep(start: Vec3, end: Vec3, section: { readonly width: number; readonly height: number },
+    roll?: { readonly normal: Vec3; readonly across: Vec3; readonly centre: Vec2 } | null): StepRef | null {
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const run = Math.hypot(dx, dy);
     if (!(run > EPS && section.width > EPS && section.height > EPS)) return null;
     const length = Math.hypot(run, dz);
-    // Profile x points left, y up and z along the plan axis. Only the extrusion direction slopes.
+    const frame = this.axis(start, roll?.normal ?? { x: dx / run, y: dy / run, z: 0 }, roll?.across ?? { x: -dy / run, y: dx / run, z: 0 });
+    return this.shape(this.extrude(this.rectangle(section.width, section.height, roll?.centre), frame, length, { x: 0, y: dz / length, z: run / length }));
+  }
+
+  /**
+   * A member's own section (`outline`: x to the left of travel seen from above, y up, its top at 0) swept from
+   * `start` (the top of the section, on its line) to `end`, with plumb ends, as a beam is. `name`: the section's
+   * designation, written as the profile's name. Null when it has no length.
+   */
+  sweepOutline(start: Vec3, end: Vec3, outline: readonly Vec2[], name?: string): StepRef | null {
+    const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
+    const run = Math.hypot(dx, dy);
+    if (!(run > EPS) || outline.length < 3) return null;
+    const length = Math.hypot(run, dz);
     const frame = this.axis(start, { x: dx / run, y: dy / run, z: 0 }, { x: -dy / run, y: dx / run, z: 0 });
-    return this.shape(this.extrude(this.rectangle(section.width, section.height), frame, length, { x: 0, y: dz / length, z: run / length }));
+    const profile = this.g.add("IFCARBITRARYCLOSEDPROFILEDEF", [en("AREA"), name ? str(name) : $, this.closedPolyline(outline)]);
+    return this.shape(this.extrude(profile, frame, length, { x: 0, y: dz / length, z: run / length }));
   }
 
   /** One open rectangular section extruded along a level path, with no top lid. */

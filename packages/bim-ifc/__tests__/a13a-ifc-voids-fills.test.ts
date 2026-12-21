@@ -63,18 +63,15 @@ describe("a13a ifc voids and fills", () => {
     expect(props.length).toBeGreaterThan(0);
   });
 
-  it("read back, the walls and the door and window come in, each in its wall; the wall with a cased opening stays linked", () => {
+  it("read back, the walls and the door, window and cased opening come in, each in its wall", () => {
     const { text: ifc } = exported(building());
     const plan = importIfc(ifc, { model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "v1", label: "Round trip", disciplines: ["architecture"] });
     const walls = plan.records.filter((r) => r.kind === "wall");
     const openings = plan.records.flatMap((r) => (r.kind === "opening" ? [r] : []));
-    // A cased opening is written as an opening nothing fills, and a wall read here can't hold one yet: brought in, that
-    // wall would be solid where the opening is, so it stays on the linked model and says why.
-    expect(walls).toHaveLength(3);
-    expect(plan.report.classes.find((c) => c.classId === "arch.wall")?.linked).toEqual([
-      { reason: "the file gives it 1 opening with nothing in it, and a wall here only holds a hole a door or window fills, so it would come in solid there", count: 1 },
-    ]);
-    expect(openings.map((o) => o.openingType).sort()).toEqual(["door", "window"]);
+    // A cased opening is written as the opening element nothing fills: its wall comes in with it as its own opening.
+    expect(walls).toHaveLength(4);
+    expect(plan.report.classes.find((c) => c.classId === "arch.wall")?.linked).toEqual([]);
+    expect(openings.map((o) => o.openingType).sort()).toEqual(["cased_opening", "door", "window"]);
     const wallIds = new Set(walls.map((w) => w.id));
     for (const o of openings) expect(wallIds.has(o.hostId)).toBe(true);
   });

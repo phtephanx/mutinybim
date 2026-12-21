@@ -25,6 +25,12 @@ function modelWithLevel(): ModelState {
 
 describe('Sheet category and browser group', () => {
   beforeAll(() => {
+    // Radix measures the guide checkbox in browsers. JSDOM has no layout observer.
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
     if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
     HTMLElement.prototype.setPointerCapture = () => undefined
     HTMLElement.prototype.releasePointerCapture = () => undefined
@@ -101,6 +107,19 @@ describe('Sheet category and browser group', () => {
       expect(suggestSheetDiscipline('VT-1')).toBe('vt.elevators')
       expect(suggestSheetDiscipline('E-101')).toBe('electrical')
     })
+  })
+
+  test('SheetDialog explicitly hides visible guides without changing the title block', async () => {
+    const m = run(modelWithLevel(), { type: 'create_sheet', sheetId: 'layout', number: 'A-100', name: 'Layout', showAlignmentGuides: true })
+    const onSave = jest.fn(() => null)
+    renderDialog(<SheetDialog sheet={sheetIn(m, 'layout')} suggestedNumber="A-100" onCancel={jest.fn()} onSave={onSave} />)
+    const checkbox = screen.getByTestId('sheet-guides')
+    expect(checkbox).toBeChecked()
+    fireEvent.click(checkbox)
+    const save = screen.getByRole('button', { name: /^save$/i })
+    await waitFor(() => expect(save).toBeEnabled())
+    await act(async () => { fireEvent.click(save) })
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ showAlignmentGuides: false, titleBlockRow: null }))
   })
 
   test('SheetDialog pre-populates discipline and browser group, and save passes updates or null when cleared', async () => {

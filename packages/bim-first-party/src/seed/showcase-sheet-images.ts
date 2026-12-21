@@ -37,6 +37,7 @@ export function showcaseSheetImagesTitleBlock(): TitleBlockRow {
     name: "Sample Studio ANSI B",
     definition: {
       schema: 1,
+      alignmentGuides: { columns: 4, rows: 2, centerlines: true },
       paperName: "ANSI B",
       paperMm: { x: 17 * 25.4, y: 11 * 25.4 },
       marginsMm: { top: 10, right: 10, bottom: 10, left: 12.7 },
@@ -82,6 +83,7 @@ export function showcaseSheetImagesSheet(): readonly Command[] {
       type: "create_sheet",
       sheetId: SHEET_IMAGES_SHEET,
       number: "G-075",
+      showAlignmentGuides: true,
       // Short enough for one line of the 68 mm SHEET TITLE at its own 3 mm size.
       name: "COVER: PICTURES AND FILLS",
       titleBlockRow: showcaseSheetImagesTitleBlock(),
@@ -93,6 +95,15 @@ export function showcaseSheetImagesSheet(): readonly Command[] {
     },
     // A solid black band across the head of the sheet: grey 0, no outline.
     { type: "add_drawing_item", itemId: SHEET_IMAGES_BAND, ownerId: SHEET_IMAGES_SHEET, shape: "region", points: box(22, 20, 314, 14), fill: { pattern: "solid", grey: 0, boundary: false } },
+    // Synthetic vector PDF, cropped at the lower edge. Select it to adjust the crop.
+    {
+      type: "add_drawing_item", itemId: "pdf-g075-detail", ownerId: SHEET_IMAGES_SHEET, shape: "figure",
+      points: [{ x: 230, y: 184 }, { x: 320, y: 220 }],
+      figure: { kind: "pdf", pdf: {
+        name: "Sample detail.pdf", page: 1, aspect: 2, crop: { left: 0, top: 0, right: 0, bottom: 0.2 },
+        uri: "data:application/pdf;base64,JVBERi0xLjcKJYGBgYEKCjUgMCBvYmoKPDwKL0ZpbHRlciAvRmxhdGVEZWNvZGUKL0xlbmd0aCAxNzUKPj4Kc3RyZWFtCnicZU7LCsJADLznK3IWxGw2a7cgHlpfBy/q3sSD1PqiPVREf99s0SpIYGY2yeykgSwAYazbCQaLsnqU90ux7yeUevGU+BSNx3AEFgxLMO2qQfZoSPs1jJwVIxNHkotj0ppFFBHnRCep5EyWrBljuELowTTACppvKOMTtjvVh+53SyiMRd01Iv4/I0UUwkrv+xGRz5D9BK3n6tYgj/LOcjhktX+YfSsq2KjrBS4ROIIKZW5kc3RyZWFtCmVuZG9iagoKNiAwIG9iago8PAovRmlsdGVyIC9GbGF0ZURlY29kZQovVHlwZSAvT2JqU3RtCi9OIDQKL0ZpcnN0IDIwCi9MZW5ndGggMjMxCj4+CnN0cmVhbQp4nFWP0WoCMRBF3/MV8wNlEt1lVxBBpbVQiqKFFqQPcXdYUiQRM1v0782kW0Tykrn3znCuAQ0jKAoYQ1VDAaOygulU4cf1RIAb21FU+ObaCPsU0bCFb4XL0HsGo2Yzdc8uLdtj6NTfEhgJPybEEPtMsp193FIM/blJC5J7CcmRzysdf4ldY58qPamLWlf1JNENJ/FrffihJkdlfL7waseWaRBEe6fW2UW4JG6d3lhrMKUW+rn3gaVPbuI50chUDu0ekAVI4a4/cB5FNAoXNlJGvXMmCN+E1vkO8NP5uY/uX5CLN/DZYtIKZW5kc3RyZWFtCmVuZG9iagoKNyAwIG9iago8PAovU2l6ZSA4Ci9Sb290IDIgMCBSCi9GaWx0ZXIgL0ZsYXRlRGVjb2RlCi9UeXBlIC9YUmVmCi9MZW5ndGggMzkKL1cgWyAxIDIgMiBdCi9JbmRleCBbIDAgOCBdCj4+CnN0cmVhbQp4nGNgYPj/n4mBjYEBRDCCCCYQwczIIMDAwMjIASSYQhkYAE7RApgKZW5kc3RyZWFtCmVuZG9iagoKc3RhcnR4cmVmCjU5NwolJUVPRg==",
+      } },
+    },
     // The studio logo kept in the model: top-left at (30, 48), 90 mm wide, 30 mm tall from its 3:1 shape.
     {
       type: "add_drawing_item",

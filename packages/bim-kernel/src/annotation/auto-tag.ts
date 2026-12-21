@@ -1,17 +1,20 @@
 import { documentIndex } from "../commands/views";
 import { effectiveCrop } from "../crop";
-import { automaticSpaceLabelsShown, planPrintedText, spaceLabelAnchor, spaceLabelLines, visibleViewLevelElements } from "../drawing/views";
+import { automaticSpaceLabelsShown, planPrintedText, spaceLabelAnchorInView, spaceLabelLines, view3dShownElements, viewCropAndWindow, visibleViewLevelElements } from "../drawing/views";
 import { viewModelLevel } from "../levels";
 import { spacesOnLevel } from "../spaces/space-index";
 import { elementsOfKind } from "../store";
-import { elementSolid, meshAabbCorners } from "../drawing/solids";
+import { elementSolid, meshAabbCorners, type ElementSolid } from "../drawing/solids";
 import { beamDimensions } from "../elements/read";
 import { addOnRun, addOnTagCategory } from "./addon-kinds";
 import { MEMBER_TAG_CATEGORIES, memberCategoryOf, type MemberTagCategory } from "./members";
 import { HEAD_RADIUS_MM, planReferenceViews, planReferenceClip, sectionMarkLinework } from "./callouts";
 import type { DrawingItem } from "../documents";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
-import { anchorInView, defaultTagStyleFor, dimensionLabels, dimensionPoints, isGasRun, isPointInsideHostArea, paperTextWidth, tagFieldValue, tagHeadBox, tagItemBox, tagLines, tagRotationDeg, tagShape, tagTextSizeMm, type AnnotationBox, type TagSpec, type TagTemplate } from "./annotations";
+import type { Primitive } from "../drawing/sheet";
+import { anchorInView, defaultTagStyleFor, dimensionLabels, dimensionPoints, drawDimension, isGasRun, isPointInsideHostArea, paperTextWidth, tagFieldValue, tagHeadBox, tagItemBox, tagLines, tagRotationDeg, tagShape, tagTextSizeMm, type AnnotationBox, type TagSpec, type TagTemplate } from "./annotations";
+import { derivedId } from "../derived-id";
+import { bodyInView, bodyOutlineInView, bodySeenAt, noteIn3dView, seenBodyPoints, solidIn3d, tagTargetInView3d, view3dAnnotationProblem } from "./view3d-anchors";
 
 /**
  * Tag everything of some categories in a view, deterministically: elements in
@@ -463,7 +466,8 @@ export function annotationBoxes(model: ModelState, view: ViewElement, items: rea
 export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOptions): AutoTagPlan {
   const view = model.elements[viewId];
   if (view?.kind !== "view" || view.deleted) throw new Error(`View ${viewId} does not exist`);
-  if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan" && view.viewType !== "section" && view.viewType !== "elevation") throw new Error("Tags go in plans, sections and elevations, which show the model.");
+  if (view.viewType === "three_d") return planAutoTags3d(model, view, opts);
+  if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan" && view.viewType !== "section" && view.viewType !== "elevation") throw new Error("Tags go in plans, sections, elevations and locked 3D views, which show the model.");
   const { toPaper, toModel, scale } = paperMapping(view);
   const items = documentIndex(model).itemsByOwner.get(view.id) ?? [];
   const tagged = new Set(items.flatMap((i) => (i.tag ? [i.tag.elementId] : [])));
@@ -560,7 +564,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     const named: Array<{ id: string; lines: ReadonlyArray<{ text: string; at: Vec2; sizeMm: number }> }> = [];
     for (const space of labelLevel ? spacesOnLevel(model.elements, labelLevel.id) : []) {
       if (tagged.has(space.id) || taggedNow.has(space.id)) continue;
-      const anchor = spaceLabelAnchor(model, space);
+      const anchor = spaceLabelAnchorInView(model, view, space);
       if (anchor && inCrop(anchor)) named.push({ id: space.id, lines: spaceLabelLines(model, space, anchor, scale) });
     }
     for (const el of levelEls) {
@@ -678,7 +682,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     // A tag with a leader may also move further off, past the words in its way; only `keepOffWords` uses these.
     const far = isArea || opts.leader === "never" ? [] : c.seg ? runCandidates(c.seg.a, c.seg.b, c.seg.half, w, h, RUN_FAR_GAPS) : foot ? footprintCandidates(foot, w, h, FOOTPRINT_FAR_RADII) : pointCandidates(c.anchor, w, h, POINT_FAR_RADII);
     const spots = [...near, ...far];
-    const itemId = `${opts.idPrefix}-${c.el.id}`.slice(0, 200);
+    const itemId = derivedId(`${opts.idPrefix}-${c.el.id}`);
     const boxes = spots.map((p) => tagHeadBox(itemId, lines, p, textMm, rotation, shape));
     // The passes see the near spots only: a far spot is never "clear" to them.
     const slot: Slot = { order, c, itemId, lines, spec, given, isArea, spots, near: near.length, onMemberCount: onMember.length, boxes, clear: boxes.map((b, i) => i < near.length && !obstacles.hits(b, c.seg ?? undefined)), sizeKey, pieceKey, elementId: c.el.id };
@@ -757,6 +761,193 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
   }
   const byOrder = <T extends { order: number }>(a: T, b: T) => a.order - b.order;
   return { items: placed.sort(byOrder).map((p) => p.item), skipped: skipped.sort(byOrder).map(({ elementId, reason, code }) => ({ elementId, reason, ...(code ? { code } : {}) })), alreadyTagged };
+}
+
+/**
+ * Tag what a locked saved 3D view draws. Each element's outline in the
+ * camera's picture is its footprint; a tag takes the first spot around it
+ * that is clear of every drawn body the run tags, of the view's own
+ * annotation and of the tags placed so far, and points back with a leader
+ * (in a 3D view a tag beside a body does not say which body without one).
+ * Same order and spots as a plan: top to bottom, left to right on paper.
+ */
+/** Spots on rings around a group of bodies, nearest `from` first: where a tag goes on its leader when bodies drawn in front of one another leave no room beside one of them. */
+function ringCandidates(around: AnnotationBox, from: Vec2, w: number, h: number): Vec2[] {
+  const out: Vec2[] = [];
+  for (const r of [4, 10, 18]) {
+    const x0 = around.min.x - r - w / 2;
+    const x1 = around.max.x + r + w / 2;
+    const y0 = around.min.y - r - h / 2;
+    const y1 = around.max.y + r + h / 2;
+    // At most ~40 spots a side, however large the group.
+    const stepY = Math.max(h + 1.5, (y1 - y0) / 40);
+    const stepX = Math.max(w + 2, (x1 - x0) / 40);
+    for (let y = y0; y <= y1 + 1e-6; y += stepY) out.push({ x: x0, y }, { x: x1, y });
+    for (let x = x0 + stepX; x < x1; x += stepX) out.push({ x, y: y0 }, { x, y: y1 });
+  }
+  const far = (q: Vec2) => Math.hypot(q.x - from.x, q.y - from.y);
+  return out.sort((a, b) => far(a) - far(b) || a.x - b.x || a.y - b.y);
+}
+
+const boxesTouch = (a: AnnotationBox, b: AnnotationBox): boolean => a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y;
+
+/** Above this many candidates the planner stops grouping overlapping bodies (the grouping is quadratic); a crowded part is then reported, not searched for. */
+const MAX_GROUPED_3D_CANDIDATES = 400;
+
+/** Above this many bodies in a view the planner stops working out which part of each the camera sees. */
+const MAX_SEEN_3D_BODIES = 2000;
+
+function planAutoTags3d(model: ModelState, view: ViewElement, opts: AutoTagOptions): AutoTagPlan {
+  const problem = view3dAnnotationProblem(view);
+  if (problem) throw new Error(problem);
+  const { toPaper, toModel, scale } = paperMapping(view);
+  const items = documentIndex(model).itemsByOwner.get(view.id) ?? [];
+  const tagged = new Set(items.flatMap((i) => (i.tag ? [i.tag.elementId] : [])));
+  const wanted = new Set(opts.categories);
+  const obstacles = new Obstacles();
+  // What the view already carries. A dimension in a 3D picture runs at a slant, so its lines and
+  // its text are the obstacles, not the box around it (which would cover half the picture).
+  for (const item of items) {
+    if (item.deleted || opts.ignoreItemIds?.has(item.id)) continue;
+    if (item.dim?.anchors3d) {
+      const prims: Primitive[] = [];
+      for (const box of drawDimension({ model, view, toPaper, scale, prims }, item)) obstacles.addBox(box);
+      for (const pr of prims) if (pr.kind === "line") obstacles.addSegment(pr.a, pr.b, 1.5, item.id);
+      continue;
+    }
+    for (const box of annotationBoxes(model, view, [item], toPaper)) obstacles.addBox(box);
+    if (item.shape !== "text" || !item.note || !item.points[0]) continue;
+    const note = noteIn3dView(model, view, item).note;
+    const at = toPaper(item.points[0]);
+    const width = item.note.box.width;
+    for (const l of [...(note?.leader ? [note.leader] : []), ...(note?.leaders ?? [])]) {
+      const to = toPaper(l.to);
+      obstacles.addSegment({ x: to.x < at.x + width / 2 ? at.x : at.x + width, y: at.y + 2 }, to, 1.5, item.id);
+    }
+  }
+  // Text outside the view's window is left off the print, so a tag never goes there.
+  const windowRect = view.props?.cropView !== false ? viewCropAndWindow(model, view).window : null;
+  const lo = windowRect ? toPaper({ x: windowRect.min.x, y: windowRect.max.y }) : null;
+  const hi = windowRect ? toPaper({ x: windowRect.max.x, y: windowRect.min.y }) : null;
+  const inWindow = (box: AnnotationBox): boolean => !lo || !hi || (box.min.x >= lo.x && box.max.x <= hi.x && box.min.y >= lo.y && box.max.y <= hi.y);
+  type Candidate3d = { el: BimElement; category: AutoTagCategory; foot: AnnotationBox };
+  const candidates: Candidate3d[] = [];
+  const shown = view3dShownElements(model, view);
+  const built = new Map<string, ElementSolid | null>();
+  const solids = (el: BimElement): ElementSolid | null => {
+    if (!built.has(el.id)) built.set(el.id, solidIn3d(model, el));
+    return built.get(el.id) ?? null;
+  };
+  for (const el of shown) {
+    const category = categoryOf(model, el);
+    if (!category || !wanted.has(category)) continue;
+    if (opts.onlyElementIds && !opts.onlyElementIds.has(el.id)) continue;
+    const outline = bodyOutlineInView(model, view, el.id, solids)?.map(toPaper);
+    if (!outline) continue;
+    const xs = outline.map((q) => q.x);
+    const ys = outline.map((q) => q.y);
+    const foot = { itemId: el.id, min: { x: Math.min(...xs), y: Math.min(...ys) }, max: { x: Math.max(...xs), y: Math.max(...ys) } };
+    obstacles.addBox(foot);
+    candidates.push({ el, category, foot });
+  }
+  // Every body the view draws, to tell which part of a tagged one the camera sees. Past the limit
+  // a leader lands on the edge of its part's outline without that check.
+  const bodies = shown.length <= MAX_SEEN_3D_BODIES ? shown.flatMap((el) => bodyInView(model, view, el.id, solids) ?? []) : [];
+  const bodyOf = new Map(bodies.map((b) => [b.elementId, b]));
+  // Marks already on the picture that a leader should not run across (never the bodies: a leader crosses those to reach its part).
+  const marks = new Obstacles();
+  for (const item of items) {
+    if (item.deleted || opts.ignoreItemIds?.has(item.id) || !item.dim?.anchors3d) continue;
+    const prims: Primitive[] = [];
+    for (const box of drawDimension({ model, view, toPaper, scale, prims }, item)) marks.addBox(box);
+    for (const pr of prims) if (pr.kind === "line") marks.addSegment(pr.a, pr.b, 0.6, item.id);
+  }
+  const leaderClear = (from: Vec2, to: Vec2): boolean => {
+    const steps = Math.max(2, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 1.5));
+    for (let i = 1; i < steps; i++) {
+      const q = { x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps };
+      if (marks.hits({ itemId: "leader", min: { x: q.x - 0.4, y: q.y - 0.4 }, max: { x: q.x + 0.4, y: q.y + 0.4 } })) return false;
+    }
+    return true;
+  };
+  candidates.sort((a, b) => a.foot.min.y - b.foot.min.y || a.foot.min.x - b.foot.min.x || (a.el.id < b.el.id ? -1 : 1));
+  const size = opts.textSizeMm ?? 2.4;
+  const ours = new RunTags();
+  const placed: AutoTagPlan["items"][number][] = [];
+  const skipped: AutoTagPlan["skipped"][number][] = [];
+  let alreadyTagged = 0;
+  for (const [order, c] of candidates.entries()) {
+    if (opts.limit !== undefined && placed.length >= opts.limit) break;
+    if ((opts.skipTagged ?? true) && tagged.has(c.el.id)) {
+      alreadyTagged += 1;
+      continue;
+    }
+    const given = opts.specFor?.(c.el.id) ?? null;
+    const styleId = given ? given.styleId : (opts.styleId ?? defaultTagStyleFor(model, c.el));
+    const spec: TagSpec = given ?? { elementId: c.el.id, template: TEMPLATE_FOR[c.category], leader: opts.leader !== "never", ...(opts.textSizeMm ? { textSizeMm: opts.textSizeMm } : {}), ...(styleId ? { styleId } : {}) };
+    const lines = tagLines(model, spec) ?? ["?"];
+    if (MEMBERS.has(c.category) && !given && lines.every((l) => l === "?" || l.trim() === "")) {
+      skipped.push({ elementId: c.el.id, reason: "has no mark to print; give it one (values.mark) or tag it with a style that prints another field", code: "no_mark" });
+      continue;
+    }
+    const textMm = given || styleId ? tagTextSizeMm(model, spec) : size;
+    const shape = tagShape(model, spec);
+    const probe = tagHeadBox("probe", lines, { x: 0, y: 0 }, textMm, 0, shape);
+    const w = probe.max.x - probe.min.x;
+    const h = probe.max.y - probe.min.y;
+    const itemId = derivedId(`${opts.idPrefix}-${c.el.id}`);
+    const clear = (at: Vec2): boolean => {
+      const box = tagHeadBox(itemId, lines, at, textMm, 0, shape);
+      return inWindow(box) && !obstacles.hits(box) && ours.hits(box).length === 0;
+    };
+    // Beside the part first. A part drawn in front of or behind others (a switch on a unit's
+    // face) has no clear paper beside it: its tag then goes just outside the group it is drawn
+    // with, at the nearest clear spot, on its leader.
+    let spot = [...footprintCandidates(c.foot, w, h, [3, 7, 12]), ...footprintCandidates(c.foot, w, h, FOOTPRINT_FAR_RADII)].find(clear);
+    const body = bodyOf.get(c.el.id);
+    const over = body ? bodies.filter((o) => o.elementId !== c.el.id && o.min.x <= body.max.x && body.min.x <= o.max.x && o.min.y <= body.max.y && body.min.y <= o.max.y) : [];
+    // The places on the part the camera sees (on paper), found only when something is drawn across it.
+    let seen: { point: { x: number; y: number; z: number }; at: Vec2 }[] | null = null;
+    const seenPoints = () => (seen ??= body && over.length > 0 ? seenBodyPoints(view, body, over).map((s) => ({ point: s.point, at: toPaper(s.at) })) : []);
+    const nearestSeen = (to: Vec2) => seenPoints().reduce<{ point: { x: number; y: number; z: number }; at: Vec2 } | null>((best, s) => (!best || Math.hypot(s.at.x - to.x, s.at.y - to.y) < Math.hypot(best.at.x - to.x, best.at.y - to.y) ? s : best), null);
+    let aim: { point: { x: number; y: number; z: number }; at: Vec2 } | null = null;
+    if (spot && body && over.length > 0) {
+      // Beside the part, but its near edge may be behind something: then the leader goes to a place on it that shows.
+      const head = toModel(spot);
+      const rim = tagTargetInView3d(model, view, c.el.id, undefined, head, solids);
+      const centre = { x: (body.min.x + body.max.x) / 2, y: (body.min.y + body.max.y) / 2 };
+      const inward = rim ? { x: rim.x + (centre.x - rim.x) * 0.03, y: rim.y + (centre.y - rim.y) * 0.03 } : null;
+      if (inward && !bodySeenAt(view, body, inward, over)) aim = nearestSeen(spot);
+    }
+    if (!spot && opts.leader !== "never" && candidates.length <= MAX_GROUPED_3D_CANDIDATES) {
+      let group = c.foot;
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const o of candidates) {
+          if (!boxesTouch(group, o.foot) || (o.foot.min.x >= group.min.x && o.foot.max.x <= group.max.x && o.foot.min.y >= group.min.y && o.foot.max.y <= group.max.y)) continue;
+          group = { itemId: c.el.id, min: { x: Math.min(group.min.x, o.foot.min.x), y: Math.min(group.min.y, o.foot.min.y) }, max: { x: Math.max(group.max.x, o.foot.max.x), y: Math.max(group.max.y, o.foot.max.y) } };
+          grew = true;
+        }
+      }
+      const middle = { x: (c.foot.min.x + c.foot.max.x) / 2, y: (c.foot.min.y + c.foot.max.y) / 2 };
+      // Nearest a place on the part that shows; of those, the first whose leader crosses no dimension.
+      const targetFor = (at: Vec2) => nearestSeen(at)?.at ?? middle;
+      const far = (at: Vec2) => {
+        const t = targetFor(at);
+        return Math.hypot(at.x - t.x, at.y - t.y);
+      };
+      const ring = ringCandidates(group, middle, w, h).filter(clear).map((at) => ({ at, far: far(at) })).sort((a, b) => a.far - b.far || a.at.x - b.at.x || a.at.y - b.at.y);
+      spot = (ring.find((r) => leaderClear(r.at, targetFor(r.at))) ?? ring[0])?.at;
+      if (spot) aim = nearestSeen(spot);
+    }
+    if (!spot) {
+      skipped.push({ elementId: c.el.id, reason: "no clear spot beside it in this view; place its tag by hand (documents.tag) or give the view more room" });
+      continue;
+    }
+    ours.add(order, tagHeadBox(itemId, lines, spot, textMm, 0, shape));
+    placed.push({ itemId, elementId: c.el.id, text: lines.join(" "), at: toModel(spot), tag: aim ? { ...spec, anchor3d: aim.point } : spec });
+  }
+  return { items: placed, skipped, alreadyTagged };
 }
 
 /**

@@ -113,7 +113,7 @@ export const DUCT_FITTING_FAMILIES: readonly FittingFamily[] = [
     params: [{ key: "flat", label: "Flat side", kind: "choice", options: ["top", "bottom", "left", "right"], default: "top" }, wallAngle],
     geometry: "transition",
     loss: "transition",
-    description: "One side stays flat (flat top keeps the top of duct level under structure); the opposite side takes the whole change.",
+    description: "One side stays flat (flat top keeps the top of duct level under structure); the opposite side takes the whole change, so the small end sits off the large end's centreline by half the change and the duct joined there runs on that shifted centreline. Left and right are read looking from the duct that stays to the duct that moves.",
   },
   {
     id: "duct.transition.rect_round",

@@ -2,9 +2,9 @@ export { BUILTIN_PLANES, DETAIL_LEVELS, PLANE_AXES, featureSchema, partModelSche
 export { FormulaError, PARTS_FORMULA_INVERSE_TRIG_FEATURE, evaluateFormula, formulaNames, parseFormula, usesInverseTrig, type FormulaNode } from "./formula";
 export { solveSketch, sketchProfile, expandedEntities, type SketchInputs, type SketchSolution, type SolveStatus, type Uv } from "./sketch";
 export { DEFAULT_CIRCULAR_SEGMENTS, allPlanes, featureShows, modelDims, planeFrame, planeLineIn, resolvePartModel, resolveSketchSet, type ModelIssue, type ResolvedBody, type ResolvedClosure, type ResolvedJoint, type ResolvedPartModel, type ResolvedSketch } from "./resolve";
-export { PartGeometryUnavailableError, PartModelError, partBodyMeshes, partBodyPieces, partBodyPoses, partConvexPieces, partClashPrisms, partHollowPrisms, partThroughRings, type HollowPrism, partGeometryReady, partMaterialMeshes, partMesh, partMeshKey, setPartMeshProvider, type PartBodyMesh, type PartBodyPieces, type PartMaterialMesh, type PartMeshProvider } from "./engine";
+export { PartGeometryUnavailableError, PartModelError, partBodyMeshes, partBodyPieces, partBodyPoses, partConvexPieces, partClashPrisms, partHollowPrisms, partThroughRings, type HollowPrism, partGeometryReady, partModelReady, partMaterialMeshes, partMesh, partMeshKey, setPartMeshProvider, type PartBodyMesh, type PartBodyPieces, type PartMaterialMesh, type PartMeshProvider } from "./engine";
 export { DEFAULT_SWEEP_STEPS, MAX_TURN_PER_STEP_DEG, sweepStates, sweepSteps, sweepValue, sweepWitnessPrisms, sweptBounds, type SweepRefusal, type SweepState, type SweptBounds } from "./motion";
-export { ImportedBodyStore, addImportedBodyFallback, importedBody, setImportedBodySource, type ImportedBodySource } from "./bodies";
+export { ImportedBodyStore, addImportedBodyFallback, importedBodiesChanged, importedBodiesEpoch, importedBody, importedBodyGeometryKey, setImportedBodySource, type ImportedBodySource } from "./bodies";
 export { MAX_RESOLVED_STEPS, modelDims2, resolvePartModel2 } from "./resolve-2";
 export { mechanismDims, modelDims3, resolvePartModel3 } from "./resolve-3";
 export { float32Ulp } from "./resolve-common";
@@ -16,3 +16,4 @@ export { exampleFloorDrain, exampleFoldingLeaves, exampleRooftopUnit, rectangleO
 export { PART_VIEWS, partViewLinework, partViewProjector, partViewSvg, type PartView, type PartViewLinework, type Seg } from "./preview";
 export { partSymbolLines } from "./symbols";
 export { firstRigidContact, type RigidContactMotion, type RigidContactObstacle, type RigidContactResult } from "./rigid-contact";
+export { MESH_FILE_FORMAT, MESH_FILE_KIND, MESH_FILE_LIMITS, MESH_SEVERAL_PIECES, MeshFileBodies, checkMesh, decodeMeshFile, encodeMeshFile, faceTriangles, loadMeshFiles, memoryMeshFileStore, meshFileBodies, meshFileBodyOf, meshFileDigestsOf, meshFileExact, meshFileId, meshFileKey, meshFileIdsOf, meshFileInfoOf, meshFileLoaded, meshFileOf, meshFilePartModel, meshFileRecord, type CheckedMesh, type MeshFileBounds, type MeshFileInfo, type MeshFileMesh, type MeshFileRecord, type MeshFileStore, type MeshFilesLoaded } from "./mesh-file";

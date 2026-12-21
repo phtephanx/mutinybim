@@ -1,6 +1,6 @@
 import type { DiscoveryRequest, ScriptRunRequest, ScriptRunResult, ScriptRunner } from "@permitzip/bim-script";
-import type { ScriptSandbox, SandboxAvailability } from "@permitzip/bim-script-runner";
-export { ScriptSandbox, DEFAULT_RUNNER_DIR, sandboxArgs, limitArgs, probeProblem, type SandboxAvailability, type ScriptSandboxOptions } from "@permitzip/bim-script-runner";
+import { ScriptRunQueue, type ScriptSandbox, type SandboxAvailability } from "@permitzip/bim-script-runner";
+export { ScriptRunQueue, ScriptSandbox, DEFAULT_RUNNER_DIR, sandboxArgs, limitArgs, probeProblem, type SandboxAvailability, type ScriptSandboxOptions } from "@permitzip/bim-script-runner";
 
 /** Where and whether this server runs scripts, as the tool server uses it. */
 export interface HostedScripts {
@@ -17,6 +17,24 @@ export const SEALED_WHERE = "in this server's sealed script box (no network, not
 
 export function sealedScripts(sandbox: ScriptSandbox): HostedScripts {
   return { sealed: true, where: SEALED_WHERE, discover: (userId, request) => sandbox.discover(userId, request), availability: () => sandbox.availability(), run: (userId, request) => sandbox.run(userId, request) };
+}
+
+/**
+ * Sealed scripts in the box on the app's script machine (README "Script
+ * machine"): the same box and limits, on processors of its own. Turns are
+ * still kept here, one run at a time per person and a few at once, so a
+ * person's place in line is the same wherever the box is.
+ */
+export function scriptMachineScripts(machine: { run(request: ScriptRunRequest | DiscoveryRequest): Promise<ScriptRunResult> }, options: { readonly maxRunning?: number } = {}): HostedScripts {
+  const queue = new ScriptRunQueue({ ...(options.maxRunning ? { maxRunning: options.maxRunning } : {}), runNow: (request) => machine.run(request) });
+  const ready: SandboxAvailability = { ok: true };
+  return { sealed: true, where: SEALED_WHERE, availability: async () => ready, run: (userId, request) => queue.enqueue(userId, request), discover: (userId, request) => queue.enqueue(userId, request) };
+}
+
+/** A script machine that is configured but can't be used: every script is refused with its words. */
+export function scriptMachineIssue(issue: string): HostedScripts {
+  const answer: SandboxAvailability = { ok: false, reason: issue };
+  return { sealed: true, where: SEALED_WHERE, availability: async () => answer, run: async () => ({ ok: false, code: "runner_error", message: issue, ms: 0 }) };
 }
 
 export function scriptsOff(reason: string): HostedScripts {

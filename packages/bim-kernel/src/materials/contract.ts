@@ -1,5 +1,5 @@
 import { defineExtensionPoint } from "../packs/contract";
-import type { MaterialLayerSet } from "../types";
+import { isMaterialLayerFunction, KNOWN_MATERIAL_LAYER_FUNCTIONS, type MaterialLayerSet } from "../types";
 
 /**
  * Element/type value key pointing to a registered material id (`kernel.material`).
@@ -378,6 +378,8 @@ export function materialLayerSetRowProblems(items: readonly MaterialLayerSet[]):
       }
       if (layer.function !== undefined && typeof layer.function !== "string") {
         out.push(`material layer set ${item.id} layer ${i + 1} function must be a string`);
+      } else if (typeof layer.function === "string" && !isMaterialLayerFunction(layer.function)) {
+        out.push(`material layer set ${item.id} layer ${i + 1} function "${layer.function}" is not one of ${KNOWN_MATERIAL_LAYER_FUNCTIONS.join(", ")}, or an add-on's <pack>.<word>`);
       }
     }
   }

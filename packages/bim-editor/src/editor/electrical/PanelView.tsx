@@ -1,5 +1,6 @@
 'use client'
 
+import { notTheRecordedCode } from '@permitzip/bim-calc'
 import { useMemo, useState } from 'react'
 import { CircleAlert, CircleDot, Info, Pencil, Plus, Scale, TriangleAlert, Unplug, X } from 'lucide-react'
 import { type ModelState } from '@permitzip/bim-kernel'
@@ -412,6 +413,7 @@ function PanelTotals({ panel, nec, targets, canEdit }: { readonly panel: ReturnT
         <span className="text-muted-foreground" data-testid="panel-view-code">
           {refused || override?.used ? report.rules.label : nec.label}
           {override && ` · ${override.says}`}
+          {override?.used && nec.outsideNec && ` · Advisory comparison. ${notTheRecordedCode(nec.outsideNec)}`}
         </span>
         {nec.source !== 'project' && (
           <Select value={nec.picked ?? 'none'} onValueChange={(v) => nec.pick(v === 'none' ? null : (NEC_EDITIONS.find((e) => e === v) ?? null))}>

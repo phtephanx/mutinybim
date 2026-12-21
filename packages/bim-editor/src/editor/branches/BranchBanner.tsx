@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react'
 import type { BranchRef, MergeConflict } from '@permitzip/bim-kernel'
 import { Badge, Button } from '@permitzip/bim-ui'
-import { GitBranchIcon } from 'lucide-react'
+import GitBranchIcon from 'lucide-react/icons/git-branch'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { proposalWords, type BranchProposal } from './useBranchProposals'
 

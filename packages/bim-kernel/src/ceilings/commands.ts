@@ -2,7 +2,7 @@ import { z } from "zod";
 import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
-import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
+import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import { TrackedReader } from "../model";
 import { activeClassRegistry } from "../registry";
 import { outlineAreaMm2, outlineProblem, MM2_PER_M2 } from "../spaces/space-geometry";
@@ -24,7 +24,7 @@ import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_THICKNESS_MAX_MM, CEI
  * changes.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) }).strict();
 const outline = z.array(vec2).min(3).max(CEILING_OUTLINE_MAX_POINTS);
 /** Heights above the level, mm (up to about 330 ft). */
@@ -201,8 +201,10 @@ function cleanedOutline(points: readonly Vec2[], what: string): Vec2[] {
 function cleanedHoles(holes: readonly (readonly Vec2[])[] | null | undefined, around: readonly Vec2[]): Vec2[][] {
   const out: Vec2[][] = [];
   for (const h of holes ?? []) {
-    const hole = cleanedOutline(h, "hole");
-    if (checkCeilingHole(hole, around).fault === "outside") refuse("invalid_value", "A hole must sit inside the ceiling's outline. Draw the opening within it, or redraw the outline around it");
+    const { outline: hole, fault } = checkCeilingHole(h, around);
+    if (fault === "outside") refuse("invalid_value", "A hole must sit inside the ceiling's outline. Draw the opening within it, or redraw the outline around it");
+    if (fault === "too_small") refuse("invalid_value", "A ceiling hole must enclose at least one square millimetre");
+    if (fault) refuse("invalid_value", "A ceiling hole needs at least three distinct corners in order, without crossing itself");
     out.push(hole);
   }
   return out;

@@ -150,3 +150,7 @@ describe("reference-finds-options", () => {
     expect(KIT_ENTRIES.find((e) => e.name === "routes.ductBank")?.topics).toEqual(expect.arrayContaining(["duct bank", "below grade"]));
   });
 });
+
+it.each(["RFI sheet", "drawing reference"])("finds how to pin an RFI to a drawing for %s", (query) => {
+  expect(names(searchReference(query, 3))).toContain("documents.addQuestion");
+});

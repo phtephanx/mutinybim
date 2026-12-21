@@ -1,4 +1,4 @@
-import { DEFAULT_UNIT_SYSTEM, lengthText, type ClearanceFace, type ClearanceZone, type UnitSystem } from "@permitzip/bim-kernel";
+import { DEFAULT_UNIT_SYSTEM, lengthText, type ClearanceFace, type ClearanceOverride, type ClearanceZone, type UnitSystem } from "@permitzip/bim-kernel";
 import { NEC_DEDICATED_SPACE, necCite, type NecEdition, type Citation } from "@permitzip/bim-calc";
 
 /**
@@ -69,11 +69,10 @@ export interface WorkingSpaceZoneOptions {
 
 /**
  * NEC 110.26(E)(1)(a) dedicated electrical space: the width and depth of the
- * equipment, from its top to 6 ft above it or the structural ceiling if lower,
- * kept free of systems foreign to the electrical installation (ducts, pipes).
- * A suspended ceiling with removable panels may be inside it, and what is above
- * that ceiling is taken as outside it. The zone is the shared clearance model's
- * dedicated variant; this only fills in the code's numbers.
+ * equipment, from the floor to 6 ft above the equipment or the structural
+ * ceiling if lower. The exception permits removable panels inside this space.
+ * A nonstructural dropped ceiling does not shorten it (110.26(E)(1)(d)).
+ * This is an advisory coordination check for foreign systems.
  *
  * The clause is the same in NEC 2020 and 2023, so a project with no edition
  * recorded yet still gets the zone (cited without a year).
@@ -83,22 +82,32 @@ export type DedicatedSpaceZone = ClearanceZone & {
   readonly depth: number;
   readonly excludes: "foreign_systems";
   readonly toStructure: true;
-  readonly endsAtSuspendedCeiling: true;
+  readonly fromFloor: true;
+  readonly depthFromFace: true;
+  readonly endsAtSuspendedCeiling: false;
   readonly cite: string;
 };
 
 export function dedicatedSpaceZone(nec: NecEdition | null, opts: { readonly id?: string; readonly name?: string } = {}): DedicatedSpaceZone {
   return {
     id: opts.id ?? "dedicated_space",
-    name: opts.name ?? "Dedicated space above",
+    name: opts.name ?? "Dedicated space",
     purpose: "dedicated_space",
     face: "top",
     depth: NEC_DEDICATED_SPACE.heightMm,
     excludes: "foreign_systems",
     toStructure: true,
-    endsAtSuspendedCeiling: true,
+    fromFloor: true,
+    depthFromFace: true,
+    endsAtSuspendedCeiling: false,
     cite: nec ? `NEC ${nec.edition} ${nec.clauses.dedicated_space}` : NEC_DEDICATED_SPACE.clause,
   };
+}
+
+/** Keep instance authoring in the editor and MCP on the same policy as the type. */
+export function dedicatedSpaceInstance(zone: DedicatedSpaceZone, heights: Pick<ClearanceOverride, "structureMm" | "suspendedCeilingMm"> = {}): ClearanceOverride {
+  const { name, purpose, face, depth, fromFloor, depthFromFace, excludes, toStructure, endsAtSuspendedCeiling, cite } = zone;
+  return { name, purpose, face, depth, fromFloor, depthFromFace, excludes, toStructure, endsAtSuspendedCeiling, cite, ...heights };
 }
 
 /** A clearance zone for a part definition or a placed part, from a working-space lookup. */

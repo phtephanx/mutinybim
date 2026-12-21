@@ -201,8 +201,12 @@ export interface RunSegment extends RunElementBase, ValuedCore {
 
 /** `accessory`: an inline pipe item hosted on a segment (valve, union, cleanout, trap, drip leg); the pipe stays one piece through it. */
 export const ELBOW_FITTING = "elbow";
-export const FITTING_TYPES = [ELBOW_FITTING, "transition", "tap", "tee", "wye", "cap", "offset", "accessory"] as const;
+export const TAP_FITTING = "tap";
+export const FITTING_TYPES = [ELBOW_FITTING, "transition", TAP_FITTING, "tee", "wye", "cap", "offset", "accessory"] as const;
 export type FittingType = (typeof FITTING_TYPES)[number];
+
+/** Terminal itself supplies the collar at the skin. This joint takes no separate default takeoff. */
+export const RUN_FACE_PORT = "face";
 
 export interface RunPort {
   readonly id: string;

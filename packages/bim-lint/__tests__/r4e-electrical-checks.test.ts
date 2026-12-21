@@ -5,7 +5,7 @@
  * fails and the fix that clears it:
  *
  * - dedicated-space-intrusion: a duct in the space above a panel (the
- *   duct-in-soffit case, NEC 110.26(E)(1)(a)); cleared by a suspended ceiling
+ *   duct-in-soffit case, NEC 110.26(E)(1)(a)); legacy overrides may cap at a suspended ceiling
  *   below it; says when no structural ceiling is known (zone taken to 6 ft).
  *   Old code: the zone variant and the rule did not exist, so a part with
  *   this zone either failed validation or reported nothing.
@@ -17,7 +17,7 @@
  */
 import { builtinPartType, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { necEdition } from "@permitzip/bim-calc";
-import { dedicatedSpaceZone } from "@permitzip/bim-pack-electrical";
+import { dedicatedSpaceInstance, dedicatedSpaceZone } from "@permitzip/bim-pack-electrical";
 import { distributionType } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { config, engineFor, FT, linkedBuilding, Model, rulesFired, SUPPLY } from "./fixtures";
 
@@ -37,9 +37,20 @@ function withDedicatedSpace(m: Model, extra: { suspendedCeilingMm?: number; stru
 describe("dedicated-space-intrusion (NEC 110.26(E))", () => {
   it("the NEC zone: the equipment's footprint, 6 ft up from its top, ducts and pipes kept out", () => {
     const z = dedicatedSpaceZone(NEC);
-    expect(z).toMatchObject({ purpose: "dedicated_space", face: "top", depth: 1828.8, excludes: "foreign_systems", toStructure: true, endsAtSuspendedCeiling: true, cite: "NEC 2023 110.26(E)(1)(a)" });
+    expect(z).toMatchObject({ purpose: "dedicated_space", face: "top", depth: 1828.8, excludes: "foreign_systems", fromFloor: true, toStructure: true, endsAtSuspendedCeiling: false, cite: "NEC 2023 110.26(E)(1)(a)" });
     expect(z.width).toBeUndefined();
     expect(z.height).toBeUndefined();
+  });
+
+  it.each(["2020", "2023"] as const)("new %s instance zones keep the plenum clear", (edition) => {
+    const m = new Model();
+    placePanel(m);
+    const zone = dedicatedSpaceZone(necEdition(edition));
+    m.ok({ type: "set_part_clearances", id: "mdp-1", scope: "instance", overrides: { [zone.id]: dedicatedSpaceInstance(zone, { suspendedCeilingMm: 7 * FT }) } });
+    m.duct("sa", SUPPLY, [[0, 10], [30, 10]], 8);
+    const hits = rulesFired(m.head, [linkedBuilding()]).get("dedicated-space-intrusion") ?? [];
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toContain(`NEC ${edition} 110.26(E)(1)(a)`);
   });
 
   it("a duct in the soffit above MDP-1 is an error naming the duct, the panel and the clause", () => {
@@ -64,7 +75,7 @@ describe("dedicated-space-intrusion (NEC 110.26(E))", () => {
     expect(hits[0]).toMatch(/no structural ceiling known, so taken to 6'-0"/);
   });
 
-  it("fix: a suspended ceiling at 7 ft over the panel puts the duct above it, and the finding clears", () => {
+  it("a saved legacy override explicitly ending at a suspended ceiling keeps its cap", () => {
     const m = new Model();
     placePanel(m);
     withDedicatedSpace(m, { suspendedCeilingMm: 7 * FT });

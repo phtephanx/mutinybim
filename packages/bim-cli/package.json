@@ -12,7 +12,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "type": "module",
-  "description": "mutiny: work with a MutinyBIM model file without the editor, for scripting, CI and agents with a shell but no MCP. new, info, query, run (check, preview, --apply), check (an exit code for CI), export ifc, render sheet, mcp and examples, each a thin wrapper over the kit, the kernel, the IFC package and the local tool server. Adds no capability and no MCP tool. Must not import any host app's code.",
+  "description": "mutiny: work with a MutinyBIM model file without the editor, for scripting, CI and agents with a shell but no MCP. new, info, query, run (check, preview, --apply), check (an exit code for CI), export ifc, render sheet, mcp, agent and examples, each a thin wrapper over the kit, the kernel, the IFC package and the local tool server. Adds no capability and no MCP tool. Must not import any host app's code.",
   "bin": {
     "mutiny": "bin/mutiny.mjs"
   },
@@ -33,6 +33,8 @@
     "fflate": "0.8.3"
   },
   "peerDependencies": {
+    "@permitzip/bim-agent": "*",
+    "@permitzip/bim-ai": "*",
     "@permitzip/bim-cad": "*",
     "@permitzip/bim-first-party": "*",
     "@permitzip/bim-ifc": "*",

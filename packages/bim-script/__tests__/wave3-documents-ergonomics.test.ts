@@ -97,6 +97,22 @@ describe("Wave 3 documents ergonomics: sheets, tagStyles, live diagram hints, an
     expect(res.all.map((s) => s.number)).toEqual(["P-101", "P-201"]);
   });
 
+  it("offers drawing-set order without rewriting a report’s explicit sheet order", async () => {
+    const result = await execReport(baseModel(), (ctx) => {
+      documents.sheet(ctx, { number: "S-10", name: "Details", sortOrder: 1 });
+      documents.sheet(ctx, { number: "S-9", name: "Plan", sortOrder: 2 });
+      documents.sheet(ctx, { number: "G-001", name: "Cover" });
+      documents.sheet(ctx, { number: "S-001", name: "Notes", sortOrder: 12000 });
+      const numbered = documents.sheets(ctx, { order: "number" });
+      return {
+        numbered: numbered.map(s => s.number),
+        report: documents.sheets(ctx).map(s => [s.number, s.sortOrder]),
+      };
+    });
+    expect(result.numbered).toEqual(["G-001", "S-001", "S-9", "S-10"]);
+    expect(result.report).toEqual([["S-10", 1], ["S-9", 2], ["S-001", 12000], ["G-001", null]]);
+  });
+
   it("tagStyles lists built-in styles and saved project tag_style elements", async () => {
     const legacyProjectTagStyle: OrganizationElement = {
       id: asElementId("ts-legacy-proj"),

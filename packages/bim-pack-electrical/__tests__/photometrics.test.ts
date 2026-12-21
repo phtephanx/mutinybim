@@ -391,12 +391,48 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
       values: {
         "electrical.photometric_profile": "troffer_2x4_led",
         "electrical.emergency_mode": opts.emergencyMode,
+        "electrical.emergency_runtime_min": 90,
+        "electrical.emergency_end_factor": opts.emergencyMode === "battery_pack" ? 0.6 : 1,
         ...(opts.emergencyLumens !== undefined ? { "electrical.emergency_lumens": opts.emergencyLumens } : {}),
         "electrical.egress_fixture": opts.emergencyMode !== "none",
       },
     });
     return runCmds(m, fixtures);
   }
+
+  it("retains normal grid previews without crediting inferred distributions or treating VA as watts", () => {
+    const m = buildCorridorModel({ emergencyMode: "none", fixtureCount: 2 });
+    const fixture = m.elements["em-1"];
+    if (fixture?.kind !== "part") throw new Error("Missing fixture");
+    const type = m.elements[fixture.typeId];
+    if (type?.kind !== "part_type") throw new Error("Missing type");
+    const model = { ...m, elements: { ...m.elements,
+      [fixture.id]: { ...fixture, values: { load_va: 97 } },
+      [type.id]: { ...type, definition: { ...type.definition, typeValues: {} } },
+    } };
+    const result = builtinCalcRegistry().run({ calc: "electrical.photometrics_normal", model, inputs: { calculationMode: "detailed" } });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.run.values).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: "status", value: "NOT CHECKED" }),
+      expect.objectContaining({ key: "not_checked_spaces", value: 1 }),
+      expect.objectContaining({ key: "total_watts", value: null }),
+      expect.objectContaining({ key: "overall_lpd", value: null }),
+    ]));
+    expect(result.run.issues).toContainEqual(expect.objectContaining({ message: expect.stringMatching(/inferred.*em-1/i) }));
+    expect(result.run.detail).toMatchObject({ pass: false, passingSpaces: 0, failingSpaces: 0, spaces: [{
+      status: "not_checked", inferredFixtureIds: ["em-1"], inferredWattFixtureIds: ["em-1"],
+    }] });
+    const preview = evaluateNormalPhotometrics(model);
+    expect(preview.overallAvgFc).toBeGreaterThan(0);
+    expect(preview.gridPoints.length).toBeGreaterThan(0);
+    expect(preview.totalWatts).toBe(2 * BUILTIN_IES_PROFILES.troffer_2x4_led.inputWatts);
+    const schedule = evaluateFormSchedule(model, { kind: "photometric_summary", template: builtinFormTemplate("photometric_summary") });
+    expect(JSON.stringify(schedule.grid.rows[0])).toContain("NOT CHECKED");
+    expect(JSON.stringify(schedule.grid.rows[0])).not.toContain("0.36 /");
+    const named = evaluateNormalPhotometrics(m);
+    expect(named.spaces[0]).toMatchObject({ status: "pass", inferredFixtureIds: [], inferredWattFixtureIds: [] });
+    expect(named.totalWatts).toBe(64);
+  });
 
   it("separates unsampled routes, missing emergency fixtures, and measured threshold failures", () => {
     const registry = builtinCalcRegistry();
@@ -453,6 +489,7 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
         { pathId: "missing", reason: "unresolved_level" }, { pathId: "contradiction", reason: "unresolved_level" },
         { pathId: "duplicate", reason: "duplicate_path_id" },
       ],
+      exitDoors: { source: "exterior_doors", designated: [], sampled: [] },
     });
     const missingChoice = evaluateEgressPhotometrics(m, { explicitOnly: true, egressPaths: [{ id: "no-level", name: "Unbound", outline }] });
     expect(missingChoice.paths).toEqual([]);
@@ -463,6 +500,11 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
     const m = buildCorridorModel({ emergencyMode: "battery_pack", fixtureCount: 2, emergencyLumens: 1400 });
     const automatic = evaluateEgressPhotometrics(m);
     expect(automatic.coverage.status).toBe("pass");
+    // A passing corridor alone cannot answer a request for designated exits when none were supplied.
+    const empty = evaluateEgressPhotometrics(m, { exitDoorIds: [] });
+    expect(empty.coverage.status).toBe("not_checked");
+    expect(empty.pass).toBe(false);
+    expect(empty.paths).toEqual(automatic.paths);
     const explicit = evaluateEgressPhotometrics(m, { explicitOnly: true, egressPaths: [] });
     expect(explicit).toMatchObject({ coverage: { status: "not_checked", scope: "explicit_only" }, paths: [] });
     expect(evaluateEgressPhotometrics(m)).toBe(automatic);
@@ -559,6 +601,18 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
     expect(svg).toContain("0.1 fc");
     expect(svg).toContain("#dc2626"); // crimson fail highlight border
     expect(svg).toContain("#fee2e2"); // crimson fail highlight fill
+    // Keep the same low readings but withdraw the fixture's runtime evidence.
+    const preview = runCmds(failingBattery, [{
+      type: "set_element_values", elementIds: ["em-1"], values: { "electrical.emergency_runtime_min": 0 },
+    }]);
+    const projected = evaluateEgressPhotometrics(preview, { gridSpacingFt: 2, workplaneHeightIn: 0 });
+    expect(projected.coverage.status).toBe("not_checked");
+    expect(projected.paths[0]!.gridPoints.some((pt) => pt.fail)).toBe(true);
+    const previewSvg = sceneToSvg(buildSheetSceneFor(renderPlan(preview), "sh-eg", { projectName: "Egress Test" }));
+    expect(previewSvg).toContain("MODELED EGRESS LIGHTING - NOT CHECKED");
+    expect(previewSvg).toContain("0.1 fc");
+    expect(previewSvg).toContain("#0369a1");
+    for (const color of ["#fee2e2", "#dc2626", "#b91c1c"]) expect(previewSvg.includes(color)).toBe(false);
     const withoutEmergency = renderPlan(buildCorridorModel({ emergencyMode: "none", fixtureCount: 1 }));
     const uncheckedSvg = sceneToSvg(buildSheetSceneFor(withoutEmergency, "sh-eg", { projectName: "Egress Test" }));
     expect(uncheckedSvg).toContain("MODELED EGRESS LIGHTING - NOT CHECKED");
@@ -947,6 +1001,8 @@ describe("Photometrics materials, glazing, furniture, surfaces, 3D stairs & 3D s
     const stairPath = eg.paths.find((p) => p.kind === "stair");
     expect(stairPath).toBeDefined();
     expect(stairPath!.gridPoints.length).toBeGreaterThan(10);
+    expect(stairPath!.evidence).toMatchObject({ status: "not_checked", reason: "unverified_emergency_output" });
+    expect(stairPath!.pass90Min).toBe(false);
     const zs = stairPath!.gridPoints.map((p) => p.zMm);
     // True rising 3D treads span from near L1 floor up towards L2!
     expect(Math.min(...zs)).toBeLessThan(1.5 * FT);
@@ -972,7 +1028,7 @@ describe("Photometrics materials, glazing, furniture, surfaces, 3D stairs & 3D s
       {
         type: "set_element_values",
         elementIds: ["em-low", "em-high"],
-        values: { "electrical.photometric_profile": "downlight_6_led", "electrical.emergency_mode": "generator_circuit", "electrical.emergency_lumens": 3000, "electrical.egress_fixture": true },
+        values: { "electrical.photometric_profile": "downlight_6_led", "electrical.emergency_mode": "generator_circuit", "electrical.emergency_lumens": 3000, "electrical.emergency_runtime_min": 90, "electrical.emergency_end_factor": 1, "electrical.egress_fixture": true },
       },
     ]);
 

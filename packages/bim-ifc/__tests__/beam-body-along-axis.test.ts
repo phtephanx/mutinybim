@@ -65,10 +65,19 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       const solid = extrusionOf(file, product);
       // Pushed as far as the beam is long.
       expect(num(solid, 3)).toBeCloseTo(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y), 3);
-      // Its section: a rectangle narrower than it is deep (a W16x26 is 7 in wide and 16 in deep), not the plan outline.
+      // W16x26: actual flange and web widths, depth and flange thickness in the swept end plane.
       const profile = file.entities.get(ref(solid, 0)) as ReadEntity;
-      expect(profile.type).toBe("IFCRECTANGLEPROFILEDEF");
-      expect(num(profile, 3)).toBeLessThan(num(profile, 4) ?? 0);
+      expect(profile.type).toBe("IFCARBITRARYCLOSEDPROFILEDEF");
+      const polyline = file.entities.get(ref(profile, 2))!;
+      const points = refs(polyline, 0).map((key) => {
+        const coords = file.entities.get(key)?.args[0];
+        if (coords?.kind !== "list") throw new Error("missing profile point");
+        return coords.items.map((v) => v.kind === "number" ? v.value : NaN);
+      });
+      expect(points).toHaveLength(13);
+      expect(points[0]).toEqual(points[12]);
+      expect([...new Set(points.map(([x]) => x))].sort((a, b) => a! - b!)).toEqual([-69.85, -3.175, 3.175, 69.85]);
+      expect([...new Set(points.map(([, y]) => y))].sort((a, b) => a! - b!)).toEqual([-398.78, -390.017, -8.763, 0]);
     }
   });
 
@@ -114,33 +123,51 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
   });
 
-  it("lands all 72 campus beams, two S-503 tie beams and four S-601 envelopes on their original axes", () => {
+  it("lands the campus and example beams on their original axes, including the edited ends on S-522", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
-    // S-501's seven, S-202's four and S-603's two precast members go out as their real outline, a mesh, and come back linked: #1217.
+    // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
     const level = beams(model).filter((b) => b.classId !== "struct.beam_precast");
     const bay = level.filter((b) => b.id.startsWith("pc-"));
     expect(bay.map((b) => b.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
-    expect(level).toHaveLength(78);
+    // S-506 adds two steel beams with their own section outline: they go out and come back as that outline.
+    // S-508's timber frame: a plain rectangular beam along each side (#1513).
+    expect(level.map((b) => b.id).filter((id) => id.startsWith("s508-")).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
+    const example = level.filter((beam) => beam.id.startsWith("s509-"));
+    expect(example.map((beam) => beam.id).sort()).toEqual(["s509-g1", "s509-g2", "s509-g3", "s509-g4"]);
+    const edited = level.filter((beam) => beam.id.startsWith("s522-"));
+    expect(edited.map((beam) => beam.id).sort()).toEqual(["s522-girder", "s522-joist-long", "s522-joist-short"]);
+    expect(level.length - example.length - edited.length).toBe(84);
     const { back, of, out, file } = roundTrip(model);
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
     const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
     expect(meshes.map((b) => b.id).sort()).toEqual([
       "a202-dt", // A-202's 12DT34 over a partition.
+      "pc-bp-it-3", // S-601's IT42/24 through the beam pocket in CMU-1.
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-n", "ramp-sp-s",
       "s501-dt1", "s501-dt2", "s501-dt3", "s501-it1", "s501-lb1", "s501-sp1", "s501-sp2",
-      "s603-dt-a", "s603-dt-b",
+      "s507-it1", "s603-dt-a", "s603-dt-b",
     ]);
     const products = new Map(ofType(file, "IFCBEAM").map((beam) => [text(beam, 0), beam]));
+    // Inspect the actual swept bodies as well as the importer’s reconstructed axes.
+    for (const beam of edited) {
+      const product = products.get(out.report.globalIds[beam.id] ?? "");
+      if (!product) throw new Error(`${beam.id} was not written`);
+      const solid = extrusionOf(file, product);
+      const profile = file.entities.get(ref(solid, 0));
+      if (profile?.type !== "IFCRECTANGLEPROFILEDEF") throw new Error(`${beam.id} lost its rectangular profile`);
+      expect([num(profile, 3), num(profile, 4)]).toEqual([beam.widthMm, beam.depthMm]);
+      expect(num(solid, 3)).toBeCloseTo(Math.hypot(beam.end.x - beam.start.x, beam.end.y - beam.start.y), 3);
+    }
     for (const beam of meshes) {
       const product = products.get(out.report.globalIds[beam.id] ?? "");
       if (!product) throw new Error(`${beam.id} was not written`);
       expect(bodyItems(file, product).map((item) => item.type)).toEqual(["IFCTRIANGULATEDFACESET"]);
       expect(of(beam)).toBeUndefined();
     }
-    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
+    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 78, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 14 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
     for (const el of level) {
       const got = of(el);
       if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);

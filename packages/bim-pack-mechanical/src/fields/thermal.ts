@@ -54,6 +54,8 @@ function sourceLabel(src: LoadAssumptionSource): string {
       return "ASHRAE 90.1 Use";
     case "load_point":
       return "Load Point";
+    case "run_override":
+      return "Run override";
     case "ashrae_default":
       return "ASHRAE Default";
   }

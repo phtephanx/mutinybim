@@ -6,7 +6,8 @@
  * end face beside a door where the door's floor meets it; Revit does it with one extrusion per piece. Such a wall
  * converts as one wall from the first piece's end to the last's when every gap holds exactly one of its doors or
  * windows, as wide as the gap or wider, reaching the wall's top. The door then sits in the wall and the model cuts its
- * hole. Any other wall in pieces stays linked with the reason. Synthetic STEP only.
+ * hole, the gap's size: the door keeps its own, and its values say how far the gap reaches past it. Any other wall in
+ * pieces stays linked with the reason. Synthetic STEP only.
  *
  * Fails before this change: every such wall stayed linked as "its shape is a mesh" or "it isn't one straight, upright
  * piece", and the doors in it with it.
@@ -92,9 +93,14 @@ describe("a wall written as pieces with a gap at each door", () => {
     const door = plan.records.find((r) => r.kind === "opening");
     expect(wall).toMatchObject({ start: { x: 0, y: 0 }, end: { x: 5000, y: 0 }, thickness: 100, height: 2710 });
     expect(door).toMatchObject({ openingType: "door", hostId: wall?.id, offset: 2500, width: 960, height: 2620 });
+    // The gap is the hole: 20 past the leaf each side and, under its finished floor, 90 below it.
+    expect(door?.kind === "opening" ? door.values : null).toEqual({ "opening.sill_mm": 90, "opening.cut_start_mm": 20, "opening.cut_end_mm": 20, "opening.cut_below_mm": 90 });
     const landed = landImport(opts.model, plan.records);
     expect(landed.dropped).toEqual([]);
-    expect(hostVoidsOf(landed.model.elements, wall!.id).map((v) => v.elementId)).toEqual([door!.id]);
+    const voids = hostVoidsOf(landed.model.elements, wall!.id);
+    expect(voids.map((v) => v.elementId)).toEqual([door!.id]);
+    const xs = voids[0]!.profile.map((q) => q.x), ys = voids[0]!.profile.map((q) => q.y);
+    expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]).toEqual([2000, 3000, 0, 2710]);
   });
 
   it("as extrusions, two doors the file links to it: converts as one wall, each door at its gap", () => {

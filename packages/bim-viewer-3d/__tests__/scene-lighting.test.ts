@@ -163,6 +163,30 @@ describe("3D scene lighting presets & frustum-culled SpotLight pool", () => {
     return { spots, bounces, points, sumIntensity, sumBounceIntensity, bounceHeights, bounceAimUp, spotDistances, ceilingAnglesDeg };
   };
 
+  it.each(["exit-combo-heads", "egress-1"])("keeps low blackout output proportional for %s", (id) => {
+    const emitter = sampleEmitters.find((item) => item.id === id);
+    if (!emitter) throw new Error("Missing test emitter");
+    const render = (fraction: number, at90: boolean) => {
+      const preset = at90 ? SCENE_LIGHTING_PRESETS.night_blackout_90min : SCENE_LIGHTING_PRESETS.night_blackout;
+      const lamp = { ...emitter, blackoutScale: fraction, blackout90MinScale: fraction * 0.6 };
+      return lightStats(buildSceneLightEmitterGroup([lamp], preset));
+    };
+
+    // One isolated fixture keeps density and exposure fixed. Compare actual lights, not just emitter metadata.
+    const reference = render(0.08, false);
+    expect(reference.sumIntensity).toBeGreaterThan(0);
+    expect(reference.sumBounceIntensity).toBeGreaterThan(0);
+    for (const at90 of [false, true]) {
+      for (const fraction of [0.01, 0.04, 0.08]) {
+        const ratio = (fraction / 0.08) * (at90 ? 0.6 : 1);
+        const actual = render(fraction, at90);
+        expect(actual.sumIntensity).toBeCloseTo(reference.sumIntensity * ratio, 8);
+        expect(actual.sumBounceIntensity).toBeCloseTo(reference.sumBounceIntensity * ratio, 8);
+      }
+      expect(render(0, at90)).toMatchObject({ spots: 0, bounces: 0 });
+    }
+  });
+
   it("switches emitters cleanly across no_shadows, daytime, evening, night, blackout initial, and blackout 90-min", () => {
     const noShadows = buildSceneLightEmitterGroup(sampleEmitters, SCENE_LIGHTING_PRESETS.no_shadows);
     expect(noShadows.children.length).toBe(0);

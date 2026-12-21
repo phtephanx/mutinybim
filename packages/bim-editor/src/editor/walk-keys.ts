@@ -1,4 +1,4 @@
-import { walkKeyOf, WALK_START_CODE } from '@permitzip/bim-viewer-3d/light'
+import { walkKeyOf, WALK_START_CODE } from '@permitzip/bim-viewer-3d/startup'
 
 /** What a key press means for walking the 3D view: start a walk, feed the camera, leave the walk, or nothing. */
 export type WalkKeyAction = 'start' | 'move' | 'stop' | null

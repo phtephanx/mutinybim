@@ -11,7 +11,16 @@ import type { Command, PartTypeDefinition } from "@permitzip/bim-kernel";
  * footprint now. Fan M214-1's 1.5 m curb bears on the slab round the
  * opening: it stands on the cap, no finding. Fan M214-2 is 1.0 m square, all
  * of it over its cap's opening: a WARNING worded as over an opening, not a
- * host that is gone. Synthetic, far outside the campus.
+ * host that is gone.
+ *
+ * A third cap carries rooftop unit M214-3 over a framed opening 400 mm (east
+ * to west) by 600 mm, with a 500 x 300 mm supply drop straight down out of
+ * the unit through it to supply grille M214-4. The drop's 500 mm runs north
+ * to south, as the unit's opening says, so it is 50 mm clear of the frame on
+ * every side. The clash check tested a plumb rectangular duct with its width
+ * turned to plan X: 50 mm into the cap on the east and west, a hard clash
+ * that is not there. It tests the section the duct is drawn with now.
+ * Synthetic, far outside the campus.
  */
 const pt = (x: number, y: number) => ({ x, y });
 const X0 = 500_000;
@@ -29,7 +38,19 @@ export const FAN_OVER_SHAFT_IDS = {
   fanBearing: "m214-ef-1",
   fanClear: "m214-ef-2",
 } as const;
-const FAN_OVER_SHAFT_GROUP = "group-m214-fan-over-shaft";
+/** The rooftop unit, its cap, the supply grille below and the drop between them (one straight piece, `${drop}-s1`). */
+export const CURB_DROP_IDS = { cap: "m214-cap-3", unit: "m214-rtu-3", grille: "m214-sg-3", drop: "m214-sa-drop" } as const;
+export const CURB_DROP_SYSTEM = "sys-m214-curb-drop";
+/** The drop: 500 mm north to south by 300 mm. The framed opening leaves 50 mm round it. */
+export const CURB_DROP_SIZE = { widthMm: 500, heightMm: 300 } as const;
+export const CURB_DROP_OPENING = { xMm: 400, yMm: 600 } as const;
+/** The unit's centre, mm east of the demo's corner (on the caps' centre line). */
+const CURB_DROP_X = 10_900;
+/** The grille's face below the Roof, mm; its inlet is 100 mm above that. */
+const CURB_DROP_GRILLE_MM = -1600;
+export const FAN_OVER_SHAFT_GROUP = "group-m214-fan-over-shaft";
+/** What the building's live air schematics leave out: the drop's own system, its unit and its grille. */
+export const CURB_DROP_SCHEMATIC_HIDDEN: readonly string[] = [CURB_DROP_SYSTEM, CURB_DROP_IDS.unit, CURB_DROP_IDS.grille];
 /** Curb height under each fan, mm. */
 export const FAN_CURB_MM = 300;
 /** Cap thickness, mm. */
@@ -47,6 +68,46 @@ function exhaustFan(side: number): PartTypeDefinition {
     connectors: [],
     geometry: [{ kind: "box", center: [0, 0, 350], size: [side, side, 700] }],
     symbol: [{ kind: "rect", center: [0, 0], size: [side, side] }, { kind: "circle", center: [0, 0], radius: Math.round(side * 0.35) }],
+    tagFields: ["mark"],
+    source: { kind: "builtin", libraryVersion: "showcase" },
+  };
+}
+
+/** A curb-mounted rooftop unit 1.5 m square with one supply opening in its base, 500 mm along the unit's Y by 300 mm. */
+function rooftopUnit(): PartTypeDefinition {
+  return {
+    familyName: "Rooftop unit",
+    typeName: "Curb-mounted, bottom supply",
+    category: "mechanical_equipment",
+    typeParams: [{ name: "mounting", label: "Mounting", kind: "text" }],
+    typeValues: { mounting: "roof curb" },
+    instanceParams: [],
+    connectors: [{
+      id: "supply", label: "Supply air (bottom)", domain: "duct", systemKind: "supply_air", position: [0, 0, 0], direction: [0, 0, -1],
+      shape: "rect", width: CURB_DROP_SIZE.widthMm, height: CURB_DROP_SIZE.heightMm, widthAxis: [0, 1, 0], flowDirection: "out",
+    }],
+    geometry: [{ kind: "box", center: [0, 0, 500], size: [1500, 1500, 1000] }],
+    symbol: [{ kind: "rect", center: [0, 0], size: [1500, 1500] }, { kind: "rect", center: [0, 0], size: [CURB_DROP_SIZE.heightMm, CURB_DROP_SIZE.widthMm] }],
+    tagFields: ["mark"],
+    source: { kind: "builtin", libraryVersion: "showcase" },
+  };
+}
+
+/** The supply grille at the foot of the drop: its inlet on top, the size and turn of the unit's opening. */
+function supplyGrille(): PartTypeDefinition {
+  return {
+    familyName: "Supply grille",
+    typeName: "500 x 300 mm, top inlet",
+    category: "air_terminal",
+    typeParams: [],
+    typeValues: {},
+    instanceParams: [],
+    connectors: [{
+      id: "in", label: "Supply air (top)", domain: "duct", systemKind: "supply_air", position: [0, 0, 100], direction: [0, 0, 1],
+      shape: "rect", width: CURB_DROP_SIZE.widthMm, height: CURB_DROP_SIZE.heightMm, widthAxis: [0, 1, 0], flowDirection: "in", flow: 1200,
+    }],
+    geometry: [{ kind: "box", center: [0, 0, 50], size: [CURB_DROP_SIZE.heightMm + 100, CURB_DROP_SIZE.widthMm + 100, 100] }],
+    symbol: [{ kind: "rect", center: [0, 0], size: [CURB_DROP_SIZE.heightMm + 100, CURB_DROP_SIZE.widthMm + 100] }],
     tagFields: ["mark"],
     source: { kind: "builtin", libraryVersion: "showcase" },
   };
@@ -75,13 +136,42 @@ export function showcaseFanOverShaft(): readonly Command[] {
     fan(FAN_OVER_SHAFT_IDS.fanBearing, 1500, FAN_OVER_SHAFT_IDS.capBearing, 900, "M214-1"),
     // A 1.0 m fan over the 1.2 m opening: none of the cap is under it.
     fan(FAN_OVER_SHAFT_IDS.fanClear, 1000, FAN_OVER_SHAFT_IDS.capClear, 5900, "M214-2"),
+    ...curbDrop(),
+  ];
+}
+
+/** The third cap with its framed opening, the unit on its curb over it, the grille below, and the drop from the unit down through the opening to the grille. */
+function curbDrop(): readonly Command[] {
+  const { xMm, yMm } = CURB_DROP_OPENING;
+  const centre = at(CURB_DROP_X, 900);
+  return [
+    {
+      type: "create_element", kind: "slab", elementId: CURB_DROP_IDS.cap, levelId: "ROOF", typeId: "type-slab-concrete",
+      placement: { kind: "area", outline: rect(10_000, 0, 13_600, 1800), holes: [rect(CURB_DROP_X - xMm / 2, 900 - yMm / 2, CURB_DROP_X + xMm / 2, 900 + yMm / 2)] },
+      size: { thicknessMm: CAP_MM },
+    },
+    {
+      type: "place_part", partId: CURB_DROP_IDS.unit, typeId: "showcase:m214-rooftop-unit@1", partType: rooftopUnit(), levelId: "ROOF",
+      position: centre, offsetMm: FAN_CURB_MM, mark: "M214-3", values: {}, host: { kind: "slab", elementId: CURB_DROP_IDS.cap }, curbMm: FAN_CURB_MM,
+    },
+    {
+      type: "place_part", partId: CURB_DROP_IDS.grille, typeId: "showcase:m214-supply-grille@1", partType: supplyGrille(), levelId: "ROOF",
+      position: centre, offsetMm: CURB_DROP_GRILLE_MM, mark: "M214-4", values: {},
+    },
+    {
+      type: "route_run", idPrefix: CURB_DROP_IDS.drop, levelId: "ROOF", domain: "duct", insulation: null,
+      size: { shape: "rect", width: CURB_DROP_SIZE.widthMm, height: CURB_DROP_SIZE.heightMm },
+      system: { id: CURB_DROP_SYSTEM, kind: "supply_air", name: "Supply air (M-214 demo)" },
+      from: { kind: "part", partId: CURB_DROP_IDS.unit, connectorId: "supply" },
+      to: { kind: "part", partId: CURB_DROP_IDS.grille, connectorId: "in" }, points: [],
+    },
   ];
 }
 
 /** M-214's group, Roof plan, sheet and note. Run after `showcaseFanOverShaft`. */
 export function showcaseFanOverShaftSheet(): readonly Command[] {
   const groupId = FAN_OVER_SHAFT_GROUP;
-  const ids = Object.values(FAN_OVER_SHAFT_IDS);
+  const ids = [...Object.values(FAN_OVER_SHAFT_IDS), CURB_DROP_IDS.cap, CURB_DROP_IDS.unit, CURB_DROP_IDS.grille, `${CURB_DROP_IDS.drop}-s1`];
   return [
     { type: "assign_elements_to_group", ids, groupId },
     {
@@ -89,12 +179,13 @@ export function showcaseFanOverShaftSheet(): readonly Command[] {
       viewId: FAN_OVER_SHAFT_VIEW,
       name: "Roof exhaust fans over shaft openings",
       viewType: "floor_plan",
-      crop: { min: at(-900, -900), max: at(9500, 3600) },
+      crop: { min: at(-900, -900), max: at(14_500, 3600) },
       props: { level: "Roof", discipline: "mechanical", scale: 24, showLineCodes: false, groupDisplay: { [groupId]: "show" } },
     },
     ...[
       { target: FAN_OVER_SHAFT_IDS.fanBearing, point: at(2400, 2700) },
       { target: FAN_OVER_SHAFT_IDS.fanClear, point: at(7400, 2700) },
+      { target: CURB_DROP_IDS.unit, point: at(12_400, 2700) },
     ].map(({ target, point }): Command => ({
       type: "add_drawing_item", itemId: "tag-" + target, ownerId: FAN_OVER_SHAFT_VIEW, shape: "tag", points: [point],
       tag: { elementId: target, template: "equipment", leader: true },
@@ -114,7 +205,8 @@ export function showcaseFanOverShaftSheet(): readonly Command[] {
         { runs: [{ text: "1. M214-1 sits on a 1.5 m curb whose edge bears on the cap round the opening: it stands on the cap, no finding." }] },
         { runs: [{ text: "2. M214-2 is 1.0 m square, all of it over its cap's 1.2 m opening: a WARNING, \"has nothing under it: it is over an opening in its host slab m214-cap-2 on Roof, with none of the slab under its footprint\"." }] },
         { runs: [{ text: "3. Delete a cap and its fan's host is gone: \"its host slab … (deleted) is gone\". A curb that bears with the opening running out past it gets an INFO note to check its bearing." }] },
-        { runs: [{ text: "Run it: checks.clashes(ctx, { types: [\"placement\"] }) or checks.clashReport(ctx, { types: [\"placement\"] }); building.surfacesAt(ctx, { element: \"m214-ef-1\" }) gives the cap's top as its floor. The Coordination panel lists the findings." }] },
+        { runs: [{ text: "4. M214-3 drops a 500 x 300 mm supply duct straight down to supply grille M214-4 through a framed opening 400 mm (east to west) by 600 mm. The duct's 500 mm runs north to south, as the unit's opening does, so it is 50 mm clear of the frame on every side: no clash finding. The clash check tests a plumb rectangular or flat-oval duct in the section it is drawn with. Turned a quarter turn it would stand 50 mm into the cap." }] },
+        { runs: [{ text: "Run it: checks.clashes(ctx, { types: [\"placement\"] }) or checks.clashReport(ctx, { types: [\"placement\"] }); building.surfacesAt(ctx, { element: \"m214-ef-1\" }) gives the cap's top as its floor. checks.clashes(ctx, { ids: [\"m214-sa-drop-s1\"], involving: true, types: [\"hard\"] }) reads the drop: none. The Coordination panel lists the findings." }] },
       ],
     },
   ];

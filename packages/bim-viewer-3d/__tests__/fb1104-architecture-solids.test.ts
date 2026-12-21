@@ -103,6 +103,17 @@ describe("fb1104: the 3D model draws what Architecture makes", () => {
     expect(Math.min(...corners(ceiling as Solid).map((p) => p.z))).toBe(4000 + 2743);
   });
 
+  it("keeps a tile grid off an area open to structure even after editing an existing ceiling", () => {
+    const m = twoLevels("open");
+    const outline = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }];
+    m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "c", levelId: "L1", outline, heightMm: 2700, grid: { spacingXMm: 609.6, spacingYMm: 609.6 } }] });
+    expect(solidsOf(m, "c")).toHaveLength(1);
+    m.ok({ type: "edit_ceiling", ceilingId: "c", form: "open_to_structure" });
+    expect(solidsOf(m, "c")).toEqual([]);
+    m.ok({ type: "edit_ceiling", ceilingId: "c", form: "flat" });
+    expect(solidsOf(m, "c")).toHaveLength(1);
+  });
+
   it("a ceiling is drawn as thick as it is, up from its underside; one with no thickness 20 mm as before", () => {
     const m = twoLevels("thickness");
     const room = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }];

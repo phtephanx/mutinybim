@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  ancestorsOf,
   describePlanOrientation,
   elementsOfKind,
   materialIn,
@@ -837,8 +838,11 @@ function inspectSolverProvenance(model: ModelState): SolverProvenanceSummary {
 }
 
 function zoneNameForSpace(model: ModelState, spaceId: ElementId): string {
+  // A sub-room is in the zone that names it or the room it was split from.
+  const sp = model.elements[spaceId];
+  const ids = new Set<string>([spaceId, ...(sp?.kind === "space" ? ancestorsOf(model.elements, sp).map((a) => a.id) : [])]);
   for (const z of elementsOfKind(model.elements, "zone")) {
-    if ((z.purpose === "thermal" || z.purpose === "ventilation") && z.spaceIds.includes(spaceId)) {
+    if ((z.purpose === "thermal" || z.purpose === "ventilation") && z.spaceIds.some((id) => ids.has(id))) {
       return z.name;
     }
   }
@@ -1239,7 +1243,7 @@ export function extractThermalEnvelopeAndAssumptions(
 
     const spaceEl = model.elements[sp.spaceId];
     if (spaceEl?.kind === "space") {
-      const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure });
+      const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure, infiltrationAch: compiled.infiltrationAch });
       const areaFt2 = sp.floorAreaM2 * M2_TO_FT2;
       const volumeFt3 = sp.volumeM3 * M3_TO_FT3;
       const ceilingHeightFt = (sp.verticalBounds.heightMm / 1000) * M_TO_FT;

@@ -149,7 +149,7 @@ describe("tags", () => {
     m = run(m, { type: "create_sheet", sheetId: "s", number: "M-101", name: "Plan" });
     const t = terminals(m)[0];
     if (!t) throw new Error("no terminal");
-    expect(refused(m, { type: "add_drawing_item", itemId: "x", ownerId: "s", shape: "tag", points: [{ x: 10, y: 10 }], tag: { elementId: t.id, template: "auto", leader: false } })).toMatch(/plan or a section/);
+    expect(refused(m, { type: "add_drawing_item", itemId: "x", ownerId: "s", shape: "tag", points: [{ x: 10, y: 10 }], tag: { elementId: t.id, template: "auto", leader: false } })).toMatch(/plan, a section or a locked 3D view/);
     expect(refused(m, { type: "add_drawing_item", itemId: "x", ownerId: "plan", shape: "tag", points: [{ x: 10, y: 10 }], tag: { elementId: "plan", template: "auto", leader: false } })).toMatch(/model elements/);
     expect(refused(m, { type: "add_drawing_item", itemId: "x", ownerId: "plan", shape: "tag", points: [{ x: 10, y: 10 }], tag: { elementId: "gone", template: "auto", leader: false } })).toMatch(/doesn't exist/);
     expect(refused(m, { type: "add_drawing_item", itemId: "x", ownerId: "s", shape: "dimension", points: [{ x: 0, y: 0 }, { x: 50, y: 0 }], dim: { kind: "aligned", offsetMm: 5 } })).toMatch(/measure a view/);

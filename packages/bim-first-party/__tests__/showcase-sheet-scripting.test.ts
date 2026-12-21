@@ -6,7 +6,7 @@
  * static table's rows were edited in place; a note on the sheet states the frame; the sheet prints with
  * a custom title block, which is the one reported as in use. Print Proof finds nothing to fix.
  */
-import { buildSheetSceneFor, frameForViewport, sheetProof, sheetTitleBlock, sheetViewports, type Sheet } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, executeCommand, frameForViewport, sheetProof, sheetTitleBlock, sheetViewports, type Sheet } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { SHOWCASE_SHEET_SCRIPTING_SHEET_ID } from "../src/seed/showcase-sheet-scripting";
 
@@ -40,6 +40,14 @@ describe("Showcase G-061: sheet scripting layout edits", () => {
     // The moved plan is lower on the paper than where it was placed: y grows down the sheet.
     const frame = frameForViewport(model, plan!.viewport, plan!.view);
     expect(frame.center.y).toBeGreaterThan(95);
+  });
+
+  it("flags the sheet frame note when moved into the G-061 title strip", () => {
+    const itemId = "note-g061-sheet-frame";
+    const moved = executeCommand(model, { type: "move_text_note", itemId, at: { x: 320, y: 150 } });
+    if (!moved.ok) throw new Error(moved.error.message);
+    const proof = sheetProof(moved.model, SHOWCASE_SHEET_SCRIPTING_SHEET_ID, { projectName: "MutinyBIM Showcase" });
+    expect(proof.findings.filter(f => f.kind === "note_overhang")).toEqual([expect.objectContaining({ ids: [itemId] })]);
   });
 
   it("Print Proof finds no overhang, overlap, title block overflow or label collision on G-061", () => {

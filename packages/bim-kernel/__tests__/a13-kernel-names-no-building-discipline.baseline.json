@@ -10,7 +10,7 @@
     "disciplines/types.ts": 3,
     "documents.ts": 2,
     "drawing/solids.ts": 3,
-    "drawing/views.ts": 11,
+    "drawing/views.ts": 9,
     "elements/commands.ts": 2,
     "elements/read.ts": 1,
     "graph/types.ts": 2,

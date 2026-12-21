@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { anchor3dSchema, type Anchor3d } from "./anchor3d";
 import { NOTE_FONT_CODEPOINTS } from "./font-metrics.generated";
 
 /**
@@ -98,6 +99,11 @@ export interface NoteLeader {
   readonly elbow?: { readonly x: number; readonly y: number };
   /** Arrowhead; absent: an open arrow. `filled_arrow` / `filled_dot` draw solid NCS terminators. */
   readonly arrow?: NoteLeaderArrow;
+  /**
+   * On a locked 3D view: the model point the arrow follows (`view3d-anchors.ts`).
+   * `to` is then only where it last drew.
+   */
+  readonly anchor?: Anchor3d;
 }
 
 export interface RichTextNote {
@@ -178,7 +184,7 @@ export const noteBoxSchema = z
   .strict();
 
 const leaderPoint = z.object({ x: z.number().finite(), y: z.number().finite() });
-export const noteLeaderSchema = z.object({ to: leaderPoint, elbow: leaderPoint.optional(), arrow: z.enum(NOTE_LEADER_ARROWS).optional() }).strict();
+export const noteLeaderSchema = z.object({ to: leaderPoint, elbow: leaderPoint.optional(), arrow: z.enum(NOTE_LEADER_ARROWS).optional(), anchor: anchor3dSchema.optional() }).strict();
 
 export const lineSpacingSchema = z.number().finite().min(NOTE_LIMITS.minLineSpacing).max(NOTE_LIMITS.maxLineSpacing);
 

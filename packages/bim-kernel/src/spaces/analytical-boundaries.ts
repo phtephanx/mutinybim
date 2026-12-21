@@ -31,7 +31,7 @@ import {
   type VerticalVoidLink,
   type WallEdgeAdjacency,
 } from "./boundary-semantics";
-import { ancestorsOf } from "./nesting";
+import { ancestorsOf, childrenOf, leafSpaces } from "./nesting";
 import { boxOf, cleanOutline, containsPoint, MM2_PER_M2, outlineAreaMm2, spaceOutlines } from "./space-geometry";
 import { spaceAt, spaceMeasure, spacesOnLevel } from "./space-index";
 import type { BoundaryRef, Space } from "./types";
@@ -199,6 +199,12 @@ export interface AnalyticalSubSurface {
   /** Horizontal span along the host edge from edge start (mm). */
   readonly alongStartMm: number;
   readonly alongEndMm: number;
+  /**
+   * Set when this sub-surface is only the part of a wider opening that lies on
+   * its host surface (the opening crosses into the next room's or wall's face):
+   * the whole opening's width, mm. `widthMm` and `grossAreaM2` are the part's.
+   */
+  readonly openingWidthMm?: number;
   readonly withinHostBounds: boolean;
   readonly overlapsSiblingIds: readonly ElementId[];
   readonly uValue: ParsedThermalValue;
@@ -1200,6 +1206,8 @@ interface RawSubSurfaceCandidate {
   readonly vHi: number;
   readonly sillMm: number;
   readonly widthMm: number;
+  /** The whole opening's width when only part of it (vLo..vHi) lies on this edge. */
+  readonly openingWidthMm?: number;
   readonly heightMm: number;
   readonly zSill: number;
   readonly zHead: number;
@@ -1264,29 +1272,40 @@ function extractSubSurfacesForWallEdge(
   ): void => {
     if (seenIds.has(el.id)) return;
     const centre = (vLo + vHi) / 2;
+    // A wall can bound several rooms (a room split by a line, partitions meeting it): each
+    // face takes the part of the opening that lies on it, so no part is counted twice.
+    const overlapsSegment = Math.min(vHi, edgeHi) - Math.max(vLo, edgeLo) > SUB_SURFACE_TOL_MM;
     const onThisSegment =
-      (centre >= edgeLo - SUB_SURFACE_TOL_MM && centre <= edgeHi + SUB_SURFACE_TOL_MM) ||
+      overlapsSegment ||
       (centre < 0 && edgeLo <= SUB_SURFACE_TOL_MM) ||
       (centre > wallLen && edgeHi >= wallLen - SUB_SURFACE_TOL_MM);
     if (!onThisSegment) return;
     seenIds.add(el.id);
 
+    // The sill stays measured at the whole opening's centre, so every part shares one sill and head.
     const midBaseZ = wallBaseAt(centre);
     const zSill = midBaseZ + sillMm;
     const zHead = zSill + heightMm;
 
+    // Cut at an edge end inside the wall, where the next face takes over. Past the wall's own
+    // ends nothing does: that overhang stays, flagged by withinHostBounds.
+    const lo = vLo < edgeLo - SUB_SURFACE_TOL_MM && edgeLo > SUB_SURFACE_TOL_MM ? edgeLo : vLo;
+    const hi = vHi > edgeHi + SUB_SURFACE_TOL_MM && edgeHi < wallLen - SUB_SURFACE_TOL_MM ? edgeHi : vHi;
+    const cut = lo !== vLo || hi !== vHi;
+    const width = cut ? Math.max(0, hi - lo) : widthMm;
+
     const horizOk =
-      vLo >= edgeLo - SUB_SURFACE_TOL_MM &&
-      vHi <= edgeHi + SUB_SURFACE_TOL_MM &&
-      vLo >= -SUB_SURFACE_TOL_MM &&
-      vHi <= wallLen + SUB_SURFACE_TOL_MM;
+      lo >= edgeLo - SUB_SURFACE_TOL_MM &&
+      hi <= edgeHi + SUB_SURFACE_TOL_MM &&
+      lo >= -SUB_SURFACE_TOL_MM &&
+      hi <= wallLen + SUB_SURFACE_TOL_MM;
 
     const checkStations = [
-      vLo,
-      vHi,
-      ...profileStationsAlongWall.filter((s) => s > vLo + SUB_SURFACE_TOL_MM && s < vHi - SUB_SURFACE_TOL_MM),
+      lo,
+      hi,
+      ...profileStationsAlongWall.filter((s) => s > lo + SUB_SURFACE_TOL_MM && s < hi - SUB_SURFACE_TOL_MM),
     ];
-    let vertOk = widthMm > 0 && heightMm > 0 && sillMm >= -SUB_SURFACE_TOL_MM;
+    let vertOk = width > 0 && heightMm > 0 && sillMm >= -SUB_SURFACE_TOL_MM;
     for (const s of checkStations) {
       if (zSill < wallBaseAt(s) - SUB_SURFACE_TOL_MM || zHead > wallTopAt(s) + SUB_SURFACE_TOL_MM) {
         vertOk = false;
@@ -1301,13 +1320,14 @@ function extractSubSurfacesForWallEdge(
       elementId: el.id,
       openingType,
       role,
-      vLo,
-      vHi,
+      vLo: lo,
+      vHi: hi,
       sillMm,
-      widthMm,
+      widthMm: width,
       heightMm,
       zSill,
       zHead,
+      ...(cut ? { openingWidthMm: widthMm } : {}),
       withinHostBounds: horizOk && vertOk,
       uValue,
       shgc,
@@ -1397,6 +1417,7 @@ function extractSubSurfacesForWallEdge(
       sillMm: c.sillMm,
       alongStartMm: roundCoord(alongStartMm),
       alongEndMm: roundCoord(alongEndMm),
+      ...(c.openingWidthMm !== undefined ? { openingWidthMm: c.openingWidthMm } : {}),
       withinHostBounds: c.withinHostBounds,
       overlapsSiblingIds: overlaps,
       uValue: c.uValue,
@@ -1459,6 +1480,45 @@ export function polygonOverlapAreaMm2(polyA: readonly Vec2[], polyB: readonly Ve
     }
   }
   return totalMm2;
+}
+
+/**
+ * Compare outward-facing 3D polygons in a shared local frame. A separation
+ * along the normal (e.g. a wall's thickness) is independent of alignment in
+ * the plane. The caller establishes adjacency and allowed separation.
+ * Return null for degenerate, same-facing or nonparallel faces. An overlap
+ * says nothing about which boundary condition applies to the remainder.
+ */
+export function opposingFaceOverlap(
+  a: readonly Vec3[], b: readonly Vec3[],
+): { readonly areaM2: number; readonly coversSmaller: boolean } | null {
+  const av = polygonVectorAreaMm2(a);
+  const bv = polygonVectorAreaMm2(b);
+  if (!(dot3(av, bv) < 0)) return null;
+  const unit = (v: Vec3): Vec3 => {
+    const length = len3(v);
+    return [v[0] / length, v[1] / length, v[2] / length];
+  };
+  // Use unrounded vector areas, so a long rotated face stays in its plane.
+  const n = unit(sub3(unit(av), unit(bv)));
+  for (const face of [a, b]) {
+    const from = face[0]!;
+    if (face.some((v) => Math.abs(dot3(sub3(v, from), n)) > COPLANAR_TOL_MM)) return null;
+  }
+  const x = unit(cross3(n, Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
+  const y = cross3(n, x);
+  const project = (v: Vec3): Vec2 => {
+    const delta = sub3(v, a[0]!);
+    return { x: dot3(delta, x), y: dot3(delta, y) };
+  };
+  const pa = a.map(project);
+  const pb = b.map(project);
+  const smaller = Math.min(outlineAreaMm2(pa), outlineAreaMm2(pb));
+  if (!(smaller > 0)) return null;
+  const overlap = Math.min(smaller, polygonOverlapAreaMm2(pa, pb));
+  // Allow only geometric precision at the edge, not a share of the area.
+  const edgeLoss = LEN_EPS_MM * Math.sqrt(smaller);
+  return { areaM2: overlap / MM2_PER_M2, coversSmaller: overlap > 0 && smaller - overlap <= edgeLoss };
 }
 
 function horizontalOverlapAreaM2(outlineA: readonly Vec2[], outlinesB: ReadonlyArray<readonly Vec2[]>): number {
@@ -2316,6 +2376,7 @@ function subdivideWallRun(
       p.openings.push({ ...sub, id: `${id}:sub:${sub.elementId}`, hostSurfaceId: id,
         verticesMm: cleanPoly3([[x0, y0, sill], [x1, y1, sill], [x1, y1, head], [x0, y0, head]]),
         widthMm: sub.widthMm * fraction, grossAreaM2: sub.grossAreaM2 * fraction,
+        ...(clip || sub.openingWidthMm !== undefined ? { openingWidthMm: sub.openingWidthMm ?? sub.widthMm } : {}),
         alongStartMm: roundCoord(lo - p.lo), alongEndMm: roundCoord(hi - p.lo),
         withinHostBounds: sub.withinHostBounds && covered && !crowded,
       });
@@ -2692,7 +2753,9 @@ export function extractSpaceAnalyticalBoundaries(
   if (isDefaultOptions(opts)) {
     const cached = modelBoundariesCache.get(model.elements);
     if (cached && cached.packSet === activePackSet()) {
-      return cached.result.bySpaceId.get(spaceId) ?? null;
+      const hit = cached.result.bySpaceId.get(spaceId);
+      // The model-wide read leaves out a room split into sub-rooms: read that one on its own below.
+      if (hit || childrenOf(model.elements, spaceId).length === 0) return hit ?? null;
     }
   }
   const el = model.elements[spaceId];
@@ -2705,6 +2768,9 @@ export function extractSpaceAnalyticalBoundaries(
 /**
  * Extract 3D analytical boundaries for every geometric space in `model`, plus
  * exterior shading surfaces, vertical void opening links, and model-wide totals.
+ * A room split into sub-rooms is represented by its sub-rooms only (`leafSpaces`),
+ * so energy models, design-day loads and envelope totals count it once; read the
+ * parent on its own with `extractSpaceAnalyticalBoundaries`.
  * Memoized per `model.elements` identity in a `WeakMap` when called with default options.
  */
 export function extractModelAnalyticalBoundaries(
@@ -2720,7 +2786,7 @@ export function extractModelAnalyticalBoundaries(
 
   const allLevels = elementsOfKind(model.elements, "level");
   const lowestStoryZ = lowestBuildingStoryElevation(allLevels);
-  const rawSpaces = elementsOfKind(model.elements, "space").sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const rawSpaces = leafSpaces(model.elements);
 
   const spaces: SpaceAnalyticalBoundaries[] = [];
   const bySpaceId = new Map<ElementId, SpaceAnalyticalBoundaries>();

@@ -237,6 +237,29 @@ describe("fitting geometry: connector faces line up with the ports and the duct 
     }
   });
 
+  it("a double vane backs each arc with one full-depth wall inside an 18 by 16 inch elbow", () => {
+    const size: RunSize = { shape: "rect", width: 18 * IN, height: 16 * IN };
+    const body = (vanes: string) => fittingBody(EL, elbow(size, "duct.elbow.mitred_vanes", { vanes, vane_radius_mm: 2 * IN }, east, north));
+    const single = body("single");
+    const double = body("double");
+    expect(single.plates).toHaveLength(7);
+    expect(double.plates).toHaveLength(single.plates.length);
+    expect(double.faces).toEqual(single.faces);
+    expect(double.takeoffs).toEqual(single.takeoffs);
+    expect(double.tubes).toEqual(single.tubes);
+    for (const [i, arc] of single.plates.entries()) {
+      const vane = double.plates[i];
+      if (arc.kind !== "sheet" || vane?.kind !== "sheet") throw new Error("expected two vane profiles");
+      const start = arc.points[0]!;
+      const end = arc.points[arc.points.length - 1]!;
+      expect(Math.hypot(end.x - start.x, end.y - start.y)).toBeCloseTo(2 * IN * Math.SQRT2);
+      expect(vane.points).toEqual([...arc.points, start]);
+      expect(ringLen(vane.extrude)).toBeCloseTo(16 * IN);
+    }
+    // Each straight backing wall adds one quad to the same mesh.
+    expect(fittingMesh(double).indices.length - fittingMesh(single).indices.length).toBe(7 * 2 * 3);
+  });
+
   it("transitions: length = largest side change / tan(wall angle); eccentric keeps a side flat; rect-to-round lofts", () => {
     const transition = (family: string, params: Record<string, string | number>, a: RunSize, b: RunSize): RunFitting => ({
       ...elbow(a, family, params, east, east),
@@ -473,7 +496,8 @@ describe("route_run places the system's fittings", () => {
     const m = fixture();
     // At 10 ft the 18" drop into SD-1 holds its radius elbow (10") and transition (5.2").
     routeTrunk(m);
-    expect(systemPressure(m.head, "sys-sa")?.warnings).toEqual([]);
+    // No leg is too short. (SD-1 has no pressure drop entered, which the report says separately.)
+    expect(systemPressure(m.head, "sys-sa")?.warnings.filter((w) => !w.includes("carries no pressure drop"))).toEqual([]);
     // At 9 ft the drop is 6": the route is refused whole, in preview and on commit.
     const tight = fixture();
     const low: Command = { type: "route_run", idPrefix: "trunk", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 9 * FT, system: SA, points: [], from: { kind: "part", partId: "rtu", connectorId: "supply" }, to: { kind: "part", partId: "sd-a", connectorId: "neck" } };

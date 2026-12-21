@@ -40,7 +40,7 @@ describe("c5x struct.simple_beam on the calc point", () => {
       ["utilisation", 0.696, "ratio"],
     ]);
     expect(out.values.filter((v) => v.key !== "utilisation").every((v) => v.cite[0]?.clause === "Table 3-23, cases 1 and 8")).toBe(true);
-    expect(out.issues.map((i) => i.message)).toContain("One service-level load case (dead + live + equipment, unfactored). Load combinations are not applied.");
+    expect(out.issues.map((i) => i.message)).toContain("One supplied service-level load case, unfactored. Load combinations are not applied.");
   });
 
   it("an overstressed beam is an error issue; bad inputs are refused in words", () => {

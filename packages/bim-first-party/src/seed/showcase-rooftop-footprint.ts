@@ -99,7 +99,7 @@ export function showcaseRooftopFootprintSheet(): readonly Command[] {
         { runs: [{ text: "READ IT ON THE PLAN", bold: true }] },
         { runs: [{ text: "1. M212-1 stands on the wing roof. The only slab on this level is the 4 ft shaft cap to the east, but the roof is the footprint here: no finding." }] },
         { runs: [{ text: "2. M212-2 is 20 ft past the roof's edge, over no slab, roof or room: an ERROR, \"outside the modeled footprint, 20'-0\" past the edge of roof m209-roof-wing\", and a WARNING that it has no floor, roof or curb under it." }] },
-        { runs: [{ text: "Run it: checks.clashes(ctx, { types: [\"placement\"] }) or checks.clashReport(ctx, { types: [\"placement\"] }); building.surfacesAt(ctx, { element: \"m209-cu-1\" }) gives the roof as its floor. The Coordination panel lists the findings." }] },
+        { runs: [{ text: "Run it: checks.clashes(ctx, { types: [\"placement\"] }) or checks.clashReport(ctx, { types: [\"placement\"] }); building.surfacesAt(ctx, { element: \"m209-cu-1\" }) gives the roof as its floor. For a linked roof, run linked-run-crossings to check ducts through the deck. Verify bounds warnings in section." }] },
       ],
     },
   ];

@@ -21,6 +21,7 @@ import { unitSystemOf, type UnitSystem } from "../display-units";
  * Shared across the editor's Visual Branch Diff, Agent Proposal Review Queue,
  * and `@permitzip/bim-script` (`documents.impactedSheets`).
  */
+import { compareSheetReportOrder } from "./set-order";
 import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
 import { pieceCharX, type GlyphPiece, type LaidOutLine, type UnderlineBar } from "../annotation/text-layout";
@@ -1001,13 +1002,26 @@ function expandLinkedIds(
   return { expandedIds: [...expanded], linkSourceById };
 }
 
+/** The level set and coordinate mapping are shared by every change in a viewport. */
+function projectionContext(model: ModelState, view: ViewElement) {
+  const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
+  const levels = isPlan ? viewLevelNames(model, view.props?.level) : null;
+  const planParts = isPlan ? visiblePlanParts(model, view) : null;
+  let mapping: ReturnType<typeof viewMapping> | null = null;
+  try {
+    mapping = viewMapping(model, view);
+  } catch {
+    // View-owned annotations can still be projected without a model mapping.
+  }
+  return { model, view, levels, planParts, mapping };
+}
+
 function projectElementOntoViewport(
-  model: ModelState,
-  view: ViewElement,
+  context: ReturnType<typeof projectionContext>,
   frame: ViewFrame,
   elementId: string,
-  planParts?: ReadonlyMap<string, unknown> | null,
 ): SheetPaperRect | null {
+  const { model, view, levels, planParts, mapping } = context;
   const el = model.elements[elementId];
   if (!isLive(el)) return null;
 
@@ -1019,10 +1033,9 @@ function projectElementOntoViewport(
     if (box) return { min: { x: box.min.x - 2, y: box.min.y - 2 }, max: { x: box.max.x + 2, y: box.max.y + 2 } };
   }
 
-  const viewLvls = viewLevelNames(model, view.props?.level);
-  if (viewLvls && viewLvls.size > 0 && (view.viewType === "floor_plan" || view.viewType === "ceiling_plan")) {
+  if (levels && levels.size > 0) {
     const elLvl = elementLevelName(model, el);
-    if (elLvl && !viewLvls.has(elLvl)) return null;
+    if (elLvl && !levels.has(elLvl)) return null;
   }
 
   if (el.kind === "part" && planParts) {
@@ -1035,17 +1048,11 @@ function projectElementOntoViewport(
     }
   }
 
-  let mapping: ReturnType<typeof viewMapping> | null = null;
-  try {
-    mapping = viewMapping(model, view);
-  } catch {
-    mapping = null;
-  }
   if (!mapping || mapping.modelReason !== null) return null;
   const aabb = elementsAabb(model, [elementId]);
   if (!aabb) return null;
   const pts = corners3d(aabb).map((c) => {
-    const d = mapping!.toDrawing(c);
+    const d = mapping.toDrawing(c);
     return modelToPaper(frame, { x: d.u, y: d.v });
   });
   const box = unionBoxes(pts.map((p) => ({ min: p, max: p })));
@@ -1117,6 +1124,8 @@ function dynamicBlockDiff(
 }
 
 export interface FindImpactedSheetsOptions {
+  /** Restrict both projection and scene verification to one sheet in either revision. */
+  readonly sheetId?: string;
   /**
    * When true, always runs full rendered `SheetScene` primitive comparison on
    * sheets not already matched by fast geometric/schedule/link rules. Defaults
@@ -1131,7 +1140,7 @@ export interface FindImpactedSheetsOptions {
  * `afterModel`, along with exact paper-space highlight boxes (mm) for changed
  * elements, schedule rows, diagrams, legends, keynotes, plan notes, details, and annotations.
  */
-function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discipline: string; readonly sortOrder: number } {
+function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discipline: string; readonly sortOrder: number | null } {
   const legacy = sheet as unknown as { name?: string; discipline?: string; sortOrder?: number };
   const discipline =
     (typeof sheet.props?.discipline === "string" && sheet.props.discipline.trim()) ||
@@ -1142,7 +1151,7 @@ function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discip
       ? sheet.props.sortOrder
       : typeof legacy.sortOrder === "number" && Number.isFinite(legacy.sortOrder)
         ? legacy.sortOrder
-        : 9999;
+        : null;
   return {
     name: sheet.title || legacy.name || sheet.number,
     discipline,
@@ -1180,16 +1189,19 @@ export function findImpactedSheets(
   const changedSet = new Set(expandedIds);
 
   const sheetIds = new Set<string>();
-  for (const el of elementsOfKind(afterModel.elements, "sheet")) {
-    if (isLive(el)) sheetIds.add(el.id);
-  }
-  for (const el of elementsOfKind(beforeModel.elements, "sheet")) {
-    if (isLive(el)) sheetIds.add(el.id);
+  if (options?.sheetId !== undefined) {
+    sheetIds.add(options.sheetId);
+  } else {
+    for (const model of [afterModel, beforeModel]) {
+      for (const el of elementsOfKind(model.elements, "sheet")) {
+        if (isLive(el)) sheetIds.add(el.id);
+      }
+    }
   }
 
   const beforeIdx = documentIndex(beforeModel);
   const afterIdx = documentIndex(afterModel);
-  const impacted: (ImpactedSheet & { readonly sortOrder: number })[] = [];
+  const impacted: (ImpactedSheet & { readonly sortOrder: number | null })[] = [];
   const matchedSheetIds = new Set<string>();
   const matchedDirectIds = new Set<string>();
 
@@ -1353,15 +1365,14 @@ export function findImpactedSheets(
         continue;
       }
 
-      const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
-      const beforePlanParts = isPlan && beforeSheet ? visiblePlanParts(beforeModel, view) : null;
-      const afterPlanParts = isPlan && afterSheet ? visiblePlanParts(afterModel, view) : null;
+      const beforeProjection = beforeSheet ? projectionContext(beforeModel, view) : null;
+      const afterProjection = afterSheet ? projectionContext(afterModel, view) : null;
       let vpMatchedCount = 0;
       for (const id of expandedIds) {
         const info = statusById.get(id);
         if (!info) continue;
-        const projAfter = afterSheet ? projectElementOntoViewport(afterModel, view, frame, id, afterPlanParts) : null;
-        const projBefore = beforeSheet ? projectElementOntoViewport(beforeModel, view, frame, id, beforePlanParts) : null;
+        const projAfter = afterProjection ? projectElementOntoViewport(afterProjection, frame, id) : null;
+        const projBefore = beforeProjection ? projectElementOntoViewport(beforeProjection, frame, id) : null;
         const boxes = [projBefore, projAfter].filter((b): b is SheetPaperRect => b !== null);
         const merged = unionBoxes(boxes);
         if (!merged) continue;
@@ -1445,6 +1456,6 @@ export function findImpactedSheets(
     }
   }
 
-  impacted.sort((a, b) => a.sortOrder - b.sortOrder || a.number.localeCompare(b.number, undefined, { numeric: true }));
+  impacted.sort(compareSheetReportOrder);
   return impacted.map(({ sortOrder: _s, ...rest }) => rest);
 }

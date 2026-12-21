@@ -3,6 +3,26 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { runProjectIntake } from "../src/project-intake";
+
+test("an owner needs explicit v2 on a board and never changes brief flags", async () => {
+  const input = {
+    project: "Synthetic workspace", inventory: [], confirmations: [],
+    requirements: [{ id: "plan", label: "Plan", discipline: "structure", expectedKind: "editable", candidateCode: "PLAN", owner: "Designer" }],
+  };
+  const output: string[] = [];
+  const io = { readFile: async () => Buffer.from(JSON.stringify(input)), stdout: (value: string) => output.push(value) };
+  const args = ["board", "board.json"];
+  await expect(runProjectIntake(args, io)).rejects.toThrow("Choose v2");
+  await expect(runProjectIntake([...args, "--v2", "--v2"], io)).rejects.toThrow("mutiny intake");
+  await expect(runProjectIntake(["brief", "brief.json", "--v2"], io)).rejects.toThrow("mutiny intake");
+  expect(output).toEqual([]);
+  await runProjectIntake([...args, "--v2", "--json"], io);
+  expect(JSON.parse(output[0] ?? "")).toMatchObject({
+    schema: "project-intake-board/v2", counts: { requirements: { missing: 1 }, requirementsWithoutOwner: 0 },
+    requirements: [{ owner: "Designer", status: "missing" }],
+  });
+});
 
 test("the actual CLI prints candidates and an audience-scoped Markdown brief without reading or writing referenced files", async () => {
   const tmp = await mkdtemp(join(tmpdir(), "mutiny-intake-cli-"));

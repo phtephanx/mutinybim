@@ -17,6 +17,7 @@ import { Button } from '../../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
+import { Checkbox } from '../../ui/checkbox'
 import { Label } from '../../ui/label'
 import { RadioGroup, RadioGroupItem } from '../../ui/radio-group'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../../ui/select'
@@ -282,7 +283,7 @@ export function SheetDialog({
   onProjectInfo?: () => void
   onCancel: () => void
   /** `titleBlockRow`: a firm title block copied onto the sheet; null: the built-in `titleBlock`. `discipline` and `group` are null when cleared. */
-  onSave: (input: { number: string; name: string; titleBlock: TitleBlockType; titleBlockRow: TitleBlockRow | null; fields: Record<string, string>; discipline: string | null; group: string | null }) => string | null | Promise<string | null>
+  onSave: (input: { number: string; name: string; titleBlock: TitleBlockType; titleBlockRow: TitleBlockRow | null; showAlignmentGuides?: boolean; fields: Record<string, string>; discipline: string | null; group: string | null }) => string | null | Promise<string | null>
 }) {
   const [number, setNumber] = useState(sheet?.number ?? suggestedNumber)
   const [name, setName] = useState(sheet?.title ?? 'Mechanical plan')
@@ -296,6 +297,7 @@ export function SheetDialog({
   const choices = sheetDisciplineChoices(discipline === SHEET_DISCIPLINE_NONE ? [] : [discipline])
   const [titleBlock, setTitleBlock] = useState<TitleBlockType>(sheet?.props?.titleBlock ?? 'arch_d_mutinybim')
   const library = useLibraryTitleBlocks()
+  const [showGuides, setShowGuides] = useState(sheet?.props?.showAlignmentGuides ?? false)
   const keptRow = sheet?.props?.titleBlockRow ?? null
   // Absent: not picked yet — a new sheet starts on the firm default once the library answers.
   const [picked, setPicked] = useState<string | null>(sheet ? (keptRow ? `${LIBRARY}${keptRow.id}` : `${BUILT_IN}${sheet.props?.titleBlock ?? 'arch_d_mutinybim'}`) : null)
@@ -323,6 +325,7 @@ export function SheetDialog({
         name: name.trim(),
         titleBlock,
         titleBlockRow: row,
+        ...(showGuides || sheet?.props?.showAlignmentGuides ? { showAlignmentGuides: showGuides } : {}),
         fields,
         discipline: discipline === SHEET_DISCIPLINE_NONE ? null : discipline,
         group: browserGroup ? browserGroup.slice(0, 80) : null,
@@ -456,6 +459,11 @@ export function SheetDialog({
               >
                 {row ? 'Edit title block graphics' : 'New graphic title block'}
               </Button>
+              <Label>
+                <Checkbox data-testid="sheet-guides" checked={showGuides} onCheckedChange={value => setShowGuides(value === true)} />
+                Show Alignment Guides
+              </Label>
+              <FieldDescription>Snap to rows and columns on this sheet. Hiding guides leaves placements unchanged.</FieldDescription>
               {library.note ? <FieldDescription>{library.note}</FieldDescription> : <FieldDescription>Firm title blocks and the default: Settings › MutinyBIM library › Title blocks.</FieldDescription>}
             </Field>
             <FieldDescription>

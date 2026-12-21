@@ -1,3 +1,4 @@
+import { quantityValues } from "../../elements/quantity-values";
 import { fromSI } from "@permitzip/bim-units";
 import { parseCommand } from "../../command-core";
 import type { Command } from "../../commands";
@@ -90,7 +91,9 @@ function commandFor(target: FieldWriteTarget, el: BimElement, value: Json, scope
     raw = { type: "set_parameters", id: el.id, scope, values: { [target.name]: value } };
   } else if (target.command === "set_element_values") {
     // A pack parameter: its key has dots, so it is the values key itself, not a nested path.
-    raw = { type: "set_element_values", elementIds: [el.id], values: { [target.argument]: value } };
+    const values = target.valueUnit && (typeof value === "number" || value === null)
+      ? quantityValues(target.argument, value, target.valueUnit) : { [target.argument]: value };
+    raw = { type: "set_element_values", elementIds: [el.id], values };
   } else {
     const key = TARGET_ARGUMENT[target.command];
     if (!key) return { ok: false, reason: `This column is changed with "${target.command}", which a schedule can't send yet. Change it from the element.` };

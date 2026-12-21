@@ -543,7 +543,6 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
   const titleAnchor = titleAlign === "left" ? "start" : "middle";
   const titleX = titleAlign === "left" ? x0 + padMm : x0 + width / 2;
   prims.push({ kind: "text", at: { x: titleX, y: y0 + titleHeight * 0.68 }, text: evaluated.title, size: textSize * 1.2, anchor: titleAnchor, bold: true });
-  pushTableOuterBorder(prims, x0, y0, width, bottom - y0, border, { pen: "wide", headerBottomY: bodyTop });
   if (border !== "none" || rowDivider !== "none") {
     prims.push({ kind: "line", a: { x: x0, y: gridTop }, b: { x: x0 + width, y: gridTop }, pen: "medium" });
   }
@@ -639,6 +638,8 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
       for (const [a, b] of spans) prims.push({ kind: "line", a: { x, y: a }, b: { x, y: b }, pen: colPen });
     }
   }
+  // The frame straddles the edge. Paint it after row fills so they cannot cover its inner half.
+  pushTableOuterBorder(prims, x0, y0, width, bottom - y0, border, { pen: "wide", headerBottomY: bodyTop });
   const footerLines = table.footerNoteLines;
   const footerH = table.footerNotesHeight ?? 0;
   if (footerLines && footerLines.length > 0 && footerH > 0) {

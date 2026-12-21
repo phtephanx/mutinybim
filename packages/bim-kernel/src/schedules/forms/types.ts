@@ -2,6 +2,7 @@ import { z } from "zod";
 import { sheetTableGraphicsSchema, type SheetTableGraphics } from "../../drawing/table-graphics";
 import { parseFieldTemplate } from "../../fields/template";
 import { formScheduleRow } from "./evaluate";
+import { ELEMENT_ID_MAX_LENGTH } from "../../ids";
 
 /**
  * Form schedules (G6): a schedule bound to one element (a panel) or to a
@@ -144,7 +145,7 @@ export const formTemplateSchema = z
 export const formScheduleSchema = z
   .object({
     kind: z.string().trim().min(1).max(60),
-    elementId: z.string().min(1).max(200).optional(),
+    elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH).optional(),
     template: formTemplateSchema,
     rules: z.string().trim().min(1).max(40).optional(),
     textSizeMm: z.number().min(1.5).max(6).optional(),

@@ -28,6 +28,11 @@ export function ceilingForm(c: Ceiling): CeilingForm {
   return typeof c.form === "string" && c.form.length > 0 ? c.form : "flat";
 }
 
+/** An exposed area marks the ceiling plan, but has no board to draw or export. */
+export function isOpenToStructure(c: Pick<Ceiling, "form" | "role">): boolean {
+  return c.form === "open_to_structure" || c.role === "open_to_structure";
+}
+
 /** The plane's slope, or null for a flat plane (no slope, a zero pitch, or numbers this release can't read). */
 export function ceilingSlope(c: Ceiling): CeilingSlope | null {
   const s = c.slope;

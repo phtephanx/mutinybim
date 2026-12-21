@@ -1,9 +1,12 @@
 // MutinyBIM lint: the open-source boundary and the layer rules. A rule here
 // stays "error"; a layer debt only goes down (see the kernel's import-layer tests).
 import tseslint from "@typescript-eslint/eslint-plugin";
-import tsParser from "@typescript-eslint/parser";
+import reactHooks from "eslint-plugin-react-hooks";
+import * as tsParser from "@typescript-eslint/parser";
 import mutinybimOssBoundaryPlugin from "./eslint/plugins/mutinybim-oss-boundary.mjs";
 import mutinybimNoProprietaryPlugin from "./eslint/plugins/mutinybim-no-proprietary.mjs";
+
+const nonProductFiles = ["**/{__tests__,__mocks__,__fixtures__}/**", "**/*.{test,spec,generated,d}.{ts,tsx,mts,cts}"];
 
 export default [
   { ignores: ["**/node_modules/**", "**/dist/**", "**/.next/**", "coverage/**"] },
@@ -16,12 +19,46 @@ export default [
     languageOptions: { ecmaVersion: "latest", sourceType: "module", parserOptions: { ecmaFeatures: { jsx: true } } },
   },
   {
-    // The UI packages also render inside Next.js hosts, whose lint has these rules; their disable comments must resolve here.
+    files: ["packages/*/src/**/*.{ts,tsx,mts,cts}", "services/*/src/**/*.{ts,tsx,mts,cts}", "apps/*/{client,src}/**/*.{ts,tsx,mts,cts}"],
+    ignores: nonProductFiles,
+    plugins: { "@typescript-eslint": tseslint },
+    rules: {
+      "@typescript-eslint/no-explicit-any": "error",
+      "@typescript-eslint/no-non-null-assertion": "error",
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: ":matches(TSAsExpression, TSTypeAssertion) > :matches(TSAsExpression, TSTypeAssertion).expression[typeAnnotation.type='TSUnknownKeyword']",
+          message: "Narrow or parse the value instead of casting through unknown.",
+        },
+        {
+          selector: ":matches(TSAsExpression, TSTypeAssertion)[expression.type='CallExpression'][expression.callee.object.name='JSON'][expression.callee.property.name='parse'][typeAnnotation.type!='TSUnknownKeyword']",
+          message: "Parse JSON as unknown and check its shape before using it.",
+        },
+      ],
+    },
+  },
+  {
+    // Include custom hooks in .ts files in UI code. Domain helpers such as useOf in
+    // the pro forma calculator are unrelated to React.
+    files: [
+      "{packages,services,apps}/*/src/**/*.tsx",
+      "packages/bim-{editor,editor-host,grid,schedules-ui,ui,viewer}/src/**/*.ts",
+      "apps/*/client/**/*.{ts,tsx}",
+    ],
+    ignores: nonProductFiles,
+    plugins: { "react-hooks": reactHooks },
+    rules: {
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "error",
+    },
+  },
+  {
+    // Next.js hosts lint image elements. Resolve their disable comments here.
     files: ["packages/bim-ui/**/*.{ts,tsx}", "packages/bim-editor/**/*.{ts,tsx}", "packages/bim-editor-host/**/*.{ts,tsx}"],
     linterOptions: { reportUnusedDisableDirectives: "off" },
     plugins: {
       "@next/next": { rules: { "no-img-element": { meta: { type: "problem", schema: [] }, create: () => ({}) } } },
-      "react-hooks": { rules: { "exhaustive-deps": { meta: { type: "suggestion", schema: [] }, create: () => ({}) }, "rules-of-hooks": { meta: { type: "problem", schema: [] }, create: () => ({}) } } },
     },
   },
 
@@ -76,7 +113,7 @@ export default [
     files: ["packages/bim-kernel/src/**/*.ts", "packages/bim-kernel/src/**/*.tsx"],
     plugins: { "@typescript-eslint": tseslint },
     rules: {
-      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/bim-calc", "@permitzip/bim-calc/*", "@permitzip/bim-lint", "@permitzip/bim-sheets", "@permitzip/bim-sync", "@permitzip/bim-sync/*", "@permitzip/bim-library", "@permitzip/bim-library/*", "@permitzip/bim-ui", "@permitzip/bim-viewer", "@permitzip/bim-viewer-3d", "@permitzip/bim-viewer-3d/*", "@permitzip/bim-grid", "@permitzip/bim-schedules-ui", "@permitzip/bim-pack", "@permitzip/bim-pack-*", "@permitzip/bim-first-party"], message: "The kernel imports no package built on it." }] }],
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/bim-agent", "@permitzip/bim-agent/*", "@permitzip/bim-ai", "@permitzip/bim-ai/*", "@permitzip/bim-calc", "@permitzip/bim-calc/*", "@permitzip/bim-lint", "@permitzip/bim-sheets", "@permitzip/bim-sync", "@permitzip/bim-sync/*", "@permitzip/bim-library", "@permitzip/bim-library/*", "@permitzip/bim-ui", "@permitzip/bim-viewer", "@permitzip/bim-viewer-3d", "@permitzip/bim-viewer-3d/*", "@permitzip/bim-grid", "@permitzip/bim-schedules-ui", "@permitzip/bim-pack", "@permitzip/bim-pack-*", "@permitzip/bim-first-party"], message: "The kernel imports no package built on it." }] }],
     },
   },
   {

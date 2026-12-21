@@ -7,7 +7,10 @@
  * sets and type objects, but silently drops every other IFC property value
  * kind, MEP ports, systems, port connections and classifications. Revit
  * writes enumerated values and type property sets, and the MEP model's
- * meaning is in its ports and systems, so those are added here.
+ * meaning is in its ports and systems, so those are added here. So is the
+ * opening a door or window fills and the wall that opening voids: the rows and
+ * the two relations, with no opening geometry, so a reader can say which wall
+ * hosts a door or window.
  */
 import * as WEBIFC from "web-ifc";
 
@@ -46,6 +49,8 @@ export const EXTRA_IFC_CLASSES: readonly number[] = [
   WEBIFC.IFCSPATIALZONE,
   WEBIFC.IFCCLASSIFICATION,
   WEBIFC.IFCCLASSIFICATIONREFERENCE,
+  WEBIFC.IFCOPENINGELEMENT,
+  WEBIFC.IFCOPENINGSTANDARDCASE,
 ];
 
 /**
@@ -60,6 +65,8 @@ export const EXTRA_IFC_RELATIONS: ReadonlyArray<readonly [number, { forRelating:
   [WEBIFC.IFCRELCONNECTSPORTS, { forRelating: "ConnectedTo", forRelated: "ConnectedFrom" }],
   [WEBIFC.IFCRELCONNECTSPORTTOELEMENT, { forRelating: "ContainedIn", forRelated: "HasPorts" }],
   [WEBIFC.IFCRELASSOCIATESCLASSIFICATION, { forRelating: "HasReferences", forRelated: "ClassificationRefForObjects" }],
+  [WEBIFC.IFCRELVOIDSELEMENT, { forRelating: "HasOpenings", forRelated: "VoidsElements" }],
+  [WEBIFC.IFCRELFILLSELEMENT, { forRelating: "HasFillings", forRelated: "FillsVoids" }],
 ];
 
 export function configureIfcImporter<T extends ConfigurableIfcImporter>(importer: T): T {

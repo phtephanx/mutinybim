@@ -560,6 +560,7 @@ describe("availability", () => {
       "envelope-missing-thermal-zone",
       "level-name-mismatch",
       "no-host",
+      "off-linked-drawing",
       "stack-base-branch-too-close",
       "stale-print-before-issue",
     ]);

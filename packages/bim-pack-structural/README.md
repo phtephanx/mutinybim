@@ -30,9 +30,27 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   load case (dead, live, equipment). Beams expose separate live-load and
   combined service-load elastic deflections and calculated span-to-deflection
   ratios when explicit E and catalogue strong-axis Ix are available.
-- **A lint rule** (`struct.footing_unsupported`) and **a calc**
+- **Project Structural Load Criteria (#79)**: one catalog-backed `Project`
+  record stores explicit floor/roof classification and superimposed dead,
+  floor live, roof live, snow, and equipment-allowance criteria by stable
+  model level ID. Values are validated nonnegative psf with optional source
+  and unset-versus-zero semantics. The Structural ribbon opens the project
+  settings dialog, and scripts read it through the existing pack-read
+  mechanism alongside the generic model Code of Record reader for the
+  recorded ASCE 7 basis. A script may explicitly pass one applicable saved
+  criterion, a caller-supplied tributary width and support assertion into the
+  existing `struct.simple_beam` calc; this narrow adapter does not assign
+  loads, combine cases, include self-weight or mutate the model. Edit the
+  Structural Code of Record in Model Settings → Codes. See
+  [`docs/STRUCTURAL-LOAD-CRITERIA.md`](../../docs/STRUCTURAL-LOAD-CRITERIA.md).
+- **Two lint rules on what a column bears on**: `struct.footing_unsupported`
+  is an error for a column with no footing, column or beam below it.
+  `struct.column_on_beam` is a warning for one that stands on a beam, and
+  names the beam (see Limits).
+- **A calc**
   (`struct.simple_beam`: reactions, largest moment, utilisation and, given
-  E and I, the largest elastic deflection and where it is).
+  E and I or E with a verified catalogue `Ix`, the largest elastic deflection
+  and where it is).
 - **A prestressed member calc** (`struct.prestressed_member`, #1224): a
   simply supported pretensioned member (double tee, inverted tee, rectangular
   or L beam) with or without a composite topping, to ACI 318-19: strand
@@ -44,6 +62,163 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   24.2.2). The same check is a live calculation sheet block
   (`CALC_SHEET_POINT`) that reads the span from a beam subject and, unless
   given, the live load from the gravity load path. Needs licensed review.
+
+## Steel shapes catalogue
+
+Typed section properties for every shape family of the AISC Shapes Database
+(v16.0, which its readme states is consistent with the AISC Steel Construction
+Manual, 16th Edition, 1st printing): `W`, `M`, `S`, `HP`, `C`, `MC`, `L`,
+`2L`, `WT`, `MT`, `ST`, `HSS` (rectangular, square and round) and `PIPE`,
+2299 shapes in all. It lives in `src/steel-catalogue/` and holds section
+properties only: yield and tensile strength, modulus of elasticity and code
+criteria are other records, and nothing here assigns one from a designation.
+
+**Support by family** (catalogue means the property record and lookup; the
+other columns are what already existed and were not changed):
+
+| Family | Catalogue | Modeled geometry | IFC profile | Strength check |
+| --- | --- | --- | --- | --- |
+| W | yes | the eight bundled rows only (`sectionById`) | as before | none yet |
+| M, S, HP, C, MC, L, 2L, WT, MT, ST, HSS, PIPE | yes | none | none | none |
+
+A catalogue shape does not resolve through `sectionById` or
+`memberSectionById`, so no model, drawing, schedule, load path or IFC result
+changes because the catalogue exists. Drawing a new family is its own change.
+
+**Getting the catalogue.** The package ships the schema, the importer and the
+lookup; the shape data is imported on your computer from the AISC workbook:
+
+```bash
+node --import tsx tools/steel-shapes/import-aisc-shapes.ts path/to/Aisc-shapes-database-v16.0.xlsx \
+  --report .steel-catalogue/summary.json
+```
+
+The import checks the header against the property glossary, refuses (and
+writes nothing) on any blank cell, unknown family, missing or unexpected
+property for a family, duplicate designation, or customary/metric cell that is
+a dash in one block and a number in the other, and prints a summary: row
+reconciliation, unique designations, the HSS forms, double-angle
+configurations, how many metric cells agree with the converted customary cells
+to the printed precision, and tabulated identities (`Ix = A·rx²`,
+`ho = d − tf`, `rts²`). It writes `.steel-catalogue/aisc-shapes.json`
+(git-ignored). Every imported property starts unverified; the CLI has no
+catalogue-wide attestation option.
+
+**Publishing into the existing library.** The importer can publish the
+converted table into an existing `.mutinylib.json` scope through
+`FileLibraryProvider`:
+
+```bash
+node --import tsx tools/steel-shapes/import-aisc-shapes.ts path/to/Aisc-shapes-database-v16.0.xlsx \
+  --library path/to/firm.mutinylib.json --scope firm:acme
+```
+
+Use `--scope project:<id>` for a project library file. The target file must
+already be a valid library bundle; the importer does not create a second store.
+It publishes one `lookup_table` with slot `struct.steel_sections`, typed
+customary and metric property columns, per-property verification evidence,
+and the source citation. The standard `lookupTable` resolver selects a project
+table over the firm's. A project table replaces the catalogue for that slot as
+a whole. The importer reports each warning and never marks workbook data
+verified.
+
+**Recording a property review.** An engineer can record evidence for one
+shape-property using the Structural add-on API:
+
+```ts
+const reviewed = recordSteelPropertyVerification(catalogueFile, "W16X26", "Ix", {
+  method: "printed_reference",
+  reference: "AISC Steel Construction Manual, 16th Edition",
+  location: "Table and page checked by the reviewer",
+  checkedBy: "Reviewer name",
+  checkedAt: "2026-01-01T00:00:00.000Z",
+  note: "Compared the printed customary and metric property values.",
+});
+```
+
+This records an explicit assertion; the file format does not authenticate the
+reviewer or establish professional licensure. The source value strings remain
+unchanged, and the evidence is bound to both customary and metric strings. If
+the designation, family, property key, unit/kind, source publication/release,
+or either value changes later, the evidence becomes stale and the property is
+refused until it is reviewed again. The current evidence records all of those
+identity fields. Legacy v1 catalogue-wide attestations and v2 property records
+without identity are retained as non-authorizing history; each property must
+be explicitly reviewed again.
+
+**Using a library table in a calculation or script.** A host that already has
+the firm/project `EditorFirmLibraryPort` can list the existing `lookup_table`
+items, select `struct.steel_sections`, and pass the selected table to the
+calculation. The `ctx.calc` input accepts the same explicit payload:
+
+```ts
+ctx.calc({
+  calc: "struct.simple_beam",
+  inputs: {
+    span_ft: 20,
+    uniform_plf: 500,
+    elastic_modulus_ksi: 29000,
+    steel_section: { designation: "W16X26", catalogue: selectedTable },
+  },
+});
+```
+
+The calc validates the slot, table rows, property column units, and provenance,
+then requires a verified `Ix`; E remains explicit. A missing, malformed or
+unverified section property is a refusal. If a caller supplies both a selected
+table and an explicit `moment_inertia_in4`, the calc refuses the ambiguous
+inputs. `steelCatalogueFromSources` chooses an explicit inline table first,
+then uses the kernel's project-over-firm rule; an invalid inline table is not
+replaced by a library table. Scripts can receive a selected table as explicit
+input, and the runnable `beam-steel-deflection` example demonstrates that
+boundary with clearly fabricated, non-design data.
+
+The shared ScriptContext does not currently expose the firm/project library to
+every `ctx.calc` call, and model-driven Inspector/field-provider reads do not
+carry a library policy context. Automatic library resolution in those shared
+paths remains an open architecture question tracked by #1009. This change
+leaves those shared contracts unchanged.
+
+**Using it.**
+
+```ts
+import { loadSteelCatalogue } from "@permitzip/bim-pack-structural";
+
+const catalogue = loadSteelCatalogue(JSON.parse(readFileSync(".steel-catalogue/aisc-shapes.json", "utf8")));
+const req = catalogue.require("W16X26", ["d", "tf", "Zx", "Cw"], { verified: true });
+if (!req.ok) return incomplete(req.message); // names each property and why: unknown, not_applicable, not_tabulated, unverified
+const { Zx } = req.values; // { quantity (typed), raw ("38.4" as the source writes it), unit: "in3", verified, source }
+```
+
+- A **designation** is found by the manual label (`HSS10X8X1/4`), the EDI name
+  (`HSS10X8X.250`) or either metric name, ignoring case, spacing and `×`. A
+  manual label always finds its own shape. Any other name two shapes answer to
+  (the source has two pipe names that do) is refused with both candidates.
+- **One shape, two unit blocks.** The source's metric columns describe the same
+  shape; they are kept as text beside the customary value and compared, never
+  imported as a second shape. Values are stored as the source writes them
+  (three significant digits) and typed through `@permitzip/bim-units`; the
+  warping constant has its own kind, `warping_constant` (`mm6`, `cm6`, `in6`).
+- **Not applicable is not zero.** The source's dash means a property does not
+  apply to the shape; it is not stored, and asking for it refuses by name. Only
+  the properties a family uses are required (`STEEL_FAMILY_SPECS`; an HSS adds
+  `HSS_FORM_SPECS` for its form).
+- **Double angles** keep their back-to-back spacing and orientation
+  (`parseDoubleAngle`): equal legs, long legs back to back (`LLBB`), short legs
+  back to back (`SLBB`), each spacing a shape of its own.
+- **Validation status.** Each property is unverified until it has its own
+  recorded evidence. The importer's cross-checks are consistency checks
+  between two blocks of one source, not a comparison with the printed Manual.
+  Warnings remain on the import report; source values are not corrected or
+  verified automatically. Disagreement outside the importer’s rounding limits
+  prevents verification, including when a table carries matching evidence text.
+- `T_F` is the source's special-note flag, kept as given (`specialNote`): for
+  `W` and `WT` it marks a flange thicker than 2 in., for `M` and `MT` a sloped
+  flange. It is `null` for families that do not carry it.
+
+A strength check asks for the properties it needs through `require`, turns a
+refusal into an incomplete result (never a pass), and brings its own material
+and criteria records.
 
 ## Limits
 
@@ -59,6 +234,13 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   than reporting zero. No deflection limit is checked.
 - One-way rectangular decks; beams square to the span; simple spans only.
 - Footing and deck self-weight are not counted.
+- A post standing on a beam: the load path carries none of its load into the
+  beam. `struct.column_on_beam` warns and names the beam when the post's
+  centre is on it in plan (within 50 mm, never past the post's edge) and its
+  base is at the beam's top: up to `struct.bearing_length`'s seat gap above
+  (1 in by default), up to the clash tolerance below (1/2 in by default). The
+  warning is about position, not strength. A post on a slab over a beam, or
+  set deeper into one, still gets the `struct.footing_unsupported` error.
 - `struct.prestressed_member`: gross (uncracked) sections; a lump-sum
   long-term loss with elastic shortening computed; one depression point at
   midspan or straight strands; normalweight concrete; no Vci / Vcw, stirrup

@@ -15,6 +15,7 @@ import { linkProblem } from "../routing/validate";
 import { unlinkedCopyValues } from "../part-commands";
 import { draftElements, elementsOfKind } from "../store";
 import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type Level, type ModelState, type PartInstance } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Copy to levels (#1275): copy placed parts, run segments, fittings (taps
@@ -45,7 +46,7 @@ import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type Lev
  * and applies the same command, so a preview and an apply can't disagree.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 /** A level token as it appears in ids and marks (`1b`, `L1`, `01`). */
 const token = z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9]+$/, "a level token of letters and digits (1b, L2, 03)");
 
@@ -110,10 +111,10 @@ export interface CopyRejoined {
   readonly by: "linkTo" | "coincident";
 }
 
-/** A host or space reference a copy can't keep, because it names something on the source level. */
+/** A reference a copy drops because it names something on the source level. */
 export interface CopyDetached {
   readonly copyId: string;
-  readonly field: "host" | "planeId" | "spaceId";
+  readonly field: "host" | "planeId" | "spaceId" | "supportedRunId" | "straightSlider";
   readonly was: string;
 }
 
@@ -257,7 +258,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
         refuse("invalid_value", `Can't name ${src}'s copy on ${level.name}: ${why}. Give its new id in the target's idMap`, [asElementId(src)]);
       }
       const newId = derived.trim();
-      if (newId === "" || newId.length > 200) refuse("invalid_value", `${src}'s copy on ${level.name} needs an id of 1 to 200 characters`, [asElementId(src)]);
+      if (newId === "" || newId.length > ELEMENT_ID_MAX_LENGTH) refuse("invalid_value", `${src}'s copy on ${level.name} needs an id of 1 to ${ELEMENT_ID_MAX_LENGTH} characters`, [asElementId(src)]);
       if (reader.find(asElementId(newId)) || inSet.has(newId)) refuse("already_exists", `${newId} already exists; choose a new id for ${src}'s copy on ${level.name}`, [asElementId(newId)]);
       if (allNew.has(newId)) refuse("already_exists", `Two copies would both be ${newId}; give each copy its own id`, [asElementId(src)]);
       allNew.add(newId);
@@ -285,7 +286,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
       switch (src.kind) {
         case "part": {
           // Served by nothing and feeding nothing; the typed text that stands in for those links goes too.
-          const { links, served: _s, feeds: _f, host, planeId, provenance: _p, locked: _l, ...rest } = src as PartInstance & { locked?: unknown };
+          const { links, served: _s, feeds: _f, host, planeId, supportedRunId, straightSlider, provenance: _p, locked: _l, ...rest } = src as PartInstance & { locked?: unknown };
           const values = unlinkedCopyValues(src.values);
           const nextLinks: Record<string, PortRef> = {};
           for (const [connector, link] of Object.entries(links ?? {})) {
@@ -294,7 +295,11 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
           }
           if (host) detached.push({ copyId: newId, field: "host", was: ("elementId" in host && host.elementId) || ("globalId" in host && host.globalId) || host.kind });
           if (planeId) detached.push({ copyId: newId, field: "planeId", was: planeId });
-          records.push({ ...rest, ...fresh, values, mark: mark(src.mark), ...(Object.keys(nextLinks).length > 0 ? { links: nextLinks } : {}) } as PartInstance);
+          // Like copy_elements, a new part starts without a parked relationship, even when both parts are copied.
+          if (straightSlider) detached.push({ copyId: newId, field: "straightSlider", was: straightSlider.parent.partId });
+          const supportedCopy = supportedRunId && map.get(supportedRunId);
+          if (supportedRunId && !supportedCopy) detached.push({ copyId: newId, field: "supportedRunId", was: supportedRunId });
+          records.push({ ...rest, ...fresh, values, mark: mark(src.mark), ...(supportedCopy ? { supportedRunId: asElementId(supportedCopy) } : {}), ...(Object.keys(nextLinks).length > 0 ? { links: nextLinks } : {}) } as PartInstance);
           break;
         }
         case "run_segment": {

@@ -97,9 +97,10 @@ export const photometricsEgressInput = z
     includeFurnitureOcclusion: z.boolean().optional().describe("Include furniture/casework occlusion along egress paths."),
     interReflectance: z.boolean().default(false).describe("Include diffuse inter-reflectance (default false — conservative direct-only per NFPA 101 practice)."),
     reflectances: reflectancesSchema.optional().describe("Optional room surface reflectances when interReflectance is enabled."),
-    battery90MinDerate: z.number().finite().min(0.1).max(1).default(DEFAULT_BATTERY_90MIN_DERATE).describe("90-minute battery end-of-discharge derate factor (default 0.60)."),
+    battery90MinDerate: z.number().finite().min(0.1).max(1).default(DEFAULT_BATTERY_90MIN_DERATE).describe("Preview factor for an unrated battery (default 0.60). It does not establish runtime."),
     egressPaths: z.array(explicitEgressPathSchema).max(100).optional().describe("Optional explicit egress path polygons or polylines."),
     explicitOnly: z.boolean().optional().describe("Evaluate only explicit `egressPaths`, skipping auto-derived corridor/stair/exit-discharge zones."),
+    exitDoorIds: z.array(z.string().trim().min(1).max(200)).max(500).optional().describe("The doors designated as exits: only these get an exit discharge pad; a listed door that isn't an exterior ground-floor door is reported as not checked. Absent: every exterior ground-floor door."),
   })
   .strict();
 
@@ -145,7 +146,7 @@ const CITE_IBC_1008: Citation = {
 
 export const photometricsNormalCalc = defineCalc({
   id: "electrical.photometrics_normal",
-  version: "1.0.0",
+  version: "1.1.0",
   domain: "electrical",
   title: "Normal room illuminance & LPD photometrics (IES LM-63 / ASHRAE 90.1)",
   summary:
@@ -183,8 +184,18 @@ export const photometricsNormalCalc = defineCalc({
         cite: [CITE_IES_HB],
       });
     }
+    const inferredWatts = detail.spaces.some((sp) => sp.inferredWattFixtureIds.length > 0);
     for (const sp of detail.spaces) {
-      if (!sp.pass) {
+      if (sp.status === "not_checked") {
+        const ids = sp.inferredFixtureIds.slice(0, 5).join(", ");
+        const more = sp.inferredFixtureIds.length > 5 ? " and others" : "";
+        const power = sp.inferredWattFixtureIds.length ? " Watts and LPD are estimates from inferred profiles." : "";
+        issues.push({
+          severity: "warning",
+          message: `${sp.name} (${sp.levelName}) was not checked. Preview uses inferred distributions for ${ids}${more}.${power} Assign the matching IES data or an explicit profile and confirm input watts.`,
+          cite: [CITE_IES_LM63],
+        });
+      } else if (!sp.pass) {
         issues.push({
           severity: "warning",
           message: `${sp.name} (${sp.levelName}): ${sp.failReasons.join("; ")}`,
@@ -202,24 +213,28 @@ export const photometricsNormalCalc = defineCalc({
       },
       ...detail.spaces.map((sp) => ({
         label: `${sp.name} (${sp.levelName})`,
-        detail: `Avg ${sp.avgFc} fc (target ≥ ${sp.target.targetAvgFc} fc), Min ${sp.minFc} fc (target ≥ ${sp.target.targetMinFc} fc), Max ${sp.maxFc} fc (Max:Min ${sp.maxMinRatio}:1 ≤ ${sp.target.maxToMinRatio}:1), LPD ${sp.lpdWPerSqFt} W/ft² (limit ${sp.target.maxLpdWPerSqFt} W/ft²) — ${sp.pass ? "PASS" : "FAIL"}.`,
+        detail: sp.status === "not_checked"
+          ? `NOT CHECKED. Inferred photometry. Preview avg ${sp.avgFc} fc, min ${sp.minFc} fc, LPD ${sp.lpdWPerSqFt} W/ft².`
+          : `Avg ${sp.avgFc} fc (target ≥ ${sp.target.targetAvgFc} fc), Min ${sp.minFc} fc (target ≥ ${sp.target.targetMinFc} fc), Max ${sp.maxFc} fc (Max:Min ${sp.maxMinRatio}:1 ≤ ${sp.target.maxToMinRatio}:1), LPD ${sp.lpdWPerSqFt} W/ft² (limit ${sp.target.maxLpdWPerSqFt} W/ft²) — ${sp.pass ? "PASS" : "FAIL"}.`,
         cite: sp.passLpd ? [CITE_IES_HB] : [CITE_ASHRAE_901],
       })),
     ];
 
+    const prefix = detail.uncheckedSpaces ? "Preview — " : "";
     const values: CalcValue[] = [
-      { key: "overall_avg_fc", label: "Area-weighted average illuminance", value: round(detail.overallAvgFc, 2), unit: "fc", cite: [CITE_IES_HB] },
-      { key: "overall_min_fc", label: "Minimum point illuminance", value: round(detail.overallMinFc, 2), unit: "fc", cite: [CITE_IES_HB] },
-      { key: "overall_max_fc", label: "Maximum point illuminance", value: round(detail.overallMaxFc, 2), unit: "fc", cite: [CITE_IES_HB] },
+      { key: "overall_avg_fc", label: prefix + "Area-weighted average illuminance", value: round(detail.overallAvgFc, 2), unit: "fc", cite: [CITE_IES_HB] },
+      { key: "overall_min_fc", label: prefix + "Minimum point illuminance", value: round(detail.overallMinFc, 2), unit: "fc", cite: [CITE_IES_HB] },
+      { key: "overall_max_fc", label: prefix + "Maximum point illuminance", value: round(detail.overallMaxFc, 2), unit: "fc", cite: [CITE_IES_HB] },
       ...(detail.daylight
         ? [{ key: "overall_daylight_factor_pct", label: "Area-weighted Daylight Factor", value: round(detail.daylight.overallDaylightFactorPct, 2), unit: "%" as const, cite: [CITE_IES_HB] }]
         : []),
-      { key: "overall_lpd", label: "Overall Lighting Power Density", value: round(detail.overallLpdWPerSqFt, 3), unit: "W/ft2", cite: [CITE_ASHRAE_901] },
-      { key: "total_watts", label: "Total connected luminaire power", value: round(detail.totalWatts, 1), unit: "W", cite: [CITE_ASHRAE_901] },
+      { key: "overall_lpd", label: "Overall Lighting Power Density", value: inferredWatts ? null : round(detail.overallLpdWPerSqFt, 3), unit: "W/ft2", cite: [CITE_ASHRAE_901] },
+      { key: "total_watts", label: "Total connected luminaire power", value: inferredWatts ? null : round(detail.totalWatts, 1), unit: "W", cite: [CITE_ASHRAE_901] },
       { key: "total_area", label: "Total evaluated area", value: round(detail.totalAreaSqFt, 1), unit: "ft2", cite: [CITE_IES_HB] },
       { key: "passing_spaces", label: "Passing spaces", value: detail.passingSpaces, unit: "ea", cite: [CITE_IES_HB] },
       { key: "failing_spaces", label: "Failing spaces", value: detail.failingSpaces, unit: "ea", cite: [CITE_IES_HB] },
-      { key: "status", label: "Overall normal lighting status", value: detail.pass ? "PASS" : "FAIL", unit: null, cite: [CITE_IES_HB, CITE_ASHRAE_901] },
+      { key: "not_checked_spaces", label: "Normal spaces not checked", value: detail.uncheckedSpaces, unit: "ea", cite: [] },
+      { key: "status", label: "Overall normal lighting status", value: detail.status === "not_checked" ? "NOT CHECKED" : detail.pass ? "PASS" : "FAIL", unit: null, cite: [CITE_IES_HB, CITE_ASHRAE_901] },
     ];
 
     return { values, steps, issues, detail };
@@ -228,7 +243,7 @@ export const photometricsNormalCalc = defineCalc({
 
 export const photometricsEgressCalc = defineCalc({
   id: "electrical.photometrics_egress",
-  version: "1.1.0",
+  version: "1.2.0",
   domain: "electrical",
   title: "Modeled egress lighting against configured criteria (NFPA 101 / IBC basis)",
   summary:
@@ -252,10 +267,14 @@ export const photometricsEgressCalc = defineCalc({
       battery90MinDerate: input.battery90MinDerate,
       ...(input.egressPaths !== undefined ? { egressPaths: input.egressPaths } : {}),
       ...(input.explicitOnly !== undefined ? { explicitOnly: input.explicitOnly } : {}),
+      ...(input.exitDoorIds !== undefined ? { exitDoorIds: input.exitDoorIds } : {}),
     });
 
     const T = NFPA101_IBC_EGRESS_THRESHOLDS;
     const issues: CalcIssue[] = [];
+    if (input.exitDoorIds !== undefined && input.exitDoorIds.length === 0 && !input.explicitOnly) {
+      issues.push({ severity: "warning", message: "No door is designated as an exit, so no exit discharge was sampled.", cite: [] });
+    }
     if (detail.paths.length === 0) {
       issues.push({
         severity: "warning",
@@ -275,7 +294,11 @@ export const photometricsEgressCalc = defineCalc({
     }
     for (const path of detail.paths) {
       if (path.evidence.status === "not_checked") {
-        issues.push({ severity: "warning", message: `${path.name} (${path.levelName}) was not checked (${path.evidence.reason.replaceAll("_", " ")}).`, cite: [] });
+        const reason = path.evidence.reason === "unverified_emergency_output"
+          ? `Check emergency ratings at connected load for ${path.evidence.unverifiedFixtures.map(({ id, missing }) =>
+              `${id} (${missing.map((key) => key.replaceAll("_", " ")).join(", ")})`).join(", ")}.`
+          : path.evidence.reason.replaceAll("_", " ");
+        issues.push({ severity: "warning", message: `${path.name} (${path.levelName}) was not checked. ${reason}`, cite: [] });
       } else if (path.evidence.status === "fail") {
         issues.push({
           severity: "error",

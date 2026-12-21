@@ -2,12 +2,12 @@ import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../di
 import type { KernelErrorCode } from "../model";
 import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
-import { angleBetween, connectorRunFit, dist3, isPlumbLeg, partConnector, segmentAxis, segmentLength3 } from "./geometry";
-import { segmentWidthAxis, straightPiece } from "./fittings/geometry";
+import { angleBetween, connectorRunFit, dist3, isPlumbLeg, len3, partConnector, segmentAxis, segmentLength3 } from "./geometry";
+import { segmentWidthAxis, straightPiece, transitionSeat } from "./fittings/geometry";
 import { shortestStraightMm } from "./pipe/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
-import { branchFitMessage, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
-import { isBranchTakeoff, orphanedFittingReason } from "./topology";
+import { sizeWidth, sizeHeight, branchFitMessage, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
+import { isFaceConnection, isBranchTakeoff, orphanedFittingReason } from "./topology";
 import { onItsSide } from "./orientation";
 import { joinedFramesDeg, planHeadingDeg, planHeadingOk } from "./route-angles";
 import { workingAngleOf } from "../work-frame";
@@ -279,6 +279,19 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
       issues.push({ code: "disconnected", message: `${runLabel(elements, el)} lists a branch ${id} that isn't on it`, elementIds: [el.id] });
       continue;
     }
+    if (isFaceConnection(elements, b)) {
+      const opening = b.ports[0]!.size;
+      // A side opening spans the diameter vertically. Check its height
+      // on attachment and whenever the host is resized.
+      if (!b.host.face && el.size.shape === "round" && opening.shape === "rect" && opening.height > el.size.diameter + 0.5) {
+        issues.push({ code: "profile_incompatible", message: "The side opening is taller than the run diameter. Choose a shorter opening or a larger run.", elementIds: [b.id, el.id] });
+      }
+      const half = (b.host.face ? sizeHeight(opening) : sizeWidth(opening)) / 2;
+      const cut = straightPiece(elements, el);
+      if (b.host.s - half < cut.cutStart || b.host.s + half > cut.cutStart + cut.lengthMm) {
+        issues.push({ code: "outside_host", message: "Keep the entire opening on the straight piece, clear of end fittings.", elementIds: [b.id, el.id] });
+      }
+    }
     if (b.host.s < clear.end || b.host.s > len - clear.end) {
       issues.push({ code: "outside_host", message: `${runLabel(elements, b)} would be within ${lengthText(clear.end, unitSystemOf(settings), { round: "up" })} of the end of ${runLabel(elements, el)}`, elementIds: [b.id, el.id] });
     }
@@ -348,6 +361,8 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
       if (sameSize(a.size, b.size)) issues.push({ code: "profile_incompatible", message: `${el.label} would join two runs of the same size; delete it instead`, elementIds: [el.id] });
       const why = transitionReason(a.size, b.size);
       if (why) issues.push({ code: "profile_incompatible", message: why, elementIds: [el.id] });
+      const unseated = transitionSeatIssue(elements, el, settings);
+      if (unseated) issues.push({ code: "disconnected", message: unseated, elementIds: [el.id] });
       return;
     }
     case "cap":
@@ -395,6 +410,26 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
     }
   }
   issues.push({ code: "invalid_value", message: `${el.label} has the wrong number of openings`, elementIds: [el.id] });
+}
+
+/**
+ * Why a transition's far end is not where its type puts it, or null when
+ * it is. An eccentric transition keeps one side flat, so the run beyond it
+ * sits off the near centreline by the centre shift (`transitionSeat`); a
+ * concentric one keeps both ends on one centreline. `swap_fitting`, a route
+ * and a resize put the run there; this names one that is not (a model saved
+ * before they did, or an edit that left it behind).
+ */
+export function transitionSeatIssue(elements: Elements, el: RunFitting, settings: ModelSettings): string | null {
+  const seat = transitionSeat(elements, el);
+  if (!seat) return null;
+  const off = len3(seat.offBy);
+  if (off <= settings.connectorToleranceMm) return null;
+  const units = unitSystemOf(settings);
+  const name = runLabel(elements, el);
+  const small = sizeLabel(seat.far.size);
+  if (!seat.flat) return `${name} has both ends on one centreline, but its ${small} end is ${fineLengthText(off, units)} off it. Swap it to the same type again to bring the run beyond it back in line`;
+  return `${name} keeps its ${seat.flat} side flat, so its ${small} end sits ${fineLengthText(len3(seat.shift), units)} off the ${sizeLabel(seat.near.size)} centreline, but the run joined there is ${fineLengthText(off, units)} away from that. Swap it to the same type again to move the run onto it, or make it concentric`;
 }
 
 function partLinkIssues(elements: Elements, el: PartInstance, settings: ModelSettings, issues: RunIssue[]): void {

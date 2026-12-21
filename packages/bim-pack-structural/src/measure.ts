@@ -1,8 +1,9 @@
-import { columnVerticalSpan, lineLengthsMm, elementsOfKind, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
+import { catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { footingThicknessMm, precastSectionOf, statedFootingThicknessMm } from "./bodies";
-import { STANDARD_GRAVITY, STRUCT_KEYS } from "./frame";
+import { footingButtReads, footingFootprintMm2, footingMeasuredAreaMm2, footingThicknessMm, footingVolumeMm3, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
+import { blockedOutVolumeMm3 } from "./blockouts";
+import { sectionNameOf, STANDARD_GRAVITY } from "./frame";
 import { sectionById } from "./sections";
 
 /**
@@ -18,7 +19,8 @@ import { sectionById } from "./sections";
  *   section, as its class would be, not by its width × depth box. Any other
  *   plain beam falls through to the kernel's rectangle.
  * - Precast beams and columns: volume = catalogue profile area × plan span or height (the
- *   same outline the 3D body extrudes), weight = volume × the row's unit weight.
+ *   same outline the 3D body extrudes), weight = volume × the row's unit weight. A
+ *   precast beam's blockouts (`struct.blockouts`) come off both, as the body leaves them out.
  * - Pad footings: volume = width × depth × thickness.
  * - Other footings: the same, from a stated thickness only.
  *
@@ -30,25 +32,30 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 const MM_PER_M = 1000;
 const MM2_PER_M2 = 1e6;
+const MM3_PER_M3 = 1e9;
 
 const COUNT: MeasureDef = { key: "qto.count", kind: "count", unit: "ea", from: "one per element", label: "Count" };
-const VOLUME_SECTION: MeasureDef = { key: "qto.volume", kind: "volume", unit: "m3", from: "section area × length (plan span for a plumb precast profile)", label: "Volume" };
+const VOLUME_SECTION: MeasureDef = { key: "qto.volume", kind: "volume", unit: "m3", from: "section area × length (its own outline's area, else its catalogue section's; plan span for a plumb precast profile)", label: "Volume" };
 const MASS_SECTION: MeasureDef = { key: "qto.mass", kind: "mass", unit: "kg", from: `section weight × length (or the type's ${QTO_MASS_PER_LENGTH_KEY})`, label: "Weight" };
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-function sectionName(elements: Elements, el: BimElement): string | null {
-  const v = elementTypeValue(elements, el, STRUCT_KEYS.section);
-  if (typeof v === "string" && v.trim()) return v.trim();
-  if (el.kind === "beam" && el.sectionName.trim()) return el.sectionName.trim();
-  return null;
-}
-
 /** Section area (m²) and weight (kg per m) of a member's catalogue section, steel or precast; null when it names none. `plumb` marks a precast profile, swept with plumb ends. */
-function sectionAreaAndMass(elements: Elements, el: BimElement): { readonly areaM2: number; readonly kgPerM: number; readonly plumb: boolean } | null {
+function sectionAreaAndMass(elements: Elements, el: BimElement): { readonly areaM2: number; readonly kgPerM: number | null; readonly plumb: boolean } | null {
+  // A member with its own outline (from an IFC file) is drawn from it, so it is measured by it too: its area, swept
+  // with plumb ends. Its weight is its named steel section's, when it names one (the importer names one only when the
+  // outline's size matches it); a precast or unnamed outline has no weight here.
+  const ownMm2 = memberSectionAreaMm2(el);
+  if (ownMm2 !== null) {
+    const name = sectionNameOf(elements, el);
+    const steel = name ? sectionById(name) : null;
+    return { areaM2: ownMm2 / 1e6, kgPerM: steel ? to(steel.weight, "N/m") / STANDARD_GRAVITY : null, plumb: true };
+  }
   const precast = precastSectionOf(elements, el);
   if (precast) return { areaM2: to(precast.area, "m2"), kgPerM: to(precast.area, "m2") * to(precast.density, "kg/m3"), plumb: true };
-  const name = sectionName(elements, el);
+  // A free label on an unprofiled plain beam does not turn its rectangular body into a steel shape.
+  // Use the same explicit instance/type selection as exchange. Classified steel retains its legacy name.
+  const name = el.kind === "beam" && el.classId !== "struct.beam_steel" ? catalogueSectionOf(el, elements)?.name : sectionNameOf(elements, el);
   const steel = name ? sectionById(name) : null;
   if (steel) return { areaM2: to(steel.area, "m2"), kgPerM: to(steel.weight, "N/m") / STANDARD_GRAVITY, plumb: false };
   return null;
@@ -71,6 +78,15 @@ function measureSectionedBeam(el: BimElement, elements: Elements): Readonly<Reco
   // The tee mesh has plumb ends. Its density applies to its enclosed volume.
   // A specified mass per metre and rolled steel weights follow the actual line.
   const sweepM = el.classId === "struct.beam_precast" || sec?.plumb === true ? planMm / MM_PER_M : length;
+  const precast = el.classId === "struct.beam_precast" ? precastSectionOf(elements, el) : null;
+  const blockouts = precast ? precastBlockoutsOf(el, precast) : null;
+  if (precast && blockouts && sweepM > 0) {
+    // What the blocked-out body holds: each stretch's section area × its plan length. Its weight is that volume's.
+    const volumeM3 = blockedOutVolumeMm3(precast.profile, blockouts, planMm) / MM3_PER_M3;
+    out["qto.volume"] = volumeM3;
+    withMass(out, elements, el, length, (to(precast.density, "kg/m3") * volumeM3) / sweepM, sweepM);
+    return out;
+  }
   if (sec) out["qto.volume"] = sec.areaM2 * sweepM;
   withMass(out, elements, el, length, sec?.kgPerM ?? null, sweepM);
   return out;
@@ -104,7 +120,7 @@ export const SECTIONED_COLUMN_MEASURE_RULE: MeasureRuleDef = {
   id: "struct.column_section",
   label: "Steel and precast columns",
   classes: ["struct.column_steel", "struct.column_precast"],
-  measures: [{ ...COUNT, primary: true }, { key: "qto.length", kind: "length", unit: "m", from: "column height (base offset to top constraint or height)", label: "Length" }, { ...VOLUME_SECTION, from: "section area × height (width × depth when it names no section)" }, MASS_SECTION],
+  measures: [{ ...COUNT, primary: true }, { key: "qto.length", kind: "length", unit: "m", from: "column height (base offset to top constraint or height)", label: "Length" }, { ...VOLUME_SECTION, from: "section area × height (its own outline's area, else its catalogue section's; width × depth when it has neither)" }, MASS_SECTION],
   reads(_el, elements) {
     return elementsOfKind(elements, "level").map((l) => l.id);
   },
@@ -131,14 +147,69 @@ export const PAD_FOOTING_MEASURE_RULE: MeasureRuleDef = {
   measures: [
     { ...COUNT, primary: true },
     { key: "qto.area", kind: "area", unit: "m2", from: "plan footprint", label: "Footprint" },
-    { key: "qto.volume", kind: "volume", unit: "m3", from: `width × depth × thickness (struct.footing_thickness_mm, else 18 in.)`, label: "Volume" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: `plan footprint (width × depth, or the exact outline area) × thickness (struct.footing_thickness_mm, else 18 in.); a stepped bottom is the sum of its depth slabs; a strip that butts to pads counts only the concrete outside them`, label: "Volume" },
+    { key: "qto.mass", kind: "mass", unit: "kg", from: `count × the type's unit weight (${QTO_UNIT_MASS_KEY})`, label: "Weight" },
+  ],
+  reads: (el, elements) => footingButtReads(elements, el),
+  measure(el, elements) {
+    if (el.kind !== "component") return {};
+    const footprint = footingFootprintMm2(el);
+    if (footprint === null) return {};
+    const areaM2 = footingMeasuredAreaMm2(elements, el, footprint) / MM2_PER_M2;
+    const volumeMm3 = footingVolumeMm3(elements, el, footingThicknessMm(elements, el));
+    const out: Record<string, number> = { "qto.count": 1, "qto.area": areaM2, ...(volumeMm3 !== null ? { "qto.volume": volumeMm3 / MM3_PER_M3 } : {}) };
+    const unit = num(elementTypeValue(elements, el, QTO_UNIT_MASS_KEY));
+    if (unit !== null) out["qto.mass"] = unit;
+    return out;
+  },
+};
+
+/** A draft pile still has a plan symbol, but no billable quantity until its shaft is defined. */
+const PILE_MEASURE_RULE: MeasureRuleDef = {
+  id: "struct.pile",
+  label: "Round piles",
+  classes: ["struct.pile"],
+  measures: [
+    { ...COUNT, primary: true },
+    { key: "qto.length", kind: "length", unit: "m", from: "shaft length", label: "Length" },
+    { key: "qto.area", kind: "area", unit: "m2", from: "circular footprint", label: "Footprint" },
+    { ...VOLUME_SECTION, from: "circular footprint × shaft length" },
+    { ...MASS_SECTION, from: "specified unit weight or weight per metre × shaft length" },
+  ],
+  measure(el, elements) {
+    if (el.kind !== "component" || !Number.isFinite(el.size.x) || el.size.x <= 0) return {};
+    const mm = pileLengthMm(elements, el);
+    if (mm === null) return {};
+    const length = mm / MM_PER_M;
+    const area = Math.PI * (el.size.x / (2 * MM_PER_M)) ** 2;
+    const out: Record<string, number> = { "qto.count": 1, "qto.length": length, "qto.area": area, "qto.volume": area * length };
+    const unit = num(elementTypeValue(elements, el, QTO_UNIT_MASS_KEY));
+    if (unit !== null) out["qto.mass"] = unit;
+    else withMass(out, elements, el, length, null);
+    return out;
+  },
+};
+
+/** Foundation pedestals: count, footprint, volume and height from the stated height only; none is assumed. */
+export const PEDESTAL_MEASURE_RULE: MeasureRuleDef = {
+  id: "struct.pedestal",
+  label: "Foundation pedestals",
+  classes: ["struct.pedestal"],
+  measures: [
+    { ...COUNT, primary: true },
+    { key: "qto.height", kind: "length", unit: "m", from: "struct.pedestal_height_mm", label: "Height" },
+    { key: "qto.area", kind: "area", unit: "m2", from: "plan footprint (width × depth, or a circle of the width as diameter)", label: "Footprint" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "footprint × height", label: "Volume" },
     { key: "qto.mass", kind: "mass", unit: "kg", from: `count × the type's unit weight (${QTO_UNIT_MASS_KEY})`, label: "Weight" },
   ],
   measure(el, elements) {
     if (el.kind !== "component") return {};
-    const areaM2 = (Math.abs(el.size.x) * Math.abs(el.size.y)) / MM2_PER_M2;
-    const thicknessMm = footingThicknessMm(elements, el);
-    const out: Record<string, number> = { "qto.count": 1, "qto.area": areaM2, "qto.volume": (areaM2 * thicknessMm) / MM_PER_M };
+    const heightMm = pedestalHeightMm(elements, el);
+    const round = pedestalIsRound(elements, el);
+    const areaM2 = round ? (Math.PI * (el.size.x / 2) ** 2) / MM2_PER_M2 : (Math.abs(el.size.x) * Math.abs(el.size.y)) / MM2_PER_M2;
+    if (heightMm === null || !(areaM2 > 0) || !Number.isFinite(areaM2)) return {};
+    const height = heightMm / MM_PER_M;
+    const out: Record<string, number> = { "qto.count": 1, "qto.height": height, "qto.area": areaM2, "qto.volume": areaM2 * height };
     const unit = num(elementTypeValue(elements, el, QTO_UNIT_MASS_KEY));
     if (unit !== null) out["qto.mass"] = unit;
     return out;
@@ -153,18 +224,21 @@ export const FOOTING_MEASURE_RULE: MeasureRuleDef = {
   measures: [
     { ...COUNT, primary: true },
     { key: "qto.area", kind: "area", unit: "m2", from: "plan footprint", label: "Footprint" },
-    { key: "qto.volume", kind: "volume", unit: "m3", from: "width × depth × thickness (struct.footing_thickness_mm, when stated)", label: "Volume" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "plan footprint (width × depth, or the exact outline area) × thickness (struct.footing_thickness_mm, when stated); a stepped bottom is the sum of its depth slabs; a strip that butts to pads counts only the concrete outside them", label: "Volume" },
     { key: "qto.mass", kind: "mass", unit: "kg", from: `count × the type's unit weight (${QTO_UNIT_MASS_KEY})`, label: "Weight" },
   ],
+  reads: (el, elements) => footingButtReads(elements, el),
   measure(el, elements) {
     if (el.kind !== "component") return {};
-    const areaM2 = (Math.abs(el.size.x) * Math.abs(el.size.y)) / MM2_PER_M2;
-    const thicknessMm = statedFootingThicknessMm(elements, el);
-    const out: Record<string, number> = { "qto.count": 1, "qto.area": areaM2, ...(thicknessMm !== null ? { "qto.volume": (areaM2 * thicknessMm) / MM_PER_M } : {}) };
+    const footprint = footingFootprintMm2(el);
+    if (footprint === null) return {};
+    const areaM2 = footingMeasuredAreaMm2(elements, el, footprint) / MM2_PER_M2;
+    const volumeMm3 = footingVolumeMm3(elements, el, statedFootingThicknessMm(elements, el));
+    const out: Record<string, number> = { "qto.count": 1, "qto.area": areaM2, ...(volumeMm3 !== null ? { "qto.volume": volumeMm3 / MM3_PER_M3 } : {}) };
     const unit = num(elementTypeValue(elements, el, QTO_UNIT_MASS_KEY));
     if (unit !== null) out["qto.mass"] = unit;
     return out;
   },
 };
 
-export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, FOOTING_MEASURE_RULE];
+export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, FOOTING_MEASURE_RULE, PILE_MEASURE_RULE, PEDESTAL_MEASURE_RULE];

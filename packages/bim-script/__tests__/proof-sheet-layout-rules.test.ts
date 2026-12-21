@@ -8,7 +8,7 @@
  * schedule whose footer notes ran down onto the schedule under it passed both. Also: a long title block value fits.
  */
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { defineScript, documents, runScript, sliceModel, units, type ProofSheetReport, type SheetLayoutInspection } from "../src";
+import { defineScript, documents, drafting, runScript, sliceModel, units, type ProofSheetReport, type SheetLayoutInspection } from "../src";
 
 const empty = (): ModelState => ({
   modelId: "proof-layout-rules",
@@ -42,6 +42,22 @@ describe("proofSheet and inspectSheetLayout use the drawing area an edit is warn
       documents.place(ctx, sh, v, { x: units.mm(218.97 + 162.06 / 2), y: units.mm(top + 161.23 / 2) }, 48);
       ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sh), proof: documents.proofSheet(ctx, sh) });
     });
+
+  it("finds sheet note text under a bottom title strip without counting the empty width of another note", async () => {
+    const { layout, proof } = await layoutAndProof(ctx => {
+      const titleBlockRow = documents.titleBlockDefinition({
+        orientation: "bottom", stripHeight: units.mm(55),
+        slots: [{ kind: "graphic", texts: [{ field: "sheet_number", x: 10, y: 34, capMm: 10 }] }],
+      });
+      const sheet = documents.sheet(ctx, { number: "G-062", name: "NOTES", titleBlockRow });
+      drafting.note(ctx, { view: sheet, at: { x: units.mm(850), y: units.mm(70) }, width: units.mm(90), text: "CLEAR" });
+      drafting.note(ctx, { view: sheet, at: { x: units.mm(70), y: units.mm(540) }, width: units.mm(90), text: "CHECK LEVELS" });
+      ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sheet), proof: documents.proofSheet(ctx, sheet, { kinds: ["note_overhang"] }) });
+    });
+    expect(layout.outOfBounds).toHaveLength(1);
+    expect(proof.counts.note_overhang).toBe(1);
+    expect(proof.findings).toEqual([expect.objectContaining({ kind: "note_overhang", ids: [layout.outOfBounds[0]?.id] })]);
+  });
 
   it("flags the reported frame (top edge 14.39 mm) in both", async () => {
     const { layout, proof } = await plan(14.39);

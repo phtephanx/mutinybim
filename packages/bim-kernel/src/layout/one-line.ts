@@ -5,6 +5,8 @@ import { isPackRefusal } from "../packs/points";
 import { firstPartyPackName, firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { DEFAULT_SETTINGS, type ModelState, type Vec2 } from "../types";
 import { diagramLayoutRow } from "./diagram-layout-point";
+import { derivedId } from "../derived-id";
+import { DETAIL_GROUP_MAX_LENGTH } from "../ids";
 
 /**
  * Generic diagram items: what a diagram layout draws into (components, lines,
@@ -287,8 +289,8 @@ function round2(r: { min: Vec2; max: Vec2 }): { min: Vec2; max: Vec2 } {
  */
 export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix: string, textSizeMm = ONE_LINE_TEXT_MM): ViewCommand[] {
   return layout.items.flatMap((item, i): ViewCommand[] => {
-    const itemId = `${idPrefix}-${i}`;
-    const detailGroup = `one-line ${item.nodeId}`;
+    const itemId = derivedId(`${idPrefix}-${i}`);
+    const detailGroup = derivedId(`one-line ${item.nodeId}`, DETAIL_GROUP_MAX_LENGTH);
     const pattern = "dashed" in item && item.dashed ? { pattern: "dashed" as const } : {};
     switch (item.shape) {
       case "component":
@@ -304,7 +306,7 @@ export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix
       case "oval":
         return [
           { type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: ovalOutline(item.center, item.widthMm, item.heightMm), closed: true, lineStyle: { weight: "thin" }, detailGroup },
-          { type: "create_text_note", itemId: `${itemId}-t`, ownerId, at: { x: item.center.x - item.widthMm / 2, y: item.center.y + textSizeMm * 0.75 }, width: item.widthMm, textSize: textSizeMm * 0.85, paragraphs: [{ runs: [{ text: item.text }], align: "center" }] },
+          { type: "create_text_note", itemId: derivedId(`${itemId}-t`), ownerId, at: { x: item.center.x - item.widthMm / 2, y: item.center.y + textSizeMm * 0.75 }, width: item.widthMm, textSize: textSizeMm * 0.85, paragraphs: [{ runs: [{ text: item.text }], align: "center" }] },
         ];
       case "text":
         return [

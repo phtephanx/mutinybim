@@ -36,15 +36,15 @@ function usStateFromJurisdiction(jurisdiction: string | null): string | null {
  */
 export function readModelCodeAdoptions(model: Pick<ModelState, "elements">): ModelCodeAdoptionsSnapshot {
   const { jurisdiction, byDomain } = readActiveCodeAdoptions(model, {
-    electrical: "NEC",
+    electrical: "Electrical",
     plumbing: "IPC",
     fuel_gas: "IFGC",
   });
   let electrical: ProjectElectricalAdoption | null = byDomain.electrical
-    ? { codeName: byDomain.electrical.codeName, edition: byDomain.electrical.edition, status: byDomain.electrical.status }
+    ? { codeName: byDomain.electrical.codeName, edition: byDomain.electrical.edition, status: byDomain.electrical.status, ...(byDomain.electrical.instrument ? { instrument: byDomain.electrical.instrument } : {}), ...(jurisdiction ? { jurisdiction } : {}) }
     : null;
   const plumbing: ProjectCodeAdoption | null = byDomain.plumbing
-    ? { codeName: byDomain.plumbing.codeName, edition: byDomain.plumbing.edition, status: byDomain.plumbing.status }
+    ? { codeName: byDomain.plumbing.codeName, edition: byDomain.plumbing.edition, status: byDomain.plumbing.status, ...(byDomain.plumbing.instrument ? { instrument: byDomain.plumbing.instrument } : {}) }
     : null;
   const fuelGas: ProjectCodeAdoption | null = byDomain.fuel_gas
     ? { codeName: byDomain.fuel_gas.codeName, edition: byDomain.fuel_gas.edition, status: byDomain.fuel_gas.status }

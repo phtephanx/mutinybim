@@ -228,6 +228,8 @@ export interface ReferenceDisplay {
   readonly cutPen?: LineWeight;
   /** Drawings: the pen for what is seen below or beyond the cut (furniture, slab edges). Absent: thin. */
   readonly beyondPen?: LineWeight;
+  /** Linked elements hidden in this view one by one, by IFC GlobalId (the rest of their category still draws). Stored only when peers advertise `views:linked_hidden_elements`. Absent: none. */
+  readonly hiddenElements?: readonly string[];
 }
 
 /** A vertical cut: the line it cuts along, which side it looks at, and how far. */
@@ -262,6 +264,14 @@ export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
 
 /** Peers that store and draw a plan's site aerial/ortho imagery underlay (`ViewProps.siteImagery`). */
 export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
+
+/**
+ * Peers that store a locked saved 3D view (`ViewProps.locked`) and the notes,
+ * tags and dimensions it owns, whose anchors are model points
+ * (`annotation/view3d-anchors.ts`). An older peer's strict schema refuses the
+ * fields, and it would print the view without them.
+ */
+export const VIEW_3D_ANNOTATIONS_FEATURE = "views:annotated_3d";
 
 /** How a floor plan shows the site's aerial imagery (`ViewProps.siteImagery`). */
 export interface ViewSiteImagery {
@@ -311,7 +321,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
+  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -401,6 +411,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "atmosphere",
   "flythrough",
   "workingFor",
+  "locked",
 ]);
 
 function isPlainTemplateRecord(value: unknown): value is Record<string, unknown> {
@@ -696,6 +707,13 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly flythrough?: Flythrough;
   /** 3D views only: the user id whose working 3D view this is. */
   readonly workingFor?: string;
+  /**
+   * Saved 3D views only: the camera, projection and 3D crop box are frozen, so
+   * the view can own notes, tags and dimensions (`annotation/view3d-anchors.ts`).
+   * Its scale stays free: the annotations are paper-sized at any scale.
+   * Stored only when peers advertise `views:annotated_3d`.
+   */
+  readonly locked?: boolean;
 }
 
 /** Peers that store and draw a view's hash-mark choice (an older peer's strict schema refuses the field). */
@@ -745,6 +763,7 @@ export function viewportHasTitle(title: ViewportTitle | undefined): boolean {
 }
 /** Peers that store per-view hidden element lists (`ViewProps.hiddenElementIds`). */
 export const VIEW_HIDDEN_ELEMENTS_FEATURE = "views:hidden_elements";
+export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {
@@ -794,6 +813,7 @@ export interface SheetProps {
    * built-in `titleBlock`, drawn exactly as before.
    */
   readonly titleBlockRow?: TitleBlockRow;
+  readonly showAlignmentGuides?: boolean;
   readonly fields?: Readonly<Record<string, string>>;
   /** The revision table, oldest first. Prints in the title block above the sheet number. */
   readonly revisions?: readonly SheetRevision[];
@@ -801,7 +821,7 @@ export interface SheetProps {
   readonly discipline?: string;
   /** Optional custom folder/group label for browser grouping (e.g. `"General"`, `"Life Safety"`). */
   readonly group?: string;
-  /** Optional explicit sort order within its group or sheet list (lower sorts first; falls back to sheet number). */
+  /** Optional explicit order for reports and scripts. The browser and printed set always use sheet numbers. */
   readonly sortOrder?: number;
 }
 

@@ -2,10 +2,11 @@
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { modelSetupOf, type Level, type Sheet } from "@permitzip/bim-kernel";
+import { compareSheetNumbers, modelSetupOf, type Level, type Sheet } from "@permitzip/bim-kernel";
+import { starterOutlineOf } from "@permitzip/bim-first-party/seed";
 import { mutinyDarkTheme, mutinyDefaultTheme } from "@permitzip/bim-ui";
 import { createApp, type App } from "../src/app";
-import { isStarterKind, ModelStore, previewsOfStarters, starterModel } from "../src/models";
+import { isStarterKind, ModelStore, prepareStarterTemplates, previewsOfStarters, starterModel } from "../src/models";
 import { digest, randomToken } from "../src/secrets";
 
 let dir: string;
@@ -30,10 +31,11 @@ beforeAll(async () => {
   cookie = `mutinybim_session=${token}`;
 });
 
-// Build the real catalog once as an independent setup step. Keep the HTTP
-// checks for both themes separate from the cost of building the entire campus.
+// The sample template is this suite's subject: build it once, as the server
+// does before it listens, so the creation checks below copy it. The cards on
+// My models never need it (they read the outline the seed declares).
 beforeAll(() => {
-  expect(previewsOfStarters().map(({ kind }) => kind)).toEqual(["blank", "sample"]);
+  prepareStarterTemplates();
 });
 
 afterAll(async () => {
@@ -81,14 +83,22 @@ test("preview contents match the actual first snapshots written for both starter
     const builtLevels = rows.filter((el): el is Level => el.kind === "level");
     expect(preview.levels.map(({ name }) => name).sort()).toEqual(builtLevels.map(({ name }) => name).sort());
     expect(preview.sheets).toEqual(rows.filter((el): el is Sheet => el.kind === "sheet" && !el.deleted)
-      .map(({ number, title }) => ({ number, title })).sort((a, b) => a.number.localeCompare(b.number) || a.title.localeCompare(b.title)));
+      .map(({ number, title }) => ({ number, title }))
+      .sort((a, b) => compareSheetNumbers(a, b) || a.title.localeCompare(b.title)));
     expect(preview.pins).toEqual(modelSetupOf(model).pins.map(({ id, version }) => ({ id, version })));
+    // The card is drawn from a declared outline; it must be exactly the written snapshot's.
+    expect({ levels: preview.levels, sheets: preview.sheets, pins: preview.pins }).toEqual(starterOutlineOf(model));
     if (preview.kind === "blank") {
       expect(preview.levels).toEqual([{ name: "Level 1", datum: false }]);
       expect(preview.sheets).toEqual([]);
     } else {
       expect(preview.levels).toContainEqual({ name: "L1 Ceiling", datum: true });
       expect(preview.sheets.length).toBeGreaterThan(0);
+      // The starter card follows the drawing browser, with General ahead of Architecture.
+      const general = preview.sheets.findIndex(({ number }) => number.startsWith("G-"));
+      const architectural = preview.sheets.findIndex(({ number }) => number.startsWith("A-"));
+      expect(general).toBeGreaterThanOrEqual(0);
+      expect(architectural).toBeGreaterThan(general);
     }
   }
   await expectNoNewModel();
