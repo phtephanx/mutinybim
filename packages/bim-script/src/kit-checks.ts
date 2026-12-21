@@ -1080,10 +1080,21 @@ function contactPointMm(p: Point3Spec) {
   return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
 }
 
+export type MoveCheckSpec = Omit<import("@permitzip/bim-moves").StraightMove, "fromMm" | "toMm"> & { from: Measure; to: Measure };
+
 const REGISTER_OPTIONS = knownOptionKeys<CompareRegistersSpec>({ a: true, b: true, key: true, fields: true });
 const REGISTER_SIDE_OPTIONS = knownOptionKeys<RegisterSide>({ name: true, rows: true });
 
 export const checks = {
+  async move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<import("@permitzip/bim-moves").MoveAnswer> {
+    const { checkStraightMove, linkedMoveBounds } = await import("@permitzip/bim-moves");
+    return onCompleteWorking(ctx, "checks.move", model => {
+      const links = onUneditedInput(ctx, "checks.move", (_, slice) =>
+        linkedMoveBounds(slice?.linkedSources ?? [], slice?.moveLinkInventoryComplete));
+      return checkStraightMove(model, { partId: spec.partId, kind: spec.kind, localAxis: spec.localAxis,
+        fromMm: measureIn(spec.from, "mm"), toMm: measureIn(spec.to, "mm") }, links);
+    });
+  },
   /** Ask about an unmarked split only when all saved dividers and floor cuts are visible. */
   openSpaceBoundaries(ctx: ScriptContext, spec: OpenSpaceBoundariesSpec): OpenSpaceBoundariesResult {
     return onUneditedInput(ctx, "checks.openSpaceBoundaries", (model, slice) => {

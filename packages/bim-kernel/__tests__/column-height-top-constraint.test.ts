@@ -10,6 +10,7 @@ import {
   buildViewPickIndex,
   buildViewScene,
   columnVerticalSpan,
+  resolvedColumnSpan,
   DEFAULT_SETTINGS,
   executeCommand,
   measuredValue,
@@ -93,6 +94,23 @@ describe("column height and top-level constraints", () => {
     expect(tied.height).toBe(expectedTiedH);
     expect(tied.placement).toMatchObject({ kind: "point", levelId: "L1", offsetMm: 100, topLevelId: "ROOF", topOffsetMm: -200 });
     expect(columnVerticalSpan(m.elements, tied, 0)).toEqual({ baseZMm: 100, topZMm: Math.round(24 * FT) - 200, heightMm: expectedTiedH, topLevelId: "ROOF" });
+    expect(resolvedColumnSpan(m.elements, fixed, 0)).toEqual(columnVerticalSpan(m.elements, fixed, 0));
+    expect(resolvedColumnSpan(m.elements, tied, 0)).toEqual(columnVerticalSpan(m.elements, tied, 0));
+
+    // A cached height cannot replace a missing level in a physical check.
+    const withoutRoof = { ...m.elements };
+    delete withoutRoof.ROOF;
+    expect(resolvedColumnSpan(withoutRoof, tied, 0)).toBeNull();
+    const withoutBase = { ...m.elements };
+    delete withoutBase.L1;
+    expect(resolvedColumnSpan(withoutBase, fixed, 0)).toBeNull();
+
+    // The only remaining level is the base. The viewer may still draw a
+    // default height, but a physical check must report an unresolved span.
+    delete withoutRoof.L2;
+    const legacy = { ...fixed, height: undefined };
+    expect(columnVerticalSpan(withoutRoof, legacy, 0, 3000)).toMatchObject({ baseZMm: 150, topZMm: 3150 });
+    expect(resolvedColumnSpan(withoutRoof, legacy, 0)).toBeNull();
   });
 
   it("refuses conflicting heightMm + topLevelId or topOffsetMm without topLevelId", () => {

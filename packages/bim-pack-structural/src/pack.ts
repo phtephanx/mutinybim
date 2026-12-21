@@ -28,7 +28,7 @@ import {
   FIELD_PROVIDER_POINT,
   type RuleDef,
 } from "@permitzip/bim-pack/runtime";
-import { CATALOG_ENTRY_POINT, MEASURE_RULE_POINT } from "@permitzip/bim-kernel";
+import { CATALOG_ENTRY_POINT, MEASURE_RULE_POINT, elementsOfKind } from "@permitzip/bim-kernel";
 import { STRUCTURAL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { ANCHOR_ASSEMBLY_BODY, ANCHOR_ASSEMBLY_PLAN_GRAPHICS } from "./anchorage-views";
@@ -148,8 +148,11 @@ const FOOTING_BUTT_INACTIVE_RULE: RuleDef = {
 };
 
 /** A script that brought columns without what is under them would get an answer from part of the model. */
-const columnSupportsReadIssue = (rule: string): RuleDef["partialModelReadIssue"] => (_model, scope) => {
-  const missing = (["component", "column", "beam", "level"] as const).filter((k) => !scope.holdsAll(k));
+const columnSupportsReadIssue = (rule: string): RuleDef["partialModelReadIssue"] => (model, scope) => {
+  const missing: string[] = (["component", "column", "beam", "level"] as const).filter((k) => !scope.holdsAll(k));
+  if (!scope.holdsAll("element_type") && elementsOfKind(model.elements, "component").some(c => (c.category === "pedestal" || c.classId === "struct.pedestal") && c.typeId)) {
+    missing.push("element_type");
+  }
   return missing.length ? `To run ${rule}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
 };
 
@@ -164,7 +167,7 @@ export const FOOTING_UNSUPPORTED_RULE: RuleDef = {
   // A footing or level removed or moved changes this rule's answer for a column nowhere near the edit.
   // Beams are left out: a post stands on its beam, so an edit's scope, which covers the beam before and after, holds
   // the post. Naming them would rerun every column on each beam edit, past the 50 ms check on a large frame.
-  reads: ["component", "column", "level"],
+  reads: ["component", "column", "level", "element_type"],
   limits: `A column standing on a beam is reported by ${COLUMN_ON_BEAM_RULE_ID}, not here: run both to see every column the load path stops at.`,
   partialModelReadIssue: columnSupportsReadIssue(FOOTING_UNSUPPORTED_RULE_ID),
   run: runFootingUnsupported,
@@ -173,14 +176,14 @@ export const FOOTING_UNSUPPORTED_RULE: RuleDef = {
 /** A column standing on a beam: a warning under its own id, since something is below it but the load path stops there (#1513). */
 export const COLUMN_ON_BEAM_RULE: RuleDef = {
   id: COLUMN_ON_BEAM_RULE_ID,
-  version: 1,
+  version: 2,
   pack: STRUCT_PACK_ID,
   severity: COLUMN_ON_BEAM_SEVERITY,
   title: "Column standing on a beam: the gravity load path does not yet carry its load into that beam",
   scope: "element",
   kinds: ["column"],
   // As for FOOTING_UNSUPPORTED_RULE, beams left out included.
-  reads: ["component", "column", "level"],
+  reads: ["component", "column", "level", "element_type"],
   limits: `Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to ${BEARING_LENGTH_RULE_ID}'s seat_gap_in, or below its top by up to the check's clash tolerance.`,
   partialModelReadIssue: columnSupportsReadIssue(COLUMN_ON_BEAM_RULE_ID),
   run: runColumnOnBeam,

@@ -20,6 +20,7 @@ Generated from the code on every change, for people and for agents. For guides a
   - [markups](script-kit/markups.md): Sheet review markups: list marked sheets, render full sheets or tight markup crops with vivid redlines over monochrome linework, add strokes, and yellow-line (mark addressed), resolve or clear review markups.
   - [drafting](script-kit/drafting.md): Full CAD drafting-view authoring: detail views, linework, curves, hatched/halftone/screened/masking regions, 2D components, repeating details, batt insulation, masked notes with filled NCS leaders, margin-aligned callout stacks, dimensions, modify operations, auto-crop, and layout QA.
   - [checks](script-kit/checks.md): Checks a script runs on its own output before a person sees it.
+  - [workcells](script-kit/workcells.md): Inspect a saved slider and check its full travel against the current model.
   - [cost](script-kit/cost.md): 5D live quantity takeoffs, party-scoped pricing, contractor bid leveling, pricing integrity drift lint, budget reconciliation, and pinned FX conversion. Prices stay strictly outside the model.
   - [schedule](script-kit/schedule.md): 4D construction stages, zero-duration milestones, FS/SS/FF/SF dependencies with lag/lead, split work segments, baseline slippage, WBS phase rollups, CPM critical path, and cascading date shifts.
   - [electrical](script-kit/electrical.md): IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress checks, and 2D plan overlays.

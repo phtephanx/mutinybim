@@ -2772,10 +2772,21 @@ const component: ImportRuleDef = {
     if (category === "footing") return footingRecord(p, ctx, level, b);
     // A standing component exports as a solid. The complete body must match that box,
     // including any turn inside the product's own frame. A plan envelope is insufficient.
-    const standing = keepsOwnHeight(category);
-    const box = standing ? productBox(p) : null;
+    // An add-on can store a proven upright solid through its own height and
+    // shape parameters. Geometry remains authoritative without vendor properties.
+    const { heightField, shapeField, boxValue, cylinderValue } = ctx.options;
+    const parameterized = typeof heightField === "string";
+    const standing = keepsOwnHeight(category) || parameterized;
+    const cylinderAllowed = parameterized && typeof shapeField === "string" && typeof cylinderValue === "string";
+    const prism = cylinderAllowed ? prismFromEvidence(p.geometry, fileTurnDeg(p)) : null;
+    const cylinder = prism && typeof prism !== "string" && !prism.lying && prism.shape.kind === "cylinder"
+      ? { origin: prism.origin, rotationDeg: prism.rotationDeg, size: { x: 2 * prism.shape.radius, y: 2 * prism.shape.radius, z: prism.height } }
+      : null;
+    const box = cylinder ?? (standing ? productBox(p) : null);
     if (box === "tilted") return fail("the component is tilted out of level and can only turn about the vertical here");
-    if (standing && (!box || p.openings || p.features?.length || !matchesPartBox(p.geometry, box.origin, box.rotationDeg, box.size))) return fail(COMPONENT_NOT_A_BOX);
+    if (standing && (!box || p.openings || p.features?.length || (!cylinder && !matchesPartBox(p.geometry, box.origin, box.rotationDeg, box.size)))) {
+      return fail(cylinderAllowed ? "the complete body must be one upright rectangular block or circular cylinder without cuts" : COMPONENT_NOT_A_BOX);
+    }
     const height = box ? steady(box.size.z) : null;
     if (height !== null && height > COMPONENT_HEIGHT_MAX_MM) return fail(`it is taller than a component may be (over ${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})`);
     const position = roundPlan(box?.origin ?? { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
@@ -2783,15 +2794,19 @@ const component: ImportRuleDef = {
     const size = turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) };
     if (height !== null && !(height > 0 && size.x > 0 && size.y > 0)) return fail("a component dimension rounds to zero");
     const z = box ? box.origin.z : turn ? p.placement?.origin.z : undefined;
+    const member = memberBase(ctx, p, level);
+    const shape = cylinder ? cylinderValue : boxValue;
     const record: Component = {
-      ...memberBase(ctx, p, level),
+      ...member,
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
       position,
       size,
       rotationDeg: turn?.rotationDeg ?? 0,
-      ...(height !== null ? { height } : {}),
+      ...(parameterized && height !== null ? {
+        values: { ...member.values, [heightField]: height, ...(typeof shapeField === "string" && typeof shape === "string" ? { [shapeField]: shape } : {}) },
+      } : height !== null ? { height } : {}),
       ...(z !== undefined ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };

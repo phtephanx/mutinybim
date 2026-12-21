@@ -11,9 +11,9 @@ export { COLUMN_HEAD_CONTACT, CREATE_COLUMN_HEAD_CONTACT, readColumnHeadContact,
 export { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
 export { STRUCT_LIBRARY_ROWS } from "./library-rows";
-export { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PRECAST_SCHEDULE, STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
+export { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PEDESTAL_SCHEDULE, PRECAST_SCHEDULE, STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
 export { FLOOR_DECK_PLAN_GRAPHICS, FOOTING_PLAN_GRAPHICS, PAD_FOOTING_PLAN_GRAPHICS, PRECAST_BEAM_PLAN_GRAPHICS, ROOF_DECK_PLAN_GRAPHICS, STEEL_BEAM_PLAN_GRAPHICS, STEEL_COLUMN_PLAN_GRAPHICS, STRUCTURAL_PLAN_GRAPHICS } from "./graphics";
-export { FOOTING_BODY, PAD_FOOTING_BODY, PILE_BODY, PILE_CAP_BODY, PRECAST_BEAM_BODY, STEEL_BEAM_BODY, STEEL_COLUMN_BODY, STRUCTURAL_BODIES, beamTopZ, convexSections, extrudeProfile, precastBlockoutsOf, precastSectionOf, sweptConvexPieces } from "./bodies";
+export { FOOTING_BODY, PAD_FOOTING_BODY, PEDESTAL_BODY, PILE_BODY, PILE_CAP_BODY, PRECAST_BEAM_BODY, STEEL_BEAM_BODY, STEEL_COLUMN_BODY, STRUCTURAL_BODIES, beamTopZ, convexSections, extrudeProfile, precastBlockoutsOf, precastSectionOf, sweptConvexPieces } from "./bodies";
 export { BLOCKOUTS_KEY, BLOCKOUT_SIDES, MAX_BLOCKOUTS, blockedOutPlanOutline, blockedOutSweep, blockedOutVolumeMm3, blockoutSegments, blockoutsProblem, encodeBlockouts, parseBlockouts, readBlockouts, type Blockout, type BlockoutSegment, type BlockoutSide } from "./blockouts";
 export { NAMED_SECTION_BEAM_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, SECTIONED_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, STRUCTURAL_MEASURE_RULES } from "./measure";
 export { STRUCTURAL_CLASSES } from "./classes";

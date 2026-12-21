@@ -1,7 +1,7 @@
 import { beamTopZ, columnVerticalSpan, convexSections as kernelConvexSections, extrudeSection, memberSectionOutline, sweptSectionPieces, type BimElement, type ClassSolidPart, type ClassSolidsRow, type ConvexLoft, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { sectionNameOf, STRUCT_KEYS } from "./frame";
+import { pedestalHeightMm, pedestalIsRound, sectionNameOf, STRUCT_KEYS } from "./frame";
 import { STRUCTURAL_MATERIAL } from "./materials";
 import { sectionById } from "./sections";
 import { BLOCKOUTS_KEY, blockedOutSweep, readBlockouts, type Blockout } from "./blockouts";
@@ -120,6 +120,7 @@ export const STEEL_BEAM_BODY: ClassSolidsRow = {
     const t = tilt ? { tilt0: tilt, tilt1: tilt } : {};
     const parts: ClassSolidPart[] = [
       {
+        ...(sec ? { resolvedSection: true as const } : {}),
         shape: {
           form: "prisms",
           category: "structure",
@@ -394,6 +395,45 @@ export const PILE_CAP_BODY: ClassSolidsRow = { ...FOOTING_BODY, classId: "struct
 
 const PILE_SIDES = 16;
 
+/** Sides of the polygon a round pedestal is drawn with in 3D. Its takeoff uses the true circle. */
+export const PEDESTAL_SIDES = 32;
+export { pedestalHeightMm, pedestalIsRound };
+
+/**
+ * A pedestal's plan outline: its width by depth turned by its rotation, or, when round, a circle of its width as
+ * diameter. Null when a dimension isn't positive.
+ */
+export function pedestalOutline(elements: Elements, el: BimElement): readonly Vec2[] | null {
+  if (el.kind !== "component") return null;
+  const c = el.position;
+  if (pedestalIsRound(elements, el)) {
+    const r = el.size.x / 2;
+    if (!Number.isFinite(r) || r <= 0) return null;
+    return Array.from({ length: PEDESTAL_SIDES }, (_, i) => ({ x: c.x + r * Math.cos((2 * Math.PI * i) / PEDESTAL_SIDES), y: c.y + r * Math.sin((2 * Math.PI * i) / PEDESTAL_SIDES) }));
+  }
+  const hx = el.size.x / 2;
+  const hy = el.size.y / 2;
+  if (!(hx > 0) || !(hy > 0)) return null;
+  const rad = (el.rotationDeg * Math.PI) / 180;
+  return rectPoly(c, -hx, hx, -hy, hy, Math.cos(rad), Math.sin(rad));
+}
+
+/**
+ * Foundation pedestals (`struct.pedestal`): a concrete prism from its bottom elevation (the level plus its placement
+ * offset) up by `struct.pedestal_height_mm`. One with no stated height keeps no body, as every non-pad footing does.
+ */
+export const PEDESTAL_BODY: ClassSolidsRow = {
+  classId: "struct.pedestal",
+  label: "Concrete foundation pedestal",
+  solids(el, ctx) {
+    const height = pedestalHeightMm(ctx.elements, el);
+    const outline = height === null ? null : pedestalOutline(ctx.elements, el);
+    if (height === null || !outline || el.kind !== "component") return null;
+    const bottom = ctx.floorMm + (el.placement?.kind === "point" ? el.placement.offsetMm : 0);
+    return [{ shape: { form: "prism", category: "structure", role: "architecture", outline, z0: bottom, z1: bottom + height } }];
+  },
+};
+
 /** The shaft body and its reported length must use the same type fallback. */
 export function pileLengthMm(elements: Elements, el: BimElement): number | null {
   const raw = elementTypeValue(elements, el, "struct.pile_length_mm");
@@ -511,6 +551,6 @@ const REBAR_BODY: ClassSolidsRow = {
   },
 };
 
-export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY, FOOTING_BODY, PILE_CAP_BODY, PILE_BODY, REBAR_BODY];
+export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY, FOOTING_BODY, PILE_CAP_BODY, PILE_BODY, REBAR_BODY, PEDESTAL_BODY];
 
 export { beamTopZ };

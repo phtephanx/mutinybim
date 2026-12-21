@@ -1138,15 +1138,25 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
     }
     default: {
       // An add-on kind with a body (a stair, a roof, another firm's kind) draws the body its row gives.
-      const face = model ? kindRowOf(el.kind)?.solid : undefined;
-      const shape = face && model ? face(el, { elements: model.elements, floorMm: floor }) : null;
+      const kind = model ? kindRowOf(el.kind) : undefined;
+      const ctx = model ? { elements: model.elements, floorMm: floor } : null;
+      const shape = ctx ? kind?.solid?.(el, ctx) : null;
       if (!shape) return [];
-      if (String(el.kind) !== "architecture.stair" || !model || shape.form !== "prisms") return kindShapeSolids(el, shape);
+      if (!ctx || String(el.kind) !== "architecture.stair" || shape.form !== "prisms") return kindShapeSolids(el, shape);
+      const supplement = kind?.displaySupplement?.(el, ctx);
+      if (supplement?.form !== "prisms") return kindShapeSolids(el, shape);
 
-      const details = stairDetails(el, floor, model);
-      if (!details) return kindShapeSolids(el, shape);
-      const solids = kindShapeSolids(el, { ...shape, blocks: [...shape.blocks, ...details.topRisers] });
-      if (solids.length && details.rails) solids.push(details.rails);
+      // Use the same accessory prisms as Moves. The pack identifies which
+      // pieces share the stair finish without changing the interchange body.
+      const body = [...shape.blocks];
+      const guards: PrismBlock[] = [];
+      for (const block of supplement.blocks) {
+        if (block.finishRole === "body") body.push(block);
+        else guards.push(block);
+      }
+      const solids = kindShapeSolids(el, { ...shape, blocks: body });
+      const rails = prismsSolid(el.id, el.version, "filler", guards);
+      if (solids.length && rails) solids.push({ ...rails, materialId: "architecture.bronze_mullion" });
       return solids;
     }
   }
@@ -1370,181 +1380,6 @@ function polyArea2(poly: readonly Vec2[]): number {
     s += a.x * b.y - b.x * a.y;
   }
   return Math.abs(s) / 2;
-}
-
-/** Viewer-only details. Each flight's top riser shares the stair finish, while the rails and posts share a separate mesh. */
-function stairDetails(el: BimElement, floor: number, model: ModelState): { topRisers: PrismBlock[]; rails: Solid | null } | null {
-  const r = el as unknown as {
-    readonly start?: Vec2;
-    readonly end?: Vec2;
-    readonly widthMm?: number;
-    readonly levelId?: string;
-    readonly topLevelId?: string;
-    readonly risers?: number;
-    readonly flight1Risers?: number;
-    readonly form?: string;
-    readonly turn?: string;
-    readonly landingDepthMm?: number;
-    readonly wellGapMm?: number;
-    readonly values?: Readonly<Record<string, unknown>>;
-  };
-  if (!r.start || !r.end || typeof r.widthMm !== "number") return null;
-  const dx = r.end.x - r.start.x;
-  const dy = r.end.y - r.start.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 100) return null;
-  const baseLvl = typeof r.levelId === "string" ? model.elements[r.levelId] : undefined;
-  const z0 = baseLvl?.kind === "level" ? baseLvl.elevationMm : floor;
-  const topLvl = typeof r.topLevelId === "string" ? model.elements[r.topLevelId] : undefined;
-  const zTop = topLvl?.kind === "level" ? topLvl.elevationMm : nextLevelAboveMm(model, z0);
-  if (zTop === null || zTop <= z0) return null;
-
-  const rise = zTop - z0;
-  const w = r.widthMm;
-  const halfW = w / 2;
-  const u: Vec2 = { x: dx / dist, y: dy / dist };
-  const nL: Vec2 = { x: -u.y, y: u.x };
-  const rawForm = (typeof r.values?.["architecture.stair_form"] === "string" ? String(r.values["architecture.stair_form"]) : typeof r.form === "string" ? r.form : "straight").toLowerCase();
-  const rawTurn = (typeof r.values?.["architecture.stair_turn"] === "string" ? String(r.values["architecture.stair_turn"]) : typeof r.turn === "string" ? r.turn : "right").toLowerCase();
-  const landingDepthMm = typeof r.values?.["architecture.landing_depth_mm"] === "number" ? Number(r.values["architecture.landing_depth_mm"]) : typeof r.landingDepthMm === "number" ? r.landingDepthMm : undefined;
-  const wellGapMm = typeof r.values?.["architecture.well_gap_mm"] === "number" ? Number(r.values["architecture.well_gap_mm"]) : typeof r.wellGapMm === "number" ? r.wellGapMm : 150;
-  const turnSign = rawTurn === "left" ? 1 : -1;
-  const nT: Vec2 = { x: nL.x * turnSign, y: nL.y * turnSign };
-  const add = (p: Vec2, v: Vec2, k = 1): Vec2 => ({ x: p.x + v.x * k, y: p.y + v.y * k });
-
-  const rawRisers = typeof r.values?.["architecture.risers"] === "number" ? r.values["architecture.risers"] : r.risers;
-  const risers = typeof rawRisers === "number" && rawRisers >= 2 ? Math.round(rawRisers) : Math.max(2, Math.ceil(rise / 178));
-  const rawFlight1 = typeof r.values?.["architecture.flight1_risers"] === "number" ? r.values["architecture.flight1_risers"] : r.flight1Risers;
-  const flight1Risers = typeof rawFlight1 === "number" && rawFlight1 >= 2 ? Math.round(rawFlight1) : undefined;
-  const flights: Array<{ start: Vec2; u: Vec2; n: Vec2; run: number; z0: number; z1: number }> = [];
-  const railEdges: Array<{ a: Vec2; b: Vec2; z: number }> = [];
-
-  if (rawForm === "straight" && !(landingDepthMm && landingDepthMm > 0)) {
-    flights.push({ start: r.start, u, n: nL, run: dist, z0, z1: zTop });
-  } else {
-    const defaultR1 = Math.max(2, Math.ceil(risers / 2));
-    const r1 = flight1Risers !== undefined && risers >= 4 ? Math.min(risers - 2, Math.max(2, flight1Risers)) : defaultR1;
-    const r2 = Math.max(2, risers - r1);
-    const t1 = Math.max(1, r1 - 1);
-    const t2 = Math.max(1, r2 - 1);
-    const riserMm = rise / (r1 + r2);
-    const zMid = z0 + r1 * riserMm;
-    const landingD = Math.max(landingDepthMm ?? Math.max(w, 1120), w);
-    if (rawForm === "straight") {
-      const treadMm = Math.max(280, (Math.max(dist, (t1 + t2) * 280 + landingD) - landingD) / (t1 + t2));
-      const run1 = t1 * treadMm;
-      const run2 = t2 * treadMm;
-      const f1End = add(r.start, u, run1);
-      const f2Start = add(f1End, u, landingD);
-      flights.push({ start: r.start, u, n: nL, run: run1, z0, z1: zMid });
-      flights.push({ start: f2Start, u, n: nL, run: run2, z0: zMid, z1: zTop });
-      railEdges.push({ a: add(f1End, nL, halfW), b: add(f2Start, nL, halfW), z: zMid });
-      railEdges.push({ a: add(f1End, nL, -halfW), b: add(f2Start, nL, -halfW), z: zMid });
-    } else if (rawForm === "l_shape") {
-      const treadMm = Math.max(280, Math.min(330, dist / t1));
-      const run1 = t1 * treadMm;
-      const run2 = t2 * treadMm;
-      const f1End = add(r.start, u, run1);
-      const cA = add(f1End, nT, -halfW);
-      const cB = add(f1End, nT, halfW);
-      const cC = add(cB, u, landingD);
-      const cD = add(cA, u, landingD);
-      const u2 = nT;
-      const n2: Vec2 = { x: -u2.y, y: u2.x };
-      const f2Start = add(add(f1End, u, landingD / 2), nT, halfW);
-      flights.push({ start: r.start, u, n: nL, run: run1, z0, z1: zMid });
-      flights.push({ start: f2Start, u: u2, n: n2, run: run2, z0: zMid, z1: zTop });
-      railEdges.push({ a: cC, b: cD, z: zMid }, { a: cD, b: cA, z: zMid });
-    } else {
-      // u_shape 180° switchback
-      const treadMm = Math.max(280, Math.min(330, dist / t1));
-      const run1 = t1 * treadMm;
-      const run2 = t2 * treadMm;
-      const f1End = add(r.start, u, run1);
-      const wellGap = Math.max(0, wellGapMm);
-      const cA = add(f1End, nT, -halfW);
-      const cB = add(f1End, nT, halfW + wellGap + w);
-      const cC = add(cB, u, landingD);
-      const cD = add(cA, u, landingD);
-      const u2: Vec2 = { x: -u.x, y: -u.y };
-      const n2: Vec2 = { x: -u2.y, y: u2.x };
-      const f2Start = add(f1End, nT, w + wellGap);
-      flights.push({ start: r.start, u, n: nL, run: run1, z0, z1: zMid });
-      flights.push({ start: f2Start, u: u2, n: n2, run: run2, z0: zMid, z1: zTop });
-      railEdges.push({ a: cB, b: cC, z: zMid }, { a: cC, b: cD, z: zMid }, { a: cD, b: cA, z: zMid });
-      if (wellGap > 20) railEdges.push({ a: add(f1End, nT, halfW), b: add(f1End, nT, halfW + wellGap), z: zMid });
-    }
-  }
-
-  const railH = 915; // 36" code handrail height
-  const barHalf = 18;
-  const topRisers: PrismBlock[] = [];
-  const blocks: PrismBlock[] = [];
-
-  for (const f of flights) {
-    const fRise = f.z1 - f.z0;
-    const pitch = fRise / Math.max(1, f.run);
-    const tilt = { at: f.start, rise: { x: f.u.x * pitch, y: f.u.y * pitch } };
-    const railW = Math.min(36 / Math.max(1, halfW), 0.09);
-    const at = (d: number, side: number): Vec2 => ({
-      x: f.start.x + f.u.x * d + f.n.x * halfW * side,
-      y: f.start.y + f.u.y * d + f.n.y * halfW * side,
-    });
-    // Close the top riser solidly up to f.z1 in 3D (flush with the landing / upper floor slab)
-    // without adding an extra block to the kernel/IFC body so IFC round-trip preserves exact step counts.
-    const capMm = Math.min(60, f.run * 0.05);
-    if (capMm > 1) {
-      topRisers.push({
-        outline: [at(f.run - capMm, 1), at(f.run, 1), at(f.run, -1), at(f.run - capMm, -1)],
-        z0: Math.max(f.z0, f.z1 - 215),
-        z1: f.z1,
-      });
-    }
-    for (const side of [-1, 1] as const) {
-      const sOut = side;
-      const sIn = side * (1 - railW * 2);
-      blocks.push({ outline: [at(0, sOut), at(f.run, sOut), at(f.run, sIn), at(0, sIn)], z0: f.z0 + railH - 42, z1: f.z0 + railH, tilt0: tilt, tilt1: tilt });
-      blocks.push({ outline: [at(0, sOut), at(f.run, sOut), at(f.run, sIn), at(0, sIn)], z0: f.z0 + railH * 0.52 - 16, z1: f.z0 + railH * 0.52 + 16, tilt0: tilt, tilt1: tilt });
-      const posts = Math.max(3, Math.round(f.run / 1100) + 1);
-      const stepDrop = Math.min(200, fRise / Math.max(2, Math.round(f.run / 280) + 1));
-      for (let i = 0; i < posts; i++) {
-        const frac = i / (posts - 1);
-        const d0 = Math.max(0, frac * f.run - barHalf);
-        const d1 = Math.min(f.run, d0 + barHalf * 2);
-        const baseZ = f.z0 + frac * fRise;
-        blocks.push({ outline: [at(d0, sOut), at(d1, sOut), at(d1, sIn), at(d0, sIn)], z0: Math.max(f.z0, baseZ - stepDrop - 20), z1: baseZ + railH - 36 });
-      }
-    }
-  }
-
-  for (const edge of railEdges) {
-    const ex = edge.b.x - edge.a.x;
-    const ey = edge.b.y - edge.a.y;
-    const elen = Math.hypot(ex, ey);
-    if (elen < 40) continue;
-    const eux = ex / elen;
-    const euy = ey / elen;
-    const enx = -euy * barHalf;
-    const eny = eux * barHalf;
-    const rect = (d0: number, d1: number): Vec2[] => [
-      { x: edge.a.x + eux * d0 + enx, y: edge.a.y + euy * d0 + eny },
-      { x: edge.a.x + eux * d1 + enx, y: edge.a.y + euy * d1 + eny },
-      { x: edge.a.x + eux * d1 - enx, y: edge.a.y + euy * d1 - eny },
-      { x: edge.a.x + eux * d0 - enx, y: edge.a.y + euy * d0 - eny },
-    ];
-    blocks.push({ outline: rect(0, elen), z0: edge.z + railH - 42, z1: edge.z + railH });
-    blocks.push({ outline: rect(0, elen), z0: edge.z + railH * 0.52 - 16, z1: edge.z + railH * 0.52 + 16 });
-    const posts = Math.max(2, Math.round(elen / 1100) + 1);
-    for (let i = 0; i < posts; i++) {
-      const d = (i / (posts - 1)) * elen;
-      const d0 = Math.max(0, d - barHalf);
-      const d1 = Math.min(elen, d0 + barHalf * 2);
-      blocks.push({ outline: rect(d0, d1), z0: edge.z - 20, z1: edge.z + railH - 36 });
-    }
-  }
-
-  const solid = prismsSolid(el.id, el.version, "filler", blocks);
-  return { topRisers, rails: solid ? { ...solid, materialId: "architecture.bronze_mullion" } : null };
 }
 
 /** A ceiling's board, drawn up from its height. */

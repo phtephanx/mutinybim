@@ -1,4 +1,4 @@
-import { branchApprovalsOf, canonicalJson, managedRecordsChanged, planCommit, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, canonicalJson, managedRecordsChanged, PARTS_DATUM_FRAMES_FEATURE, PARTS_SAVED_SLIDER_FEATURE, planCommit, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
 import { PipelineBrokenError, StaleLeaseError, keyReusedOutcome, mergeHistory, withoutCommandDigest, type CommitOutcome, type CommitStore, type StoreHeadSnapshot } from "./store";
@@ -256,6 +256,32 @@ export class Sequencer {
       const decision = decideWithUpgrades(request.command, this._upgradePolicy, () =>
         planCommit(head, sinceBase, request, undefined, earlier ? mergeHistory(earlier, sinceBase) : sinceBase, server),
       );
+      // Undo restores whole records with schema upgrades suspended. Check the
+      // proposed inverse here while the head and the negotiated policy are known.
+      if (decision.ok && request.command.type === "undo") {
+        const guardFrames = !this._upgradePolicy(PARTS_DATUM_FRAMES_FEATURE);
+        const guardSliders = !this._upgradePolicy(PARTS_SAVED_SLIDER_FEATURE);
+        if (guardFrames || guardSliders) {
+          const { elements, removedIds } = decision.changeset;
+          for (const id of [...elements.map(el => el.id), ...(removedIds ?? [])]) {
+            const prior = head.elements[id];
+            const next = decision.model.elements[id];
+            if (guardFrames && (prior?.kind === "part_type" || next?.kind === "part_type")) {
+              const a = prior?.kind === "part_type" ? prior.definition.datumFrames : undefined;
+              const b = next?.kind === "part_type" ? next.definition.datumFrames : undefined;
+              if (a !== b && canonicalJson(a ?? []) !== canonicalJson(b ?? [])) {
+                return { ok: false, error: { code: "undo_refused", message: "This undo changes named datum frames. Update the connected apps before undoing it.", elementIds: [id] } };
+              }
+            }
+            if (guardSliders) {
+              const a = prior?.kind === "part" ? prior.straightSlider : undefined;
+              const b = next?.kind === "part" ? next.straightSlider : undefined;
+              if (a === b || canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue;
+              return { ok: false, error: { code: "undo_refused", message: "This undo changes a saved slider. Update the connected apps before undoing it.", elementIds: [id] } };
+            }
+          }
+        }
+      }
       // Decided against what the edit actually changes, so an undo, a batch or a merge is held to the same rule as a save.
       if (decision.ok && server.managerRequired) {
         const managed = managedRecordsChanged(decision.changeset);

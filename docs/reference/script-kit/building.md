@@ -39,6 +39,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.buttFooting`](#buildingbuttfooting): Links a strip footing to the pad footings it runs into (`struct.footing_butts_to`).
 - [`building.unbuttFooting`](#buildingunbuttfooting): Releases a strip footing from some or all of the pads it butts to (`from`; all when omitted).
 - [`building.pile`](#buildingpile): A round pile (`struct.pile`, IfcPile) of `diameter` at `at`, its top at `level` plus `baseOffset`, running down by `length` (a positive length is required on the pile or its type for takeoff and IFC export), with `mark`.
+- [`building.pedestal`](#buildingpedestal): A concrete foundation pedestal or pier (`struct.pedestal`, IfcFooting USERDEFINED PEDESTAL) centred at `at`: `width` by `depth` turned by `rotationDeg`, or `shape: "round"` with `width` as the diameter.
 - [`building.anchor`](#buildinganchor): Make a footing's (or any placed component's) plan position follow an anchor, kept apart from what it supports. `to` is `{ kind: "element", id }` (a column, a pedestal, an imported member: any class, by id), `{ kind: "centroid", ids }` (the middle of elements you choose), `{ kind: "grid_intersection", grids: [a, b] }`, `{ kind: "grid_offset", grid, along, offset }` (along a grid line from its start, offset to its left) or `{ kind: "free" }` (deliberately attached to nothing: a combined footing placed by hand). `dx`/`dy` (model x and y) are an eccentric offset from the anchor point.
 - [`building.unanchor`](#buildingunanchor): Clear an element's anchor; it stays where it is and follows nothing.
 - [`building.supports`](#buildingsupports): Record what a footing (or any component) is built to carry: all of them, replacing the list (`[]` clears).
@@ -1621,6 +1622,32 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.pile(ctx, { level: "L1", at: { x: units.ft(15), y: units.ft(11) }, diameter: units.in(16), length: units.ft(40), baseOffset: units.in(-41), mark: "P1" });
+  },
+});
+```
+
+</details>
+
+## building.pedestal
+
+A concrete foundation pedestal or pier (`struct.pedestal`, IfcFooting USERDEFINED PEDESTAL) centred at `at`: `width` by `depth` turned by `rotationDeg`, or `shape: "round"` with `width` as the diameter. Its bottom is at `level` plus `baseOffset` (the top of the footing under it) and it rises by `height`. It is not a footing and not a column: footing and column schedules leave it out, the Foundation Pedestal Schedule lists it with elevations, concrete volume, the footing below and the columns it supports. A column whose base meets its top bears on it and the load reaches the footing under it. Returns its id.
+
+```ts
+pedestal(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width: Measure; readonly depth?: Measure; readonly height: Measure; readonly shape?: "rectangular" | "round"; readonly rotationDeg?: number; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
+```
+
+Topics: pedestal, pier, concrete pier, foundation pedestal, round pier, footing, foundation, concrete, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    building.pedestal(ctx, { level: "L1", at: { x: units.ft(10), y: units.ft(10) }, width: units.in(24), depth: units.in(24), height: units.in(30), baseOffset: units.in(-30), mark: "PD1" });
   },
 });
 ```

@@ -2708,6 +2708,64 @@ export const building = {
     return command.elementId;
   },
   /**
+   * A concrete foundation pedestal or pier (`struct.pedestal`) centred at `at` on `level`: `width` by `depth` (turned
+   * by `rotationDeg`) or, with `shape: "round"`, a circle of `width` as diameter. Its bottom is at `level` plus
+   * `baseOffset` (the top of the footing it stands on) and it rises by `height`; returns its id. A pedestal is not a
+   * footing and not a superstructure column: footing and column schedules leave it out, and a column whose base meets
+   * its top bears on it, its load passing on to the footing under it.
+   */
+  pedestal(
+    ctx: ScriptContext,
+    spec: {
+      readonly level: string;
+      readonly at: PlanPoint;
+      readonly width: Measure;
+      readonly depth?: Measure;
+      readonly height: Measure;
+      readonly shape?: "rectangular" | "round";
+      readonly rotationDeg?: number;
+      readonly baseOffset?: Measure;
+      readonly mark?: string;
+      readonly label?: string;
+      readonly typeId?: string;
+      readonly material?: string;
+      readonly values?: Readonly<Record<string, number | string | boolean>>;
+      readonly id?: string;
+    },
+  ): string {
+    const widthMm = mm(spec.width, "Pedestal width");
+    const heightMm = mm(spec.height, "Pedestal height");
+    if (!(widthMm > 0)) throw new Error("Pedestal width must be more than zero. Give the width across, for example units.in(24).");
+    if (!(heightMm > 0)) throw new Error("Pedestal height must be more than zero. Give the height from its bottom to its top, for example units.in(30).");
+    if (spec.shape !== undefined && spec.shape !== "rectangular" && spec.shape !== "round") throw new Error('Pedestal shape must be "rectangular" or "round".');
+    const round = spec.shape === "round";
+    if (round && spec.depth !== undefined && Math.abs(mm(spec.depth, "Pedestal depth") - widthMm) > 0.05) throw new Error("A round pedestal takes its width as its diameter. Leave depth out, or make it the same.");
+    const depthMm = round || spec.depth === undefined ? widthMm : mm(spec.depth, "Pedestal depth");
+    if (!(depthMm > 0)) throw new Error("Pedestal depth must be more than zero. Give the depth across, for example units.in(24).");
+    const command: CreateElement = {
+      type: "create_element",
+      elementId: spec.id ?? ctx.id("ped"),
+      levelId: levelOf(ctx, spec.level),
+      kind: "component",
+      category: "pedestal",
+      classId: "struct.pedestal",
+      placement: { kind: "point", position: planMm(spec.at, "Pedestal point"), ...(spec.rotationDeg !== undefined && !round ? { rotationDeg: spec.rotationDeg } : {}) },
+      ...(spec.typeId ? { typeId: spec.typeId } : {}),
+      ...(spec.label ? { label: spec.label } : {}),
+      ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Pedestal offset") } : {}),
+      size: { widthMm, depthMm },
+      values: {
+        ...(spec.values ?? {}),
+        ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
+        ...(spec.mark ? { mark: spec.mark } : {}),
+        "struct.pedestal_height_mm": heightMm,
+        ...(round ? { "struct.pedestal_shape": "round" } : {}),
+      },
+    };
+    ctx.edit(command);
+    return command.elementId;
+  },
+  /**
    * A piece of furniture or casework: a box `width` by `depth` centred at `at` on `level`, `height` tall from
    * `baseOffset` above the floor (an upper cabinet starts above it); returns its id. Without `height` it is drawn
    * at its category's usual height (furniture 760 mm, casework 900 mm).

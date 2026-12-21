@@ -42,6 +42,8 @@ export { convexBoundary, plateSolid, planarGap, type PlanarPlate, type PlanarGap
 export { memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, type MemberFrame, type Ranges as MemberRanges, type Axis as MemberAxis } from "./geometry/member";
 export { UniformGrid } from "./spatial/grid";
 export { aabbOfPoints, aabbOverlap } from "./geometry/convex";
+export { p3 } from "./geometry/convex";
+export { classSolidConvexes, partPieces, partPrimitives, placedFloor } from "./shapes";
 export { elementShape, elementName, convexHull2 } from "./shapes";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";

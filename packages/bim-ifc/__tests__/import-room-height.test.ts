@@ -276,6 +276,22 @@ describe("an edit after import, and undo", () => {
       const oldSets = ofType(step, "IFCRELDEFINESBYPROPERTIES").filter((e) => refs(e, 4).includes(oldSpace.id));
       expect(oldSets.map((e) => at(ref(e, 5)).type)).not.toContain("IFCELEMENTQUANTITY");
     }
+    const { z, solid } = sweptBody(step, space);
+    expect(z).toBe(6450);
+    expect(num(solid, 3)).toBe(2700);
+
+    if (omitted) return; // No exported storey to match this room to on a reimport.
+    const again = rooms(importIfc(out.text, opts())).find((r) => r.provenance?.ifcGlobalId === guid)!;
+    expect(again.placement).toMatchObject({ kind: "area", levelId: "L2", offsetMm: 450 });
+    expect(roomBody(again)).toEqual({ floorOffsetMm: 450, heightMm: 2700 });
+  });
+
+  function sweptBody(step: ReturnType<typeof readStep>, space: ReturnType<typeof ofType>[number]) {
+    const at = (id: number) => {
+      const entity = step.entities.get(id);
+      if (!entity) throw new Error(`Missing STEP entity #${id}`);
+      return entity;
+    };
     const zOfAxis = (axisId: number) => {
       const coords = at(ref(at(axisId), 0)).args[0];
       return coords?.kind === "list" && coords.items[2]?.kind === "number" ? coords.items[2].value : 0;
@@ -285,15 +301,101 @@ describe("an edit after import, and undo", () => {
       const p = at(id);
       return zOfAxis(ref(p, 1)) + zOfPlacement(ref(p, 0));
     }
-    const rep = at(refs(at(ref(space, 6)), 2)[0]!);
-    const solid = at(refs(rep, 3)[0]!);
-    expect(zOfPlacement(ref(space, 5)) + zOfAxis(ref(solid, 1))).toBe(6450);
-    expect(num(solid, 3)).toBe(2700);
+    const rep = at(refs(at(ref(space, 6)), 2)[0] ?? -1);
+    const solid = at(refs(rep, 3)[0] ?? -1);
+    return { solid, z: zOfPlacement(ref(space, 5)) + zOfAxis(ref(solid, 1)) };
+  }
 
-    if (omitted) return; // No exported storey to match this room to on a reimport.
-    const again = rooms(importIfc(out.text, opts())).find((r) => r.provenance?.ifcGlobalId === guid)!;
-    expect(again.placement).toMatchObject({ kind: "area", levelId: "L2", offsetMm: 450 });
-    expect(roomBody(again)).toEqual({ floorOffsetMm: 450, heightMm: 2700 });
+  /** Each exported IfcSpace by its GlobalId: what it is grouped under, whether it has a body, and its stated floor area. */
+  function spacesOf(text: string) {
+    const step = readStep(text);
+    const at = (id: number) => step.entities.get(id)!;
+    const textAt = (e: ReturnType<typeof at>, i: number) => { const a = e.args[i]; return a?.kind === "string" ? a.value : null; };
+    return new Map(ofType(step, "IFCSPACE").map((sp) => {
+      const parent = at(ref(ofType(step, "IFCRELAGGREGATES").find((e) => refs(e, 5).includes(sp.id))!, 4));
+      const areas = ofType(step, "IFCRELDEFINESBYPROPERTIES").filter((e) => refs(e, 4).includes(sp.id)).map((e) => at(ref(e, 5)))
+        .filter((e) => e.type === "IFCELEMENTQUANTITY").flatMap((e) => refs(e, 5).map(at)).filter((e) => e.type === "IFCQUANTITYAREA");
+      return [textAt(sp, 0), { under: textAt(parent, 2) ?? parent.type, body: sp.args[6]?.kind !== "null", areaSqM: areas[0] ? num(areas[0], 3) : null }];
+    }));
+  }
+  const guidOf = (text: string, name: string) => {
+    const sp = ofType(readStep(text), "IFCSPACE").find((e) => e.args[7]?.kind === "string" && e.args[7].value === name)!;
+    return sp.args[0]?.kind === "string" ? sp.args[0].value : null;
+  };
+  /** Two 3 x 4 m rooms on Level 1, "a" 450 mm above it with an area placement and "b" drawn here, and spaces over them. */
+  function twoRooms(spaces: readonly { readonly id: string; readonly roomIds: readonly string[]; readonly levelId?: string }[], withShaft = false): ModelState {
+    const start = landImport({ ...hostModel(LEVELS), revision: asRevision(1), settings: DEFAULT_SETTINGS }, importIfc(file({ z: 450, ...(withShaft ? { holes: [SHAFT] } : {}) }), opts()).records).model;
+    const a = Object.values(start.elements).find((e): e is Room => e.kind === "room")!;
+    const { placement: _placement, heightMm: _height, provenance: _provenance, ...plain } = a;
+    const b = { ...plain, id: "b" as Room["id"], number: "102", name: "Room b", outline: a.outline.map(({ x, y }) => ({ x: x + 5000, y })) };
+    const made = spaces.map(({ id, roomIds, levelId }) => ({
+      id, kind: "space", partition: a.partition, number: id, name: `Space ${id}`, ...(levelId ? { levelId } : {}),
+      bounds: { kind: "rooms", roomIds: roomIds.map((r) => (r === "a" ? a.id : r)) }, origin: { kind: "manual" },
+    } as unknown as BimElement));
+    return { ...start, elements: { ...start.elements, [a.id]: { ...a, name: "Room a" }, b, ...Object.fromEntries(made.map((s) => [s.id, s])) } };
+  }
+  const written = (model: ModelState) => {
+    const text = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-21T00:00:00" }).text;
+    const all = spacesOf(text);
+    return (name: string) => all.get(guidOf(text, name));
+  };
+
+  it("leaves only the rooms still on its storey in a space whose rooms are on different storeys", () => {
+    const start = twoRooms([{ id: "s", roomIds: ["a", "b"], levelId: "L1" }]);
+    const before = written(start);
+    expect(before("Space s")).toEqual({ under: "Level 1", body: false, areaSqM: 24 });
+    expect([before("Room a")?.under, before("Room b")?.under]).toEqual(["s", "s"]);
+    const log = new Log(start);
+    const a = Object.values(start.elements).find((e): e is Room => e.kind === "room" && e.name === "Room a")!;
+    log.ok({ type: "set_element_placement", elementId: a.id, placement: { kind: "area", levelId: "L2", outline: a.outline, offsetMm: 450, vertical: "bottom" } });
+    const after = written(log.head);
+    // One room left, so the space takes that room's outline as its body, and its area alone.
+    expect(after("Space s")).toEqual({ under: "Level 1", body: true, areaSqM: 12 });
+    expect(after("Room a")?.under).toBe("Level 2");
+    expect(after("Room b")?.under).toBe("s");
+  });
+
+  it("keeps a room that never moved in its space, and the space's body and area", () => {
+    const same = written(twoRooms([{ id: "s", roomIds: ["a"], levelId: "L1" }]));
+    expect(same("Space s")).toEqual({ under: "Level 1", body: true, areaSqM: 12 });
+    expect(same("Room a")?.under).toBe("s");
+    // A space typed into a table has no level of its own to disagree with its room's.
+    const unlevelled = written(twoRooms([{ id: "s", roomIds: ["a"] }]));
+    expect(unlevelled("Space s")).toMatchObject({ body: true, areaSqM: 12 });
+    expect(unlevelled("Room a")?.under).toBe("s");
+  });
+
+  it("places a space without a level at its only room's actual floor, keeping its shaft", () => {
+    const start = twoRooms([{ id: "s", roomIds: ["a"] }], true);
+    const text = exportIfc({ model: start, project: PROJECT, timeStamp: "2026-12-21T00:00:00" }).text;
+    const step = readStep(text);
+    const guid = guidOf(text, "Space s");
+    const parent = ofType(step, "IFCSPACE").find((e) => e.args[0]?.kind === "string" && e.args[0].value === guid);
+    if (!parent) throw new Error("Missing parent space");
+    const { solid, z } = sweptBody(step, parent);
+    expect(z).toBe(3450);
+    const profile = step.entities.get(ref(solid, 0));
+    expect(profile?.type).toBe("IFCARBITRARYPROFILEDEFWITHVOIDS");
+    expect(profile && refs(profile, 3)).toHaveLength(1);
+    expect(spacesOf(text).get(guid)).toEqual({ under: "Level 1", body: true, areaSqM: 11 });
+  });
+
+  it("keeps the area of each space that follows the same room, though the room is grouped under one", () => {
+    const shared = written(twoRooms([{ id: "s", roomIds: ["b"], levelId: "L1" }, { id: "t", roomIds: ["b"], levelId: "L1" }]));
+    expect(shared("Space s")).toEqual({ under: "Level 1", body: true, areaSqM: 12 });
+    expect(shared("Space t")).toEqual({ under: "Level 1", body: true, areaSqM: 12 });
+  });
+
+  it("keeps a room in its space when their storey is left out of the file", () => {
+    const model = twoRooms([{ id: "s", roomIds: ["a"], levelId: "L1" }]);
+    const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const out = written({ ...model, elements: { ...model.elements, L1: { ...model.elements.L1, name: null } as unknown as BimElement } });
+      expect(out("Space s")).toMatchObject({ body: true, areaSqM: 12 });
+      expect(out("Room a")?.under).toBe("s");
+    } finally {
+      quiet.mockRestore();
+    }
   });
 
   it("keeps the height through a move of its floor and outline, and undo brings the imported room back", () => {

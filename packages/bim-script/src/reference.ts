@@ -3970,6 +3970,48 @@ export interface CompactClashFinding {
   readonly severityFrom?: "error" | "warning" | "info";
   readonly setBy?: readonly ("firm" | "project" | "session")[];
 }
+export interface StraightSlider {
+  format: "mutiny.straight-slider.v1";
+  parent: { partId: string; frame: string };
+  child: { partId: string; frame: string };
+  from: { name: string; travelMm: number };
+  to: { name: string; travelMm: number };
+}
+export interface SliderPose { name: string; travelMm: number; childOriginMm: readonly [number,number,number]; frameOriginMm: readonly [number,number,number]; yawDeg: number }
+export type SliderProblem = { reason: "invalid-declaration" | "nonfinite-result" }
+  | { reason: "part-unavailable" | "unsupported-placement" | "invalid-placement" | "missing-frame" | "invalid-frame"; endpoint: "parent" | "child"; partId: string; frame: string };
+export type SliderResolution = { readonly state: "unresolved"; readonly problem: SliderProblem }
+  | { readonly state: "resolved"; readonly relation: StraightSlider; readonly parentFrameOriginMm: readonly [number,number,number];
+    readonly parentFrameYawDeg: number; readonly childAxis: readonly [number,number,number]; readonly childLevelElevationMm: number;
+    readonly from: SliderPose; readonly to: SliderPose };
+export type SliderCheck = { readonly state: "unresolved"; readonly problem: SliderProblem; readonly answer: null }
+  | { readonly state: "checked"; readonly resolution: Extract<SliderResolution, { state: "resolved" }>; readonly basis: "hypothetical-from-pose"; readonly relationKey: string; readonly answer: MoveAnswer };
+export interface StraightSliderAttachment {
+  format: "mutiny.straight-slider.v1";
+  parent: StraightSlider["parent"];
+  childFrame: string;
+  from: StraightSlider["from"];
+  to: StraightSlider["to"];
+  parked: string;
+}
+export interface SliderPlacement { readonly position: { readonly x: number; readonly y: number }; readonly offsetMm: number; readonly rotationDeg: number; }
+export type SavedSliderProblem = SliderProblem | { readonly reason: "invalid-attachment" | "cyclic-relation" | "nested-relation" | "occupied-parent-frame"; readonly partId: string };
+export type SavedSliderStatus =
+  | { readonly state: "absent"; readonly childId: string }
+  | { readonly state: "unresolved"; readonly childId: string; readonly problem: SavedSliderProblem }
+  | { readonly state: "aligned" | "needs-realignment"; readonly childId: string; readonly attachment: StraightSliderAttachment;
+      readonly resolution: Extract<SliderResolution, { state: "resolved" }>; readonly expected: SliderPlacement; readonly actual: SliderPlacement };
+export interface SavedSliderRead {
+  readonly status: SavedSliderStatus; readonly basis: { readonly modelId: string; readonly revision: number }; readonly check: SliderCheck | null;
+}
+export interface MoveAnswer {
+  state: "clear" | "blocked" | "not-proven"; firstContactMm:number|null; clearBeforeMm:number;
+  contacts: {obstacleId:string;enterMm:number;exitMm:number}[]; unresolved:string[];
+  unresolvedEvidence: readonly {obstacleId:string;reason:string;earliestPossibleMm:number;possibleSpanMm:readonly [number,number]|null}[];
+  prefix: {distanceMm:number;includesLimit:boolean;limits:readonly {kind:"witness"|"uncertainty";obstacleId:string}[]};
+  coverage: {id:string;grade:"exact"|"outer"|"unknown"|"reference";reason:string}[];
+  basis: {modelId:string;revision:number;moveKey:string;geometryKey:string;contact:"closed";toleranceMm:0};
+}
 export interface ClashReport {
   readonly warning?: string;
   readonly scope: "touched" | "level" | "all";

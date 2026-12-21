@@ -1,7 +1,7 @@
 import { catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { footingButtReads, footingFootprintMm2, footingMeasuredAreaMm2, footingThicknessMm, footingVolumeMm3, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
+import { footingButtReads, footingFootprintMm2, footingMeasuredAreaMm2, footingThicknessMm, footingVolumeMm3, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
 import { blockedOutVolumeMm3 } from "./blockouts";
 import { sectionNameOf, STANDARD_GRAVITY } from "./frame";
 import { sectionById } from "./sections";
@@ -190,6 +190,32 @@ const PILE_MEASURE_RULE: MeasureRuleDef = {
   },
 };
 
+/** Foundation pedestals: count, footprint, volume and height from the stated height only; none is assumed. */
+export const PEDESTAL_MEASURE_RULE: MeasureRuleDef = {
+  id: "struct.pedestal",
+  label: "Foundation pedestals",
+  classes: ["struct.pedestal"],
+  measures: [
+    { ...COUNT, primary: true },
+    { key: "qto.height", kind: "length", unit: "m", from: "struct.pedestal_height_mm", label: "Height" },
+    { key: "qto.area", kind: "area", unit: "m2", from: "plan footprint (width × depth, or a circle of the width as diameter)", label: "Footprint" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "footprint × height", label: "Volume" },
+    { key: "qto.mass", kind: "mass", unit: "kg", from: `count × the type's unit weight (${QTO_UNIT_MASS_KEY})`, label: "Weight" },
+  ],
+  measure(el, elements) {
+    if (el.kind !== "component") return {};
+    const heightMm = pedestalHeightMm(elements, el);
+    const round = pedestalIsRound(elements, el);
+    const areaM2 = round ? (Math.PI * (el.size.x / 2) ** 2) / MM2_PER_M2 : (Math.abs(el.size.x) * Math.abs(el.size.y)) / MM2_PER_M2;
+    if (heightMm === null || !(areaM2 > 0) || !Number.isFinite(areaM2)) return {};
+    const height = heightMm / MM_PER_M;
+    const out: Record<string, number> = { "qto.count": 1, "qto.height": height, "qto.area": areaM2, "qto.volume": areaM2 * height };
+    const unit = num(elementTypeValue(elements, el, QTO_UNIT_MASS_KEY));
+    if (unit !== null) out["qto.mass"] = unit;
+    return out;
+  },
+};
+
 /** Every other footing: its volume from a stated thickness only, as its body (`FOOTING_BODY`). */
 export const FOOTING_MEASURE_RULE: MeasureRuleDef = {
   id: "struct.footing",
@@ -215,4 +241,4 @@ export const FOOTING_MEASURE_RULE: MeasureRuleDef = {
   },
 };
 
-export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, FOOTING_MEASURE_RULE, PILE_MEASURE_RULE];
+export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, FOOTING_MEASURE_RULE, PILE_MEASURE_RULE, PEDESTAL_MEASURE_RULE];

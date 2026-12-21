@@ -58,6 +58,8 @@ const pullLayout = (body: string, reads: string) => layout(body, reads).replace(
 const route = (body: string, reads = "{ levels: true }") => `${KIT}\nexport default defineScript({\n  kind: "route",\n  reads: ${reads},\n  parameters: {},\n  run(ctx) {\n${body}\n  },\n});\n`;
 const part = (body: string) => `${KIT}\nexport default defineScript({\n  kind: "part",\n  reads: {},\n  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },\n  run(ctx, v) {\n${body}\n  },\n});\n`;
 
+const workcellLayout = (body: string) => layout(body, "{ all: true }").replace("run(ctx)", "async run(ctx)").replace("branches }", "branches, workcells }");
+
 const exactCurrencyExample = layout(`    const source = { id: "approved", revision: "a1", sha256: "sha256:" + "a".repeat(64) };
     const quote = { id: "sample-quote", revision: "q1", sha256: "sha256:" + "b".repeat(64) };
     const receipt = cost.prepareCurrencyEvidence({
@@ -1234,6 +1236,13 @@ export default defineScript({
     topics: ["folding door", "rigid body", "joint", "closure", "slider", "mechanism"],
   },
   {
+    name: "PartBuilder.datumFrame",
+    summary: "Adds a unique part-owned point and upright yaw in local axes. This named datum is stored with the part type; it never refers to a mesh face.",
+    signature: "datumFrame(spec: { name: string; at: readonly [Length, Length, Length]; yawDeg: number }): PartBuilder",
+    example: part(`${BOX}\n    b.datumFrame({ name: "Shoe", at: [units.mm(0), units.mm(0), units.mm(50)], yawDeg: 0 });\n    ctx.parts.define("acme.box.24", b.build());`),
+    topics: ["named datum", "frame", "mate", "workcell", "slider"],
+  },
+  {
     name: "PartBuilder.position",
     summary: "Names a parked pose with instance parameter values, or a travel with an instance parameter and its sweep range. Optional envelopes follow the named position. The kernel checks whether the part can reach the named pose and follow the travel.",
     signature: 'position(spec: Omit<PartPosition, "envelopes"> & { envelopes?: PartPosition["envelopes"] }): PartBuilder',
@@ -1740,6 +1749,13 @@ export default defineScript({
     signature: "pile(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly diameter: Measure; readonly length?: Measure; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string",
     example: layout(`    building.pile(ctx, { level: "L1", at: { x: units.ft(15), y: units.ft(11) }, diameter: units.in(16), length: units.ft(40), baseOffset: units.in(-41), mark: "P1" });`),
     topics: ["pile", "piles", "pile cap", "deep foundation", "foundation", "drilled shaft", "concrete", "structure"],
+  },
+  {
+    name: "building.pedestal",
+    summary: "A concrete foundation pedestal or pier (`struct.pedestal`, IfcFooting USERDEFINED PEDESTAL) centred at `at`: `width` by `depth` turned by `rotationDeg`, or `shape: \"round\"` with `width` as the diameter. Its bottom is at `level` plus `baseOffset` (the top of the footing under it) and it rises by `height`. It is not a footing and not a column: footing and column schedules leave it out, the Foundation Pedestal Schedule lists it with elevations, concrete volume, the footing below and the columns it supports. A column whose base meets its top bears on it and the load reaches the footing under it. Returns its id.",
+    signature: "pedestal(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width: Measure; readonly depth?: Measure; readonly height: Measure; readonly shape?: \"rectangular\" | \"round\"; readonly rotationDeg?: number; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string",
+    example: layout(`    building.pedestal(ctx, { level: "L1", at: { x: units.ft(10), y: units.ft(10) }, width: units.in(24), depth: units.in(24), height: units.in(30), baseOffset: units.in(-30), mark: "PD1" });`),
+    topics: ["pedestal", "pier", "concrete pier", "foundation pedestal", "round pier", "footing", "foundation", "concrete", "structure"],
   },
   {
     name: "building.anchor",
@@ -2919,6 +2935,33 @@ export default defineScript({
     signature: "controlZone(ctx: ScriptContext, spec: { leg: string; controllers: readonly (string | PlacedPart)[]; loads: readonly (string | PlacedPart)[]; protocol?: \"line_voltage\" | \"0-10v\" | \"dali\" | \"low_voltage\" | \"wireless\"; emergencyMode?: \"none\" | \"unswitched\" | \"switched\" }): void",
     example: layout(`    const sw = equipment.place(ctx, { level: "L1", type: "builtin:switch-dimmer@1", at: { x: units.ft(2), y: units.ft(0) }, mark: "SD-1" });\n    const lt = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(8), y: units.ft(8) }, mark: "F1" });\n    equipment.controlZone(ctx, { leg: "a", controllers: [sw], loads: [lt], protocol: "0-10v", emergencyMode: "switched" });`, '{ levels: true, kinds: ["part", "part_type"] }'),
     topics: ["switching", "switch leg", "0-10v", "dimmer", "occupancy sensor", "controls", "lighting control", "controlled receptacle", "emergency lighting", "ul 924"],
+  },
+  {
+    name: "workcells.inspectSavedSlide",
+    summary: "Resolve a saved named slider by its child element ID. Distinguishes absent, unresolved, aligned, and needs-realignment. This is placement status, not evidence of a clear physical path.",
+    signature: "inspectSavedSlide(ctx: ScriptContext, childId: string): SavedSliderStatus",
+    example: workcellLayout(`    ctx.report("parked slider", workcells.inspectSavedSlide(ctx, "shuttle"));`),
+    topics: ["saved slider", "named pose", "workcell", "realignment", "reopen"],
+  },
+  {
+    name: "workcells.checkSavedSlide",
+    summary: "Check the named motion of an aligned saved slider using its child ID only. An unresolved or misaligned relation produces no path. Unknown obstacle inventory still prevents a Clear result. No edits or physical motion are performed.",
+    signature: "checkSavedSlide(ctx: ScriptContext, childId: string): Promise<SavedSliderRead>",
+    example: workcellLayout(`    const r = await workcells.checkSavedSlide(ctx, "shuttle");
+    const a = r.check?.state === "checked" ? r.check.answer : null;
+    ctx.report("saved slider", { placement: r.status.state, revision: r.basis.revision,
+      travel: a && { state: a.state, firstContactMm: a.firstContactMm, contacts: a.contacts.slice(0, 8),
+        contactCount: a.contacts.length, unresolvedCount: a.unresolved.length, unresolved: a.unresolvedEvidence.slice(0, 3) } });`),
+    topics: ["saved slider", "check travel", "parked pose", "blocked stroke", "travel", "straight slide", "first contact", "moving part", "swept path", "workcell", "motion", "reopen", "rail and shoe", "part collision"],
+  },
+  {
+    name: "checks.move",
+    summary: "Check the whole straight translation of one placed box part in its local axes. Contact includes touching, with no clearance margin: any positive gap, however small, reads clear (basis.toleranceMm is 0). Reports witnessed intervals, a proven prefix with its limiting obstacles, and the revision. Uses authored parametric bodies, not 3D-only visual assets. Requires a complete host geometry inventory; an outer bound never witnesses contact.",
+    signature: "move(ctx: ScriptContext, spec: { partId: string; kind: 'slide'; localAxis: readonly [number,number,number]; from: Measure; to: Measure }): Promise<MoveAnswer>",
+    example: workcellLayout(`    const answer = await checks.move(ctx,{partId:"pull-out",kind:"slide",localAxis:[1,0,0],from:units.mm(0),to:units.mm(2000)});\n    ctx.report("pull-out", { state: answer.state, basis: answer.basis, clearBeforeMm: answer.clearBeforeMm,
+      firstContactMm: answer.firstContactMm, contacts: answer.contacts.slice(0, 8), contactCount: answer.contacts.length,
+      unresolvedCount: answer.unresolved.length });`),
+    topics: ["move", "translation", "stroke", "service pull-out"],
   },
   {
     name: "electrical.comparePowerVariants",

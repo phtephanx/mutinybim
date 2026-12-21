@@ -36,6 +36,7 @@ export const STRUCTURAL_READS: readonly PackReadDef[] = [
       const path = structuralLoadPath(model);
       return {
         ...path,
+        pedestals: path.pedestals.map((f) => hasFootingReaction(f) ? f : { ...f, load: null }),
         footings: path.footings.map((f) => hasFootingReaction(f) ? f : { ...f, load: null }),
       };
     },

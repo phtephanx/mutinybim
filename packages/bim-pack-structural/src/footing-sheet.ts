@@ -57,10 +57,14 @@ function footingFromModel(model: ModelState, footingId: string): { readonly labe
     return { refused: "Pick a pad footing: this sheet checks one isolated spread footing." };
   }
   if (readFootingOutline(el.values).kind !== "none") return { refused: `${footing.label} has a polygon outline. This sheet checks a rectangular pad: use a rectangular footing, or check it by another method.` };
-  const loads = loadPathOf(model).footings.find((f) => f.id === footingId);
+  const path = loadPathOf(model);
+  const loads = path.footings.find((f) => f.id === footingId);
   // The load path sums all reactions on a pad. This check assumes a single centred reaction.
   if (loads && loads.columnIds.length > 1) return { refused: `${footing.label} supports more than one column. Use a combined footing analysis.` };
   const columnId = loads?.columnIds[0];
+  if (columnId && path.columns.find(c => c.id === columnId)?.bearsOn?.kind === "pedestal") {
+    return { refused: `${footing.label} carries a pedestal. Check the pedestal weight, bearing area and reinforcement separately before sizing the footing.` };
+  }
   const column = columnId ? model.elements[columnId] : undefined;
   if (!loads || column?.kind !== "column") return { refused: `No column bears on ${footing.label}, so there is no load to check it for.` };
   if (Math.hypot(column.position.x - footing.position.x, column.position.y - footing.position.y) > 1e-6) {

@@ -29,6 +29,9 @@ export const STRUCT_KEYS = {
   occupancy: "struct.occupancy",
   /** The baseline Structural set's operating weight (bim-library parameter-sets.ts), stored on the part as `weight` in pounds. */
   operatingWeight: "struct.operating_weight",
+  /** A foundation pedestal's height above its bottom, mm, and its plan shape (`rectangular` or `round`). */
+  pedestalHeight: "struct.pedestal_height_mm",
+  pedestalShape: "struct.pedestal_shape",
 } as const;
 
 /** Where `struct.operating_weight` is stored on a part (the baseline set's storage name), and its stored unit. */
@@ -82,10 +85,15 @@ export interface FrameFooting {
   readonly position: Vec2;
   readonly size: Vec2;
   readonly rotationDeg: number;
-  /** Top of footing, mm. */
+  /** Top of footing, mm. For a pedestal, the top of the pedestal. */
   readonly topZMm: number;
   /** A stated polygon footprint (`struct.footing_outline`), in the footing's own frame; absent for a plain rectangle. */
   readonly outline?: readonly Vec2[];
+  /**
+   * Present on a foundation pedestal (`struct.pedestal`) only: its bottom, mm, and whether it is round.
+   * A pedestal bears columns like a footing does and itself bears on the footing under its base.
+   */
+  readonly pedestal?: { readonly baseZMm: number; readonly round: boolean };
 }
 
 export interface FrameDeck {
@@ -216,6 +224,18 @@ function readColumn(levels: readonly LevelRow[], placementOf: PlacementOf, c: Co
 }
 
 const isFooting = (k: ComponentElement) => k.category === "footing" || k.classId === "struct.footing_pad";
+export const isPedestal = (k: ComponentElement) => k.category === "pedestal" || k.classId === "struct.pedestal";
+
+/** A pedestal's stated height, mm (its own or its type's); null when it states no positive one. */
+export function pedestalHeightMm(elements: Elements, el: BimElement): number | null {
+  const raw = elementTypeValue(elements, el, STRUCT_KEYS.pedestalHeight);
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+/** Whether a pedestal is round in plan; anything but the stored value `round` reads as rectangular. */
+export function pedestalIsRound(elements: Elements, el: BimElement): boolean {
+  return elementTypeValue(elements, el, STRUCT_KEYS.pedestalShape) === "round";
+}
 
 /** A pad footing as the frame reads it; null when it has no point placement with a level. */
 function readFooting(placementOf: PlacementOf, k: ComponentElement): FrameFooting | null {
@@ -224,6 +244,27 @@ function readFooting(placementOf: PlacementOf, k: ComponentElement): FrameFootin
   if (!at || p?.kind !== "point") return null;
   const stated = readFootingOutline(k.values);
   return { id: k.id, label: nameOf(k, k.typeName || k.id), levelId: p.levelId, position: k.position, size: k.size, rotationDeg: k.rotationDeg, topZMm: at.z0 + p.offsetMm, ...(stated.kind === "ok" ? { outline: stated.points } : {}) };
+}
+
+/**
+ * A foundation pedestal as the frame reads it: it stands from its placement offset (its bottom) up by its stated
+ * `struct.pedestal_height_mm`. Null with no point placement or no positive height: a pedestal without one has no top
+ * for a column to bear on.
+ */
+function readPedestal(elements: Elements, placementOf: PlacementOf, k: ComponentElement): FrameFooting | null {
+  const at = placementOf(k);
+  const p = at?.p;
+  if (!at || p?.kind !== "point") return null;
+  const height = pedestalHeightMm(elements, k);
+  if (height === null) return null;
+  const baseZMm = at.z0 + p.offsetMm;
+  const round = pedestalIsRound(elements, k);
+  return { id: k.id, label: nameOf(k, k.typeName || k.id), levelId: p.levelId, position: k.position, size: k.size, rotationDeg: k.rotationDeg, topZMm: baseZMm + height, pedestal: { baseZMm, round } };
+}
+
+/** A bearing foundation element: a pad footing or a pedestal. */
+function readBearing(elements: Elements, placementOf: PlacementOf, k: ComponentElement): FrameFooting | null {
+  return isFooting(k) ? readFooting(placementOf, k) : isPedestal(k) ? readPedestal(elements, placementOf, k) : null;
 }
 
 function read(elements: Elements): Frame {
@@ -261,8 +302,8 @@ function read(elements: Elements): Frame {
   }
 
   for (const k of elementsOfKind(elements, "component")) {
-    if (!isFooting(k)) continue;
-    const footing = readFooting(placementOf, k);
+    if (!isFooting(k) && !isPedestal(k)) continue;
+    const footing = readBearing(elements, placementOf, k);
     if (footing) footings.push(footing);
     else unplaced.push(k.id);
   }
@@ -322,13 +363,15 @@ interface SupportInputs {
   readonly levels: readonly BimElement[];
   readonly columns: readonly BimElement[];
   readonly components: readonly BimElement[];
+  /** A pedestal's height and shape may come from its type, so a type edit rereads the supports. */
+  readonly types: readonly BimElement[];
 }
 
 const supportsByRecord = new WeakMap<Elements, FrameSupports>();
 /** The last supports read, the record it was for, and the element objects it was read from. */
 let lastSupports: { readonly record: WeakRef<Elements>; readonly inputs: SupportInputs; readonly supports: FrameSupports } | null = null;
 
-const SUPPORT_KINDS = ["level", "column", "component"] as const;
+const SUPPORT_KINDS = ["level", "column", "component", "element_type"] as const;
 
 const sameObjects = (a: readonly BimElement[], b: readonly BimElement[]) => a.length === b.length && a.every((el, i) => el === b[i]);
 
@@ -354,9 +397,9 @@ export function frameSupportsOf(model: Pick<ModelState, "elements">): FrameSuppo
     supportsByRecord.set(elements, last.supports);
     return last.supports;
   }
-  const inputs: SupportInputs = { levels: elementsOfKind(elements, "level"), columns: elementsOfKind(elements, "column"), components: elementsOfKind(elements, "component") };
+  const inputs: SupportInputs = { levels: elementsOfKind(elements, "level"), columns: elementsOfKind(elements, "column"), components: elementsOfKind(elements, "component"), types: elementsOfKind(elements, "element_type") };
   let supports: FrameSupports;
-  if (last && sameObjects(last.inputs.levels, inputs.levels) && sameObjects(last.inputs.columns, inputs.columns) && sameObjects(last.inputs.components, inputs.components)) {
+  if (last && sameObjects(last.inputs.levels, inputs.levels) && sameObjects(last.inputs.columns, inputs.columns) && sameObjects(last.inputs.components, inputs.components) && sameObjects(last.inputs.types, inputs.types)) {
     supports = last.supports;
   } else {
     const levels = levelRows(elements);
@@ -368,7 +411,7 @@ export function frameSupportsOf(model: Pick<ModelState, "elements">): FrameSuppo
     }
     const footings: FrameFooting[] = [];
     for (const k of inputs.components) {
-      const footing = k.kind === "component" && isFooting(k) ? readFooting(placementOf, k) : null;
+      const footing = k.kind === "component" ? readBearing(elements, placementOf, k) : null;
       if (footing) footings.push(footing);
     }
     supports = { columns, footings, columnById: new Map(columns.map((c) => [c.id, c])) };

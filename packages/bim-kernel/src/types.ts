@@ -1,3 +1,4 @@
+import type { StraightSliderAttachment } from "./straight-slider";
 import type { DrawingItem, SheetProps, ViewProps, ViewTemplateElement, ViewType, Viewport } from "./documents";
 import { readStoredPackPins } from "./packs/pin";
 
@@ -655,6 +656,8 @@ export interface ElementTypeElement extends ModelElementBase, ValuedCore {
 /** A placed instance of a part type, hosted to a level. */
 export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly kind: "part";
+  /** Optional child-owned named slider relation, separate from its actual parked geometry. */
+  readonly straightSlider?: StraightSliderAttachment;
   readonly typeId: ElementId;
   readonly levelId: ElementId;
   /** Insertion point in plan. Authored. */

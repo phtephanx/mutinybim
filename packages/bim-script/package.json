@@ -34,6 +34,12 @@
     "@permitzip/bim-pack-structural": "*",
     "@permitzip/bim-pack-thermal": "*",
     "@permitzip/bim-units": "*",
-    "zod": "^4.0.0"
+    "zod": "^4.0.0",
+    "@permitzip/bim-moves": "*"
+  },
+  "peerDependenciesMeta": {
+    "@permitzip/bim-moves": {
+      "optional": true
+    }
   }
 }

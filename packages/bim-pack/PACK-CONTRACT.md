@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.14.0
+# MutinyBIM pack contract, version 1.15.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`
@@ -1038,6 +1038,15 @@ own words. Every name is trade-neutral.
   members; `withoutDropped` takes a dropped member off a link and a dropped link's name off the
   parts, and drops a link whose source is dropped (`linksLostWith` gives the reason for the report).
 
+- 1.15.0 (Dec 20 2026), additive. The viewer and travel checker share
+  `ElementKindItem.displaySupplement` for stair guards, posts and top risers.
+  The checker requests the whole body. A missing supplement leaves the
+  stair unresolved. `ElementKindItem.moveObstacle` can identify an analysis
+  reference or give a reason a record remains unresolved. A provider may set
+  `ClassSolidPart.resolvedSection` for a known section. Drawing fallbacks
+  cannot establish clearance. These three fields describe derived geometry.
+  Packs that rely on them should require `^1.15.0`.
+
 - 1.14.0 (Dec 19 2026), additive: `kernel.section_parameter` (`SECTION_PARAMETER_POINT`). A pack
   parameter that names a column's or beam's section is authoritative: `set_element_values` setting
   it asks the row what the section is, stores its designation and redraws the member from it in the
@@ -1160,4 +1169,5 @@ own words. Every name is trade-neutral.
 - 1.11.0: round 13.
 - 1.12.0: round 14.
 - 1.13.0: round 15.
-- 1.14.0: IFC occurrence subtypes and synthetic-object placement (this file).
+- 1.14.0: IFC occurrence subtypes and synthetic-object placement.
+- 1.15.0: travel evidence and supplemental geometry (this file).

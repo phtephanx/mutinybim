@@ -386,7 +386,7 @@ describe("c5x struct.footing_unsupported", () => {
     const after: ModelState = { ...model, elements: rest };
     // The edit's scope is the removed footing alone (it has no box any more).
     const flagged = (set: PackSet) => runPackLint(after, set, { ids: ["F2B"] }).filter((f) => f.rule === "struct.footing_unsupported").map((f) => f.elementIds.join(","));
-    expect(FOOTING_UNSUPPORTED_RULE.reads).toEqual(["component", "column", "level"]);
+    expect(FOOTING_UNSUPPORTED_RULE.reads).toEqual(["component", "column", "level", "element_type"]);
     expect(flagged(SET)).toEqual(["C2B"]);
     // The same rule without `reads` (the old contract) leaves C2B unflagged until someone touches it.
     const noReads = definePack({ id: "nreads", name: "No reads", version: "1.0.0", kernel: "^1.2.0" }, [contribute(LINT_RULE_POINT, [{ ...FOOTING_UNSUPPORTED_RULE, id: "nreads.footing_unsupported", pack: "nreads", reads: undefined }])]);

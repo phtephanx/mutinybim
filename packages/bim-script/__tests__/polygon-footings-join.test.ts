@@ -502,6 +502,8 @@ describe("polygon footings and join", () => {
       expect(comp(m, "A").values).toMatchObject({ "struct.footing_joined_from": "B" });
       expect(comp(m, "A").values?.["struct.footing_thickness_mm"]).toBeCloseTo(24 * IN, 6);
       expect(readField(m, "A", "footing_shape")).toMatch(/Polygonal|Rectangular/);
+      expect(readField(m, "A", "thickness")).toBeNull();
+      expect(readField(m, "A", "bottom_steps")).toMatch(/^Stepped: .*18.*24/);
       // The concrete before, as two footings, counted the 8 sq ft overlap at both depths.
       expect(((vol(m0, "A")! + vol(m0, "B")!) * 1e9 - result.volumeMm3)).toBeCloseTo(8 * 18 * SQ_FT_MM2 * IN, -1);
     });

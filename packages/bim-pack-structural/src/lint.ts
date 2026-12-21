@@ -19,7 +19,7 @@ import { beamsUnderPost, nameOf } from "./member-checks";
  */
 
 export const FOOTING_UNSUPPORTED_RULE_ID = "struct.footing_unsupported";
-export const FOOTING_UNSUPPORTED_RULE_VERSION = 2;
+export const FOOTING_UNSUPPORTED_RULE_VERSION = 3;
 export const COLUMN_ON_BEAM_RULE_ID = "struct.column_on_beam";
 /** The rule's one severity: its declaration and its findings both read it, so changing it here changes both. */
 export const COLUMN_ON_BEAM_SEVERITY: StructFinding["severity"] = "warning";

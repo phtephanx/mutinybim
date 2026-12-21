@@ -1,7 +1,8 @@
+import { PARTS_SAVED_SLIDER_FEATURE, savedSliderProblem, sliderOwners, storedSliderParentRef } from "../straight-slider";
 import { refuse, registerEditHook } from "../command-core";
 import { stepAllowed, type SchemaStep } from "../schema-version/registry";
 import { legacyLinkShape, type ServiceLink } from "../connections/types";
-import { LEGACY_PART_CONNECTOR_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, storedFormulas, type PartConnector } from "../parts";
+import { LEGACY_PART_CONNECTOR_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_DATUM_FRAMES_FEATURE, storedFormulas, type PartConnector } from "../parts";
 import type { BimElement, ElementId, PartTypeElement } from "../types";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "../part-model/formula";
 import { activeServiceRegistry, connectorDomainIds, isBearingPort, isMemberPort, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
@@ -22,8 +23,8 @@ import { PARTS_POSITION_VALUES_FEATURE } from "../part-model/clearance";
  * policy gated record steps use (`schema-version/registry.ts`). Ids a record
  * already carried pass untouched, so a newer peer's kind round-trips.
  *
- * Undo restores stored records exactly and is decided with no upgrades; the
- * gate stands aside for it too.
+ * Undo restores stored records exactly and is decided with no upgrades.
+ * Capability checks stand aside, but undo cannot strand a saved slider.
  */
 
 /** Probe the upgrade policy for one feature through its public step check. A null feature answers "not inside undo". */
@@ -269,6 +270,12 @@ const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
 /** Part type capabilities written only when every connected peer advertises the corresponding protocol feature. */
 function checkPartTypeFeatures(next: PartTypeElement, prior: BimElement | undefined): void {
   const def = next.definition;
+  // Also guard removal: an old part editor's whole replacement must not
+  // strip a newer datum simply because it could not read that field.
+  const priorFrames = prior?.kind === "part_type" ? prior.definition.datumFrames ?? [] : [];
+  if (!sameJson(def.datumFrames ?? [], priorFrames) && !peerReadsServiceFeature(PARTS_DATUM_FRAMES_FEATURE)) {
+    refuse("invalid_value", `${recordName(next)}'s named datum frames can't be changed from this older model version. Update the server and connected peers before editing datum frames`, [next.id]);
+  }
   for (const gate of PART_FEATURE_GATES) {
     if (!gate.needed(def)) continue;
     if (prior?.kind === "part_type" && gate.unchanged(def, prior.definition)) continue;
@@ -288,7 +295,43 @@ function linkForPeer(working: Record<string, BimElement>, next: ServiceLink, pri
 }
 
 function checkTouched(base: Readonly<Record<string, BimElement>>, working: Record<string, BimElement>, touchedIds: readonly ElementId[]): void {
-  if (decidingUndo()) return;
+  const undo = decidingUndo();
+  // Check the edited draft: paired removal and explicit detach are allowed.
+  // A newer child may reference a part an earlier undo would remove.
+  const removedParts = new Set(touchedIds.filter(id => base[id]?.kind === "part" && working[id]?.kind !== "part"));
+  let owners: ReturnType<typeof sliderOwners> | undefined;
+  for (const ref of removedParts) {
+    owners ??= sliderOwners(working);
+    const child = owners.get(ref)?.[0];
+    if (child) {
+      refuse(undo ? "undo_refused" : "has_dependents", `Detach "${child.id}"'s saved slider before deleting its parent "${ref}".`, [ref, child.id]);
+    }
+  }
+  if (undo) {
+    // An inverse can reclaim a frame now in use or turn a later edge into
+    // a cycle. Check changed edges against the complete restored draft,
+    // leaving unrelated edits to historic unresolved records undoable.
+    for (const id of touchedIds) {
+      const restored = working[id];
+      if (restored?.kind !== "part" || !restored.straightSlider) continue;
+      const ref = storedSliderParentRef(restored);
+      if (typeof ref?.partId !== "string") continue;
+      const prior = base[id];
+      const old = prior?.kind === "part" ? storedSliderParentRef(prior) : null;
+      if (old && old.partId === ref.partId && old.frame === ref.frame) continue;
+      const guide = ref.partId as ElementId;
+      if (working[guide]?.kind !== "part") {
+        refuse("undo_refused", `Can't restore "${id}"'s saved slider because its guide "${guide}" is missing. Restore the guide first.`, [guide, id]);
+      }
+      owners ??= sliderOwners(working);
+      const issue = savedSliderProblem({ elements: working }, id, restored.straightSlider, owners);
+      if (issue) {
+        const conflict = "partId" in issue ? issue.partId as ElementId : guide;
+        refuse("undo_refused", `Can't restore "${id}"'s saved slider: ${issue.reason}. Undo the conflicting attachment first.`, [...new Set([guide, id, conflict])]);
+      }
+    }
+    return;
+  }
   const before = new Map<string, View>();
   const after = new Map<string, View>();
   for (const id of touchedIds) {
@@ -297,6 +340,12 @@ function checkTouched(base: Readonly<Record<string, BimElement>>, working: Recor
     if (next.kind === "part_type") {
       checkConnectors(working, next, base[id]);
       checkPartTypeFeatures(next, base[id]);
+    }
+    if (next.kind === "part") {
+      const prior = base[id];
+      if (!sameJson(next.straightSlider,prior?.kind === "part" ? prior.straightSlider : undefined) && !peerReads(PARTS_SAVED_SLIDER_FEATURE)) {
+        refuse("invalid_value",`${recordName(next)}'s named slider can't be changed by this older model version.`,[next.id]);
+      }
     }
     if (next.kind === "part" && next.connectorDispositions !== undefined) {
       const prior = base[id];

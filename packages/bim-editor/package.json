@@ -640,6 +640,12 @@
     "react-pdf": "^11.1.0",
     "recharts": "^2.15.0 || ^3.0.0",
     "sonner": "^2.0.0",
-    "tailwind-merge": "^3.0.0"
+    "tailwind-merge": "^3.0.0",
+    "@permitzip/bim-moves": "*"
+  },
+  "peerDependenciesMeta": {
+    "@permitzip/bim-moves": {
+      "optional": true
+    }
   }
 }

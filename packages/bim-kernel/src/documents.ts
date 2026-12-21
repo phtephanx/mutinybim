@@ -763,6 +763,7 @@ export function viewportHasTitle(title: ViewportTitle | undefined): boolean {
 }
 /** Peers that store per-view hidden element lists (`ViewProps.hiddenElementIds`). */
 export const VIEW_HIDDEN_ELEMENTS_FEATURE = "views:hidden_elements";
+export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {
