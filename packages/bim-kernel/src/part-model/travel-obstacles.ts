@@ -35,7 +35,11 @@ export function unloadedMeshBoundsMm(model: ModelState, part: PartInstance) {
   const info = meshFileInfoOf(file);
   if (file?.id !== body.fileId || !info || info.digest !== body.contentHash || info.unit !== "mm" || info.format !== MESH_FILE_FORMAT) return null;
   const box = info.bounds;
-  if (!box || ![0, 1, 2].every(i => Number.isFinite(box.min?.[i]) && Number.isFinite(box.max?.[i]) && box.max[i]! > box.min[i]!)) return null;
+  if (!box || !Array.isArray(box.min) || !Array.isArray(box.max) || box.min.length !== 3 || box.max.length !== 3) return null;
+  for (const axis of [0, 1, 2] as const) {
+    const lo = box.min[axis], hi = box.max[axis];
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return null;
+  }
   const vertices = placedBox(part, partBaseMm(model, part), box);
   if (!vertices.every(v => v.every(Number.isFinite))) return null;
   const { min, max } = boundsOf(vertices);

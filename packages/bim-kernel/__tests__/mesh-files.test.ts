@@ -269,6 +269,11 @@ describe("loading a model's mesh files", () => {
     expect(span?.max.y).toBeCloseTo(4000, 2);
     expect(span?.min.z).toBeCloseTo(500, 2);
     expect(span?.max.z).toBeCloseTo(1500, 2);
+    // A malformed remote record cannot be used to rule out a nearby obstacle.
+    for (const max of [[1000, 1000], [1000, 1000, 0], [1000, Infinity, 1000], [1000, 1000, 1000, 1000]]) {
+      const record = { ...meshFileRecord(i), mesh: { ...i, bounds: { ...i.bounds, max } } };
+      expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [record.id]: record } }, part)).toBeNull();
+    }
     const other = meshFileRecord(meshFileOf(checked(cube(500))).info);
     expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [meshFileId(i.digest)]: other } }, part)).toBeNull();
     expect(meshFileBodies.add(i.digest, bytes)).toBeNull();

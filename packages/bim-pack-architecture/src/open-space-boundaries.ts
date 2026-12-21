@@ -80,19 +80,25 @@ function region(el: BimElement, level: Level, levels: ReturnType<typeof coverage
     outline = el.outline;
     holes = p?.holes;
   }
-  if (!Array.isArray(outline) || outline.length > 128 || outline.some(p => !p) || outlineProblem(outline)) return `Check the outline of ${el.id}. Use up to 128 corners.`;
+  const invalid = `Check the outline of ${el.id}. Use up to 128 corners.`;
+  if (!Array.isArray(outline) || outline.length > 128) return invalid;
   // Keep the original edge indices, even on a clockwise ring.
   const overrides = parseEdgeBoundaryOverrides(el);
   const edges: Edge[] = [];
+  let around = 0;
   for (const [i, start] of outline.entries()) {
-    const end = outline[(i + 1) % outline.length]!;
-    if (overrides.has(String(i)) || distance(start, end) === 0) continue;
-    edges.push({ start, end });
+    const end = outline[(i + 1) % outline.length];
+    if (!start || !end) return invalid;
+    const length = distance(start, end);
+    around += length;
+    if (!overrides.has(String(i)) && length > 0) edges.push({ start, end });
   }
+  if (outlineProblem(outline)) return invalid;
   // Redundant vertices must not split a usable run into short fragments.
   // On a slanted side such a vertex is rounded to the grid.
   for (let i = edges.length - 1; i >= 0 && edges.length > 1; i--) {
-    const prev = edges[(i + edges.length - 1) % edges.length]!, next = edges[i]!;
+    const prev = edges[(i + edges.length - 1) % edges.length], next = edges[i];
+    if (!prev || !next) return invalid;
     const first = sub(prev.end, prev.start), chord = sub(next.end, prev.start);
     if (distance(prev.end, next.start) === 0 && dot(first, sub(next.end, next.start)) > 0 &&
         Math.abs(cross(chord, first)) <= GRID_MM * distance(prev.start, next.end)) {
@@ -100,7 +106,6 @@ function region(el: BimElement, level: Level, levels: ReturnType<typeof coverage
       edges.splice(i, 1);
     }
   }
-  const around = outline.reduce((sum, p, i) => sum + distance(p, outline[(i + 1) % outline.length]!), 0);
   return { id: el.id, kind: el.kind, outline, holes, edges, around };
 }
 
@@ -224,7 +229,8 @@ export function checkOpenSpaceBoundaries(model: ModelState, spec: OpenSpaceBound
     if (!present(el) || el.id !== id) return unknown(`Read a current room or space for ${id}.`);
     const item = region(el, level, levels);
     if (typeof item === "string") return unknown(item);
-    if (regions.length && regions[0]!.kind !== item.kind) return unknown("Check rooms and engineering spaces separately.");
+    const first = regions[0];
+    if (first && first.kind !== item.kind) return unknown("Check rooms and engineering spaces separately.");
     regions.push(item);
   }
 

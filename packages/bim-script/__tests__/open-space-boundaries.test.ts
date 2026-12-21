@@ -143,6 +143,16 @@ it("withholds the result for missing or invalid subjects, missing floor, staged 
   expect(await check(m.head)).toMatchObject(unknown);
 });
 
+it("withholds the question when a saved outline skips a corner", async () => {
+  const { head } = pair();
+  const area = head.elements.a;
+  if (area?.kind !== "space" || area.bounds.kind !== "outline") throw new Error("Missing first space");
+  const outline = [...area.bounds.outline];
+  delete outline[1];
+  const broken = { ...area, bounds: { ...area.bounds, outline } };
+  expect(await check({ ...head, elements: { ...head.elements, a: broken } })).toMatchObject(unknown);
+});
+
 it("keeps a continuous edge across redundant vertices and reversed winding", async () => {
   const east = [...rect(3000, 6000), { x: 3000, y: 1800 }, { x: 3000, y: 500 }].reverse();
   expect(await check(pair({ east }).head)).toMatchObject(question(3000));

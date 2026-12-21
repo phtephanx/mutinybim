@@ -796,7 +796,8 @@ describe("examples: every showcase script runs through the core tools", () => {
   }, 120_000);
 
   it("room-split reviews a door on A-101 and an open pair through the same core tools", async () => {
-    const source = KIT_EXAMPLE_SOURCES["room-split"]!;
+    const source = KIT_EXAMPLE_SOURCES["room-split"];
+    if (!source) throw new Error("Missing room-split example");
     const review = async (start: ModelState) => {
       const result = await runScriptThroughCoreTools(start, source, { repoRoot: REPO_ROOT, apply: false, acceptReports: true });
       expect(result.ok).toBe(true);
