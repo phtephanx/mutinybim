@@ -10,6 +10,7 @@
 import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
 import { createShowcaseDemoModel } from '@permitzip/bim-first-party/seed'
 import { executeCommand, withUpgradePolicy, type Command, type ModelState, type PartInstance, type PartTypeElement } from '@permitzip/bim-kernel'
+import { collectPlacedLuminaires } from '@permitzip/bim-pack-electrical'
 import { displayText, inspectorSections, planParameterEdit, storedValue } from '../src/editor/inspector/parameter-model'
 import { syncLuminaireEmergencyEdits } from '../src/editor/electrical/emergency-sync'
 import { buildSceneLightEmitters } from '../src/editor/electrical/photometrics-heatmap'
@@ -28,6 +29,32 @@ function run(model: ModelState, cmd: Command): ModelState {
 }
 
 describe('PartInspector pack parameters & unified emergency fixture sync', () => {
+  it.each([0, 0.08])('uses the resolved emergency head output in both blackout views at a ballast factor of %s', (factor) => {
+    const model = run(createShowcaseDemoModel(), {
+      type: 'set_element_values',
+      elementIds: ['lt-214'],
+      values: {
+        'electrical.emergency_role': 'emergency_heads',
+        'electrical.emergency_mode': 'inverter',
+        'electrical.emergency_ballast_factor': factor,
+      },
+    })
+    const photo = collectPlacedLuminaires(model).find((l) => l.id === 'lt-214')?.photo
+    expect(photo).toMatchObject({ isEmergency: true, isEmergencyOnly: true, emergencyScale: factor })
+    const emitters = buildSceneLightEmitters(model)
+    const ids = emitters.map((emitter) => emitter.id)
+    expect(ids).not.toContain('lt-214:sign')
+    expect(ids).toEqual(expect.arrayContaining(['exit-1:sign', 'exit-2:sign', 'exit-2:em-heads']))
+    expect(ids).not.toContain('exit-1:em-heads')
+    const heads = emitters.find((e) => e.id === 'lt-214:em-heads')
+    expect(heads).toMatchObject({
+      activeInNormal: false,
+      activeInBlackout: factor > 0,
+      blackoutScale: factor,
+      blackout90MinScale: factor,
+    })
+  })
+
   it('renders Photometrics and Emergency Egress pack parameters on F2-18 (lt-214) and syncs toggles immediately to 3D blackout emitters', () => {
     let model = createShowcaseDemoModel()
     const part = model.elements['lt-214'] as PartInstance
@@ -59,7 +86,8 @@ describe('PartInspector pack parameters & unified emergency fixture sync', () =>
     if ('problem' in planOn) return
     const syncedOn = syncLuminaireEmergencyEdits(part, pt.definition, planOn.values, planOn.packValues)
     expect(syncedOn.partValues).toEqual({ emergency: true, emergency_mode: 'switched' })
-    expect(syncedOn.packValues).toEqual({ 'electrical.emergency_mode': 'battery_pack', 'electrical.egress_fixture': true })
+    // No source was chosen, so none is stored: the battery pack is only an inferred default (no egress credit).
+    expect(syncedOn.packValues).toEqual({ 'electrical.emergency_mode': null, 'electrical.egress_fixture': true })
 
     model = run(model, { type: 'set_parameters', id: part.id, scope: 'instance', values: syncedOn.partValues })
     model = run(model, { type: 'set_element_values', elementIds: [part.id], values: syncedOn.packValues })
@@ -67,6 +95,10 @@ describe('PartInspector pack parameters & unified emergency fixture sync', () =>
     const emitterOn = buildSceneLightEmitters(model).find((e) => e.id === 'lt-214')!
     expect(emitterOn.activeInBlackout).toBe(true)
     expect(emitterOn.blackoutScale).toBeGreaterThan(0)
+    // Its branch is described as an emergency circuit, so the calc infers that source for display, without credit.
+    const photoOn = collectPlacedLuminaires(model).find((l) => l.id === 'lt-214')!.photo
+    expect(photoOn.emergencyMode).toBe('generator_circuit')
+    expect(photoOn.emergencyRating.source).toBe('inferred')
 
     // 2. User switches Emergency power source to generator_circuit
     const pGen = model.elements['lt-214'] as PartInstance
@@ -83,8 +115,11 @@ describe('PartInspector pack parameters & unified emergency fixture sync', () =>
     model = run(model, { type: 'set_element_values', elementIds: [part.id], values: syncedGen.packValues })
     const emitterGen = buildSceneLightEmitters(model).find((e) => e.id === 'lt-214')!
     expect(emitterGen.activeInBlackout).toBe(true)
-    // Generator circuit runs at full maintained output (higher blackoutScale than battery pack)
-    expect(emitterGen.blackoutScale ?? 0).toBeGreaterThan(emitterOn.blackoutScale ?? 0)
+    // Choosing the source declares it; the output matches the inferred circuit.
+    const photoGen = collectPlacedLuminaires(model).find((l) => l.id === 'lt-214')!.photo
+    expect(photoGen.emergencyMode).toBe('generator_circuit')
+    expect(photoGen.emergencyRating.source).toBe('declared')
+    expect(emitterGen.blackoutScale).toBe(emitterOn.blackoutScale)
 
     // 3. User toggles OFF via Emergency power source = none -> clears both pack & control fields
     const pOff = model.elements['lt-214'] as PartInstance

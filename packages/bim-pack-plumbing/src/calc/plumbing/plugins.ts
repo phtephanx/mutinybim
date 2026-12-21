@@ -6,6 +6,7 @@ import { PLUMBING_CODE_CALCS } from "./code-calcs";
 import { DRAINAGE_CALCS } from "./drainage-checks";
 import { gasSystemCalc } from "./gas-system";
 import { sizeSystemCalc } from "./system-sizing";
+import { serviceDemandCalc } from "./service-demand";
 
 /**
  * Pipe calcs on the plugin interface, calling the kernel's hydraulics
@@ -99,4 +100,4 @@ export const pipeSystemCalc = defineCalc({
   },
 });
 
-export const PLUMBING_CALCS = [waterFrictionCalc, pipeSystemCalc, ...PLUMBING_CODE_CALCS, gasSystemCalc, sizeSystemCalc, ...DRAINAGE_CALCS] as const;
+export const PLUMBING_CALCS = [waterFrictionCalc, pipeSystemCalc, ...PLUMBING_CODE_CALCS, gasSystemCalc, sizeSystemCalc, serviceDemandCalc, ...DRAINAGE_CALCS] as const;

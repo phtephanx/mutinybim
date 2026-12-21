@@ -8,6 +8,7 @@
  * the session, which sends notifications/tools/list_changed). Raising the
  * budget or adding a core tool is the maintainer's call, never a test edit.
  */
+import { assertBudget, toolBudget } from "../scripts/budgets";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -73,7 +74,43 @@ describe("core-tool-budget", () => {
     try {
       const { tools } = await client.listTools();
       expect(tools.map(t => t.name)).toEqual(DEFAULT_LIST);
-      expect(Math.ceil(JSON.stringify(tools).length / 4)).toBeLessThanOrEqual(4_300);
+      assertBudget("Core tools", toolBudget(tools));
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("preserves nonempty inputs in compact listings and enforces omitted limits on calls", async () => {
+    const client = await connect(["views-sheets"]);
+    try {
+      const { tools } = await client.listTools();
+      const schema = (name: string) => tools.find((tool) => tool.name === name)?.inputSchema;
+      for (const { inputSchema } of tools) {
+        const listed = JSON.stringify(inputSchema);
+        expect(listed).not.toMatch(/"(\$schema|maxLength|minItems|maxItems)":|"pattern":"/);
+        expect(listed).not.toContain('"propertyNames":{"type":"string"}');
+        expect(listed).not.toContain(`"maximum":${Number.MAX_SAFE_INTEGER}`);
+      }
+      expect(schema("bim_query_elements")?.properties?.limit).toEqual({ type: "integer", minimum: 1, maximum: 500 });
+      expect(schema("bim_apply_output")?.properties).toMatchObject({
+        label: { type: "string", minLength: 1 },
+        output: { type: "object", additionalProperties: {} },
+        base_revision: { minimum: 0 },
+      });
+      // A property named pattern is a real input, unlike a string schema's pattern keyword.
+      const overrides = schema("bim_set_view_properties")?.properties?.category_overrides;
+      expect(overrides).toHaveProperty("additionalProperties.anyOf.0.properties.pattern.enum", expect.any(Array));
+      expect(overrides).toHaveProperty("additionalProperties.anyOf.0.additionalProperties", false);
+      const result = await client.callTool({
+        name: "bim_apply_output",
+        arguments: {
+          model_id: "demo", base_revision: 0, output_hash: "sha256:" + "0".repeat(64), label: "x".repeat(161),
+          steps: 1, changes: { creates: 1, edits: 0, deletes: 0 }, approval: "ask_every_time",
+        },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("label");
+      expect(JSON.stringify(result.content)).toContain("160");
     } finally {
       await client.close();
     }

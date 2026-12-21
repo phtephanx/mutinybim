@@ -11,6 +11,10 @@ TRADEMARKS.md and packages/bim-ui/assets/LICENSE.md.
 Third-party material included in this repository
 -------------------------------------------------------------------------------
 
+@noble/hashes (synchronous content digests for review receipts)
+  Copyright (c) 2022 Paul Miller. MIT License.
+  https://github.com/paulmillr/noble-hashes (license included in the installed package).
+
 @napi-rs/keyring (CLI credential storage)
   Copyright (c) 2020 N-API for Rust. MIT License.
   https://github.com/Brooooooklyn/keyring-node (licenses included in the installed packages).

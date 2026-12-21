@@ -12,6 +12,7 @@ import { resolveConnectors } from "../parts";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
 import { linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
 import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * How a source's numbered positions are chosen (v1), per link trade: the free
@@ -44,7 +45,7 @@ function lockedRefusal(elements: Readonly<Record<string, BimElement>>, link: Ser
   return positionPolicy(link.trade)?.lockedRefusal?.(elements, link, change) ?? null;
 }
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const memberSchema = z.object({
   elementId: idSchema,
   /** Which connector of the member; may be left out when it has only one the trade can serve. */

@@ -26,6 +26,7 @@ const PAIRS: readonly (readonly [UnitCode, UnitCode])[] = [
   ["ac_ft", "m3"],
   ["gal", "L"],
   ["in4", "cm4"],
+  ["in6", "cm6"],
   ["lb", "kg"],
   ["lbf", "N"],
   ["kip", "kN"],
@@ -74,7 +75,7 @@ const SYSTEM: ReadonlyMap<UnitCode, MeasurementSystem> = (() => {
     out.set(us, "us");
     if (metric !== "kW") out.set(metric, "metric");
   }
-  for (const u of ["cm", "mm3", "mm4", "g", "t", "MPa", "bar", "N/m", "m3/s", "L/min", "kg/s", "cm2", "ohm/km"] as const) out.set(u, "metric");
+  for (const u of ["cm", "mm3", "mm4", "mm6", "g", "t", "MPa", "bar", "N/m", "m3/s", "L/min", "kg/s", "cm2", "ohm/km"] as const) out.set(u, "metric");
   for (const u of ["cmil", "kip.in", "lbf.in", "ft_wc", "inHg", "gph", "gpd", "mgd", "ton_r", "therm/h", "in/ft", "ohm/kft"] as const) out.set(u, "us");
   return out;
 })();

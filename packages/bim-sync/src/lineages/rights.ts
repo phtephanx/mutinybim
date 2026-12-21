@@ -18,7 +18,9 @@ import { lineageCapabilitiesFor, lineageRole, LineageError, LINEAGE_WORDS, type 
  *   only by an edit grant the purpose allows;
  * - a round 8b branch row (no copy row of its own) keeps its rule: whoever
  *   edits its parent edits it;
- * - a copy that is no longer open is read only.
+ * - a copy that is no longer open (merged or closed) is read only; its open
+ *   children still get what the person holds through it, as if it were open,
+ *   so a merged branch never locks the branches started from it.
  *
  * Nothing here gives a right on an ancestor from a right on a child: edit on
  * a copy never reaches its parent. The three acts are checked against the
@@ -138,17 +140,23 @@ export function lineageRights(input: LineageRightsInput): LineageRights {
       if (parentRights.has("read")) relations.push("parent_reader");
       if (parentRights.has("read") && input.responsibleOn?.has(lineage.id)) relations.push("parent_responsible");
       const raises: LineageGrantRaise[] = named.map((capability) => ({ capability }));
-      for (const relation of relations) for (const c of lineageCapabilitiesFor(lineage, relation, raises)) caps.add(c);
+      // Read as open here: the copy's own state is applied below, once, after what it passes down.
+      const asOpen = { role: lineage.role, state: "open" };
+      for (const relation of relations) for (const c of lineageCapabilitiesFor(asOpen, relation, raises)) caps.add(c);
       // A named read / propose / review holds that and read; never more.
       for (const c of direct) {
         caps.add("read");
         caps.add(c);
       }
       if (row.editScope === "parent_editors" && parentRights.has("edit")) for (const c of ["read", "propose", "edit"] as const) caps.add(c);
-      if (lineage.state !== "open") for (const c of [...caps]) if (c !== "read") caps.delete(c);
     }
+    // What the line above passes down: the rights the person holds through it,
+    // as if every copy on the way were open. A merged or closed copy is read
+    // only itself, but its open children keep the rights they had through it.
+    const passedDown = new Set(caps);
+    if (parentRights !== null && lineage.state !== "open") for (const c of [...caps]) if (c !== "read") caps.delete(c);
     out.set(lineage.id, caps);
-    parentRights = caps;
+    parentRights = passedDown;
   }
   return out;
 }

@@ -12,4 +12,5 @@ For building, running or extending MutinyBIM, see the developer docs in
 | --- | --- |
 | [Getting started](getting-started.md) | Making an account, My models, opening and sharing a model, Settings and Ask AI. |
 | [A tour of the editor](editor-tour.md) | The Building Model editor: views, levels, placing, routing and sizing, spaces, schedules, notes, sheets, branches and versions. |
+| [Review a model pull request](review-a-pull-request.md) | Follow commits and comments, compare sheets and models, and check which revisions are ready for approval. |
 | [Connect Claude or another assistant](connect-claude.md) | Connecting Claude, ChatGPT and other assistants to your models, approvals, running an example script, and tool families. |

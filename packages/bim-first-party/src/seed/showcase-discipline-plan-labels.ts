@@ -16,7 +16,7 @@ export const DISCIPLINE_LABELS_GROUP = "group-e106-discipline-labels";
 export const DISCIPLINE_LABELS_SHEET = "sheet-e106-discipline-labels";
 export const DISCIPLINE_LABELS_PANEL = "e106-lp";
 export const DISCIPLINE_LABELS_VIEWS = { power: "view-e106-power", mechanical: "view-e106-mechanical", framing: "view-e106-framing" } as const;
-const PANEL_TYPE = "builtin:panelboard-125-208-1ph@2";
+const PANEL_TYPE = "builtin:panelboard-125-208-1ph@3";
 const WALLS = ["e106-w-s", "e106-w-e", "e106-w-n", "e106-w-w"] as const;
 
 /** The test panel and three discipline views. */

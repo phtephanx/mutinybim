@@ -91,6 +91,38 @@ function lyingFromExtrusion(base: readonly ImportPoint[], along: ImportPoint, hi
 }
 
 /**
+ * Along a possible push every corner must sit at one of two ends. Most
+ * directions on a dense mesh fail within the first few corners. Three
+ * projections farther apart than even the largest allowed end tolerance
+ * cannot share two ends. Survivors still need the actual span and tolerance.
+ */
+export function cornersAtTwoEnds(
+  faces: readonly (readonly ImportPoint[])[],
+  at: (v: ImportPoint) => number,
+  precisionMm: number | undefined,
+): boolean {
+  const widest = levelTolerance(precisionMm, Infinity);
+  let first: number | undefined, second: number | undefined;
+  let min = Infinity, max = -Infinity;
+  for (const face of faces) for (const v of face) {
+    const t = at(v);
+    if (first === undefined) first = t;
+    else if (Math.abs(t - first) > widest) {
+      if (second === undefined) second = t;
+      else if (Math.abs(t - second) > widest) return false;
+    }
+    min = Math.min(min, t);
+    max = Math.max(max, t);
+  }
+  if (!(max - min > EPS_MM)) return false;
+  const tolerance = levelTolerance(precisionMm, max - min);
+  return faces.every((face) => face.every((v) => {
+    const t = at(v);
+    return Math.abs(t - min) <= tolerance || Math.abs(t - max) <= tolerance;
+  }));
+}
+
+/**
  * A right prism lying level, from faces: a level direction along which every corner is at one of two ends. In the frame
  * (across, up, along) it is an upright prism, so the upright reader finds its cross-section from the faces at one end
  * and checks every face against it, as it does standing up: on an end or one side, facing out, each covered once.
@@ -112,16 +144,8 @@ function lyingFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: num
       const key = `${Math.round(d.x * 1e6)},${Math.round(d.y * 1e6)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      // Every corner at one of two ends along it.
-      let t0 = Infinity, t1 = -Infinity;
       const at = (v: ImportPoint) => (v.x - o.x) * d.x + (v.y - o.y) * d.y;
-      for (const f of faces) for (const v of f) {
-        t0 = Math.min(t0, at(v));
-        t1 = Math.max(t1, at(v));
-      }
-      // Its two ends play the part an upright prism's bottom and top do, so they are read to the file's precision too.
-      const tol = levelTolerance(precisionMm, t1 - t0);
-      if (!(t1 - t0 > EPS_MM) || faces.some((f) => f.some((v) => Math.abs(at(v) - t0) > tol && Math.abs(at(v) - t1) > tol))) continue;
+      if (!cornersAtTwoEnds(faces, at, precisionMm)) continue;
       // (across, up, along) is right-handed: across × up = along. In it the prism stands upright, from t0 to t1.
       const e = { x: -d.y, y: d.x };
       const local = faces.map((f) => f.map((v): ImportPoint => ({ x: (v.x - o.x) * e.x + (v.y - o.y) * e.y, y: v.z - o.z, z: at(v) })));
@@ -161,7 +185,7 @@ function lyingSeated(ring: readonly Vec2[], o: ImportPoint, d: ImportPoint, leng
 }
 
 /** A prism from faces: its outline is the bottom's edge, and then every face must lie on that prism, facing out. */
-function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: number, precisionMm: number | undefined): EvidencePrism | string | null {
+export function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: number, precisionMm: number | undefined): EvidencePrism | string | null {
   if (faces.length < 5) return null;
   // A mesh can have more corners than a function call accepts as arguments.
   let z0 = Infinity, z1 = -Infinity;
@@ -309,7 +333,7 @@ export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], pr
  * out. Null when it doubles back on itself, crosses or touches itself, or has no area. A text when it has more corners
  * than a part keeps.
  */
-function simpleRing(points: readonly Vec2[]): Vec2[] | string | null {
+export function simpleRing(points: readonly Vec2[]): Vec2[] | string | null {
   let ring = points.filter((p, i) => i === 0 || dist(p, points[i - 1]!) > EPS_MM);
   while (ring.length > 1 && dist(ring[0]!, ring[ring.length - 1]!) <= EPS_MM) ring = ring.slice(0, -1);
   // A corner on the straight line between its neighbours, and between them, isn't one. Going back along the line is a spike.

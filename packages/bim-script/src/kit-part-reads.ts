@@ -1,4 +1,4 @@
-import { levelElevationOf, partConnector, planHeadingDeg, resolveConnectors, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { levelElevationOf, partConnector, planHeadingDeg, resolveConnectors, worldConnector, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
@@ -60,6 +60,11 @@ export interface PartConnectorRead {
   /** Plan heading of `direction`, degrees counter-clockwise from east; null when it faces straight up or down. */
   readonly headingDeg: number | null;
   readonly size: { readonly shape: "round"; readonly diameter: Measure } | { readonly shape: "rect"; readonly width: Measure; readonly height: Measure } | { readonly shape: "none" };
+  /**
+   * A rectangular opening's width direction as the part is placed (its mount and rotation applied): a unit vector on
+   * the model's axes, square to `direction`. Null for a round opening, one with no shape, or a type that declares none.
+   */
+  readonly widthAxis: { readonly x: number; readonly y: number; readonly z: number } | null;
   /** The run end or fitting it is joined to, or null when it is open. */
   readonly joinedTo: { readonly elementId: string; readonly port: string } | null;
   /** The part it belongs to. */
@@ -122,6 +127,8 @@ export function partConnectorAt(ctx: ScriptContext, partId: string, connectorId:
       c.shape === "round" && c.diameter !== undefined ? { shape: "round", diameter: mmOf(c.diameter) }
         : c.shape === "rect" && c.width !== undefined && c.height !== undefined ? { shape: "rect", width: mmOf(c.width), height: mmOf(c.height) }
           : { shape: "none" };
+    const declared = c.shape === "rect" ? type.definition.connectors.find((d) => d.id === connectorId)?.widthAxis : undefined;
+    const across = declared ? worldConnector(part, { ...c, direction: declared }).direction : null;
     const link = part.links?.[connectorId];
     const at = { x: w.position.x, y: w.position.y };
     return {
@@ -138,6 +145,7 @@ export function partConnectorAt(ctx: ScriptContext, partId: string, connectorId:
       direction: { x: w.direction.x, y: w.direction.y, z: w.direction.z },
       headingDeg,
       size,
+      widthAxis: across ? { x: across.x + 0, y: across.y + 0, z: across.z + 0 } : null,
       joinedTo: link ? { elementId: link.elementId, port: link.port } : null,
       part: placementRead(model, part),
       ahead(distance: Measure, left?: Measure): PlanPointRead {

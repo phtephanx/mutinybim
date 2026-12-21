@@ -239,9 +239,6 @@ describe("stacked-runs spatial part grid and multi-trade parity (#1068)", () => 
     const small = buildWallClusterWorkload(500);
     const large = buildWallClusterWorkload(2000);
 
-    // Warm up JIT once before measuring.
-    computePlanRunLayout(small.input);
-
     const measure = (input: StackedRunLayoutInput) => {
       const t0 = performance.now();
       const layout = computePlanRunLayout(input);
@@ -249,8 +246,28 @@ describe("stacked-runs spatial part grid and multi-trade parity (#1068)", () => 
       return { layout, ms };
     };
 
-    const res500 = measure(small.input);
-    const res2000 = measure(large.input);
+    // One sample of each size is at the mercy of a shared runner: a pause
+    // during the 500-group run alone once pushed the ratio past 10 while the
+    // 2,000-group run still met its absolute limit. Warm up both sizes, then
+    // take the median of interleaved rounds so one slow sample cannot decide
+    // the ratio. Quadratic work still shows in every round, so the median
+    // keeps catching it.
+    computePlanRunLayout(small.input);
+    computePlanRunLayout(large.input);
+
+    const ROUNDS = 5;
+    const samples500: ReturnType<typeof measure>[] = [];
+    const samples2000: ReturnType<typeof measure>[] = [];
+    for (let round = 0; round < ROUNDS; round++) {
+      samples500.push(measure(small.input));
+      samples2000.push(measure(large.input));
+    }
+    const medianOf = (samples: readonly ReturnType<typeof measure>[]) => {
+      const sorted = [...samples].sort((a, b) => a.ms - b.ms);
+      return sorted[Math.floor(sorted.length / 2)]!;
+    };
+    const res500 = medianOf(samples500);
+    const res2000 = medianOf(samples2000);
 
     expect(res500.layout.groups).toHaveLength(500);
     expect(res2000.layout.groups).toHaveLength(2000);
@@ -268,6 +285,7 @@ describe("stacked-runs spatial part grid and multi-trade parity (#1068)", () => 
     }
 
     // 4x increase in both groups and parts (O(G*P) would be ~16x; O(N+G) is ~4x).
+    // Compare medians, not single samples.
     const ratio = res2000.ms / Math.max(res500.ms, 0.5);
     expect(ratio).toBeLessThan(10);
     expect(res2000.ms).toBeLessThan(1000);

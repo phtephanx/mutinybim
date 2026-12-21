@@ -2,6 +2,7 @@ import { z } from "zod";
 import { pipeDims } from "./pipe/specs";
 import { sizeLabel } from "./rules";
 import type { RunSize } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Run insulation: a wrap outside, or a liner inside.
@@ -169,18 +170,18 @@ export function insulatedSizeLabel(size: RunSize, insulation: RunInsulation | un
 export const runInsulationCommandSchemas = [
   z.object({
     type: z.literal("set_run_insulation"),
-    elementId: z.string().min(1).max(200),
+    elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH),
     /** Null takes it off. */
     insulation: runInsulationSchema.nullable(),
     scope: z.enum(["piece", "run", "system"]),
   }),
   z.object({
     type: z.literal("set_pipe_insulation"),
-    systemId: z.string().min(1).max(200),
+    systemId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH),
     /** What the edit does, in words, for the approval card and history. */
     label: z.string().trim().min(1).max(160).optional(),
     pieces: z
-      .array(z.object({ segmentId: z.string().min(1).max(200), insulation: runInsulationSchema.nullable() }))
+      .array(z.object({ segmentId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH), insulation: runInsulationSchema.nullable() }))
       .min(1)
       .max(2000),
   }),

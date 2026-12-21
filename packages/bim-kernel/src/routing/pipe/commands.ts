@@ -13,6 +13,7 @@ import type { MepSystem, RunFitting, RunPoint, RunSegment } from "../types";
 import { MAX_PITCH_IN_PER_FT, gradeRule, inPerFtLabel, isGravity, minSlopeFor, serviceOf } from "./design";
 import { isPumpedSegment, nominalInOf, slopeInPerFt, slopeMeets } from "./gravity";
 import { jointIssue, pipeParams } from "./families";
+import { ELEMENT_ID_MAX_LENGTH } from "../../ids";
 
 /**
  * Pipe commands:
@@ -23,7 +24,7 @@ import { jointIssue, pipeParams } from "./families";
  *   drip leg, test tee) on a pipe at a distance along it; the pipe stays one piece.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const paramsSchema = z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)]));
 
 export const pipeCommandSchemas = [

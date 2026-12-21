@@ -16,6 +16,8 @@ export interface IfcImportInput extends IfcReadOptions {
   readonly reviewedPipeSlopeGroups?: PlanImportOptions["reviewedPipeSlopeGroups"];
   readonly registry?: PlanImportOptions["registry"];
   readonly rules?: PlanImportOptions["rules"];
+  /** Convert products shaped by a free-form mesh, naming their mesh files (`plan.meshFiles`) for the caller to keep. */
+  readonly meshFiles?: boolean;
 }
 
 /** Read and plan in one step (tests, drills, the perf row; the model server reads in a worker thread first). */
@@ -23,6 +25,6 @@ export function importIfc(text: string, input: IfcImportInput): IfcImportPlan & 
   const t0 = performance.now();
   const source = readIfcSource(text, input);
   const t1 = performance.now();
-  const plan = planIfcImport(source, { model: input.model, referenceId: input.referenceId, sourceKey: input.sourceKey, ...(input.registry ? { registry: input.registry } : {}), ...(input.rules ? { rules: input.rules } : {}), ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}) });
+  const plan = planIfcImport(source, { model: input.model, referenceId: input.referenceId, sourceKey: input.sourceKey, ...(input.registry ? { registry: input.registry } : {}), ...(input.rules ? { rules: input.rules } : {}), ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}), ...(input.meshFiles ? { meshFiles: true } : {}) });
   return { ...plan, readMs: t1 - t0, planMs: performance.now() - t1 };
 }

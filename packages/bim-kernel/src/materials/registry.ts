@@ -1,3 +1,4 @@
+import { parseHexColor } from "./luminance";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { BimElement, MaterialLayerSet, ModelState } from "../types";
@@ -143,11 +144,7 @@ export function layerSetIn(elements: Elements | undefined | null, ref: unknown, 
   return catalogue.get(trimmed) ?? (elements ? projectLayerSetOf(elements, trimmed) : null);
 }
 
-/** Parse a #rrggbb string to a 24-bit integer color (0xRRGGBB). */
-export function parseHexColor(hex: string): number | null {
-  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return null;
-  return parseInt(hex.slice(1), 16);
-}
+export { parseHexColor };
 
 /** Convert a material's `planCutFill` to a monochrome greyscale value in [0, 1] (0 = black, 1 = white). */
 export function materialCutGrey(mat: MaterialDef | null | undefined, fallback = 0.82): number {
@@ -162,6 +159,17 @@ export function materialCutGrey(mat: MaterialDef | null | undefined, fallback = 
   return Math.max(0, Math.min(1, lum));
 }
 
+/** An explicit material on this instance overrides its part's individual finishes. */
+export function instanceMaterial(
+  model: Pick<ModelState, "elements">,
+  el: BimElement,
+  packSet: PackSet = activePackSet(),
+): MaterialDef | null {
+  const values = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  const id = values?.[MATERIAL_ID_KEY] ?? values?.material_id;
+  return typeof id === "string" ? materialIn(model.elements, id, packSet) : null;
+}
+
 /**
  * Resolve the active MaterialDef for an element:
  * 1. `el.values["material.id"]` or its element type's `values["material.id"]`
@@ -173,12 +181,8 @@ export function resolveElementMaterial(
   el: BimElement,
   packSet?: PackSet,
 ): MaterialDef | null {
-  const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
-  const directId = directValues?.[MATERIAL_ID_KEY] ?? directValues?.material_id;
-  if (typeof directId === "string") {
-    const found = materialIn(model.elements, directId, packSet ?? activePackSet());
-    if (found) return found;
-  }
+  const direct = instanceMaterial(model, el, packSet);
+  if (direct) return direct;
   if (el.kind === "part") {
     const pt = model.elements[el.typeId];
     const ptRef = pt?.kind === "part_type" ? (pt.definition.typeValues[MATERIAL_ID_KEY] ?? pt.definition.typeValues.material_id) : undefined;

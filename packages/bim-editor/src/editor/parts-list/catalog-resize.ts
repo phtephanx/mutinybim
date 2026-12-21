@@ -31,7 +31,8 @@ function offset(v: Vector, axis: Axis, by: number): Vector {
  */
 export function resizeCatalog(def: Definition, index: number, axis: Axis, side: Side, growthMm: number): Partial<Definition> {
   const original = def.geometry[index]
-  if (!original || !Number.isFinite(growthMm) || growthMm === 0) return {}
+  // A solid pushed along its own direction (a rail brought in from a file) has no face square to an axis to pull.
+  if (!original || original.kind === 'oriented_extrusion' || !Number.isFinite(growthMm) || growthMm === 0) return {}
   const solid = resolveGeometry({ ...def, geometry: [original] })[0]!
   const { min, max } = localBounds([solid])
   const extent = max[axis] - min[axis]

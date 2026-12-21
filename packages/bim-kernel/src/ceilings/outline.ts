@@ -1,4 +1,4 @@
-import { cleanOutline, containsPoint, outlineFault, type OutlineFault } from "../spaces/space-geometry";
+import { cleanOutline, containsPoint, outlineFault, SAME_CORNER_MM, type OutlineFault } from "../spaces/space-geometry";
 import type { Vec2 } from "../types";
 
 /**
@@ -25,6 +25,8 @@ export type HoleFault = OutlineFault | "outside";
 
 /** A hole as it is kept, and what stops it being one: not an outline, or not wholly inside the ceiling's own. */
 export function checkCeilingHole(points: readonly Vec2[], around: readonly Vec2[]): CheckedOutline<HoleFault> {
-  const { outline, fault } = checkCeilingOutline(points);
+  const outline = cleanOutline(points);
+  // Cutouts can be much smaller than rooms. Keep a square of the corner tolerance as the degeneracy floor.
+  const fault = outlineFault(outline, SAME_CORNER_MM ** 2);
   return { outline, fault: fault ?? (outline.every((p) => containsPoint(around, p)) ? null : "outside") };
 }

@@ -68,6 +68,33 @@ export function ancestorAnchor(lookup: LineageLookup, from: string, to?: string)
   return { lineageId: link.lineage.id, revision: link.pinnedAt };
 }
 
+/** Where a copy's work goes now: a link of its chain, and the copies above it that already merged on the way there. */
+export interface MergeTargetLink extends LineageChainLink {
+  /** The copy's chain revision of the target's line: where the merged copies (or the copy itself) forked from it. */
+  readonly pinnedAt: number;
+  /** The copies between this one and the target whose work already landed on their own parent, nearest first. Empty: the target is the parent. */
+  readonly merged: readonly Lineage[];
+}
+
+/**
+ * Where `chain[0]`'s work merges into and rebases onto: its parent, or, once
+ * that parent's own work merged into its parent, that one, and so on up
+ * ("re-parent on merge"). `merged(lineage)` says whether a copy's work
+ * landed on its parent; a copy closed without merging stops the walk, so an
+ * abandoned parent stays the target (still closed). Null for the first
+ * lineage. With copies skipped, the three-way base is the copy's own line at
+ * its pin: everything the skipped copies did up to it is already on the
+ * target, so the target's changes since `pinnedAt` and the skipped copies'
+ * changes up to the pin are what may differ from it.
+ */
+export function mergeTarget(chain: readonly LineageChainLink[], merged: (lineage: Lineage) => boolean): MergeTargetLink | null {
+  let i = 1;
+  while (i < chain.length - 1 && merged(chain[i]!.lineage)) i++;
+  const link = chain[i];
+  if (!link || link.pinnedAt === null) return null;
+  return { lineage: link.lineage, pinnedAt: link.pinnedAt, merged: chain.slice(1, i).map((l) => l.lineage) };
+}
+
 /**
  * The nearest lineage both `a` and `b` descend from (either may be it), at
  * the lowest revision either chain pins it: the base of a three-way compare.

@@ -49,6 +49,9 @@ test("battery pair remains independent of both 480 V AC connectors and the movab
 test("counter cutouts leave each bowl open and rough-ins retain their existing routes", () => {
   const lav = SHOWCASE_LAV_UNDERMOUNT.definition;
   const sink = SHOWCASE_SINK_KITCHENETTE.definition;
+  expect(sink.typeValues).toMatchObject({ bowl_length_in: 21, bowl_width_in: 15.75, bowl_depth_in: 7.75, bowl_count: 1 });
+  expect(sink.typeName).toContain("21×15.75×7.75 in bowl");
+  expect(lav.typeValues.bowl_count).toBeUndefined();
   for (const [def, waste] of [[lav, [0, 315, 682]], [sink, [0, 349, 700]]] as const) {
     const resized = { ...def, typeValues: { ...def.typeValues, cw_connection_size: 9.525 } };
     const ports = resolveConnectors(resized);

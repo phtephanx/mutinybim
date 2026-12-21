@@ -20,7 +20,11 @@ describe("Showcase M-301: winter heating duty from the model", () => {
     const { heat, power } = showcaseHeatingDuty(model);
     // Independent check of room 201. Net walls + roof + glazing at the winter dry bulb.
     const delta = 21.1 - (-10);
-    const opaque = (13.331962 * 0.22 + 19.650686 * 0.23 + 35.60004 * 0.17) * delta;
+    // The roof's type declares architecture.roof_standing_seam_r30, whose layers give its U (within 5 % of the
+    // authored 0.17): films 0.17 + 2 mm metal/50 + 220 mm batt/0.038 + 120 mm slab/1.7 + 19 mm oak/0.18,
+    // which the envelope report carries to three places (0.163).
+    const roofU = Math.round(1000 / (0.17 + 0.002 / 50 + 0.22 / 0.038 + 0.12 / 1.7 + 0.019 / 0.18)) / 1000;
+    const opaque = (13.331962 * 0.22 + 19.650686 * 0.23 + 35.60004 * roofU) * delta;
     const windows = 8.172176 * 1.98 * delta; // M-303 rounds this to 88 ft².
     expect(windows).toBeCloseTo(503, 0);
     expect(value(heat, "envelope_w")).toBeCloseTo(opaque + windows, 2);
@@ -31,8 +35,8 @@ describe("Showcase M-301: winter heating duty from the model", () => {
     expect(value(power, "electrical_kw")).toBeCloseTo((total / 3 + 90) / 1000, 3);
     expect(note).toContain("WINTER ALTERNATE, 201 CONFERENCE");
     expect(note).toContain("Snapshot at model creation");
-    expect(note).toContain("2,472 W");
-    expect(note).toContain("0.914 kW");
+    expect(note).toContain(`${Math.round(total).toLocaleString("en-US")} W`);
+    expect(note).toContain(`${((total / 3 + 90) / 1000).toFixed(3)} kW`);
   });
 
   it("follows the model: more leakage in 201 Conference raises the printed duty", () => {

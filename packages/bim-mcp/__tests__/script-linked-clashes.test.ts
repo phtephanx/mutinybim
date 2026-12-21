@@ -13,6 +13,7 @@
  *   for scripts that call `checks.clashes(ctx)`, so approval landing succeeds.
  * - Core tool budget (<= 10) and `bim_script_reference({})` index budget (< 7,000 chars) stay green.
  */
+import { assertBudget, indexBudget } from "../scripts/budgets";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -95,7 +96,8 @@ describe("MCP script-first linked-IFC clash detection", () => {
       server: models,
       repoRoot: REPO_ROOT,
       approve: "auto",
-      linkedSurfaces: async () => {
+      linkedSurfaces: async (_extra, _project, modelId) => {
+        expect(modelId).toBe("linked-clash-demo");
         linkedFetchCount += 1;
         return { sources: hostSources, note: null };
       },
@@ -195,8 +197,92 @@ describe("MCP script-first linked-IFC clash detection", () => {
     expect(listed.tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
 
     const { text: indexText } = await call("bim_script_reference", {});
-    expect(indexText.length).toBeLessThan(7_000);
+    assertBudget("Reference index", indexBudget(JSON.parse(indexText), indexText.length));
   });
+
+  it("reports the same linked roof overlap in a script and its host preview", async () => {
+    hostSources = [{
+      modelId: "arch", label: "Synthetic roof", discipline: "architecture",
+      elements: [{ globalId: "deck", name: "Deck", ifcClass: "IfcRoof", kind: "roof", box: [0, 0, 2800, 8000, 8000, 3100] }],
+    }];
+    try {
+      const source = [
+        'import { checks, defineScript, equipment, units } from "@permitzip/bim-script";',
+        'export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {',
+        '  equipment.place(ctx, { level: ctx.model.levels()[0].id, type: "builtin:rtu-5-ton@2", id: "unit",',
+        '    at: { x: units.mm(4000), y: units.mm(4000) }, height: units.mm(3000), mark: "Unit" });',
+        '  ctx.report("hits", checks.clashReport(ctx, { scope: "touched", types: ["hard"] }).total);',
+        '}});',
+      ].join("\n");
+      const { body } = await call("bim_run_script", {
+        model_id: "linked-clash-demo", script: { source, reads: { levels: true } }, clashes: { scope: "touched", types: ["hard"] },
+      });
+      expect(body.status).toBe("previewed");
+      expect(body.report).toContainEqual({ label: "hits", value: 1 });
+      expect(body.clashes).toMatchObject({ total: 1, by_rule: { "clash-hard": 1 } });
+    } finally {
+      hostSources = SYNTHETIC_HOST_LINKED;
+    }
+  }, 120_000);
+
+  it("checks a linked door landing for a low duct without explicit reads.linked", async () => {
+    hostSources = [{
+      modelId: "arch", label: "Synthetic entry", discipline: "architecture",
+      elements: [{ globalId: "entry", name: "Entry", ifcClass: "IfcDoor", kind: "door", storey: "Level 1", box: [3000, 0, 0, 3900, 150, 2100] }],
+    }];
+    try {
+      const source = [
+        'import { checks, defineScript, routes, units } from "@permitzip/bim-script";',
+        'export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {',
+        '  routes.along(ctx, { level: ctx.model.levels()[0].id, domain: "duct", size: routes.round(units.mm(150)),',
+        '    system: { id: "test-sa", name: "Supply", kind: "supply_air" }, height: units.mm(500),',
+        '    points: [2000, 5000].map(x => ({ x: units.mm(x), y: units.mm(500) })) });',
+        '  ctx.report("doors", checks.doorClearance(ctx).flatMap(hit => (hit.linked ?? []).map(ref => ref.globalId)));',
+        '  ctx.report("native", checks.doorClearance(ctx, { includeLinked: false }).length);',
+        '}});',
+      ].join("\n");
+      const { body } = await call("bim_run_script", { model_id: "linked-clash-demo", script: { source, reads: { levels: true } } });
+      expect(body.status).toBe("previewed");
+      expect(body.report).toEqual([{ label: "doors", value: ["entry"] }, { label: "native", value: 0 }]);
+      expect(body.linked_note).toBeUndefined();
+    } finally {
+      hostSources = SYNTHETIC_HOST_LINKED;
+    }
+  }, 120_000);
+
+  it("distinguishes unavailable linked geometry from an explicit native-only report", async () => {
+    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT });
+    const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    const [readerTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const reader = new Client({ name: "no-linked-provider", version: "1" });
+    try {
+      await server.connect(serverTransport);
+      await reader.connect(readerTransport);
+      const report = async (expression: string, clashes?: Body) => {
+        const source = [
+          'import { checks, defineScript } from "@permitzip/bim-script";',
+          'export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {},',
+          '  run(ctx) { ctx.report("test", ' + expression + '); }',
+          '});',
+        ].join("\n");
+        return bodyOf(await reader.callTool({ name: "bim_run_script", arguments: {
+          model_id: "linked-clash-demo", script: { source, reads: { levels: true } }, ...(clashes ? { clashes } : {}),
+        } }));
+      };
+      const result = await report("checks.doorClearance(ctx).length");
+      expect(result.status).toBe("reported");
+      expect(result.linked_note).toMatch(/linked geometry/i);
+      const hostReport = await report("1", { scope: "all" });
+      expect(hostReport.clashes).toMatchObject({ include_linked: false, linked_models: 0 });
+      expect(hostReport.linked_note).toMatch(/linked geometry/i);
+      const native = await report("1", { scope: "all", include_linked: false });
+      expect(native.status).toBe("reported");
+      expect(native.linked_note).toBeUndefined();
+    } finally {
+      await reader.close();
+      host.dispose();
+    }
+  }, 120_000);
 
   it("auto-hydrates linkedSurfaces for in-script checks.clashes without reads.linked and keeps output_hash identical on bim_apply_output", async () => {
     // Script intentionally omits `reads.linked: true`; LINKED_SCRIPT_USAGE_RE matches `checks.clashes`.

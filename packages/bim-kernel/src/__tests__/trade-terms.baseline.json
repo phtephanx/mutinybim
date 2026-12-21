@@ -768,7 +768,7 @@
       "duct": 2
     },
     "packages/bim-kernel/src/routing/fittings/geometry.ts": {
-      "duct": 13,
+      "duct": 12,
       "conduit": 1
     },
     "packages/bim-kernel/src/routing/fittings/library.ts": {

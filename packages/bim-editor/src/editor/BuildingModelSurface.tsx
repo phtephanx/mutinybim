@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import { toast } from 'sonner'
+import type { SampledCameraPose } from '@permitzip/bim-kernel'
 import { Check, ChevronDown, Compass, Focus, RefreshCw, Sparkles, TableProperties, Wind, X, ArrowLeft } from 'lucide-react'
 import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
 import { siteContextImportCommand } from './lighting/site-context-import-command'
@@ -18,7 +19,7 @@ import { AWAITING_WRITE_ACCESS, type ConnectionProblem } from './operator-messag
 import { SHEET_FIRM_NAME, type SheetTitle } from '../contracts/building-model/sheet-title'
 import { BUTTONS_RIGHT, panButtonOf } from '@permitzip/bim-viewer-3d/pan-buttons'
 import type { LoadedReference, ModelViewer3D, Pick as ViewerPick, SceneLightingPreset } from '@permitzip/bim-viewer-3d'
-import { currentHeapUtilization, elevationCut, getDeviceBudgets, kernelToScene, livePlanCutMm, liveView, type Projection } from '@permitzip/bim-viewer-3d/light'
+import { currentHeapUtilization, elevationCut, getDeviceBudgets, kernelToScene, type Projection } from '@permitzip/bim-viewer-3d/startup'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Avatar, AvatarFallback } from '../ui/avatar'
 import { Badge } from '../ui/badge'
@@ -82,6 +83,8 @@ const DivergenceBadge = dynamic(() => import('./submittals/DivergenceBadge').the
 const DrawingCanvas = dynamic(() => import('./views-sheets/DrawingCanvas').then((m) => m.DrawingCanvas), { ssr: false })
 const PublishedModelReviewPanel = dynamic(() => import('./proposals/PublishedModelReview').then((m) => m.PublishedModelReviewPanel), { ssr: false })
 const RedlineReview3D = dynamic(() => import('./views-sheets/RedlineReview3D').then((m) => m.RedlineReview3D), { ssr: false })
+import type { PinnedBranchComparison } from './branches/VisualBranchDiff'
+import { recordLandedFrom } from '../contracts/bim/responsibilities/client'
 const VisualBranchDiff = dynamic(() => import('./branches/VisualBranchDiff').then((m) => m.VisualBranchDiff), { ssr: false })
 const AgentProposalQueueDrawer = dynamic(() => import('./proposals/AgentProposalQueue').then((m) => m.AgentProposalQueueDrawer), { ssr: false })
 const ProjectHubSurface = dynamic(() => import('./hub/ProjectHubSurface').then((m) => m.ProjectHubSurface), { ssr: false })
@@ -125,6 +128,7 @@ const ViewProperties = dynamic(() => import('./views-sheets/ViewPropertiesPanel'
 const DiagramProperties = dynamic(() => import('./diagrams/DiagramProperties').then((m) => m.DiagramProperties), { ssr: false, loading: () => <LoadingLine label="Loading diagram properties…" /> })
 const SelectionPanel = dynamic(() => import('./SelectionPanel').then((m) => m.SelectionPanel), { ssr: false, loading: () => <LoadingLine label="Loading properties…" /> })
 const GroupProperties = dynamic(() => import('./GroupProperties').then((m) => m.GroupProperties), { ssr: false, loading: () => <LoadingLine label="Loading selection properties…" /> })
+const StructuralMemberDesignSettings = dynamic(() => import('./structural/StructuralMemberDesignSettings').then((m) => m.StructuralMemberDesignSettings), { ssr: false, loading: () => <LoadingLine label="Loading structural settings…" /> })
 const ElementOrganizationFields = dynamic(() => import('./organization/ElementOrganizationFields').then((m) => m.ElementOrganizationFields), { ssr: false, loading: () => <LoadingLine label="Loading groups and phases…" /> })
 const LoadsBreakdownPopover = dynamic(() => import('./loads/LoadsBreakdownPopover').then((m) => m.LoadsBreakdownPopover), { ssr: false, loading: () => <LoadingLine label="Loading loads…" /> })
 const OriginOverlay = dynamic(() => import('./orientation/OriginOverlay').then((m) => m.OriginOverlay), {
@@ -187,7 +191,7 @@ import type { PartPositionPreview } from './inspector/PartPositionControls'
 import { privatePartPositionPreviewFor, type PrivatePartPositionPreview } from './views-sheets/private-part-position-preview'
 import { useDraftController } from './views-sheets/draft/useDraftController'
 import { printSheetPdf } from './views-sheets/print-sheet'
-import { pruneViewBackgroundCache, useViewBackgroundsFrom, useWarmViewBackgroundsFrom } from './views-sheets/view-backgrounds'
+import { pruneViewBackgroundCache, sheetBackgroundNotice, sheetPrintBackgrounds, useViewBackgroundsFrom, useWarmViewBackgroundsFrom } from './views-sheets/view-backgrounds'
 import { ConnectionStatusChip } from './connection-status/ConnectionStatusChip'
 import { ViewerStatsFeed, ViewerStatsReadout } from './ViewerStatsReadout'
 import { CropBoxOverlay } from './views-sheets/CropBoxOverlay'
@@ -195,12 +199,13 @@ import { useCrop3d } from './views-sheets/use-crop-3d'
 import { linkDescription, linkSourcesOf, linkUnavailableReason } from './linked-api'
 import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host-capability-reasons'
 import { useLinkedDisplay } from './linked-display/use-linked-display'
+import { linkedPickVisibility } from './linked-display/linked-pick-visibility'
 import { useLinkedReferenceLoader } from './linked-reference/use-linked-reference'
 import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rememberClip, subscribeClip, typingIn } from './views-sheets/draft/copy-paste'
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
 import type { PrintChoice } from './views-sheets/ViewsSheetsDialogs'
 import { DrawingSetRequests } from './views-sheets/DrawingSetRequests'
-import { captureAssistantSelection } from './connect-agent/selection-context'
+import { captureAssistantSelection, sameAssistantTarget } from './connect-agent/selection-context'
 import { ASSISTANT_SELECTION_MAX, applyLibraryMaterialCommand, checkAssistantSelection, type AssistantSelectionContext } from '@permitzip/bim-kernel'
 import type { PanelRequest } from './views-sheets/ViewsSheetsPanel'
 import { sheetCategoryCommandFields } from './views-sheets/sheet-category'
@@ -208,7 +213,7 @@ import { besidePropertiesRight, propertiesSurfaceClass } from './layout/properti
 import type { ViewDisplay } from './views-sheets/ViewPropertiesPanel'
 import { newViewDisplay, useViewDisplayPrefsFrom } from './views-sheets/use-view-display-prefs'
 import { useViewCameraMemoryFrom } from './views-sheets/use-view-camera-memory'
-import { CameraPlacement, cameraMemoryKey, framingSignature } from './views-sheets/view-camera-memory'
+import { CameraPlacement, cameraMemoryKey, framingSignature, startsGameWalk } from './views-sheets/view-camera-memory'
 import { FREE_3D_KEY } from '../contracts/building-model/view-camera-prefs'
 import { VIEW_TYPE_LABEL, newId, sameOpen, type CreatableViewType, type OpenItem, type ProjectHubSection, type SubmitCommand } from './views-sheets/types'
 import { DocumentTabBar } from './views-sheets/DocumentTabBar'
@@ -1032,8 +1037,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** The model's levels: a plan's linked background follows the linked level a person chose for its level. */
   const backgroundLevels = useMemo(() => (documentsModel ? modelLevels(documentsModel) : []), [documentsModel])
   const backgroundCutContext = useMemo(
-    () => ({ elements: documentsModel?.elements, projectReferenceIds }),
-    [documentsModel?.elements, projectReferenceIds],
+    () => ({
+      elements: documentsModel?.elements, projectReferenceIds,
+      referenceRevision: JSON.stringify(currentReferences.map(r => [r.id, r.url, r.ifcPlacement, r.discipline])),
+    }),
+    [documentsModel?.elements, projectReferenceIds, currentReferences],
   )
   const { backgrounds, states: backgroundStates } = useViewBackgroundsFrom(
     host.data.viewBackgrounds,
@@ -1062,8 +1070,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [reviewRailExpandNonce, setReviewRailExpandNonce] = useState(0)
   const [sheetDiffHost, setSheetDiffHost] = useState<HTMLDivElement | null>(null)
   const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
+  const [pinnedComparison, setPinnedComparison] = useState<PinnedBranchComparison | null>(null)
   const [compareBranchSeed, setCompareBranchSeed] = useState<string | null>(null)
-  const proposalQueue = useAgentProposalQueue(authorityModelId, Boolean(host.capabilities.devProposalQueue))
+  const assistantScope = JSON.stringify([projectId, hostCapabilities.agentProjectId, authorityModelId, pageBranch, userId])
+  const proposalQueue = useAgentProposalQueue(authorityModelId, Boolean(host.capabilities.devProposalQueue), assistantScope)
+  useLayoutEffect(() => {
+    setAssistantSelection(null)
+    setSelection(null)
+  }, [assistantScope])
   const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId))
   const lastAnnouncedApprovalCountRef = useRef(0)
   useEffect(() => {
@@ -1152,33 +1166,58 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const topDownPlan = useRef(new TopDownPlanMemory())
   // A settle while a placement is still running says where the camera was, not where this person is.
   const cameraPlacing = useRef(new CameraPlacement())
+  const [witness, setWitness] = useState<string | null>(null)
+  useEffect(() => {
+    if (!viewer || !live3dOpen || !witness) return
+    viewer.setXrayOverlay(witness)
+    return () => viewer.setXrayOverlay(null)
+  }, [viewer, live3dOpen, witness])
+  const pendingInspection = useRef<SampledCameraPose | null>(null)
   const publicationPreview = publishedReview?.publicationPreview ? publishedReview : null
   const [previewCanvas, setPreviewCanvas] = useState<{ review: PublishedModelReview; viewer: ModelViewer3D } | null>(null)
   // Read before the canvas resizes under the drawing and the viewer re-fits the plan beneath it.
   useLayoutEffect(() => {
     if (viewer && showDrawing && shownCamera.current?.viewer === viewer) topDownPlan.current.coveredByDrawing(viewer, shownCamera.current.key)
   }, [viewer, showDrawing])
+  // Save the probes with the camera so renaming the view never changes its body.
+  const walkProfile = !showDrawing && openView?.viewType === 'three_d' ? openView.props?.walkProfile : undefined
+  useEffect(() => {
+    if (!viewer || !walkProfile) return
+    viewer.setGameWalkProfile({ eyeHeightM: walkProfile.eyeHeightMm / 1000, bands: walkProfile.bandsMm, maxStepMm: walkProfile.maxStepMm })
+    return () => viewer.setGameWalkProfile()
+  }, [viewer, walkProfile])
   // The camera follows what is open; drawings are drawn by the sheet engine instead.
   useEffect(() => {
     setPreviewCanvas(null)
+    if (cameraKey !== 'model:3d' || showDrawing) pendingInspection.current = null
     if (!viewer || showDrawing) return
     const previousKey = shownCamera.current?.viewer === viewer ? shownCamera.current.key : null
     const returning = previousKey === cameraKey
     if (shownCamera.current?.viewer === viewer) topDownPlan.current.switching(viewer, shownCamera.current.key, cameraKey)
     shownCamera.current = { viewer, key: cameraKey }
-    let cancelled = false
     const { openView: view, level: levelFilter, elevationOf: elevation, cameraFor } = latest.current
     const current = currentModel()
+    const placement = cameraPlacing.current.startView()
     const run = async () => {
       if (cameraKey.startsWith('model:')) {
         const planCamera = topDownPlan.current.cameraFor(viewer, cameraKey)
+        placement.beginMove()
         await openWholeModel(viewer, cameraKey === 'model:plan' ? 'plan' : '3d', levelFilter, { frame: !returning, planCamera })
         // The model's own 3D reopens where this person left it.
-        if (cameraKey !== 'model:3d' || cancelled) return
+        if (cameraKey !== 'model:3d' || placement.cancelled) return
         // Let the publication overlay frame its own bounds after the mode switch.
         // Restoring a saved camera or fitting the site can hide a proposed addition.
         if (publicationPreview) {
           setPreviewCanvas({ review: publicationPreview, viewer })
+          return
+        }
+        // A check opened from plan owns the first shot after the mode switch.
+        // Restoring the previous camera or fitting the site would erase it.
+        if (pendingInspection.current) {
+          const pose = pendingInspection.current
+          pendingInspection.current = null
+          await viewer.previewCameraPose(pose)
+          if (!placement.cancelled) cameraPlacing.current.didFitFree3d(viewer)
           return
         }
         const left = cameraFor(FREE_3D_KEY)
@@ -1187,60 +1226,61 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         else if (fit) {
           const session = sessionRef.current
           if (session?.viewer !== viewer) return
-          const applied = await session.frameWork(() => !cancelled && sessionRef.current === session && shownRef.current.kind === 'model' && shownRef.current.mode === '3d')
+          const applied = await session.frameWork(() => !placement.cancelled && sessionRef.current === session && shownRef.current.kind === 'model' && shownRef.current.mode === '3d')
           if (applied) cameraPlacing.current.didFitFree3d(viewer)
         }
         return
       }
       if (!view || !current) return
+      // Saved plans need native solids to set their cut. Keep that geometry
+      // out of the editor shell and ignore a late import after a tab change.
+      const { livePlanCutMm, liveView } = await import('@permitzip/bim-viewer-3d/light')
+      if (placement.cancelled) return
       const props = view.props ?? {}
       // The same levels and floor the view's drawing uses, so what prints is what you edit.
       const shown = liveView(current, view)
       const floor = shown.floorMm ?? (await elevation(props.level))
-      if (cancelled) return
+      if (placement.cancelled) return
+      placement.beginMove()
       viewer.setAuthoredLevels(shown.levels)
       if (view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan') {
         await viewer.setVerticalSection(null)
-        if (cancelled) return
+        if (placement.cancelled) return
         await viewer.isolateLevel(props.level ?? null)
-        if (cancelled) return
+        if (placement.cancelled) return
         const cut = livePlanCutMm(current, view, floor)
         viewer.setMode('plan', cut)
         viewer.setPlanCut(cut)
         await viewer.framePlanRect(view.cropMin, view.cropMax, { animate: false })
         // Crop view on: the live model is cut at the crop box too, as it prints.
-        if (!cancelled) viewer.setPlanCrop(props.cropView === false ? null : { min: view.cropMin, max: view.cropMax })
+        if (!placement.cancelled) viewer.setPlanCrop(props.cropView === false ? null : { min: view.cropMin, max: view.cropMax })
       } else if ((view.viewType === 'section' || view.viewType === 'elevation') && props.section) {
         await viewer.isolateLevel(null)
-        if (cancelled) return
+        if (placement.cancelled) return
         await viewer.setVerticalSection({ ...props.section, eyeElevationMm: floor + 1600 })
       } else if (view.viewType === 'three_d') {
         await viewer.setVerticalSection(null)
-        if (cancelled) return
+        if (placement.cancelled) return
         viewer.setMode('3d')
         viewer.setPlanCrop(null)
         await viewer.isolateLevel(props.level ?? null)
-        if (cancelled) return
+        if (placement.cancelled) return
         // The 3D crop box itself is applied by useCrop3d.
         // Where this person left this view last, else the view's own camera (what prints).
         const camera = cameraFor(view.id) ?? viewCamera3d(current, view)
         if (camera) await viewer.setCamera3d(camera)
         else await viewer.framePlanRect(view.cropMin, view.cropMax)
-        if (!cancelled && /walkthrough/i.test(view.name)) {
+        if (!placement.cancelled && startsGameWalk(view)) {
           viewer.setGameWalk?.(true)
         }
       }
     }
-    const placementToken = cameraPlacing.current.start()
     void run().catch((err: unknown) => {
+      if (placement.cancelled) return
       console.error('[BuildingModelSurface] opening the view in the canvas failed', { cameraKey, err })
       toast.error("The view couldn't be shown in the canvas. Its printed drawing is still available.")
-    }).finally(() => {
-      cameraPlacing.current.finish(placementToken)
-    })
-    return () => {
-      cancelled = true
-    }
+    }).finally(placement.finish)
+    return placement.cancel
   }, [cameraKey, showDrawing, viewer, currentModel, cameraMemory.loaded, publicationPreview])
 
   // Remember where this person is in a 3D view each time the camera rests (saved per person, per view, in the database).
@@ -1491,6 +1531,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     return session?.syncChannel() === channel ? session.confirmedModel() : null
   }, [])
   const assistantProjectId = hostCapabilities.agentProjectId ?? projectId
+  const activeDraft = assistantSelection && sameAssistantTarget(assistantSelection, assistantProjectId, authorityModelId, open, selectedIds)
+  useLayoutEffect(() => {
+    if (assistantSelection && !activeDraft) setAssistantSelection(null)
+  }, [assistantSelection, activeDraft])
   const assistantViewBlocked = !socketLive || !authorityModelId ? 'Wait for the model to connect before attaching a selection.' : save.pending > 0 ? 'Wait for your edits to finish saving before attaching a selection.' : null
   const assistantSelectionBlocked = selectedIds.length > ASSISTANT_SELECTION_MAX
     ? `Select at most ${ASSISTANT_SELECTION_MAX} model elements to attach.`
@@ -1600,6 +1644,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     (item: OpenItem, display?: ViewDisplay, remember = true) => {
       setLibraryOpen(false)
       const from = requested.kind === 'view' ? index?.views.find((v) => v.id === requested.id) : undefined
+      if (item.kind === 'hub' && item.section === 'pull-requests') {
+        setReviewDrawer('none')
+        setPinnedComparison(null)
+        setCompareBranchSeed(null)
+      }
       shownRef.current = item
       setOpen(item)
       setRedlineReview(null)
@@ -1626,6 +1675,22 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     },
     [index, viewDisplayPrefs, requested, projectId, authorityModelId, userId],
   )
+
+  // The desk has its own Back and list navigation. Re-selecting a badge is
+  // a new navigation even when the requested discussion id hasn't changed.
+  const [pullNavigation, setPullNavigation] = useState(0)
+  const openPullRequest = (id: string) => {
+    setHubFocusRecordId(id)
+    setPullNavigation(n => n + 1)
+    openItem({ kind: 'hub', section: 'pull-requests' })
+  }
+  const openMergeReview = () => {
+    if (!host.data.pullRequests || !connectedBranch) {
+      setHistoryDialog('propose_merge')
+      return
+    }
+    openPullRequest('branch:' + connectedBranch.branchId)
+  }
 
   const prevInitialViewRef = useRef(initialView)
   useEffect(() => {
@@ -3256,6 +3321,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setPrinting({ savedRevision: session.confirmedModel()?.revision ?? 0, pendingOnSheet: session.pendingChanges().filter((c) => depends(c.id, c.element)).length })
   }, [openSheet, currentModel])
 
+  const printBackgrounds = useCallback(
+    (snapshot: ModelState, sheet: Sheet) => sheetPrintBackgrounds(host.data.viewBackgrounds, projectId, snapshot, sheet, backgroundCutContext),
+    [host.data.viewBackgrounds, projectId, backgroundCutContext],
+  )
+
   const print = useCallback(
     async (choice: PrintChoice): Promise<string | null> => {
       const session = sessionRef.current
@@ -3267,7 +3337,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       if (!saved) return "The model isn't loaded yet. Try again in a moment."
       if (saved.elements[openSheet.id]?.kind !== 'sheet') return "This sheet isn't saved yet. Wait for it to save, then print."
       try {
-        const printed = await printSheetPdf(saved, openSheet.id, sheetTitle, backgrounds, sheetImages.source)
+        const printed = await printSheetPdf(saved, openSheet.id, sheetTitle, printBackgrounds, sheetImages.source)
         toast.success(`Printed ${openSheet.number} from Rev ${printed.revision} (${printed.fileName})`)
         return null
       } catch (err) {
@@ -3275,7 +3345,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         return err instanceof Error ? `The PDF couldn't be drawn: ${err.message}` : "The PDF couldn't be drawn. Try again."
       }
     },
-    [openSheet, sheetTitle, backgrounds, sheetImages.source],
+    [openSheet, sheetTitle, printBackgrounds, sheetImages.source],
   )
 
   const others = [...people.entries()].filter(([, p]) => p.actor.id !== userId)
@@ -4386,12 +4456,16 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const documents = showBranches ? (
         <ModelFromStore store={modelStore}>
-          {(shown) => (
-            <BranchHeader
+          {(shown) => {
+            const main = sessionChrome.canSetBranchApprovals && !pageBranch && !problem && !loadError && syncChannel ? readConfirmedHead(syncChannel) : null
+            return <BranchHeader
               channel={syncChannel}
               connected={socketLive}
               canEdit={canEdit}
               revision={shown?.revision ?? null}
+              {...(live && main && main.modelId === authorityModelId && shown?.modelId === main.modelId ? {
+                approvals: { main, pending: save.pending > 0, submit: rule => live.setBranchApprovals(main, rule) },
+              } : {})}
               versions={versionEntries}
               versionError={versions.state.status === 'error' ? versions.state.message : undefined}
               retryVersions={versions.reload}
@@ -4400,10 +4474,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onBranchesLoaded={setKnownBranches}
               projectName={projectName}
               projectId={projectId}
-              proposalsRefreshKey={proposalsRefreshKey}
-              onReviewProposal={() => setCoordinationOpen(true)}
+              proposalsRefreshKey={open.kind === 'hub' && open.section === 'pull-requests' ? -1 : proposalsRefreshKey}
+              onReviewProposal={(_branch, proposal) => {
+                if (host.data.pullRequests && proposal.pullNumber !== undefined) {
+                  openPullRequest(proposal.id)
+                } else setCoordinationOpen(true)
+              }}
               mergeBlocked={mergeBlocked}
-              onProposeMerge={() => setHistoryDialog('propose_merge')}
+              onProposeMerge={openMergeReview}
               railWidth={studio ? 264 : railWidth <= SIDE_RAIL_STRIP_PX ? undefined : railWidth}
               actions={
                 <>
@@ -4411,6 +4489,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     size="sm"
                     variant={reviewDrawer === 'branch_diff' ? 'secondary' : 'ghost'}
                     onClick={() => {
+                      setPinnedComparison(null)
                       setReviewDrawer((cur) => {
                         const next = cur === 'branch_diff' ? 'none' : 'branch_diff'
                         if (next !== 'none') setReviewRailExpandNonce((n) => n + 1)
@@ -4449,7 +4528,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                           return next
                         })
                       }}
-                      aria-label="Review queue" title="Review queue" className="gap-1.5 px-1.5 text-xs"
+                      aria-label={proposalQueue.pendingCount > 0 ? `Review queue ${proposalQueue.pendingCount} waiting` : 'Review queue'} title="Review queue" className="gap-1.5 px-1.5 text-xs"
                       data-testid="agent-proposal-queue-toggle"
                     >
                       <Inbox className="size-4" aria-hidden />
@@ -4476,7 +4555,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     <TooltipContent>{mergeBlocked}</TooltipContent>
                   </Tooltip>
                 ) : (
-                  <Button size="sm" variant="outline" onClick={() => setHistoryDialog('propose_merge')} data-testid="propose-merge-open">
+                  <Button size="sm" variant="outline" onClick={openMergeReview} data-testid="propose-merge-open">
                     Propose merge to {mergeTarget.name}
                   </Button>
                 )
@@ -4484,7 +4563,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             >
               {documentTabs}
             </BranchHeader>
-          )}
+          }}
         </ModelFromStore>
       ) : (
         <div className={studio ? "flex h-12 min-w-0 items-center" : "flex min-w-0 items-center border-b border-border bg-(--mutiny-panel)"}>
@@ -4492,6 +4571,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           {documentTabs}
         </div>
       )
+
+  // A host page has its own main region, and each hub page has its own heading.
+  const Workspace = hosted ? 'div' : 'main'
+  const OpenTitle = open.kind === 'hub' ? 'span' : 'h1'
 
   return (
     <WorkspaceProvider enabled={!!studio}>
@@ -4510,9 +4593,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       {hosted || studio ? null : (
         <RibbonTrailing targetId={ribbonTrailingId}>
           <div className="flex min-w-0 items-center">
-            <span className="sr-only" data-testid="open-title">
+            <OpenTitle className="sr-only" data-testid="open-title">
               {openTitle}
-            </span>
+            </OpenTitle>
             {headerStatus}
           </div>
         </RibbonTrailing>
@@ -4521,13 +4604,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       <StaleAnswerNoticesHost store={modelStore} me={questionMe} projectId={projectId} modelId={authorityModelId} />
       <WorkspaceBand>
         {studio ? (
-          <ProjectBar status={hosted ? null : <><span className="sr-only" data-testid="open-title">{openTitle}</span>{headerStatus}</>} actions={workspaceActions}>
+          <ProjectBar status={hosted ? null : <><OpenTitle className="sr-only" data-testid="open-title">{openTitle}</OpenTitle>{headerStatus}</>} actions={workspaceActions}>
             {documents}
           </ProjectBar>
         ) : documents}
       </WorkspaceBand>
 
-      <div className="relative flex min-h-0 flex-1">
+      <Workspace className="relative flex min-h-0 flex-1">
         {studio && <ToolDock libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
         {libraryOpen && (
           <PartLibrary
@@ -4677,6 +4760,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           <div
             ref={canvasRef}
             data-testid="building-model-canvas"
+            style={pinnedComparison && reviewDrawer === 'branch_diff' && live3dOpen
+              ? { right: besidePropertiesRight(propertiesOpen, propertiesWidth) } : undefined}
             data-camera={cameraStill ? 'still' : 'moving'}
             className={showDrawing ? 'hidden' : 'absolute inset-0 touch-none'}
             onPointerDown={onPointerDown}
@@ -4757,6 +4842,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             onCrop={() => void crop3d.toSelection()}
             onNewView={() => void crop3d.newViewOfSelection()}
             visibility={(() => {
+              if (selection?.kind === 'reference') return linkedPickVisibility(selection, linkedDisplay, () => void sessionRef.current?.clearSelection(), (message) => toast.info(message))
               const authoredIds =
                 selection?.kind === 'authored'
                   ? [selection.element.id]
@@ -5013,7 +5099,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               )}
             </ModelFromStore>
           )}
-          <div ref={setSheetDiffHost} className="pointer-events-none absolute inset-0 z-20" />
           {focusIsolation && live3dOpen && (
             <div
               className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center"
@@ -5053,7 +5138,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     }}
                   >
                     <ArrowLeft className="size-3" data-icon="inline-start" />
-                    {focusIsolation.returnTo.kind === 'hub' ? 'Back to Hub' : 'Back to Sheet'}
+                    {focusIsolation.returnTo.kind !== 'hub' ? 'Back to Sheet'
+                      : focusIsolation.returnTo.section === 'pull-requests' ? 'Back to pull request' : 'Back to Hub'}
                   </Button>
                 )}
                 <Button
@@ -5137,6 +5223,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 selfActorId={userId}
                 onActivity={publishActivity}
                 backgrounds={backgrounds}
+                printBackgrounds={printBackgrounds}
+                backgroundNotice={openSheet ? sheetBackgroundNotice(drawingViews, backgroundStates) : undefined}
                 printedPreview
                 sheetImages={sheetImages}
                 focusItem={placedFigure}
@@ -5266,6 +5354,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               <ModelFromStore store={modelStore}>
                 {(hubModel) => (
                   <ProjectHubSurface
+                    key={open.section === 'pull-requests' ? pullNavigation : 'hub'}
                     projectId={projectId}
                     projectName={projectName ?? 'Building Model'}
                     model={hubModel}
@@ -5279,10 +5368,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     submit={submitWithUndo}
                     selectedIds={selectedIds}
                     focusRecordId={hubFocusRecordId}
-                    onShowInModel={(ids, label) => {
-                      focusElementsIn3d(ids, label, { kind: 'hub', section: open.section, recordId: hubFocusRecordId ?? undefined })
+                    onShowInModel={(ids, label, pullId) => {
+                      if (pullId) setHubFocusRecordId(pullId)
+                      focusElementsIn3d(ids, label, { kind: 'hub', section: open.section, recordId: pullId ?? hubFocusRecordId ?? undefined })
                     }}
-                    onOpenSheet={(sheetId) => openItem({ kind: 'sheet', id: sheetId }, 'drawing')}
+                    onOpenSheet={(sheetId, pullId) => {
+                      if (pullId) setHubFocusRecordId(pullId)
+                      openItem({ kind: 'sheet', id: sheetId }, 'drawing')
+                    }}
                     onOpenView={(viewId) => openItem({ kind: 'view', id: viewId }, 'model')}
                     onOpenDialog={(dialog) => {
                       if (dialog === 'phases') setOrganizationDialog('phases')
@@ -5296,6 +5389,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     }}
                     branchChannel={syncChannel}
                     connected={socketLive}
+                    saving={save.pending > 0}
                     branches={knownBranches}
                     currentBranch={onBranch}
                     versions={(versionEntries ?? []).flatMap((e) =>
@@ -5319,13 +5413,43 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       openBranch(targetId)
                       openItem({ kind: 'model', mode: '3d' })
                     }}
+                    requestMergePreview={requestMergePreview}
+                    onOpenPullRequestBranch={(branchId, pullId) => {
+                      personChose(branchId)
+                      setHubFocusRecordId(pullId ?? null)
+                      openBranch(branchId)
+                    }}
+                    onComparePullRequest={(comparison) => {
+                      setHubFocusRecordId(comparison.id)
+                      setPinnedComparison(comparison)
+                      setCompareBranchSeed(comparison.branchId)
+                      openItem({ kind: 'model', mode: '3d' })
+                      setReviewDrawer('branch_diff')
+                      setReviewRailExpandNonce((n) => n + 1)
+                    }}
+                    onMergePullRequest={async (proposalId) => {
+                      if (mergeBlocked) throw new Error(mergeBlocked)
+                      if (!host.data.responsibilities) throw new Error('Merge review is unavailable for this model.')
+                      const result = await requestMergeApply(proposalId)
+                      if (result.landed.length) {
+                        try {
+                          await recordLandedFrom(host.data.responsibilities, projectId, proposalId, result)
+                        } catch {
+                          throw new Error('The target changed. Reopen it to confirm the saved merge before trying again.')
+                        }
+                      }
+                      if (!result.allLanded) throw new Error(result.landed.length
+                        ? 'Some changes merged. Review the remaining changes before merging again.'
+                        : 'No changes merged. Refresh the review and check the remaining requirements.')
+                    }}
                     onCompareBranch={(branchId) => {
+                      setPinnedComparison(null)
                       setCompareBranchSeed(branchId)
                       openItem({ kind: 'model', mode: '3d' })
                       setReviewDrawer('branch_diff')
                       setReviewRailExpandNonce((n) => n + 1)
                     }}
-                    onProposeMerge={() => mergeBlocked ? toast(mergeBlocked) : setHistoryDialog('propose_merge')}
+                    onProposeMerge={() => mergeBlocked ? toast(mergeBlocked) : openMergeReview()}
                     onCreateBranchFrom={(revision) => {
                       // A graph node is a concrete snapshot even if nobody saved a named version.
                       setStartFrom({ key: `history:${revision}`, nonce: Date.now() })
@@ -5525,6 +5649,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           {workflows.overlays}
+          {/* Paint docked sheet comparisons above OrientationControls, Walk overlays and
+              X-Ray Focus (orientation options use a separate z-70 portal outside this host),
+              while keeping the docked ResizableSideRail (z-30, later in DOM order) above the
+              comparison. */}
+          <div
+            ref={setSheetDiffHost}
+            data-testid="sheet-diff-host"
+            className="pointer-events-none absolute inset-0 z-30"
+          />
           {propertiesOpen && (
             // Opaque over a drawing, schedule pane, or docked review drawer: what sits underneath must not show through.
             <ResizableSideRail
@@ -5579,39 +5712,48 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               ) : !redlineReview && reviewDrawer === 'branch_diff' ? (
                 <ModelFromStore store={modelStore}>
                   {(shown) => (
-                    <VisualBranchDiff
-                      docked
-                      overlayHost={sheetDiffHost}
-                      rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
-                      channel={syncChannel}
-                      connected={socketLive}
-                      model={shown}
-                      currentBranch={onBranch}
-                      branches={knownBranches}
-                      initialCompareBranchId={compareBranchSeed}
-                      viewer={viewer}
-                      open
-                      onOpenChange={(isOpen) => {
-                        if (!isOpen) {
+                    <>
+                      {pinnedComparison && <Button variant="outline" size="sm" onClick={() => {
+                        openPullRequest(pinnedComparison.id)
+                      }}>Back to pull request</Button>}
+                      <VisualBranchDiff
+                        key={pinnedComparison?.id ?? 'manual'}
+                        pinned={pinnedComparison}
+                        docked
+                        overlayHost={sheetDiffHost}
+                        rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
+                        channel={syncChannel}
+                        connected={socketLive}
+                        model={shown}
+                        currentBranch={onBranch}
+                        branches={knownBranches}
+                        initialCompareBranchId={compareBranchSeed}
+                        viewer={viewer}
+                        open
+                        onOpenChange={(isOpen) => {
+                          if (!isOpen) {
+                            setReviewDrawer('none')
+                            setPinnedComparison(null)
+                            setCompareBranchSeed(null)
+                          }
+                        }}
+                        onShowInModel={(ids, label) => {
+                          openItem({ kind: 'model', mode: '3d' })
+                          focusElementsIn3d(ids, label)
+                        }}
+                        onOpenSheet={(sheetId) => {
                           setReviewDrawer('none')
-                          setCompareBranchSeed(null)
-                        }
-                      }}
-                      onShowInModel={(ids, label) => {
-                        openItem({ kind: 'model', mode: '3d' })
-                        focusElementsIn3d(ids, label)
-                      }}
-                      onOpenSheet={(sheetId) => {
-                        setReviewDrawer('none')
-                        openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
-                      }}
-                    />
+                          openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
+                        }}
+                      />
+                    </>
                   )}
                 </ModelFromStore>
               ) : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available ? (
                 <ModelFromStore store={modelStore}>
                   {(shown) => (
                     <AgentProposalQueueDrawer
+                      key={assistantScope}
                       docked
                       overlayHost={sheetDiffHost}
                       rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
@@ -5673,24 +5815,37 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     }}
                   />
                   {selection.kind === 'group' ? (
-                    <GroupProperties
-                      key={groupSelectionKeys(selection).properties}
-                      scope={selection.scope}
-                      count={selection.ids.length}
-                      totals={groupTotals}
-                      units={unitSystem}
-                      canEdit={canEdit}
-                      onMove={(delta, upMm) => {
-                        // null is success; only a missing session is "not connected".
-                        const session = sessionRef.current
-                        return session ? session.moveGroupBy(selection.ids, delta, upMm) : "Live editing isn't connected."
-                      }}
-                      onResize={(size, transition) => {
-                        const session = sessionRef.current
-                        return session ? session.resizeGroup(selection.ids, size, transition) : "Live editing isn't connected."
-                      }}
-                      onDelete={() => requestGroupDelete(selection.ids)}
-                    />
+                    <>
+                      <GroupProperties
+                        key={groupSelectionKeys(selection).properties}
+                        scope={selection.scope}
+                        count={selection.ids.length}
+                        totals={groupTotals}
+                        units={unitSystem}
+                        canEdit={canEdit}
+                        onMove={(delta, upMm) => {
+                          // null is success; only a missing session is "not connected".
+                          const session = sessionRef.current
+                          return session ? session.moveGroupBy(selection.ids, delta, upMm) : "Live editing isn't connected."
+                        }}
+                        onResize={(size, transition) => {
+                          const session = sessionRef.current
+                          return session ? session.resizeGroup(selection.ids, size, transition) : "Live editing isn't connected."
+                        }}
+                        onDelete={() => requestGroupDelete(selection.ids)}
+                      />
+                      <ModelFromStore store={viewStore}>
+                        {(shown) => shown && <StructuralMemberDesignSettings
+                          model={shown}
+                          selectedIds={selection.ids}
+                          canEdit={canEdit}
+                          onSubmit={(command, label) => {
+                            const session = sessionRef.current
+                            return session ? session.submitCommand(command, label) : "Live editing isn't connected."
+                          }}
+                        />}
+                      </ModelFromStore>
+                    </>
                   ) : (
                   <SelectionPanel
                     key={selection.kind === 'authored' && selection.element.kind === 'part'
@@ -5794,11 +5949,22 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     manageBlocked={sessionChrome.manageBlocked}
                     actorName={userName}
                     submit={(command, label) => submitWithUndo(command, label)}
+                    onWitness={setWitness}
+                    onPreviewDecision={(pose) => {
+                      if (showDrawing || open.kind !== 'model' || open.mode !== '3d') {
+                        pendingInspection.current = pose
+                        openItem({ kind: 'model', mode: '3d' }, 'model', false)
+                      } else if (pendingInspection.current) {
+                        pendingInspection.current = pose
+                      } else {
+                        void sessionRef.current?.viewer?.previewCameraPose(pose)
+                      }
+                    }}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
                     onClose={() => setCoordinationOpen(false)}
                     onReviewMerge={connectedBranch && !mergeBlocked ? () => {
                       setCoordinationOpen(false)
-                      setHistoryDialog('propose_merge')
+                      openMergeReview()
                     } : undefined}
                     questions={{
                       model: shown,
@@ -5834,7 +6000,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         {studio && <ToolTray tabs={ribbonTabs} value={ribbonTab} title={openTitle} />}
         </div>
         </div>
-      </div>
+      </Workspace>
       <div className={libraryOpen ? 'hidden' : 'contents'} inert={libraryOpen}>
       <WorkspaceBand settings>
       <div className="flex h-8 shrink-0 items-center border-t bg-(--mutiny-field) px-2 text-xs">
@@ -6062,7 +6228,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         </ModelFromStore>
       )}
       {connectAgentOpen && <ConnectAgentDialog open onOpenChange={setConnectAgentOpen} />}
-      {assistantSelection && (
+      {assistantSelection && activeDraft && (
         <AssistantSelectionDialog
           context={assistantSelection}
           blocked={() => assistantReceiptBlocked(assistantSelection)}

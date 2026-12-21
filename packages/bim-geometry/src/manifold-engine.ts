@@ -143,11 +143,11 @@ function ringOf(section: LoftOp["sections"][number], stepId: string, index: numb
   return { points: pts, normal, centroid: c };
 }
 
-/** The ring started where the ray from its centroid along `ref` (in its plane) leaves it, so every ring starts on the same side. */
-function startedRing(ring: Ring, ref: Vec3Tuple): Vec3Tuple[] {
+/** Where the ray from a ring's centroid along `ref` (in its plane) leaves it: the edge it crosses and how far along that edge. */
+function ringStart(ring: Ring, ref: Vec3Tuple): { edge: number; s: number } | null {
   const n = ring.normal;
   const e1 = unit3(sub3(ref, scale3(n, dot3(ref, n))));
-  if (Math.hypot(e1[0], e1[1], e1[2]) < 0.5) return ring.points;
+  if (Math.hypot(e1[0], e1[1], e1[2]) < 0.5) return null;
   const e2 = cross3(n, e1);
   const pts = ring.points;
   let best: { t: number; edge: number; s: number } | null = null;
@@ -163,17 +163,101 @@ function startedRing(ring: Ring, ref: Vec3Tuple): Vec3Tuple[] {
     const t = a2[0] + s * (b2[0] - a2[0]);
     if (t > EPS && (best === null || t < best.t)) best = { t, edge: i, s: Math.min(1, Math.max(0, s)) };
   }
+  return best && { edge: best.edge, s: best.s };
+}
+
+const lerp3 = (a: Vec3Tuple, b: Vec3Tuple, s: number): Vec3Tuple => [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s];
+const dist3 = (a: Vec3Tuple, b: Vec3Tuple): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/** The ring started where the ray from its centroid along `ref` (in its plane) leaves it, so every ring starts on the same side. */
+function startedRing(ring: Ring, ref: Vec3Tuple): Vec3Tuple[] {
+  const pts = ring.points;
+  const best = ringStart(ring, ref);
   if (!best) return pts;
-  const a = pts[best.edge] as Vec3Tuple;
-  const b = pts[(best.edge + 1) % pts.length] as Vec3Tuple;
-  const start: Vec3Tuple = [a[0] + (b[0] - a[0]) * best.s, a[1] + (b[1] - a[1]) * best.s, a[2] + (b[2] - a[2]) * best.s];
+  const start = lerp3(pts[best.edge] as Vec3Tuple, pts[(best.edge + 1) % pts.length] as Vec3Tuple, best.s);
   const out: Vec3Tuple[] = [start];
   for (let k = 1; k <= pts.length; k++) {
     const p = pts[(best.edge + k) % pts.length] as Vec3Tuple;
     const last = out[out.length - 1] as Vec3Tuple;
-    if (Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) > EPS && (k < pts.length || Math.hypot(p[0] - start[0], p[1] - start[1], p[2] - start[2]) > EPS)) out.push(p);
+    if (dist3(p, last) > EPS && (k < pts.length || dist3(p, start) > EPS)) out.push(p);
   }
   return out;
+}
+
+const turned = <T>(items: readonly T[], by: number): T[] => items.map((_, k) => items[(k + by) % items.length] as T);
+
+/**
+ * How far to turn ring `b` so its corners, in order, sit nearest ring `a`'s:
+ * `a[k]` then pairs with `b[k + turn]`. The least total corner-to-corner
+ * squared distance wins. Translating one section adds the same term to every
+ * turn, so an offset cannot twist the sides. An equal total keeps `prefer`,
+ * then the nearest turn after it.
+ */
+function nearestTurn(a: readonly Vec3Tuple[], b: readonly Vec3Tuple[], prefer: number): number {
+  const n = a.length;
+  // Every corner of one ring is measured against every corner of the other, so the
+  // coordinates go into flat arrays (ring `b` twice over) and the search reads straight through them.
+  const from = new Float64Array(n * 3);
+  const to = new Float64Array(n * 6);
+  for (let k = 0; k < n; k++) {
+    from.set(a[k] as Vec3Tuple, k * 3);
+    to.set(b[k] as Vec3Tuple, k * 3);
+    to.set(b[k] as Vec3Tuple, (k + n) * 3);
+  }
+  let best = prefer;
+  let bestCost = Infinity;
+  for (let t = 0; t < n; t++) {
+    const turn = (prefer + t) % n;
+    let cost = 0;
+    for (let i = 0, j = turn * 3; i < n * 3 && cost < bestCost; i += 3, j += 3) {
+      const x = (from[i] as number) - (to[j] as number);
+      const y = (from[i + 1] as number) - (to[j + 1] as number);
+      const z = (from[i + 2] as number) - (to[j + 2] as number);
+      cost += x * x + y * y + z * z;
+    }
+    // A later turn has to be nearer by more than rounding to replace an earlier one.
+    if (t === 0 || cost < bestCost - Math.max(EPS, bestCost * 1e-9)) {
+      best = turn;
+      bestCost = cost;
+    }
+  }
+  return best;
+}
+
+/**
+ * Neighbouring sections with the same number of corners, turned so they pair
+ * corner to corner: a side between two matched edges is then one flat face
+ * wherever those edges are parallel (every side of a rectangle-to-rectangle
+ * transition), not a fan of triangles to points part-way along an edge.
+ *
+ * `fractions` is where each matched corner sits round the outline, the same
+ * for every ring of the run, so sampling a ring there returns its corners.
+ * Beside sections with other corner counts (`alone` false) the run also starts
+ * where they do: on the ray along `ref`, at the same place on a matched edge.
+ */
+function pairedRun(rings: readonly Ring[], ref: Vec3Tuple, alone: boolean): { rings: Vec3Tuple[][]; fractions: number[] } {
+  const first = rings[0] as Ring;
+  const n = first.points.length;
+  const edgeOf = (at: { edge: number; s: number } | null) => (at ? (at.s > 1 - 1e-9 ? at.edge + 1 : at.edge) % n : 0);
+  let paired: Vec3Tuple[][] = [first.points];
+  for (let i = 1; i < rings.length; i++) {
+    const prev = paired[i - 1] as Vec3Tuple[];
+    const ring = rings[i] as Ring;
+    // Both rings start on the same side; the corners nearest each other settle which corner that is.
+    const prefer = (edgeOf(ringStart(ring, ref)) - edgeOf(ringStart({ ...(rings[i - 1] as Ring), points: prev }, ref)) + n) % n;
+    paired.push(turned(ring.points, nearestTurn(prev, ring.points, prefer)));
+  }
+  const from = alone ? null : ringStart(first, ref);
+  if (from) {
+    const at = (pts: readonly Vec3Tuple[]) => lerp3(pts[from.edge] as Vec3Tuple, pts[(from.edge + 1) % n] as Vec3Tuple, from.s);
+    const start = at(first.points);
+    const corner = dist3(start, first.points[from.edge] as Vec3Tuple) <= EPS ? from.edge : dist3(start, first.points[(from.edge + 1) % n] as Vec3Tuple) <= EPS ? from.edge + 1 : null;
+    paired = paired.map((pts) => (corner === null ? [at(pts), ...turned(pts, from.edge + 1)] : turned(pts, corner)));
+  }
+  // The run's mean, so no one ring's proportions decide where the others are sampled.
+  const own = paired.map(fractions);
+  const shared = (own[0] as number[]).map((_, k) => Math.round((own.reduce((sum, f) => sum + (f[k] ?? 0), 0) / own.length) * 1e6) / 1e6);
+  return { rings: paired, fractions: shared };
 }
 
 /** Perimeter fractions of each corner, 0 at the start. */
@@ -219,12 +303,30 @@ function loft(wasm: ManifoldToplevel, scope: Scope, op: LoftOp, stepId: string):
     return dot3(r.normal, dir) < 0 ? { points: [...r.points].reverse(), normal: scale3(r.normal, -1), centroid: r.centroid } : r;
   });
   const ref = (op.sections[0] as LoftOp["sections"][number]).frame.uAxis;
-  const started = oriented.map((r) => startedRing(r, ref));
-  const each = started.map(fractions);
+  const n = oriented.length;
+  // Runs of neighbours with the same number of corners pair corner to corner; other neighbours match by distance round the outline.
+  const started: Vec3Tuple[][] = [];
+  const each: number[][] = [];
+  for (let i = 0; i < n; ) {
+    const count = (oriented[i] as Ring).points.length;
+    let end = i + 1;
+    while (count <= MAX_LOFT_RING && end < n && (oriented[end] as Ring).points.length === count) end++;
+    if (end - i === 1) {
+      const pts = startedRing(oriented[i] as Ring, ref);
+      started.push(pts);
+      each.push(fractions(pts));
+    } else {
+      const run = pairedRun(oriented.slice(i, end), ref, end - i === n);
+      for (const pts of run.rings) {
+        started.push(pts);
+        each.push(run.fractions);
+      }
+    }
+    i = end;
+  }
   const all = [...new Set(each.flat().map((f) => Math.round(f * 1e6) / 1e6))].sort((a, b) => a - b);
   if (all.length > MAX_LOFT_RING) throw new SolidProgramError(`The loft's sections have ${all.length} corners between them; at most ${MAX_LOFT_RING}`, stepId);
   const m = all.length;
-  const n = started.length;
   const verts = new Float32Array(n * m * 3);
   started.forEach((pts, i) => {
     all.forEach((f, k) => {
@@ -244,7 +346,8 @@ function loft(wasm: ManifoldToplevel, scope: Scope, op: LoftOp, stepId: string):
   }
   const cap = (i: number, flip: boolean) => {
     const r = oriented[i] as Ring;
-    const e1 = unit3(sub3(started[i]?.[0] ?? r.centroid, r.centroid));
+    // Any corner away from the centroid gives the cap's plane a direction (a concave outline can have a corner on it).
+    const e1 = unit3(sub3(started[i]?.find((p) => dist3(p, r.centroid) > EPS) ?? r.centroid, r.centroid));
     const e2 = cross3(r.normal, e1);
     const flat: Point[] = [];
     for (let k = 0; k < m; k++) {

@@ -5,7 +5,7 @@
  * drawing reads. A category switched off is not drawn or picked; one set to
  * halftone draws see-through.
  */
-import { displayResolver, elementLook, isPlannedDate, leftOutOfDisciplineView, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
+import { disciplineTone, displayResolver, elementLook, isPlannedDate, leftOutOfDisciplineView, lookTone, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
 
 /** The open view, as far as its Visibility/Graphics switches go. */
 export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string };
@@ -37,7 +37,10 @@ export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, vie
     if (!d.visible || !lookView) return d;
     const look = elementLook(model, lookView, el);
     if (!look.visible) return HIDDEN;
-    return look.halftone === true && !d.halftone ? { ...d, halftone: true } : d;
+    // Match printed views: an explicit category tone wins, otherwise the
+    // selected discipline leaves other disciplines visible as halftone context.
+    const tone = lookTone(look, disciplineTone(lookView, el));
+    return tone === "halftone" && !d.halftone ? { ...d, halftone: true } : d;
   };
 }
 

@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 13 guard: the kernel names no building discipline. Walls, doors,
  * windows, roofs and stairs get their types, rules and IFC mapping from the

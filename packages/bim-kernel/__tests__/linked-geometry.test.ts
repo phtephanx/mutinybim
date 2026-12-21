@@ -1,5 +1,7 @@
 import {
   extractLinkedOpenings,
+  linkedIfcKind,
+  summarizeLinkedModels,
   linkedPlanFrame,
   extractLinkedSpaces,
   extractLinkedWalls,
@@ -10,6 +12,20 @@ import {
   partHostSchema,
   type LinkedSurfaceSource,
 } from "../src";
+
+test("IFC occurrence aliases match the walls and openings extracted from a class-only index", () => {
+  const classes = ["IfcWallElementedCase", "IfcDoorStandardCase", "IfcOpeningStandardCase", "IfcWindowStandardCase", "IfcWallType", "IfcSpaceHeater"];
+  expect(classes.map(linkedIfcKind)).toEqual(["wall", "door", "opening", "window", "other", "other"]);
+  const sources: LinkedSurfaceSource[] = [{
+    modelId: "shell", label: "Shell",
+    elements: classes.map(ifcClass => ({
+      ifcClass, globalId: ifcClass, name: ifcClass, kind: "other", box: [0, 0, 0, 2000, 100, 2100] as const,
+    })),
+  }];
+  expect(extractLinkedWalls(sources)).toHaveLength(1);
+  expect(extractLinkedOpenings(sources)).toHaveLength(3);
+  expect(summarizeLinkedModels(sources, {})).toMatchObject([{ wallCount: 1, openingCount: 3, spaceCount: 0 }]);
+});
 
 function rotatedRectHull(
   cx: number,
@@ -208,11 +224,77 @@ describe("linked architectural geometry extraction & wall-face snapping", () => 
     expect(l1Spaces[0]!.name).toBe("Office 101");
     expect(l1Spaces[0]!.areaM2).toBeCloseTo(24, 3);
     expect(l1Spaces[0]!.polygon).toHaveLength(4);
+    expect(l1Spaces[0]!.footprintSource).toBe("bounding_box");
 
     const l2Spaces = extractLinkedSpaces([ARCH_SOURCE], { elevationMm: 3600 });
     expect(l2Spaces).toHaveLength(1);
     expect(l2Spaces[0]!.name).toBe("Conference 201");
     expect(l2Spaces[0]!.areaM2).toBeCloseTo(12, 3);
+    expect(l2Spaces[0]!.footprintSource).toBe("hull");
+  });
+
+  it("reports which footprint produced the area when a linked space has too few hull points", () => {
+    const room = {
+      globalId: "room", name: "Room", ifcClass: "IfcSpace", kind: "space",
+      box: [0, 0, 0, 4000, 3000, 3000] as const,
+    };
+    const spaces = extractLinkedSpaces([{ ...ARCH_SOURCE, elements: [
+      { ...room, hull: [0, 0, 4000, 0, 0, 3000] },
+      { ...room, globalId: "short", hull: [0, 0, 4000, 0] },
+    ] }]);
+    expect(spaces).toMatchObject([
+      { footprintSource: "hull", areaM2: 6 },
+      { footprintSource: "bounding_box", areaM2: 12 },
+    ]);
+  });
+
+  it("does not treat an incomplete, collapsed or self-crossing footprint as a measured hull", () => {
+    const invalid = [
+      [0, 0, 4000, 0, 0, 3000, 7],                   // odd coordinate
+      [0, 0, 4000, 0, NaN, 3000, 0, 3000],          // deleting a pair would invent a triangle
+      [0, 0, 2000, 0, 4000, 0],                    // collinear
+      [0, 0, 4000, 0, 0, 0],                       // two distinct points
+      [0, 0, 4000, 0, 4000, 0.0001],               // collapses at script precision
+      [0, 0, 4000, 3000, 0, 3000, 2000, 0],        // unequal lobes, nonzero signed area
+    ];
+    const elements = invalid.map((hull, i) => ({
+      globalId: String(i), name: "Linked room", ifcClass: "IfcSpace", kind: "space",
+      box: [0, 0, 0, 4000, 3000, 3000] as const, hull,
+    }));
+    const spaces = extractLinkedSpaces([{ ...ARCH_SOURCE, elements }]);
+    expect(spaces).toHaveLength(invalid.length);
+    for (const room of spaces) {
+      expect(room).toMatchObject({ footprintSource: "bounding_box", areaM2: 12 });
+      expect(room.polygon).toEqual([{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }]);
+    }
+  });
+
+  it("preserves closed concave outlines and measures from a local origin at survey coordinates", () => {
+    const offset = 10_000_000_000;
+    const room = {
+      name: "Linked room", ifcClass: "IfcSpace", kind: "space",
+      box: [offset, offset, 0, offset + 4000, offset + 3000, 3000] as const,
+    };
+    const hull = [0, 0, 0, 3000, 1000, 3000, 1000, 1000, 4000, 1000, 4000, 0, 0, 0].map((v) => v + offset);
+    const spaces = extractLinkedSpaces([{ ...ARCH_SOURCE, elements: [
+      { ...room, globalId: "notched", hull }, { ...room, globalId: "bounds" },
+    ] }]);
+    expect(spaces).toMatchObject([
+      { footprintSource: "hull", areaM2: 6 }, { footprintSource: "bounding_box", areaM2: 12 },
+    ]);
+    expect(spaces[0]?.polygon[1]).toEqual({ x: offset + 4000, y: offset });
+    expect(spaces[0]?.polygon).toContainEqual({ x: offset + 1000, y: offset + 1000 });
+  });
+
+  it("omits unusable bounds instead of returning non-finite or zero-area fallback spaces", () => {
+    const room = { name: "Room", ifcClass: "IfcSpace", kind: "space" };
+    expect(extractLinkedSpaces([{ ...ARCH_SOURCE, elements: [
+      { ...room, globalId: "flat", box: [0, 0, 0, 0, 3000, 3000] },
+      { ...room, globalId: "below-report-precision", box: [0, 0, 0, 2, 4, 3000] },
+      { ...room, globalId: "reversed", box: [4000, 3000, 0, 0, 0, 3000] },
+      { ...room, globalId: "missing", box: [0, 0, 0, Infinity, 3000, 3000] },
+      { ...room, globalId: "overflow", box: [0, 0, 0, 1e300, 1e300, 3000] },
+    ] }])).toEqual([]);
   });
 
   it("snaps points flush to linked wall finish faces with +Y outward rotation matching native wallFaceFrame", () => {
@@ -351,4 +433,97 @@ it.each([0, 37, 90, 143])("preserves the shared footprint frame at %d degrees", 
   const rad = angle * Math.PI / 180;
   expect(Math.abs(Math.cos(rad) * frame.unitDir.x + Math.sin(rad) * frame.unitDir.y)).toBeCloseTo(1, 8);
   expect(opening).toMatchObject({ center: { x: 6100, y: -1250 }, widthMm: 915 });
+});
+
+describe("what a linked file states reaches the reader", () => {
+  const box = [0, 0, 0, 6000, 6000, 3000] as const;
+  const L = [0, 0, 6000, 0, 6000, 3000, 3000, 3000, 3000, 6000, 0, 6000];
+  const room = { globalId: "room", name: "Classroom", number: "101", ifcClass: "IFCSPACE", kind: "space", box };
+  const source = (elements: LinkedSurfaceSource["elements"]): LinkedSurfaceSource[] => [{ modelId: "arch", label: "Architect", elements }];
+
+  it("measures a room from its own outline and names it, where the box gave 36 m2 and the class name", () => {
+    const [named] = extractLinkedSpaces(source([{ ...room, footprint: L, footprintSource: "mesh", storey: "Level 1", occupancyType: "Education", occupants: 24, isExternal: true }]));
+    expect(named).toMatchObject({
+      name: "Classroom", number: "101", storey: "Level 1", occupancyType: "Education", occupants: 24, isExternal: true,
+      footprintSource: "mesh", areaM2: 27,
+    });
+    expect(named!.polygon).toHaveLength(6);
+    expect(named!.holes).toBeUndefined();
+    // The same room from an index built before outlines were read: still readable, and it says its area is the box's.
+    const [older] = extractLinkedSpaces(source([{ globalId: "room", name: "IFCSPACE", ifcClass: "IFCSPACE", kind: "space", box }]));
+    expect(older).toMatchObject({ name: "IFCSPACE", footprintSource: "bounding_box", areaM2: 36 });
+    expect(older).not.toHaveProperty("number");
+    expect(older).not.toHaveProperty("isExternal");
+  });
+
+  it("winds a clockwise outline counter-clockwise, leaves a hole out of the area and names a source it was not told", () => {
+    const clockwise = [0, 6000, 6000, 6000, 6000, 0, 0, 0];
+    const [ring] = extractLinkedSpaces(source([{ ...room, footprint: clockwise, footprintHoles: [[2000, 2000, 4000, 2000, 4000, 4000, 2000, 4000]] }]));
+    expect(ring).toMatchObject({ footprintSource: "outline", areaM2: 32 });
+    expect(ring!.polygon[0]).toEqual({ x: 0, y: 0 });
+    expect(ring!.holes).toEqual([[{ x: 2000, y: 4000 }, { x: 4000, y: 4000 }, { x: 4000, y: 2000 }, { x: 2000, y: 2000 }]]);
+    // A host's own word for where the outline came from is kept.
+    expect(extractLinkedSpaces(source([{ ...room, footprint: L, footprintSource: "profile" }]))[0]!.footprintSource).toBe("profile");
+  });
+
+  it("falls back to the hull, then the box, when any ring of the outline is unusable", () => {
+    const bad: (readonly number[])[] = [
+      [0, 0, 6000, 0, 6000],                                  // an odd count
+      [0, 0, 6000, 6000, 6000, 0, 0, 6000],                   // crosses itself
+      [0, 0, 6000, 0, Number.NaN, 3000],                      // not a number
+      [0, 0, 3000, 0, 6000, 0],                               // no area
+    ];
+    for (const footprint of bad) {
+      expect(extractLinkedSpaces(source([{ ...room, footprint, footprintSource: "mesh" }]))[0]).toMatchObject({ footprintSource: "bounding_box", areaM2: 36 });
+    }
+    // One unreadable hole would overstate the floor, so the whole outline goes.
+    expect(extractLinkedSpaces(source([{ ...room, footprint: L, footprintHoles: [[1000, 1000, 2000, 1000]] }]))[0]).toMatchObject({ footprintSource: "bounding_box" });
+    expect(extractLinkedSpaces(source([{ ...room, footprint: [0, 0, 6000, 0, 6000], hull: [0, 0, 6000, 0, 0, 6000] }]))[0]).toMatchObject({ footprintSource: "hull", areaM2: 18 });
+  });
+
+  const exterior = { globalId: "w-ext", name: "Basic Wall:Exterior:1", typeName: "Exterior", ifcClass: "IFCWALL", kind: "wall", box: [0, -300, 0, 6000, 0, 3000] as const, isExternal: true, uValueWPerM2K: 0.35 };
+  const partition = { globalId: "w-int", name: "IFCWALL", ifcClass: "IFCWALL", kind: "wall", box: [3000, 2950, 0, 6000, 3050, 3000] as const };
+
+  it("carries a wall's name, type, exterior flag and U-value, and leaves out what the file did not state", () => {
+    const walls = extractLinkedWalls(source([exterior, partition, { ...partition, globalId: "w-bad", uValueWPerM2K: -1 }]));
+    expect(walls[0]).toMatchObject({ name: "Basic Wall:Exterior:1", typeName: "Exterior", isExternal: true, uValueWPerM2K: 0.35 });
+    for (const wall of walls.slice(1)) {
+      expect(wall).not.toHaveProperty("isExternal");
+      expect(wall).not.toHaveProperty("uValueWPerM2K");
+      expect(wall).not.toHaveProperty("typeName");
+    }
+  });
+
+  it("names an opening's wall from the file's relation, else from the plan box that holds it, and says which", () => {
+    const window = { globalId: "win", name: "Fixed:1200", ifcClass: "IFCWINDOW", kind: "window", box: [1000, -200, 900, 2200, -100, 2400] as const, isExternal: true, uValueWPerM2K: 1.8, shgc: 0.4 };
+    const door = { globalId: "door", name: "IFCDOOR", ifcClass: "IFCDOOR", kind: "door", box: [4000, 2980, 0, 4900, 3020, 2100] as const };
+    const stray = { ...door, globalId: "stray", box: [20_000, 20_000, 0, 20_900, 20_040, 2100] as const };
+    // A long wall passing the door's centre a storey up is not its host; neither is a wide one when a tight one fits.
+    const above = { ...partition, globalId: "w-above", box: [3000, 2950, 3000, 6000, 3050, 6000] as const };
+    const slabEdge = { ...partition, globalId: "w-wide", box: [0, 0, 0, 6000, 6000, 3000] as const };
+    const openings = extractLinkedOpenings(source([exterior, partition, above, slabEdge, { ...window, hostGlobalId: "w-ext" }, door, stray]));
+    expect(openings.map(({ globalId, hostGlobalId, hostSource }) => ({ globalId, hostGlobalId, hostSource }))).toEqual([
+      { globalId: "win", hostGlobalId: "w-ext", hostSource: "ifc" },
+      { globalId: "door", hostGlobalId: "w-int", hostSource: "geometry" },
+      { globalId: "stray", hostGlobalId: undefined, hostSource: undefined },
+    ]);
+    expect(openings[0]).toMatchObject({ name: "Fixed:1200", isExternal: true, uValueWPerM2K: 1.8, shgc: 0.4 });
+    expect(openings[2]).not.toHaveProperty("hostGlobalId");
+  });
+
+  it("finds hosts through a plan grid, so 4,000 openings on 4,000 walls do not compare each with each", () => {
+    const elements: LinkedSurfaceSource["elements"][number][] = [];
+    for (let i = 0; i < 4000; i++) {
+      const x = (i % 100) * 8000, y = Math.floor(i / 100) * 8000;
+      elements.push({ globalId: `w${i}`, name: "IFCWALL", ifcClass: "IFCWALL", kind: "wall", box: [x, y - 100, 0, x + 6000, y + 100, 3000] });
+      elements.push({ globalId: `d${i}`, name: "IFCDOOR", ifcClass: "IFCDOOR", kind: "door", box: [x + 1000, y - 20, 0, x + 1900, y + 20, 2100] });
+    }
+    const started = performance.now();
+    const openings = extractLinkedOpenings(source(elements));
+    const elapsed = performance.now() - started;
+    expect(openings).toHaveLength(4000);
+    expect(openings.every((o, i) => o.hostGlobalId === `w${i}` && o.hostSource === "geometry")).toBe(true);
+    // Each with each is 16 million box tests; the grid reads one cell an opening. Loose enough for a busy CI machine.
+    expect(elapsed).toBeLessThan(1500);
+  });
 });

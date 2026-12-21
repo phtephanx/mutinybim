@@ -1,7 +1,7 @@
 'use client'
 
 import { memo, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
-import { BookOpen, BookOpenCheck, Calculator, CalendarRange, FilePen, Files, GitBranch, LayoutGrid, MessageSquareWarning, SlidersHorizontal } from 'lucide-react'
+import { BookOpen, BookOpenCheck, Calculator, CalendarRange, FilePen, Files, GitBranch, GitPullRequest, LayoutGrid, MessageSquareWarning, SlidersHorizontal } from 'lucide-react'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { codesOfRecord, constructionStages, DOCUMENT_ZONE, elementsOfKind, GLOBAL_PARTITION, ORGANIZATION_ZONE, organizationOf, recordsOfKinds, stageMembersOf, type DisplayContext, type GroupVisibility, type ViewElement } from '@permitzip/bim-kernel'
@@ -26,7 +26,7 @@ import { LoadingLine } from './LoadingLine'
 import { selectModel, selectModelForZones, selectNothing, type ModelStore } from './model-store'
 import { stablePropsEqual } from './stable-props'
 import { useModelSelector } from './use-model-selector'
-import { convertedSources } from '@permitzip/bim-viewer-3d/light'
+import { convertedSources } from '@permitzip/bim-viewer-3d/startup'
 import { AddonComponent } from './contributions/AddonComponent'
 import { componentContributions } from './contributions/registry'
 import { RAIL_SECTION } from './contributions/slots'
@@ -144,6 +144,7 @@ function sameSourceSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean 
  */
 export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function SurfaceRail(props: SurfaceRailProps): ReactNode {
   const { store, canEdit, blockedReason, loadError, linkedDisplay } = props
+  const hasPullRequests = !!useEditorHost().data.pullRequests
   const liveNeeded = props.spaces !== null || props.addonRail !== null || props.notPlaced !== null
   const live = useModelSelector(store, liveNeeded ? selectModel : selectNothing)
   // One selector per rail: each remembers the last snapshot version it saw. The surface creates its store once and never replaces it.
@@ -256,7 +257,7 @@ export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function
             )}
           </TabsContent>
           <TabsContent value="project" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-4 [scrollbar-width:thin]">
-            <LayoutSection surface={RAIL_SURFACE} id={RAIL_SECTIONS.projectHub} title="Project hub" testId="project-hub-rail-section">
+            <LayoutSection surface={RAIL_SURFACE} id={RAIL_SECTIONS.projectHub} title={hasPullRequests ? 'Management' : 'Project hub'} testId="project-hub-rail-section">
               <ProjectHub store={store} projectId={props.projectId} open={props.open} onOpen={props.onOpen} />
             </LayoutSection>
             {props.onOpenChecklist && <ChecklistRailButton store={store} onOpen={props.onOpenChecklist} />}
@@ -486,6 +487,7 @@ function ProjectHub(props: Pick<SurfaceRailProps, 'store' | 'projectId' | 'open'
   const codeCount = elements ? codesOfRecord(elements).length + elementsOfKind(elements, 'rule', 'issued_artifact').length : 0
   const groupCount = model ? organizationOf(model).groups.length : 0
   const hubItems = [
+    ...(host.data.pullRequests ? [{ id: 'pull-requests' as const, label: 'Pull requests', icon: GitPullRequest, badge: undefined }] : []),
     { id: 'storybook' as const, label: 'Storybook & Decisions', badge: storyCount > 0 ? String(storyCount) : undefined, icon: BookOpen },
     { id: 'schedule' as const, label: '4D Schedule & Gantt', badge: stageCount > 0 ? String(stageCount) : undefined, icon: CalendarRange },
     { id: 'pricing' as const, label: '5D Pricing & Bids', badge: costBookCount !== null && costBookCount > 0 ? String(costBookCount) : undefined, icon: Calculator },

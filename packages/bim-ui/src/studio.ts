@@ -17,10 +17,10 @@ export function studioTheme(preset: StudioPreset, scheme: MutinyResolvedScheme):
     brand,
     id: `studio-mutiny-${scheme}`,
     colors: scheme === "dark" ? {
-      surface: "#202425", field: "#292E2F", panel: "#171B1C", subtle: "#313839", border: "#404748",
+      surface: "#202425", field: "#292E2F", panel: "#171B1C", subtle: "#313839", border: "#404748", controlBorder: "#7F8582",
       muted: "#B7BFBA", canvas: "#121516", accentSubtle: "#343D1D", selection: "#819500",
     } : {
-      surface: "#FFFEFA", panel: "#F4F4ED", subtle: "#EDEFE7", border: "#DCDED5",
+      surface: "#FFFEFA", panel: "#F4F4ED", subtle: "#EDEFE7", border: "#DCDED5", controlBorder: "#757F7D",
       muted: "#505D5B", canvas: "#DFE3DF", accentSubtle: "#F1F5C0", selection: "#536200",
     },
   });
@@ -40,6 +40,7 @@ export function studioTheme(preset: StudioPreset, scheme: MutinyResolvedScheme):
       panel: dark ? "#161D29" : "#F3F6FA",
       subtle: dark ? "#2A3548" : "#EBF0F7",
       border: dark ? "#344053" : "#D8E0EA",
+      controlBorder: dark ? "#768394" : "#768294",
       text: dark ? "#EFF4FF" : "#182438",
       muted: dark ? "#ABBBD1" : "#526178",
       warning: dark ? "#FFBF64" : "#A15C04",

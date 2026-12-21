@@ -11,7 +11,7 @@ import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permit
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
 import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
-import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
+import { elementKindRefusal, queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 import { runLocalSourceIntake } from "./source-intake";
@@ -250,6 +250,8 @@ async function cmdInfo(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
 async function cmdQuery(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const options = queryOptions(p.named);
   const model = await readModel(io, p.positional[0]);
+  const unknownKinds = options.kinds ? elementKindRefusal(model, options.kinds) : null;
+  if (unknownKinds) throw new Refusal(unknownKinds);
   const result = queryElements(model, options);
   const rows = result.rows.map((r) => `  ${r.id}  ${r.kind}  ${r.area}  ${Object.entries(r.facts).map(([k, v]) => `${k}=${String(v)}`).join(" ")}`);
   out(result, [`${plural(result.total, "element")} match; showing ${result.rows.length}.`, ...rows].join("\n"));
@@ -308,6 +310,11 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     return apply ? 1 : 0;
   }
   if (!run.ok) {
+    if (run.applied?.status === "pending" || run.applied?.apply_pending === true) {
+      const message = `The apply is unconfirmed. No changes were written to ${file}.`;
+      out({ status: "pending", stage: run.stage, applied: run.applied, file, message }, message);
+      return 1;
+    }
     const stage = { bim_check_output: "The check found problems", bim_run_script: "The script didn't preview", bim_apply_output: "The apply didn't save", bim_save_part_type: "The library save failed" }[run.stage];
     out({ status: "failed", stage: run.stage, checked: run.checked, preview: run.preview ? preview : null, applied: run.applied, file, nothing_changed: true }, `${stage}; ${file} is unchanged.\n  ${stageMessage(run)}`);
     return 1;
@@ -493,7 +500,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   const warnings = result.report.warnings;
   out(
     { status: "written", file: target, bytes: result.bytes.length, report: result.report },
-    [`Wrote ${target}: ${c.elements} elements on ${plural(c.storeys, "storey")}, ${plural(c.spaces, "space")}, ${plural(c.zones, "zone")}, ${plural(c.systems, "system")}.`, ...(warnings.length > 0 ? [`  ${plural(warnings.length, "thing")} to look at:`, ...warnings.slice(0, 20).map((w) => `    ${w}`)] : [])].join("\n"),
+    [`Wrote ${target}: ${c.elements} elements on ${plural(c.storeys, "storey")}, ${plural(c.spaces, "space")}, ${plural(c.zones, "zone")}, ${plural(c.systems, "system")}.`, ...(warnings.length > 0 ? [`  ${plural(warnings.length, "thing")} to look at:`, ...warnings.slice(0, 20).map((w) => `    ${w}`)] : []), ...(result.report.notes ?? []).map((n) => `  ${n}`)].join("\n"),
   );
   return 0;
 }

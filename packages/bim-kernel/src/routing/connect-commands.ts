@@ -25,6 +25,7 @@ import { systemKindLabelOf } from "./system-label";
 import { heightFrameOf, portInfoIn } from "./levels-across";
 import { routingCommandSchemas } from "./commands";
 import { joinSegmentsAtCorner } from "./trim-align-commands";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Connecting existing duct and pipe to itself, each as one edit made of the
@@ -69,7 +70,7 @@ export const ROUTING_TEE_RUN_ON_FEATURE = "routing:tee_run_on";
 
 const routeRunSchema = routingCommandSchemas[0].omit({ type: true, to: true, capEnd: true });
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const portRefSchema = z.object({ elementId: idSchema, port: z.string().min(1).max(40) });
 
 export const connectCommandSchemas = [

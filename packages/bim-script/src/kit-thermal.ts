@@ -17,6 +17,10 @@ import {
   compareScenarios,
   compileModelToEpJson,
   findBuiltInWeatherStation,
+  iecc2021EnvelopeLimits,
+  ashrae901LimitSet,
+  ashrae901LimitsForClimateZone,
+  resolveSiteClimate,
   synthesizeClimateZoneEpw,
   validateEpJsonDocument,
   verifyEquipmentCutSheet,
@@ -29,14 +33,22 @@ import {
   type CutSheetPointEvaluation,
   type CutSheetVerificationIssue,
   type CutSheetVerificationResult,
+  type DesignOutdoorAirSource,
   type EpJsonCompileCounts,
   type EpJsonCompileOptions,
   type EpJsonCompileResult,
+  type EpJsonOpeningFit,
+  type EpJsonSplitRoom,
+  type EnvelopeCodeBasis,
+  type EnvelopeCodeLimitSet,
+  type EnvelopeOccupancy,
   type HvacTopologyOptions,
+  type ResolvedSiteClimate,
   type HvacTopologySummary,
   type ScenarioComparisonReport,
   type ScenarioComparisonRow,
   type ScenarioEvaluationEntry,
+  type ThermalLoadBasis,
   type ThermalMassMode,
 } from "@permitzip/bim-pack-thermal";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -44,6 +56,12 @@ import type { ScriptAnalysisRequest, ScriptExportRequest } from "./output";
 import { onWorking, onWorkingIfAny } from "./working";
 
 export type {
+  DesignOutdoorAirSource,
+  ThermalLoadBasis,
+  EnvelopeCodeBasis,
+  EnvelopeCodeLimitSet,
+  EnvelopeOccupancy,
+  ResolvedSiteClimate,
   CompareScenariosOptions,
   CutSheetCheckPoint,
   CutSheetCheckPointsInput,
@@ -74,6 +92,9 @@ const DEFAULT_MAX_REPORTED_ASSEMBLIES = 50;
 const MAX_REPORTED_ASSEMBLIES_CAP = 500;
 const DEFAULT_MAX_REPORTED_WARNINGS = 50;
 const MAX_REPORTED_WARNINGS_CAP = 200;
+const MAX_REPORTED_OPENING_FITS = 50;
+const MAX_REPORTED_SPLIT_ROOMS = 50;
+const MAX_REPORTED_DESIGN_OUTDOOR_AIR = 100;
 
 export type CompileEpJsonHvacMode = "ideal_loads" | "auto" | "detailed";
 
@@ -87,6 +108,8 @@ export interface CompileEpJsonAnnualSpec {
 }
 
 export interface CompileEpJsonSpec {
+  /** Trial envelope ACH (0–50). Zero excludes infiltration, leaving ventilation unchanged. */
+  readonly infiltrationAch?: number;
   /** Override EnergyPlus `Version.version_identifier` (default `"26.1"`). */
   readonly version?: string;
   /** Building terrain roughness class (default `"Suburbs"`). */
@@ -107,6 +130,8 @@ export interface CompileEpJsonSpec {
   readonly hvacOptions?: HvacTopologyOptions;
   /** Enable annual 8,760-hr EPW RunPeriod compilation (`true` resolves the site's climate zone or `"4A"` synchronously). */
   readonly annual?: boolean | CompileEpJsonAnnualSpec;
+  /** Indoor design relative humidity, a fraction in `(0, 1)` (default `0.5`): what the ideal-loads systems dehumidify to in a design-day run. */
+  readonly indoorRelativeHumidity?: number;
   /** Include the full epJSON document object in the result (default `true`; pass `false` for compact `ctx.report` payloads). */
   readonly includeEpJson?: boolean;
   /** Maximum number of `surfaceThermalAssemblies` entries returned (default `50`, max `500`). */
@@ -127,6 +152,17 @@ export interface CompiledSurfaceThermalAssemblySummary {
   readonly primaryMaterialId?: string;
 }
 
+/** The design outdoor air written for one zone, and where the figure came from. */
+export interface CompiledDesignOutdoorAir {
+  readonly spaceId: string;
+  readonly zoneName: string;
+  readonly m3PerS: number;
+  /** `"ventilation_calc"`: the governing ventilation result (Voz), the figure the ventilation schedule prints. */
+  readonly source: DesignOutdoorAirSource;
+  /** The governing standard ("IMC 2021", "ASHRAE 62.1-2019") when the ventilation calculation set the figure. */
+  readonly standard?: string;
+}
+
 export interface CompileEpJsonSummary {
   readonly version: string;
   readonly digest: string;
@@ -140,8 +176,40 @@ export interface CompileEpJsonSummary {
   readonly designDayIds: readonly string[];
   readonly totalSurfaceAssemblies: number;
   readonly truncatedAssemblies: boolean;
+  /**
+   * Doors and windows the export split across wall surfaces (an opening that
+   * crosses from one room's face onto the next) or cut to fit inside their base
+   * surface, one row per surface: none is dropped silently. First 50 rows.
+   */
+  readonly openingFits: readonly EpJsonOpeningFit[];
+  /**
+   * Rooms split into sub-rooms: each is written as its sub-rooms' zones
+   * (`zoneNames`) and never as a zone of its own, so `counts.zones` leaves it
+   * out and its volume, loads and windows count once. First 50 rows.
+   */
+  readonly splitRooms: readonly EpJsonSplitRoom[];
   readonly hvacTopology?: HvacTopologySummary;
   readonly annualRunPeriod?: EpJsonCompileResult["annualRunPeriod"];
+  /** The site's climate zone and where it came from; `warning` is set unless it was authored. */
+  readonly climate: ResolvedSiteClimate;
+  /** True when the site has no design conditions and the generic design days were emitted (loads are not for this site). */
+  readonly defaultDesignDays: boolean;
+  /** The built-in station whose synthesized weather the annual run uses, and why it was chosen. */
+  readonly annualWeather?: { readonly ref: string; readonly climateZone: string; readonly chosenBy: "weatherRef" | "site" };
+  /**
+   * What a native EnergyPlus run of this document returns per space.
+   * `"coil_with_ventilation"`: coil loads with outdoor air, sensible and
+   * latent, read from the ideal-loads systems (a design-day run in
+   * `"ideal_loads"` mode). `"zone"`: the room's own sensible load only, with
+   * the latent load and total reported as unknown (`null`), never estimated.
+   */
+  readonly nativeLoadBasis: ThermalLoadBasis;
+  /** Indoor design relative humidity (fraction) the ideal-loads systems dehumidify to. */
+  readonly indoorRelativeHumidity: number;
+  /** Design outdoor air written for each zone (`DesignSpecification:OutdoorAir`). First 100 rows. */
+  readonly designOutdoorAir: readonly CompiledDesignOutdoorAir[];
+  /** Sum of every zone's design outdoor air, m³/s (all zones, not only the rows listed). */
+  readonly designOutdoorAirM3PerS: number;
 }
 
 export interface CompileEpJsonResult {
@@ -153,6 +221,8 @@ export interface CompileEpJsonResult {
 }
 
 export interface ExportEpJsonSpec {
+  /** Indoor dehumidification setpoint as a fraction (default 0.5). */
+  readonly indoorRelativeHumidity?: number;
   /** Optional level id or name to export a single storey (default: whole model). */
   readonly level?: string;
   /** Optional human-readable label for the export manifest and download card. */
@@ -197,7 +267,11 @@ export interface RunEnergyPlusSpec {
   readonly infiltrationAch?: number;
   /** Worker request timeout in milliseconds. */
   readonly timeoutMs?: number;
-  /** When `true`, write verified EnergyPlus per-space loads back to the model (`calculationMethod: "energyplus_native"`). Default `false`. */
+  /**
+   * When `true`, write EnergyPlus per-space loads back to the model (`calculationMethod: "energyplus_native"`). Default `false`.
+   * Only coil loads with outdoor air and a solved latent part are written; a room-only
+   * or partly solved space is left as it is and listed in the summary's `writebackSkipped`.
+   */
   readonly writeback?: boolean;
 }
 
@@ -307,10 +381,17 @@ function validateOptionalMonthDay(value: number | undefined, name: string, min: 
   return value;
 }
 
-function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpec["annual"]): AnnualRunPeriodOptions | undefined {
+interface ResolvedAnnualCompile {
+  readonly options: AnnualRunPeriodOptions;
+  readonly weather: { readonly ref: string; readonly climateZone: string; readonly chosenBy: "weatherRef" | "site" };
+  readonly warning?: string;
+}
+
+function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpec["annual"]): ResolvedAnnualCompile | undefined {
   if (!annual) return undefined;
   const spec: CompileEpJsonAnnualSpec = annual === true ? {} : annual;
   const site = siteOf(model);
+  let warning: string | undefined;
 
   let station = spec.weatherRef !== undefined ? findBuiltInWeatherStation(spec.weatherRef) : null;
   if (spec.weatherRef !== undefined && !station) {
@@ -318,9 +399,18 @@ function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpe
       `thermal.compileEpJson: unknown built-in weather station or climate zone "${spec.weatherRef}". Call thermal.listWeatherStations() for available starter stations.`,
     );
   }
+  const chosenBy: "weatherRef" | "site" = station ? "weatherRef" : "site";
   if (!station) {
-    const fallbackRef = site.climate?.weatherAssetRef ?? site.climate?.climateZone ?? "4A";
-    station = findBuiltInWeatherStation(fallbackRef) ?? findBuiltInWeatherStation("4A");
+    // The site's own zone, its pinned station, or the nearest reference station; never a silent 4A.
+    const climate = resolveSiteClimate(model);
+    station =
+      (climate.stationRef ? findBuiltInWeatherStation(climate.stationRef) : null) ??
+      (site.climate?.weatherAssetRef ? findBuiltInWeatherStation(site.climate.weatherAssetRef) : null) ??
+      findBuiltInWeatherStation(climate.climateZone);
+    if (climate.warning) warning = `Annual weather: ${station?.ref ?? "none"}. ${climate.warning}`;
+    if (station && station.climateZone !== climate.climateZone) {
+      warning = `${warning ? `${warning} ` : ""}No built-in station for climate zone ${climate.climateZone}; the annual run uses ${station.ref} (zone ${station.climateZone}). Pass annual.weatherRef or attach a weather file.`;
+    }
   }
   if (!station) {
     throw new ScriptRunError("thermal.compileEpJson: failed to resolve a built-in starter weather station.");
@@ -333,11 +423,15 @@ function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpe
   const endDay = validateOptionalMonthDay(spec.endDay, "endDay", 1, 31);
 
   return {
-    weather,
-    ...(beginMonth !== undefined ? { beginMonth } : {}),
-    ...(beginDay !== undefined ? { beginDay } : {}),
-    ...(endMonth !== undefined ? { endMonth } : {}),
-    ...(endDay !== undefined ? { endDay } : {}),
+    options: {
+      weather,
+      ...(beginMonth !== undefined ? { beginMonth } : {}),
+      ...(beginDay !== undefined ? { beginDay } : {}),
+      ...(endMonth !== undefined ? { endMonth } : {}),
+      ...(endDay !== undefined ? { endDay } : {}),
+    },
+    weather: { ref: station.ref, climateZone: station.climateZone, chosenBy },
+    ...(warning ? { warning } : {}),
   };
 }
 
@@ -353,12 +447,20 @@ export const thermal = {
    * working model. Supports `hvacMode` (`"ideal_loads" | "auto" | "detailed"`),
    * `hvacOptions`, and offline annual 8,760-hr EPW RunPeriod synthesis via
    * `annual: true | { weatherRef?, beginMonth?, beginDay?, endMonth?, endDay? }`.
+   *
+   * Each zone's design outdoor air is the governing ventilation result (Voz)
+   * when the ventilation calculation has one (`summary.designOutdoorAir`, with
+   * its `source`). `summary.nativeLoadBasis` says what a native run of the
+   * document returns: coil loads with outdoor air, or the room's own load.
    */
   compileEpJson(ctx: ScriptContext, opts: CompileEpJsonSpec = {}): CompileEpJsonResult {
+    assertFiniteOptional(opts.indoorRelativeHumidity, "indoorRelativeHumidity", { exclusiveMin: 0, exclusiveMax: 1 });
     return onWorking(ctx, "thermal.compileEpJson", (model): CompileEpJsonResult => {
       const levelId = opts.level !== undefined ? resolveLevelIdInModel(model, opts.level, "thermal.compileEpJson") : undefined;
-      const annualOpts = resolveAnnualCompileOptions(model, opts.annual);
+      const annualResolved = resolveAnnualCompileOptions(model, opts.annual);
+      const annualOpts = annualResolved?.options;
       const compileOpts: EpJsonCompileOptions = {
+        ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
         ...(opts.version !== undefined ? { version: opts.version } : {}),
         ...(opts.terrain !== undefined ? { terrain: opts.terrain } : {}),
         ...(opts.timestepsPerHour !== undefined ? { timestepsPerHour: opts.timestepsPerHour } : {}),
@@ -369,6 +471,7 @@ export const thermal = {
         ...(opts.hvacMode !== undefined ? { hvacMode: opts.hvacMode } : {}),
         ...(opts.hvacOptions !== undefined ? { hvacOptions: opts.hvacOptions } : {}),
         ...(annualOpts !== undefined ? { annual: annualOpts } : {}),
+        ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
       };
       const compiled = compileModelToEpJson(model, compileOpts);
       const validation = validateEpJsonDocument(compiled.epJson);
@@ -406,7 +509,11 @@ export const thermal = {
         assemblyCount += 1;
       }
 
-      const allWarnings = [...compiled.warnings, ...validation.warnings.map((w) => `${w.path}: ${w.message}`)];
+      const allWarnings = [
+        ...(annualResolved?.warning ? [annualResolved.warning] : []),
+        ...compiled.warnings,
+        ...validation.warnings.map((w) => `${w.path}: ${w.message}`),
+      ];
       const warnings =
         allWarnings.length <= maxWarnings
           ? allWarnings
@@ -425,8 +532,22 @@ export const thermal = {
         designDayIds: compiled.designConditions.map((d) => d.id),
         totalSurfaceAssemblies: compiled.surfaceThermalAssemblies.size,
         truncatedAssemblies: compiled.surfaceThermalAssemblies.size > assemblyCount,
+        openingFits: compiled.openingFits.slice(0, MAX_REPORTED_OPENING_FITS),
+        splitRooms: compiled.splitRooms.slice(0, MAX_REPORTED_SPLIT_ROOMS),
         ...(compiled.hvacTopology !== undefined ? { hvacTopology: compiled.hvacTopology } : {}),
         ...(compiled.annualRunPeriod !== undefined ? { annualRunPeriod: compiled.annualRunPeriod } : {}),
+        climate: compiled.climate,
+        defaultDesignDays: compiled.defaultDesignDays,
+        ...(annualResolved ? { annualWeather: annualResolved.weather } : {}),
+        nativeLoadBasis: compiled.coilLoadReport ? "coil_with_ventilation" : "zone",
+        indoorRelativeHumidity: compiled.indoorRelativeHumidity,
+        designOutdoorAir: [...compiled.zoneNameToSpaceId].slice(0, MAX_REPORTED_DESIGN_OUTDOOR_AIR).flatMap(([zoneName, spaceId]) => {
+          const oa = compiled.designOutdoorAir.get(spaceId);
+          return oa
+            ? [{ spaceId, zoneName, m3PerS: oa.m3PerS, source: oa.source, ...(oa.standardLabel !== undefined ? { standard: oa.standardLabel } : {}) }]
+            : [];
+        }),
+        designOutdoorAirM3PerS: Math.round([...compiled.designOutdoorAir.values()].reduce((sum, oa) => sum + oa.m3PerS, 0) * 1e6) / 1e6,
       };
 
       return {
@@ -445,6 +566,10 @@ export const thermal = {
    * file.
    */
   exportEpJson(ctx: ScriptContext, opts: ExportEpJsonSpec = {}): ScriptExportRequest {
+    const rh = opts.indoorRelativeHumidity;
+    if (rh !== undefined && !(Number.isFinite(rh) && rh > 0 && rh < 1)) {
+      throw new ScriptRunError("thermal.exportEpJson requires indoorRelativeHumidity as a fraction between 0 and 1, such as 0.45 for 45 %.");
+    }
     let scope: ScriptExportRequest["scope"] = { kind: "model" };
     let defaultLabel = "EnergyPlus 26.1 epJSON export";
     let modelStem = "model";
@@ -470,6 +595,7 @@ export const thermal = {
 
     const req: ScriptExportRequest = {
       target: "epjson",
+      ...(rh !== undefined ? { indoorRelativeHumidity: rh } : {}),
       scope,
       label,
       fileName,
@@ -482,6 +608,13 @@ export const thermal = {
    * Queues a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`)
    * via `ctx.analyze`. Supports optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`),
    * `annual: true`, and approval-gated per-space load writeback (`writeback: true`).
+   *
+   * A design-day run in `"ideal_loads"` mode returns coil loads with outdoor
+   * air (`loadBasis: "coil_with_ventilation"`): sensible, latent and the
+   * outdoor-air flow read from EnergyPlus at the cooling peak. Other runs
+   * return the room's own sensible load (`loadBasis: "zone"`) with
+   * `coolingLatentW` and `coolingTotalW` `null` and the reason in
+   * `unavailable`; those spaces are never written back (`writebackSkipped`).
    */
   runEnergyPlus(ctx: ScriptContext, opts: RunEnergyPlusSpec = {}): ScriptAnalysisRequest {
     assertFiniteOptional(opts.indoorCoolingTempC, "indoorCoolingTempC", { min: 10, max: 40 });
@@ -557,6 +690,40 @@ export const thermal = {
    * descriptors (`ref`, `climateZone`, `city`, `region`, `wmoStation`, `latitudeDeg`,
    * `longitudeDeg`).
    */
+  /**
+   * The site's climate zone and where it came from: authored, the pinned
+   * built-in weather station, the nearest built-in reference station to the
+   * site's latitude/longitude (within 150 km, an estimate), or the assumed 4A
+   * default. `warning` is set unless the zone was authored.
+   */
+  siteClimate(ctx: ScriptContext): ResolvedSiteClimate {
+    return onWorking(ctx, "thermal.siteClimate", (model) => resolveSiteClimate(model));
+  },
+
+  /**
+   * Prescriptive envelope limits for a code basis, climate zone and occupancy
+   * column: IECC 2021 Tables C402.1.4 (U-factor method, with the Table C402.1.3
+   * R-value words) and C402.4 (fenestration), or ASHRAE 90.1-2019
+   * nonresidential. U-factors in Btu/(h·ft²·°F).
+   */
+  envelopeCodeLimits(spec: { readonly codeBasis: EnvelopeCodeBasis; readonly climateZone: string; readonly occupancy?: EnvelopeOccupancy }): EnvelopeCodeLimitSet {
+    const zone = spec.climateZone.trim().toUpperCase();
+    if (!zone) throw new ScriptRunError("thermal.envelopeCodeLimits: climateZone is required (e.g. \"1A\").");
+    if (spec.codeBasis === "iecc_2021") {
+      const limits = iecc2021EnvelopeLimits(zone, spec.occupancy ?? "all_other");
+      if (!limits) throw new ScriptRunError(`thermal.envelopeCodeLimits: IECC 2021 has no column for climate zone "${spec.climateZone}". Use 0A to 8.`);
+      return limits;
+    }
+    if (spec.codeBasis !== "ashrae_90_1_2019") {
+      throw new ScriptRunError(`thermal.envelopeCodeLimits: unknown codeBasis "${String(spec.codeBasis)}". Use "iecc_2021" or "ashrae_90_1_2019".`);
+    }
+    const ashrae = ashrae901LimitsForClimateZone(zone);
+    if (ashrae.climateZone !== zone && ashrae.climateZone !== zone.charAt(0)) {
+      throw new ScriptRunError(`thermal.envelopeCodeLimits: ASHRAE 90.1-2019 has no row for climate zone "${spec.climateZone}". Use 0A to 8.`);
+    }
+    return ashrae901LimitSet(ashrae);
+  },
+
   listWeatherStations(): readonly WeatherStationDescriptor[] {
     return BUILT_IN_WEATHER_STATIONS.map((s) => ({
       ref: s.ref,

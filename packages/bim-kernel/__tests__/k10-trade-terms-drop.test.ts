@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 10 lane K10: the network index, topology and connector positions
  * name none of the five round-1 kinds and no trade word; what those kinds'

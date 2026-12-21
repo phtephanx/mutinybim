@@ -85,7 +85,7 @@ export default defineScript({
     building.walls(ctx, { level, points: [at(24, 0), at(24, 20)], thickness: units.in(4), height: ft(10) });
     const lab = building.room(ctx, { level, number: "101", name: "Lab", outline: box(0, 24) });
     const office = building.room(ctx, { level, number: "102", name: "Office", outline: box(24, 40) });
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2, 19.5), onWall: "nearest", height: units.in(48), mark: "LP-1" });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@3", at: at(2, 19.5), onWall: "nearest", height: units.in(48), mark: "LP-1" });
 
     // Receptacles along the walls, each room on its own circuit.
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [lab, office], options: { mode: "dwelling", edition: NEC } });

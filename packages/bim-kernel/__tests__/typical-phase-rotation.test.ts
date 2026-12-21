@@ -29,7 +29,7 @@ function building(): ModelState {
   };
   m = run(m, { type: "create_level", levelId: "lvl", name: "Level 1", elevationMm: 0 });
   place("hp", "builtin:panelboard-225@1", -20000, { panel_name: "HP" });
-  place("a001", "builtin:panelboard-125-208-1ph@2", 0, { panel_name: "A001" });
+  place("a001", "builtin:panelboard-125-208-1ph@3", 0, { panel_name: "A001" });
   place("r1", "builtin:duplex-receptacle@1", 1000, { load: 1000 });
   place("r2", "builtin:duplex-receptacle@1", 2000, { load: 1000 });
   m = run(m, { type: "create_service_link", linkId: "c1", sourceId: "a001", positions: [1], members: [{ elementId: "r1" }] });

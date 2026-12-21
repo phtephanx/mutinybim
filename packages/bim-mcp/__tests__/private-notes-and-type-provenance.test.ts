@@ -11,7 +11,7 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { elementsOfKind } from "@permitzip/bim-kernel";
+import { elementsOfKind, storybookIndex } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
@@ -22,6 +22,7 @@ installFirstPartyAddOns();
 type JsonObject = Record<string, unknown>;
 
 const RPZ_PRIVATE = "Owner hydrant flow test allows 12 psi RPZ loss margin";
+const SUMMARY_PRIVATE = "Internal QA: private summary fixture";
 const KINDS = ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_link", "view", "sheet", "viewport", "determination"];
 
 async function callJson(client: Client, name: string, args: JsonObject): Promise<{ text: string; body: JsonObject }> {
@@ -50,9 +51,15 @@ ${body}
 const freshShowcase = withShowcaseFixture();
 
 async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {}) {
-  const models = startInMemoryModelServer();
   const showcase = freshShowcase();
-  await models.seed(showcase);
+  // The summary only lists the first eight decisions. Model-wide codes can push
+  // both element notes off that page, so give a visible decision its own note.
+  const [first] = storybookIndex(showcase, { limit: 1 }).entries;
+  const record = first && showcase.elements[first.id];
+  if (record?.kind !== "determination") throw new Error("Expected a Showcase decision in the summary");
+  const noted = { ...record, determination: { ...record.determination, privateNote: SUMMARY_PRIVATE } };
+  const models = startInMemoryModelServer();
+  await models.seed({ ...showcase, elements: { ...showcase.elements, [record.id]: noted } });
   const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto", ...(opts.includePrivateNotes ? { includePrivateNotes: true } : {}) });
   const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -60,6 +67,7 @@ async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return {
     modelId: showcase.modelId,
+    summaryDecisionId: record.id,
     client,
     models,
     close: async () => {
@@ -125,6 +133,8 @@ describe("#275 private notes and strict provenance through the core tools", () =
       ] as const) {
         const { text } = await callJson(env.client, tool, args as JsonObject);
         expect(`${tool}: ${text}`).not.toContain(RPZ_PRIVATE);
+        expect(`${tool}: ${text}`).not.toContain(SUMMARY_PRIVATE);
+        if (tool === "bim_model_summary") expect(text).toContain(env.summaryDecisionId);
       }
 
       // The host path: the model server's committed model still holds the note for people with access.
@@ -153,8 +163,10 @@ describe("#275 private notes and strict provenance through the core tools", () =
       expect(String(reports.find((r) => r.label === "storybook")?.value)).toContain(RPZ_PRIVATE);
       expect(String(reports.find((r) => r.label === "query")?.value)).toContain(RPZ_PRIVATE);
 
-      const { text: summaryText } = await callJson(env.client, "bim_model_summary", { model_id: env.modelId });
-      expect(summaryText).toContain("Internal QA:");
+      const { body: summary } = await callJson(env.client, "bim_model_summary", { model_id: env.modelId });
+      expect(summary.provenance).toMatchObject({
+        entries: expect.arrayContaining([expect.objectContaining({ id: env.summaryDecisionId, privateNote: SUMMARY_PRIVATE })]),
+      });
     } finally {
       await env.close();
     }

@@ -231,6 +231,26 @@ describe("saved 3D view commands", () => {
     expect(refusal(once, { type: "create_3d_view", viewId: "v-3d", name: "Again" })).toMatch(/already used/);
   });
 
+  test("walk probes survive camera changes and undo, and clearing restores standing", () => {
+    const profile = { eyeHeightMm: 1200, bandsMm: [50, 450], maxStepMm: 13 };
+    const cmd = { type: "create_3d_view", viewId: "v-3d", name: "Approach", walkProfile: profile };
+    const m = commit(withLevels(), cmd).model;
+    const before = view(m, "v-3d");
+    const camera = before.props?.camera3d;
+    if (!camera) throw new Error("missing camera");
+    const reaim = { type: "set_3d_view_camera", viewId: "v-3d", camera: { ...camera, fovDeg: 50 } };
+    const aimed = commit(m, reaim).model;
+    expect(view(aimed, "v-3d").props?.walkProfile).toEqual(profile);
+    const cleared = commit(aimed, { ...reaim, walkProfile: null }).model;
+    const current = view(cleared, "v-3d");
+    expect(current.props?.walkProfile).toBeUndefined();
+    const undo = commit(cleared, { type: "restore_document_elements", items: [{ elementId: "v-3d", before: toDocumentRecord(before), expectedVersion: current.version }] }).model;
+    expect(view(undo, "v-3d").props?.walkProfile).toEqual(profile);
+    for (const bandsMm of [[], [13], [-10, 50], Array.from({ length: 17 }, () => 50)]) {
+      expect(commandSchema.safeParse({ ...cmd, walkProfile: { ...profile, bandsMm } }).success).toBe(false);
+    }
+  });
+
   test("undo puts the box, camera and crop back exactly", () => {
     const m0 = commit(withLevels(), { type: "create_3d_view", viewId: "v-3d", name: "Trunk 3D", fit: { elementIds: ["seg-trunk"] } }).model;
     const before = m0.elements["v-3d"];

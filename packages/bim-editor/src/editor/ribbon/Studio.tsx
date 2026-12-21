@@ -48,7 +48,7 @@ export function ProjectBar({ children, status, actions }: { children: ReactNode;
   const actionId = useId()
   const [expanded, setExpanded] = useState(false)
   return (
-    <div className="dark flex min-w-0 shrink-0 items-start bg-(--mutiny-panel) text-(--mutiny-text)" style={studio?.headerVars}>
+    <header className={cn(studio?.darkChrome && 'dark', 'flex min-w-0 shrink-0 items-start border-b border-(--mutiny-border) bg-(--mutiny-panel) text-(--mutiny-text)')} style={studio?.headerVars}>
       <div className="flex h-12 w-16 shrink-0 items-center justify-center border-r max-sm:w-12"><Masthead /></div>
       <div className="min-w-0 flex-1">{children}</div>
       <div className="flex h-12 max-w-[36%] items-center gap-1 px-1 max-sm:max-w-none">
@@ -65,7 +65,7 @@ export function ProjectBar({ children, status, actions }: { children: ReactNode;
         </Button>
         <FocusButton />
       </div>
-    </div>
+    </header>
   )
 }
 
@@ -76,7 +76,7 @@ interface Tools {
   quick: readonly RibbonCommand[]
 }
 
-const modeClass = 'h-14 w-full flex-col gap-1.5 rounded-lg px-0.5 text-[10px] font-medium text-(--mutiny-muted) hover:bg-(--mutiny-subtle) hover:text-(--mutiny-text) aria-pressed:bg-(--mutiny-accent) aria-pressed:text-(--mutiny-accent-foreground)'
+const modeClass = 'h-14 w-full flex-col gap-1.5 rounded-lg px-0.5 text-[10px] font-medium text-(--mutiny-muted) hover:bg-(--mutiny-subtle) hover:text-(--mutiny-text) aria-pressed:bg-(--mutiny-accent)! aria-pressed:text-(--mutiny-accent-foreground)!'
 
 /** All jobs are derived from the registered tabs, including transient selections and add-ons. */
 export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, quick, openLibrary, libraryOpen }: Tools & { openLibrary: () => void; libraryOpen?: boolean }) {
@@ -102,7 +102,7 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
     return () => window.removeEventListener('keydown', onKey)
   }, [workspace])
   return (
-    <nav aria-label="Tool groups" style={studio?.headerVars} className={cn('dark flex w-16 shrink-0 flex-col items-center gap-2 overflow-y-auto border-t bg-(--mutiny-panel) px-1.5 py-2 text-(--mutiny-text) [scrollbar-width:none] max-sm:w-12 [&>*]:shrink-0', workspace?.focused && 'hidden')}>
+    <nav aria-label="Tool groups" style={studio?.headerVars} className={cn(studio?.darkChrome && 'dark', 'flex w-16 shrink-0 flex-col items-center gap-2 overflow-y-auto border-r border-(--mutiny-border) bg-(--mutiny-panel) px-1.5 py-2 text-(--mutiny-text) [scrollbar-width:none] max-sm:w-12 [&>*]:shrink-0', workspace?.focused && 'hidden')}>
       <CommandSearch compact tabs={tabs} quick={quick} open={searchOpen} onOpenChange={setSearchOpen} onTab={onValueChange} />
       <div ref={workspace?.setBrowser} className="flex items-center justify-center" />
       <div className="flex w-full flex-col gap-1 border-y py-2">
@@ -124,7 +124,7 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
         {trades.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className={modeClass} aria-label="Disciplines" aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'}>
+              <Button variant="ghost" className={modeClass} aria-label={trade ? `${trade.label}, trades` : 'Trades'} aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'}>
                 <Layers className="size-5" />
                 <span className="max-w-full truncate max-sm:hidden">{trade?.label ?? 'Trades'}</span>
               </Button>

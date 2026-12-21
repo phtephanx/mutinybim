@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { schemaOnce, schemaOnce2 } from "../support/edit-schemas";
-import { resolveNecEdition, type NecEdition, type NecEditionYear } from "@permitzip/bim-calc";
-import { necElectricalRules, nextStandardRating, CONNECTED_LOAD_ONLY, ElectricalLoadEngine, PHASE_NAMES, describeCircuit, distributionEquipment, electricalNodeDisplayReport, electricalConnections, isCircuitableLoad, panelSchedule, planDedicatedCircuits, type DedicatedCircuitsPlan, type ElectricalNodeReport, type ElectricalRules, type LinkLoad, CIRCUIT_EDIT_ARGS, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, OCCUPANCIES, conductorArgs, faultCurrentOut } from "@permitzip/bim-pack-electrical";
+import { notTheRecordedCode, recordedCodeOutsideNec, resolveNecEdition, type NecEdition, type NecEditionYear } from "@permitzip/bim-calc";
+import { necElectricalRules, nextStandardRating, connectedLoadsOnly, ElectricalLoadEngine, PHASE_NAMES, describeCircuit, distributionEquipment, electricalNodeDisplayReport, electricalConnections, isCircuitableLoad, panelSchedule, planDedicatedCircuits, type DedicatedCircuitsPlan, type ElectricalNodeReport, type ElectricalRules, type LinkLoad, CIRCUIT_EDIT_ARGS, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, OCCUPANCIES, conductorArgs, faultCurrentOut } from "@permitzip/bim-pack-electrical";
 import { plannedPartGroups, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { tradeBaseRevision as baseRevision, explain, failure, runEdit, tradeTarget as target, text, withSession, type Extra, type ResolveBimCaller } from "../runtime";
 import type { ProjectAdoptionLookup } from "../calc/capabilities";
@@ -27,7 +27,8 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
 async function rulesFor(extra: Extra, projectId: string, args: { nec_edition?: NecEditionYear; state?: string; occupancy: (typeof OCCUPANCIES)[number] }, projectAdoption: ProjectAdoptionLookup): Promise<{ rules: ElectricalRules; code: string; nec: NecEdition | null }> {
   const adoption = args.nec_edition ? null : await projectAdoption(extra, projectId);
   const resolved = resolveNecEdition({ necEdition: args.nec_edition, projectAdoption: adoption, state: args.state });
-  if (!resolved.ok) return { rules: CONNECTED_LOAD_ONLY, code: `No NEC edition: ${resolved.reason} These totals are connected loads only, not a code calculation.`, nec: null };
+  const outsideNec = adoption ? recordedCodeOutsideNec(adoption) : null;
+  if (!resolved.ok) return { rules: connectedLoadsOnly(outsideNec), code: `${outsideNec ? "" : "No NEC edition: "}${resolved.reason} These totals are connected loads only, not a code calculation.`, nec: null };
   return { rules: necElectricalRules(resolved.edition, { occupancy: args.occupancy }), code: `NEC ${resolved.edition.edition}${resolved.step ? ` (${resolved.step.detail})` : args.nec_edition ? " (asked for)" : ""}`, nec: resolved.edition };
 }
 
@@ -148,12 +149,13 @@ export function describeElectrical(model: ModelState, rules: ElectricalRules, co
   });
   return {
     revision: model.revision,
-    code,
+    code: rules.outsideNec && shown.some(({ override }) => override?.used) ? `Default for panels without an advisory comparison. ${code}` : code,
     rules_placeholder: rules.placeholder,
     nodes: shown.map(({ report, override, refused }) => ({
       ...nodeOut(report, withCircuits ?? Boolean(panel)),
       ...(report.rules !== rules ? { rules: report.rules.label } : {}),
       ...(override ? { demand_profile: { profile: override.profile, reason: override.reason, used: override.used, says: override.says } } : {}),
+      ...(override?.used && rules.outsideNec ? { code_note: `Advisory comparison under ${report.rules.label}. ${notTheRecordedCode(rules.outsideNec)}` } : {}),
       ...(refused ? { demand_refused: refused } : {}),
       ...faultCurrentOut(model, report.nodeId),
     })),

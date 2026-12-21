@@ -16,6 +16,7 @@ import { readonlyElementValues } from "./store";
 import type { DrawingItem } from "./documents";
 import type { BimElement, ModelState, Vec2 } from "./types";
 import { boxFromAabb, elementsAabb, type Aabb3, type Point3 } from "./view3d";
+import { derivedId } from "./derived-id";
 
 /**
  * Line of sight from an eye point to elements: is each target hidden behind
@@ -806,7 +807,7 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
   const owner = spec.viewId;
   const items: Command[] = [];
   const line = (key: string, a: Vec2, b: Vec2, weight: "thin" | "medium" | "wide", pattern: "solid" | "dashed" | "center") =>
-    items.push({ type: "add_drawing_item", itemId: `${id}-${key}`, ownerId: owner, shape: "line", points: [a, b], lineStyle: { weight, pattern } });
+    items.push({ type: "add_drawing_item", itemId: derivedId(`${id}-${key}`), ownerId: owner, shape: "line", points: [a, b], lineStyle: { weight, pattern } });
   // Notes print only when their whole box sits inside the section's crop: measure
   // each one, keep it inside, and widen the crop when a note is wider than it.
   const pad = scale;
@@ -823,7 +824,7 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
     let y = want.y;
     if (y + lift > crop.max.y - pad) y = crop.max.y - pad - lift;
     if (y + lift - h < crop.min.y + pad) y = crop.min.y + pad + h - lift;
-    items.push({ type: "add_drawing_item", itemId: `${id}-${key}`, ownerId: owner, shape: "text", points: [{ x: round1(x), y: round1(y) }], text: body, ...(typeof words === "string" ? {} : { lengthLabel: words }), textSize: SECTION_TEXT_MM });
+    items.push({ type: "add_drawing_item", itemId: derivedId(`${id}-${key}`), ownerId: owner, shape: "text", points: [{ x: round1(x), y: round1(y) }], text: body, ...(typeof words === "string" ? {} : { lengthLabel: words }), textSize: SECTION_TEXT_MM });
   };
   const eyeU = u(0);
   const targetU = u(reach);
@@ -831,7 +832,7 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
   line("ground", { x: u(-back / 2), y: ground }, { x: eyeU + back / 2, y: ground }, "medium", "solid");
   line("eye-stick", { x: eyeU, y: ground }, { x: eyeU, y: eye.z }, "thin", "solid");
   const d = 0.75 * scale;
-  items.push({ type: "add_drawing_item", itemId: `${id}-eye`, ownerId: owner, shape: "polyline", closed: true, points: [{ x: eyeU, y: eye.z + d }, { x: eyeU + d, y: eye.z }, { x: eyeU, y: eye.z - d }, { x: eyeU - d, y: eye.z }], lineStyle: { weight: "medium", pattern: "solid" } });
+  items.push({ type: "add_drawing_item", itemId: derivedId(`${id}-eye`), ownerId: owner, shape: "polyline", closed: true, points: [{ x: eyeU, y: eye.z + d }, { x: eyeU + d, y: eye.z }, { x: eyeU, y: eye.z - d }, { x: eyeU - d, y: eye.z }], lineStyle: { weight: "medium", pattern: "solid" } });
   // On the side of the eye the sightline leaves free: under it when the line climbs, over it when it falls.
   text("eye-label", { x: eyeU + 1.5 * scale, y: c.target.z >= eye.z ? eye.z - 3.5 * scale : eye.z + 2 * scale }, { kind: "length", mm: eye.z - ground, prefix: `${spec.label ? `${spec.label} ` : ""}EYE `, suffix: " ABOVE GRADE", units }, "left");
   // The sightline to the target's near top.
@@ -847,7 +848,7 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
     if (Math.abs(c.clearanceMm) >= 1) {
       items.push({
         type: "add_drawing_item",
-        itemId: `${id}-clearance`,
+        itemId: derivedId(`${id}-clearance`),
         ownerId: owner,
         shape: "dimension",
         points: [{ x: targetU, y: c.target.z }, { x: targetU, y: c.lineAtTargetMm }],

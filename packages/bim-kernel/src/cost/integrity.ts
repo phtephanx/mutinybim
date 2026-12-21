@@ -24,6 +24,8 @@ export interface BidLevelingSourceColumn {
   readonly breakdownTotals?: PricedBreakdownTotals;
   readonly pricedLineCount: number;
   readonly missingScopeCodes: readonly string[];
+  /** Codes this source priced for some of the model's elements but not all of them (a type, size or system it has no rate for). */
+  readonly partialScopeCodes: readonly string[];
   /** Difference against the reference source (first source or `referenceSourceId`), when currencies match. */
   readonly varianceVsReference: Money | null;
 }
@@ -45,15 +47,26 @@ export interface BidLevelingLine {
   readonly stageId: string | null;
   readonly measure: string;
   readonly per: string;
+  /** The model's whole quantity for this row. A cell with less priced only part of it. */
   readonly quantity: number;
   /** Keyed by `sourceId`. Missing entry means that contractor excluded / did not price this scope line! */
   readonly bySource: Readonly<Record<string, BidLevelingSourceCell | null>>;
-  /** `sourceId` of the lowest bidder for this line (when 2+ sources priced it in the same currency). */
+  /** `sourceId` of the lowest bidder for this line (when 2+ sources priced its whole quantity in the same currency). */
   readonly lowestSourceId: string | null;
-  /** Spread between highest and lowest bid for this line. */
+  /** Spread between highest and lowest bid for this line, among the sources that priced its whole quantity. */
   readonly spread: Money | null;
   /** Sources that left this contract-drawing scope line unpriced. */
   readonly missingInSources: readonly string[];
+}
+
+export interface BidScopeGap {
+  readonly system: string;
+  readonly code: string;
+  readonly stageId: string | null;
+  /** Sources that priced none of this scope. */
+  readonly missingInSources: readonly string[];
+  /** Sources that priced some of this scope and left the rest unpriced. Present only when there is one. */
+  readonly partialInSources?: readonly string[];
 }
 
 export interface BidLevelingComparison {
@@ -62,8 +75,8 @@ export interface BidLevelingComparison {
   readonly referenceSourceId: string;
   readonly sources: readonly BidLevelingSourceColumn[];
   readonly lines: readonly BidLevelingLine[];
-  /** Union of scope codes present in the model that at least one source failed to price. */
-  readonly scopeGaps: readonly { readonly system: string; readonly code: string; readonly stageId: string | null; readonly missingInSources: readonly string[] }[];
+  /** Union of scope codes present in the model that at least one source failed to price, in whole (`missingInSources`) or in part (`partialInSources`). */
+  readonly scopeGaps: readonly BidScopeGap[];
 }
 
 export interface CompareCostSourcesOptions extends PriceTakeoffOptions {
@@ -77,10 +90,21 @@ function scopeKey({ system, code, stageId }: ScopeLine): string {
   return `${system}\u0000${code}\u0000${stageId ?? ""}`;
 }
 
+function rowKey(line: ScopeLine, measure: string): string {
+  return `${scopeKey(line)}\u0000${measure}`;
+}
+
+/** Quantities are sums of measured floats, added in different orders on each side. */
+function coversWhole(quantity: number, whole: number): boolean {
+  return whole - quantity <= Math.max(1e-9, Math.abs(whole) * 1e-9);
+}
+
 /**
  * Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas
  * directly against the live 3D model without mutating the model. Flags code and
- * stage pairs in a bidder's classification scope that the bidder did not price.
+ * stage pairs in a bidder's classification scope that the bidder did not price,
+ * or priced only in part. A bid for part of a row is never ranked against a bid
+ * for all of it.
  */
 export function compareCostSources(
   model: ModelState,
@@ -97,13 +121,23 @@ export function compareCostSources(
   const refPriced = pricedById.get(referenceSourceId)?.priced;
   if (!refPriced) throw new Error(`Reference source "${referenceSourceId}" is not in the comparison list.`);
 
+  // The model's own quantity per row, so a bid for part of a row can be told from a bid for all of it.
+  const modelled = new Map<string, { value: number; readonly unit: string }>();
+  const addModelled = (line: ScopeLine, { measure, value }: TakeoffTotal) => {
+    const key = rowKey(line, measure.key);
+    const seen = modelled.get(key);
+    if (seen) seen.value += value;
+    else modelled.set(key, { value, unit: measure.unit });
+  };
+
   const scopeBySystem = new Map<string, Map<string, ScopeLine>>();
   for (const [system, totals] of takeoffBySystem) {
     const scope = new Map<string, ScopeLine>();
-    for (const { group, stageId } of totals) {
-      if (!group.classification) continue;
-      const line = { system, code: group.classification.code, stageId };
+    for (const total of totals) {
+      if (!total.group.classification) continue;
+      const line = { system, code: total.group.classification.code, stageId: total.stageId };
       scope.set(scopeKey(line), line);
+      addModelled(line, total);
     }
     scopeBySystem.set(system, scope);
   }
@@ -115,28 +149,34 @@ export function compareCostSources(
       const id = nativeLineIdentity(row);
       const line: ScopeLine = { system: id.system, code: id.code, stageId: row.stageId };
       nativeScope.set(scopeKey(line), line);
+      addModelled(line, row);
     }
   }
-  const gapMap = new Map<string, ScopeLine & { missingInSources: string[] }>();
+  const gapMap = new Map<string, ScopeLine & { missingInSources: string[]; partialInSources: string[] }>();
   const sources: BidLevelingSourceColumn[] = uniqueIds.map((id) => {
     const { priced: p, systems, usesNativeScope } = pricedById.get(id)!;
     // A book without rates can borrow the comparison's scope only when all
     // classified rates in the comparison point to the same system.
     const scopeSystems = systems.size === 0 && scopeBySystem.size === 1 ? scopeBySystem.keys() : systems;
     const pricedKeys = new Set(p.lines.map(scopeKey));
+    const unpricedKeys = new Set<string>();
+    for (const u of p.unpriced) if (u.system !== undefined && u.code !== undefined) unpricedKeys.add(scopeKey({ system: u.system, code: u.code, stageId: u.stageId ?? null }));
+    for (const n of p.noRate) unpricedKeys.add(scopeKey(n));
     const missingCodes = new Set<string>();
-    const recordMissing = (key: string, line: ScopeLine) => {
-      if (pricedKeys.has(key)) return;
-      missingCodes.add(`${line.system}:${line.code}`);
-      const gap = gapMap.get(key);
-      if (gap) gap.missingInSources.push(id);
-      else gapMap.set(key, { ...line, missingInSources: [id] });
+    const partialCodes = new Set<string>();
+    const recordGap = (key: string, line: ScopeLine) => {
+      const partial = pricedKeys.has(key);
+      if (partial && !unpricedKeys.has(key)) return;
+      (partial ? partialCodes : missingCodes).add(`${line.system}:${line.code}`);
+      let gap = gapMap.get(key);
+      if (!gap) gapMap.set(key, (gap = { ...line, missingInSources: [], partialInSources: [] }));
+      (partial ? gap.partialInSources : gap.missingInSources).push(id);
     };
     for (const system of scopeSystems) {
-      for (const [key, line] of scopeBySystem.get(system)!) recordMissing(key, line);
+      for (const [key, line] of scopeBySystem.get(system)!) recordGap(key, line);
     }
     if (usesNativeScope || (systems.size === 0 && scopeBySystem.size === 0 && anyNativeScope)) {
-      for (const [key, line] of nativeScope) recordMissing(key, line);
+      for (const [key, line] of nativeScope) recordGap(key, line);
     }
     const sameCurrency = p.total.currency === refPriced.total.currency;
     const variance = sameCurrency ? { minor: p.total.minor - refPriced.total.minor, currency: p.total.currency } : null;
@@ -151,6 +191,7 @@ export function compareCostSources(
       ...(p.breakdownTotals ? { breakdownTotals: p.breakdownTotals } : {}),
       pricedLineCount: p.lines.length,
       missingScopeCodes: [...missingCodes].sort(),
+      partialScopeCodes: [...partialCodes].sort(),
       varianceVsReference: variance ? { minor: variance.minor, currency: variance.currency } : null,
     };
   });
@@ -181,7 +222,7 @@ export function compareCostSources(
   for (const id of orderedIds) {
     const { priced: p } = pricedById.get(id)!;
     for (const line of p.lines) {
-      const key = `${scopeKey(line)}\u0000${line.measure}`;
+      const key = rowKey(line, line.measure);
       let b = buckets.get(key);
       if (!b) {
         b = {
@@ -229,6 +270,14 @@ export function compareCostSources(
     }
   }
 
+  const modelledQuantity = (b: Bucket): number => {
+    const m = modelled.get(rowKey(b, b.measure));
+    const from = m ? asUnit(m.unit) : null;
+    const to = asUnit(b.per);
+    // A row exists only because a rate's `per` converted from this measure's unit.
+    return m && from && to ? convert(m.value, from, to) : 0;
+  };
+
   const lines: BidLevelingLine[] = [...buckets.values()]
     .sort((a, b) => a.code.localeCompare(b.code) || (a.stageId ?? "").localeCompare(b.stageId ?? "") || a.measure.localeCompare(b.measure))
     .map((b) => {
@@ -254,13 +303,14 @@ export function compareCostSources(
       }
       const present = uniqueIds.map((id) => ({ id, val: finalized[id] })).filter((x): x is { id: string; val: BidLevelingSourceCell } => x.val !== null);
       const missingInSources = uniqueIds.filter((id) => finalized[id] === null);
-      const refCell = finalized[referenceSourceId];
-      const rowQuantity = refCell ? refCell.quantity : present.reduce((max, x) => (x.val.quantity > max ? x.val.quantity : max), 0);
-      const sameCurrency = present.length >= 2 && present.every((x) => x.val.amount.currency === present[0]!.val.amount.currency);
+      const rowQuantity = present.reduce((max, x) => Math.max(max, x.val.quantity), modelledQuantity(b));
+      // Only bids for the whole row compare: a dearer bid for three of five walls would otherwise read as the low one.
+      const whole = present.filter((x) => coversWhole(x.val.quantity, rowQuantity));
+      const sameCurrency = whole.length >= 2 && whole.every((x) => x.val.amount.currency === whole[0]!.val.amount.currency);
       let lowestSourceId: string | null = null;
       let spread: Money | null = null;
       if (sameCurrency) {
-        const sorted = [...present].sort((a, c) => a.val.amount.minor - c.val.amount.minor);
+        const sorted = [...whole].sort((a, c) => a.val.amount.minor - c.val.amount.minor);
         lowestSourceId = sorted[0]!.id;
         const diff = sorted[sorted.length - 1]!.val.amount.minor - sorted[0]!.val.amount.minor;
         spread = { minor: diff, currency: sorted[0]!.val.amount.currency };
@@ -280,7 +330,11 @@ export function compareCostSources(
     });
 
   const scopeGaps = [...gapMap.values()]
-    .map((g) => ({ ...g, missingInSources: g.missingInSources.sort() }))
+    .map(({ partialInSources, missingInSources, ...scope }) => ({
+      ...scope,
+      missingInSources: missingInSources.sort(),
+      ...(partialInSources.length > 0 ? { partialInSources: partialInSources.sort() } : {}),
+    }))
     .sort((a, b) => a.code.localeCompare(b.code) || (a.stageId ?? "").localeCompare(b.stageId ?? ""));
 
   return {

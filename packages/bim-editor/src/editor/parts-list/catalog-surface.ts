@@ -96,7 +96,7 @@ function surface(def: Definition, hit: Hit, body: ResolvedPrimitive): Face | nul
   // Only a placed part stood on its side has one; a type's own solids never do.
   if (body.kind === 'lying_extrusion') return null
   const solid = def.geometry[hit.index]
-  if (!solid || solid.kind === 'extrusion') return null
+  if (!solid || solid.kind === 'extrusion' || solid.kind === 'oriented_extrusion') return null
   const { direction, position } = hit
   const axis = body.kind === 'cylinder' ? 'xyz'.indexOf(body.axis) as Axis :
     axes.reduce((a, b) => Math.abs(direction[a]) > Math.abs(direction[b]) ? a : b)

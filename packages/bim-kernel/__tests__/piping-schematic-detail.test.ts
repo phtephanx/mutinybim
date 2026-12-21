@@ -125,6 +125,32 @@ describe("isSingleLineRun: domain-neutral detail level and size threshold", () =
 });
 
 describe("schematic fittings, inline service codes, and per-category detail level", () => {
+  it.each([false, true])("keeps a pipe size off the next run's fixed service code in either order (reverse=%s)", (reverse) => {
+    let model = plumbingModel({ detailLevel: "medium" });
+    // At 1:48 the lower pipe's default 6 mm label offset lands on the upper pipe.
+    const rows = [{ id: "lower", y: 5 * FT }, { id: "upper", y: 5 * FT + 6 * 48 }];
+    for (const { id, y } of reverse ? rows.reverse() : rows) {
+      model = commit(model, {
+        type: "route_run",
+        idPrefix: id,
+        levelId: "lvl-1",
+        domain: "pipe",
+        size: pvc(2),
+        elevationMm: 0,
+        system: { id: "sys-san", kind: "sanitary", name: "SAN-1" },
+        points: [{ x: 0, y }, { x: 12 * FT, y }],
+      });
+    }
+    const { scene } = buildViewScene(model, "v-plumb");
+    const label = scene.tags.find((t) => t.elementId === "lower-s1");
+    if (!label) throw new Error("Missing lower pipe size");
+    const codes = textsOf(scene.primitives).filter((t) => t.text === "SAN");
+    expect(codes).toHaveLength(4); // two along the main and one on each branch
+    for (const code of codes) {
+      expect(Math.abs(code.at.x - label.at.x) > 10 || Math.abs(code.at.y - label.at.y) > 2).toBe(true);
+    }
+  });
+
   it("prints repeating inline service codes (CW, SAN) on single-line runs at medium detail, and respects system and view overrides", () => {
     const m = plumbingModel({ detailLevel: "medium" });
     expect(systemLineCode(m.elements, "sys-cw")).toBe("CW");

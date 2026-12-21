@@ -715,7 +715,7 @@ function HistoryBrowser({
                       <> · {parentName} outside this view</>
                     ) : selectedLane.behindCount > 0 ? (
                       <>
-                        {' '}· <span className="font-mono text-warning-600 dark:text-warning-400">-{selectedLane.behindCount} behind {parentName}</span>
+                        {' '}· <span className="font-mono text-warning-700 dark:text-warning-400">-{selectedLane.behindCount} behind {parentName}</span>
                       </>
                     ) : (
                       <> · up to date with {parentName}</>

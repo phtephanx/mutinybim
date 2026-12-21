@@ -14,6 +14,7 @@ import { isUprightTop, serviceBranchesFrom, serviceContinuesFrom } from "./servi
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type Level, type ModelState, type Partition, type Vec2 } from "../types";
 import {
+  add3,
   angleBetween,
   connectorRunFit,
   connectorSize,
@@ -31,12 +32,13 @@ import {
   round3,
   segmentAxis,
   sub3,
+  unit3,
   withLink,
 } from "./geometry";
-import { elbowTakeoffMm, portWidthAxis, segmentWidthAxis, straightPiece, takeoffDepth } from "./fittings/geometry";
+import { RISER_DEFAULT_WIDTH_AXIS, elbowTakeoffMm, portWidthAxis, segmentWidthAxis, straightPiece, takeoffDepth, transitionShape, transitionShiftVector, widthAxisFor } from "./fittings/geometry";
 import { domainHasFamilies, fittingFamilies, fittingFamily, resolveFitting, slotFor, systemDefault, type FittingFamily } from "./fittings/library";
 import { hasSides, onItsSide, planDuctFrames } from "./orientation";
-import { RunPropagator, linkAt } from "./propagate";
+import { RunPropagator, linkAt, settleTransitionShifts, settledShiftWords } from "./propagate";
 import { branchFitMessage, branchFitsTrunk, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, routingIssues, runLabel, type RunIssue } from "./validate";
 import { pitchNodes } from "./pipe/commands";
@@ -45,7 +47,7 @@ import { pipeBranchForAngle } from "./pipe/families";
 import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, slopeMeets, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { shortestStraightMm } from "./pipe/geometry";
-import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
+import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunDomain, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
 import { heightIfLeftOut, withRouteHeight } from "./route-height";
@@ -54,6 +56,8 @@ import { refitTouched } from "./fitting-follow";
 import { lastResortFittingWords } from "./last-resort";
 import { routeFittingOverrides } from "./route-fitting-slots";
 import { routeFittingsWords } from "./fitting-choice-words";
+import { isFaceConnection } from "./topology";
+import { attachRunFace, attachRunFaceCommandSchema } from "./run-face";
 import { joinParts, joinPartsCommandSchema } from "./join-parts";
 import { OPPOSITE_BRANCH_PORT, oppositeBranchAt, partAtBranchEnd } from "./hosted-double";
 import { withOppositeBranch } from "./hosted-double-commands";
@@ -64,10 +68,11 @@ import { anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor, joinedFramesDeg } fr
 import { workingAngleOf } from "../work-frame";
 import { isSlopeAt, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { floorForPiece, floorsBetween, frameShiftMm, heightFrameOf, leavesStorey, levelsByHeight, partitionOnFloor, portInfoIn } from "./levels-across";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 export { chooseFitting };
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() });
 const portRefSchema = z.object({ elementId: idSchema, port: z.string().min(1).max(40) });
 
@@ -129,6 +134,7 @@ export const routingCommandSchemas = [
   z.object({ type: z.literal("connect_runs"), a: portRefSchema, b: portRefSchema }),
   z.object({ type: z.literal("disconnect_run"), elementId: idSchema, port: z.string().min(1).max(40) }),
   joinPartsCommandSchema,
+  attachRunFaceCommandSchema,
 ] as const;
 
 export const routingCommandSchema = z.discriminatedUnion("type", [...routingCommandSchemas]);
@@ -669,6 +675,24 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const maxTurn = anyAngleTurnLimit(cmd.domain) ?? undefined;
   // Rises slope at the angles the run's elbow families are made for (`runSlopeAngles`).
   const riseSlopes = runSlopeAngles(cmd.domain, system.systemKind, cmd.size);
+  // A route already drawn on the centreline an eccentric transition puts it on starts there; one drawn straight on is moved onto it once it is built.
+  const joinedAt = new Map<Anchor, RunPoint>();
+  const lastHeight = [...cmd.points].reverse().find((p) => p.elevationMm !== undefined)?.elevationMm ?? cmd.elevationMm;
+  const onShiftedCentre = (a: Anchor | null, drawn: Vec2 | undefined, heightMm: number): Anchor | null => {
+    if (!a?.size || !a.ref || !drawn || isVertical(a.outward)) return a;
+    const shift = routeTransitionShift(fitSystem, cmd.domain, a.size, cmd.size, a.outward);
+    if (!shift || len3(shift) <= model.settings.connectorToleranceMm) return a;
+    const t = unit3(a.outward);
+    const along = (drawn.x - a.position.x) * t.x + (drawn.y - a.position.y) * t.y;
+    const across = { x: drawn.x - a.position.x - t.x * along, y: drawn.y - a.position.y - t.y * along };
+    const tol = model.settings.connectorToleranceMm;
+    if (Math.hypot(across.x - shift.x, across.y - shift.y) > tol || Math.abs(heightMm - (a.position.z + shift.z)) > tol) return a;
+    const seated: Anchor = { ...a, position: round3(add3(a.position, shift)) };
+    joinedAt.set(seated, a.position);
+    return seated;
+  };
+  start = onShiftedCentre(start, cmd.points[0], cmd.elevationMm);
+  end = onShiftedCentre(end, cmd.points[cmd.points.length - 1], lastHeight);
   let nodes = routeNodes(b, start, end, turnDepth, riseSlopes, given.elevationMm !== undefined);
   if (nodes.length < 2) refuse("invalid_value", "A route needs at least two points far enough apart");
   if (profile && (b.otherLevels.size > 0 || nodes.some((point) => Math.abs(point.z - (nodes[0]?.z ?? point.z)) > 0.001))) {
@@ -1080,11 +1104,13 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       return;
     }
     if (a.size) {
+      // The body grows from the connector into the run; a run drawn on an eccentric transition's shifted centreline meets port b there.
+      const joined = joinedAt.get(a) ?? at;
       const f = fitting({
         fittingType: "transition",
         label: fittingLabel("transition", rules, null),
-        position: at,
-        ports: [port("a", at, p3(-intoRun.x, -intoRun.y, -intoRun.z), a.size, a.ref), port("b", at, intoRun, cmd.size, { elementId: seg.id, port: which })],
+        position: joined,
+        ports: [port("a", joined, p3(-intoRun.x, -intoRun.y, -intoRun.z), a.size, a.ref), port("b", at, intoRun, cmd.size, { elementId: seg.id, port: which })],
       });
       linkSeg(i, which, { elementId: f.id, port: "b" });
       anchorEdit(a.ref, { elementId: f.id, port: "a" });
@@ -1108,9 +1134,18 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   for (const s of segments) b.put(s);
   for (const f of fittings) b.put(f);
   for (const el of edits.values()) b.put(el);
+  // An eccentric transition the route made keeps one side flat: the run beyond it goes onto the shifted centreline.
+  const carried = new Set<ElementId>(b.touched);
+  const shifted = settledShiftWords(b.reader, b.working, settleTransitionShifts(b.reader, b.working, carried, fittings.filter((f) => f.fittingType === "transition").map((f) => f.id)));
+  for (const id of carried) {
+    const el = b.working[id];
+    if (el) b.put(el);
+  }
   // Real fittings take real length: a leg too short for the fittings at its ends is refused, and nothing is created.
   const shorter = shorterTurnFinder(fitSystem, cmd.domain, b.model.settings);
-  segments.forEach((s, i) => {
+  segments.forEach((made, i) => {
+    const s = b.working[made.id];
+    if (s?.kind !== "run_segment") return;
     const short = legTooShort(b.working, s, legOf[i] ?? i, unitSystemOf(b.model), shorter);
     if (short) refuse("min_straight_length", short, [s.id]);
   });
@@ -1121,8 +1156,29 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   }
   const authored: AuthoredWrite[] = segments.map((s) => ({ elementId: s.id, field: "size", value: s.size }));
   // A last-resort fitting the route made (an add-on's `lastResort` family) is said, never silent.
-  const warnings = lastResortFittingWords(b.model.elements, b.working, b.touched);
+  const warnings = [...shifted, ...lastResortFittingWords(b.model.elements, b.working, b.touched)];
   return finish(b.reader, b.working, b.touched, authored, NO_INTENTS, warnings.length > 0 ? { summary: warnings } : {});
+}
+
+/**
+ * How far off the connector's centreline a route of `size` sits once the
+ * transition this system places between them is built (an eccentric one keeps
+ * a side flat), for a route leaving the connector along `outward`. Null when
+ * no lofted transition goes there.
+ */
+function routeTransitionShift(system: MepSystem, domain: RunDomain, from: RunSize, size: RunSize, outward: RunPoint): RunPoint | null {
+  let fields: Pick<RunFitting, "family" | "params">;
+  try {
+    fields = chooseFitting(system, "transition", domain, [from, size], undefined, undefined).fields;
+  } catch (err) {
+    // The route refuses in its own words when it comes to place it.
+    if (err instanceof KernelError) return null;
+    throw err;
+  }
+  const rf = resolveFitting(null, { fittingType: "transition", ports: [], domain, ...fields });
+  if (!rf || rf.family.geometry !== "transition") return null;
+  const t = unit3(outward);
+  return transitionShiftVector(transitionShape(from, size, rf), t, widthAxisFor(t, RISER_DEFAULT_WIDTH_AXIS));
 }
 
 /** The family row a system's turns of this size are made with (its elbow slot's family), or null when no add-on here makes it. */
@@ -1461,6 +1517,13 @@ function disconnectRun(model: ModelState, cmd: Extract<RoutingCommand, { type: "
   if (!na || !nb) refuse("wrong_kind", "Only runs and part connectors can be disconnected", [el.id]);
   working[na.id] = na;
   working[nb.id] = nb;
+  const tap = el.kind === "run_fitting" ? el : other.kind === "run_fitting" ? other : undefined;
+  if (tap?.host && isFaceConnection(model.elements, tap)) {
+    const host = requireKind(reader.get(tap.host.segmentId), "run_segment");
+    working[host.id] = { ...host, branches: host.branches.filter(id => id !== tap.id) };
+    delete working[tap.id];
+    return finish(reader, working, [host.id, na.id, nb.id], [], NO_INTENTS, { removedIds: [tap.id] });
+  }
   return finish(reader, working, [na.id, nb.id], [], NO_INTENTS);
 }
 
@@ -1522,6 +1585,9 @@ export function resizeRoutedRun(model: ModelState, segmentId: ElementId, size: R
     if (resized?.kind === "run_segment" && resized.branches.length > 0) prop.rehost(resized);
   }
   const refits = refitTouched(working, touched);
+  // A transition on the edge of the run changed size on one side: an eccentric one's centre shift changed with it, and the run beyond its far end follows.
+  const edges = boundary.map(({ ref }) => ref.elementId).filter((id) => working[id]?.kind === "run_fitting");
+  refits.push(...settledShiftWords(reader, working, settleTransitionShifts(reader, working, touched, edges)));
   return finish(reader, working, touched, authored, () => authored.map((a) => ({ kind: "field_equals" as const, elementId: a.elementId, field: a.field, value: a.value })), refits.length > 0 ? { summary: refits } : {});
 }
 
@@ -1546,13 +1612,15 @@ export function executeRoutingCommand(model: ModelState, command: RoutingCommand
       return connectRuns(model, command);
     case "disconnect_run":
       return disconnectRun(model, command);
+    case "attach_run_face":
+      return attachRunFace(model, command);
     case "join_parts":
       return joinParts(model, command);
   }
 }
 
 export function isRoutingCommand(command: { type: string }): command is RoutingCommand {
-  return command.type === "route_run" || command.type === "connect_runs" || command.type === "disconnect_run" || command.type === "join_parts";
+  return command.type === "route_run" || command.type === "connect_runs" || command.type === "disconnect_run" || command.type === "join_parts" || command.type === "attach_run_face";
 }
 
 /** The insulation a route gets: what it asks for (null: none), else its system's default. */

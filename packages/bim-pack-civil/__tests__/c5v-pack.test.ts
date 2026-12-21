@@ -141,6 +141,7 @@ describe("civil pack contract", () => {
     expect(classesIn("civil")).toEqual(expect.arrayContaining(["civil.water_body", "civil.basin_base", "civil.site_surface"]));
     expect(classesIn("arch")).toContain("arch.rafter_insulation");
     expect(classesIn("struct")).toEqual(expect.arrayContaining(["struct.beam_precast", "struct.column_precast"]));
+    expect(classesIn("struct")).toEqual(expect.arrayContaining(["struct.pile", "struct.pile_cap"]));
     expect(classesIn("electrical").sort()).toEqual([
       "electrical.lighting_control", "electrical.receptacle", "electrical.transformer",
     ]);

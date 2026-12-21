@@ -78,6 +78,7 @@
       "@permitzip/bim-pack-development": ["../../packages/bim-pack-development/src/index.ts"],
       // The kernel only imports bim-geometry types, and the image ships neither it nor manifold-3d.
       "@permitzip/bim-geometry": ["../../packages/bim-geometry/src/program.ts"],
+      "@noble/hashes/sha2.js": ["./node_modules/@noble/hashes/sha2"],
       "zod": ["./node_modules/zod"]
     }
   },

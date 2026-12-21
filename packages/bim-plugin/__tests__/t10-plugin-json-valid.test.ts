@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * The package is an Agent Plugins 1.0 plugin: root plugin.json (closed
  * schema, no inline MCP), root mcp.json (one Streamable HTTP server: the

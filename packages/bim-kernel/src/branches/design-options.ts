@@ -5,6 +5,8 @@ import type { Command } from "../commands";
 import { polygonAreaAndCentroid } from "../placement/geometric-math";
 import { SITE_ID } from "../site";
 import type { BimElement, Level, Vec2 } from "../types";
+import { derivedId } from "../derived-id";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 export interface DesignOptionBrief {
   readonly title: string;
@@ -50,7 +52,7 @@ const limit = 24;
 const boundedText = (value: string, max: number) => typeof value === "string" && value.length <= max && value.trim().length > 0;
 const text = (value: string) => boundedText(value, 160);
 // Native level, slab and space IDs use the same limit as the state_at history read.
-const recordId = (value: string) => boundedText(value, 200);
+const recordId = (value: string) => boundedText(value, ELEMENT_ID_MAX_LENGTH);
 const own = (elements: SnapshotElements, id: string) => Object.hasOwn(elements, id) ? elements[id] : undefined;
 
 export function designOptionBriefProblem(brief: DesignOptionBrief): string | null {
@@ -312,7 +314,7 @@ export function designOptionPairSheetCommands(layout: Extract<DesignOptionPair, 
   const sheet: Command = { type: "create_sheet", sheetId, number: spec.number, name: "DESIGN OPTIONS — PLAN REVIEW",
     discipline: "general", group: "General" };
   const note = (id: string, x: number, y: number, width: number, text: string): Command => ({
-    type: "create_text_note", itemId: `${sheetId}-${id}`, ownerId: sheetId, at: { x, y }, width,
+    type: "create_text_note", itemId: derivedId(`${sheetId}-${id}`), ownerId: sheetId, at: { x, y }, width,
     textSize: 3, paragraphs: [{ runs: [{ text }] }],
   });
   return [
@@ -322,11 +324,11 @@ export function designOptionPairSheetCommands(layout: Extract<DesignOptionPair, 
     ...layout.frames.flatMap((frame, i): Command[] => [
       note(`label-${i}`, 45 + i * 275, 97, 245, `${titles[i]} — ${frame.decision}`),
       ...frame.outlines.map((row, j): Command => ({
-        type: "add_drawing_item", itemId: `${sheetId}-outline-${i}-${j}`, ownerId: sheetId,
+        type: "add_drawing_item", itemId: derivedId(`${sheetId}-outline-${i}-${j}`), ownerId: sheetId,
         shape: "polyline", closed: true, points: [...row.points],
         lineStyle: { pattern: row.kind === "held" ? "dashed" : "solid", weight: row.kind === "envelope" ? "medium" : "thin" },
       })),
-      { type: "create_text_note", itemId: `${sheetId}-facts-${i}`, ownerId: sheetId, at: { x: 45 + i * 275, y: 310 }, width: 245,
+      { type: "create_text_note", itemId: derivedId(`${sheetId}-facts-${i}`), ownerId: sheetId, at: { x: 45 + i * 275, y: 310 }, width: 245,
         textSize: 2.8, paragraphs: [
           { runs: [{ text: "Selected areas and retained outlines (first eight)", bold: true }] },
           ...frame.summaries.map((text) => ({ runs: [{ text }] })),

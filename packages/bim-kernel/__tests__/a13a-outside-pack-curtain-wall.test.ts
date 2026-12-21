@@ -108,7 +108,7 @@ describe("a13a outside pack curtain wall", () => {
   });
 
   it("a create face that doesn't say how to draw is refused in words", () => {
-    expect(kindRowFaceProblems("zz.x", { create: { placements: [], make: 1 } })).toEqual(["element kind zz.x: create names no placement (point, line or area)", "element kind zz.x: create.make must be a function"]);
-    expect(kindRowFaceProblems("zz.x", { create: { placements: ["volume"], make: () => null } })).toEqual(['element kind zz.x: create placement "volume" must be point, line or area']);
+    expect(kindRowFaceProblems("zz.x", { create: { placements: [], make: 1 } })).toEqual(["element kind zz.x: create names no placement (point, line, polyline or area)", "element kind zz.x: create.make must be a function"]);
+    expect(kindRowFaceProblems("zz.x", { create: { placements: ["volume"], make: () => null } })).toEqual(['element kind zz.x: create placement "volume" must be point, line, polyline or area']);
   });
 });

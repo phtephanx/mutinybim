@@ -2,11 +2,13 @@
 
 import {
   MATERIAL_ID_KEY,
+  assemblyMissingLayerWords,
   lengthText,
   materialIn,
-  projectLayerSetOf,
+  layerSetIn,
   unitSystemOf,
   type AnalyticalSurface,
+  type AssemblyMissingLayer,
   type BimElement,
   type MaterialDef,
   type MaterialLayerSet,
@@ -39,6 +41,8 @@ export const DEFAULT_INTERIOR_FLOOR_R_SI = 0.65;
 
 /** EnergyPlus IDD minimum valid specific heat for `Material`, J/(kg·K). */
 const MIN_SPECIFIC_HEAT_J_PER_KG_K = 100;
+/** Above this conductivity a single `material.id` is treated as metal cladding/framing, not a full-thickness mass layer. */
+const MAX_FULL_THICKNESS_CONDUCTIVITY_W_PER_MK = 10;
 /**
  * EnergyPlus 26.1.0 IDD, Material N5 (Thermal Absorptance) allows (0, 0.99999].
  * https://github.com/NatLabRockies/EnergyPlus/blob/v26.1.0/idd/Energy%2B.idd.in#L4949-L4953
@@ -95,6 +99,7 @@ export interface ResolvedThermalMassLayer {
   readonly heatCapacityJPerM2K: number;
   /** Exact epJSON object body for `Material` or `Material:NoMass`. */
   readonly epObject: Record<string, unknown>;
+  readonly resistanceLimited?: true;
 }
 
 export interface ResolvedSurfaceThermalAssembly {
@@ -116,6 +121,18 @@ export interface ResolvedSurfaceThermalAssembly {
   readonly primaryMaterialId?: string;
   /** Non-fatal diagnostics generated while resolving this surface assembly. */
   readonly warnings: readonly string[];
+  /** The `material.layer_set` the element declares, when it declares one. */
+  readonly layerSetId?: string;
+  /** Layers of that set that lack a material or conductivity (the set was not used). */
+  readonly layerSetMissing?: readonly AssemblyMissingLayer[];
+  /** Why the declared layer set could not be used, in words. */
+  readonly layerSetIssue?: string;
+  /** Conductivity-only material below the EnergyPlus resistance minimum. */
+  readonly resistanceLimited?: true;
+  /** Inclusive, one-based range replaced by an equivalent resistance in a reduced construction. */
+  readonly reducedLayers?: { readonly first: number; readonly last: number };
+  /** An authored R/U value determined the result instead of the declared layer set. */
+  readonly authoredTarget?: true;
 }
 
 function roundN(v: number, digits: number): number {
@@ -250,7 +267,7 @@ export function resolveSurfaceAuthoredMaterialId(
  * before, so authored R/U values on those types keep deciding the default compile.
  */
 function layerSetOfSurface(model: Pick<ModelState, "elements">, id: string, layerSets?: ReadonlyMap<string, MaterialLayerSet>): MaterialLayerSet | undefined {
-  return layerSets?.get(id) ?? projectLayerSetOf(model.elements, id) ?? undefined;
+  return layerSetIn(model.elements, id, undefined, layerSets) ?? undefined;
 }
 
 /**
@@ -351,8 +368,8 @@ export function defaultMaterialRSiForCategory(category: AnalyticalSurface["categ
 }
 
 function formatThicknessTag(thicknessMm: number): string {
-  const rounded = roundN(thicknessMm, 1);
-  return String(rounded).replace(".", "_");
+  // An epJSON name is a lookup key. Adjacent foil gauges must not share it.
+  return String(thicknessMm).replace(".", "_");
 }
 
 function buildEpMaterialLayer(
@@ -368,7 +385,7 @@ function buildEpMaterialLayer(
     readonly roughness: EnergyPlusRoughness;
   },
 ): ResolvedThermalMassLayer {
-  const thicknessM = roundN(Math.max(0.001, thicknessMm / 1000), 4);
+  const thicknessM = thicknessMm / 1000;
   const epMaterialName = sanitizeEpName(`${matId}_t${formatThicknessTag(thicknessMm)}`);
   const rSi = thicknessM / props.conductivityWPerMK;
   const heatCapacity = thicknessM * props.densityKgPerM3 * props.specificHeatJPerKgK;
@@ -377,7 +394,8 @@ function buildEpMaterialLayer(
     epMaterialName,
     materialId: matId,
     thicknessM,
-    rSiM2KPerW: roundN(rSi, 4),
+    // Keep t/k at wire precision until all layers are summed.
+    rSiM2KPerW: rSi,
     heatCapacityJPerM2K: roundN(heatCapacity, 1),
     epObject: {
       roughness: props.roughness,
@@ -392,12 +410,17 @@ function buildEpMaterialLayer(
   };
 }
 
+// EnergyPlus 26.1 IDD: Material.Thickness > 0 m. The 0.001 minimum
+// is a resistance in m²·K/W for Material:NoMass, never a layer thickness.
+const MIN_NO_MASS_R_SI = 0.001;
+
 function buildEpNoMassLayer(epMaterialName: string, thermalResistanceSi: number): ResolvedThermalMassLayer {
-  const rClamped = roundN(Math.max(0.001, thermalResistanceSi), 4);
+  const rClamped = Math.max(MIN_NO_MASS_R_SI, thermalResistanceSi);
   return {
     kind: "no_mass",
     epMaterialName,
     rSiM2KPerW: rClamped,
+    ...(thermalResistanceSi < MIN_NO_MASS_R_SI ? { resistanceLimited: true as const } : {}),
     heatCapacityJPerM2K: 0,
     epObject: {
       roughness: "MediumRough",
@@ -416,9 +439,6 @@ function extractExplicitTargetMaterialRSi(surface: AnalyticalSurface): number | 
   if (surface.uValue?.parsedNumericSi !== undefined && surface.uValue.parsedNumericSi > 0) {
     return Math.max(0.05, 1 / surface.uValue.parsedNumericSi - R_AIR_FILMS_SI);
   }
-  if (surface.assemblyThermal && surface.assemblyThermal.rSiM2KPerW > 0) {
-    return Math.max(0.05, surface.assemblyThermal.rSiM2KPerW - R_AIR_FILMS_SI);
-  }
   return null;
 }
 
@@ -427,7 +447,20 @@ function extractExplicitTargetMaterialRSi(surface: AnalyticalSurface): number | 
  * construction with explicit thermal-mass classification and areal heat capacity.
  *
  * Resolution precedence:
- * 1. Explicit `MaterialLayerSet` (`layered_mass`)
+ * 1. A `material.layer_set` on the element or its type (looked up in
+ *    `opts.layerSets`, default every set the active add-ons register):
+ *    - every layer has a conductivity: one EnergyPlus layer per set layer
+ *      (`layered_mass`), using each material's conductivity, density and
+ *      specific heat. A layer with a conductivity but no density or specific
+ *      heat is a `Material:NoMass` of R = thickness / k, never an invented mass.
+ *      An authored R/U that differs from the layers by more than 5 % wins:
+ *      higher adds a residual `Material:NoMass` to the layers, lower becomes a
+ *      no-mass construction of the authored value; both say so in a warning.
+ *    - a layer lacks its material or conductivity: no resistance is made up.
+ *      The authored R/U is used when there is one (`no_mass`), else the
+ *      category default (`default`); either way `layerSetMissing` lists the
+ *      layers and a warning names them. The single `material.id` is never used
+ *      in place of a declared layer set.
  * 2. Authored `material.id` with full catalog thermal properties (`k`, `density`,
  *    `specific_heat`) + known structural thickness:
  *    - bare or matching target R -> single-layer `Material` (`material_mass`)
@@ -442,77 +475,58 @@ export function resolveSurfaceThermalAssembly(
   opts?: { readonly layerSets?: ReadonlyMap<string, MaterialLayerSet> },
 ): ResolvedSurfaceThermalAssembly {
   const warnings: string[] = [];
+  const targetMaterialRSi = extractExplicitTargetMaterialRSi(surface);
 
-  // 1. Explicit MaterialLayerSet
+  // 1. Declared MaterialLayerSet
   if (surface.materialLayerSetId) {
-    const set = layerSetOfSurface(model, surface.materialLayerSetId, opts?.layerSets);
-    if (set && set.layers.length > 0) {
-      const layers: ResolvedThermalMassLayer[] = [];
-      let totalMaterialR = 0;
-      let totalHeatCap = 0;
-      let massThicknessMm = 0;
-      let primaryMaterialId: string | undefined;
-      let hasMassLayer = false;
-
-      for (const layer of set.layers) {
-        if (layer.thicknessMm <= 0) continue;
-        const mat = materialIn(model.elements, layer.materialId);
-        if (mat && typeof mat.thermalConductivityWPerMK === "number" && mat.thermalConductivityWPerMK > 0) {
-          const { solarAbs, visibleAbs, thermalAbs } = surfaceAbsorptances(mat);
-          const resolvedLayer = buildEpMaterialLayer(layer.materialId, layer.thicknessMm, {
-            conductivityWPerMK: roundN(mat.thermalConductivityWPerMK, 4),
-            densityKgPerM3: roundN(mat.densityKgPerM3 ?? 1600, 1),
-            specificHeatJPerKgK: roundN(Math.max(MIN_SPECIFIC_HEAT_J_PER_KG_K, mat.specificHeatJPerKgK ?? 1000), 1),
-            solarAbsorptance: solarAbs,
-            visibleAbsorptance: visibleAbs,
-            thermalAbsorptance: thermalAbs,
-            roughness: energyPlusRoughnessOf(mat.roughness),
-          });
-          layers.push(resolvedLayer);
-          totalMaterialR += resolvedLayer.rSiM2KPerW;
-          totalHeatCap += resolvedLayer.heatCapacityJPerM2K;
-          massThicknessMm += layer.thicknessMm;
-          if (!primaryMaterialId) primaryMaterialId = mat.id;
-          hasMassLayer = true;
-        } else {
-          const thicknessM = roundN(Math.max(0.001, layer.thicknessMm / 1000), 4);
-          const safeMatId = sanitizeEpName(`${layer.materialId}_t${Math.round(layer.thicknessMm)}`);
-          const fallbackName = `NoMass_${safeMatId}`;
-          const rFallback = roundN(Math.max(0.05, thicknessM / 0.5), 4);
-          layers.push(buildEpNoMassLayer(fallbackName, rFallback));
-          totalMaterialR += rFallback;
-          warnings.push(`Material "${layer.materialId}" has no thermalConductivityWPerMK; synthesized Material:NoMass "${fallbackName}".`);
-        }
-      }
-
-      if (layers.length > 0) {
-        const totalR = totalMaterialR + R_AIR_FILMS_SI;
-        return {
-          constructionName: sanitizeEpName(`Const_LayerSet_${set.id}`),
-          thermalMassMode: hasMassLayer ? "layered_mass" : "no_mass",
-          layers: layers.slice(0, 10),
-          materialRSiM2KPerW: roundN(totalMaterialR, 4),
-          totalRSiM2KPerW: roundN(totalR, 4),
-          uValueWPerM2K: roundN(1 / totalR, 4),
-          heatCapacityJPerM2K: roundN(totalHeatCap, 1),
-          massThicknessMm: roundN(massThicknessMm, 1),
-          ...(primaryMaterialId ? { primaryMaterialId } : {}),
-          warnings,
-        };
-      }
+    const setId = surface.materialLayerSetId;
+    const set = layerSetOfSurface(model, setId, opts?.layerSets);
+    const layered = set ? resolveLayerSetLayers(set, model.elements) : null;
+    if (!set || !layered || layered.missing.length > 0 || layered.layers.length === 0) {
+      const missing = layered?.missing ?? [];
+      const issue = !set
+        ? `layer set ${setId} is not registered by any active add-on`
+        : missing.length > 0
+          ? `layer set ${setId} is incomplete: ${missing.map(assemblyMissingLayerWords).join("; ")}`
+          : `layer set ${setId} has no layer thicker than 0 mm`;
+      const fallback = targetMaterialRSi !== null ? "the authored R/U-value is used without its layers' mass" : "the category default construction is used, no resistance is made up for it";
+      warnings.push(`Thermal: ${issue}; ${fallback}.`);
+      const base = targetMaterialRSi !== null ? noMassAssembly(targetMaterialRSi, warnings) : defaultAssembly(surface.category, warnings);
+      return { ...base, layerSetId: setId, layerSetMissing: missing, layerSetIssue: issue, ...(targetMaterialRSi !== null ? { authoredTarget: true } : {}) };
     }
+
+    const layersR = layered.layers.reduce((sum, l) => sum + l.rSiM2KPerW, 0);
+    warnings.push(...layered.warnings);
+    const agrees = targetMaterialRSi === null || Math.abs(targetMaterialRSi + R_AIR_FILMS_SI - (layersR + R_AIR_FILMS_SI)) <= 0.05 * (layersR + R_AIR_FILMS_SI);
+    if (agrees) {
+      return layeredAssembly(sanitizeEpName(`Const_LayerSet_${set.id}`), layered.layers, warnings, setId);
+    }
+    const target = targetMaterialRSi as number;
+    const layersU = roundN(1 / (layersR + R_AIR_FILMS_SI), 3);
+    const targetU = roundN(1 / (target + R_AIR_FILMS_SI), 3);
+    if (target > layersR) {
+      const residual = roundN(target - layersR, 3);
+      const tag = String(residual).replace(".", "_");
+      warnings.push(`Thermal: authored U ${targetU} W/m²·K is lower than layer set ${setId} (U ${layersU} W/m²·K); the authored value requires residual R ${residual} m²·K/W.`);
+      const layers = [...layered.layers, buildEpNoMassLayer(`Mat_NoMass_Insul_R${tag}`, residual)];
+      return { ...layeredAssembly(sanitizeEpName(`Const_LayerSet_${set.id}_R${String(roundN(target, 3)).replace(".", "_")}`), layers, warnings, setId), authoredTarget: true };
+    }
+    warnings.push(`Thermal: authored U ${targetU} W/m²·K is higher than layer set ${setId} (U ${layersU} W/m²·K); the authored value wins as a no-mass construction. Remove the authored value to use the layers.`);
+    return { ...noMassAssembly(target, warnings), layerSetId: setId, authoredTarget: true };
   }
 
-  const targetMaterialRSi = extractExplicitTargetMaterialRSi(surface);
 
   // 2. Authored material.id with full physical thermal-mass properties + known thickness
   const authoredMatId = resolveSurfaceAuthoredMaterialId(model, surface);
   const catalogMat = authoredMatId ? materialIn(model.elements, authoredMatId) : null;
-  const massProps = extractMassBearingMaterialProps(catalogMat);
+  // A metal (k above 10 W/(m·K)) is sheet cladding or framing, never a solid layer across the
+  // whole element thickness: it does not make the element a full-thickness mass layer.
+  const fullThicknessMat = catalogMat && (catalogMat.thermalConductivityWPerMK ?? 0) <= MAX_FULL_THICKNESS_CONDUCTIVITY_W_PER_MK ? catalogMat : null;
+  const massProps = extractMassBearingMaterialProps(fullThicknessMat);
   const thicknessMm = massProps ? resolveSurfaceThicknessMm(model, surface, opts?.layerSets) : null;
 
   if (massProps && thicknessMm !== null && thicknessMm > 0) {
-    const thicknessM = roundN(Math.max(0.001, thicknessMm / 1000), 4);
+    const thicknessM = thicknessMm / 1000;
     const bareRSi = thicknessM / massProps.conductivityWPerMK;
 
     // 2A. No explicit R/U target, or target R matches bare structural mass within tolerance
@@ -527,7 +541,7 @@ export function resolveSurfaceThermalAssembly(
         totalRSiM2KPerW: roundN(totalR, 4),
         uValueWPerM2K: roundN(1 / totalR, 4),
         heatCapacityJPerM2K: massLayer.heatCapacityJPerM2K,
-        massThicknessMm: roundN(thicknessMm, 1),
+        massThicknessMm: roundN(thicknessMm, 6),
         primaryMaterialId: massProps.material.id,
         warnings,
       };
@@ -550,14 +564,14 @@ export function resolveSurfaceThermalAssembly(
         totalRSiM2KPerW: roundN(totalR, 4),
         uValueWPerM2K: roundN(1 / totalR, 4),
         heatCapacityJPerM2K: massLayer.heatCapacityJPerM2K,
-        massThicknessMm: roundN(thicknessMm, 1),
+        massThicknessMm: roundN(thicknessMm, 6),
         primaryMaterialId: massProps.material.id,
         warnings,
       };
     }
 
     // 2C. Target R is lower than bare geometric thickness R -> scale effective mass thickness to preserve exact U & catalog k/rho/cp
-    const effectiveThicknessMm = Math.max(1, targetMaterialRSi * massProps.conductivityWPerMK * 1000);
+    const effectiveThicknessMm = targetMaterialRSi * massProps.conductivityWPerMK * 1000;
     const massLayer = buildEpMaterialLayer(massProps.material.id, effectiveThicknessMm, massProps);
     const totalR = massLayer.rSiM2KPerW + R_AIR_FILMS_SI;
     const displayUnits = unitSystemOf(model as Partial<ModelState>);
@@ -572,7 +586,7 @@ export function resolveSurfaceThermalAssembly(
       totalRSiM2KPerW: roundN(totalR, 4),
       uValueWPerM2K: roundN(1 / totalR, 4),
       heatCapacityJPerM2K: massLayer.heatCapacityJPerM2K,
-      massThicknessMm: roundN(effectiveThicknessMm, 1),
+      massThicknessMm: roundN(effectiveThicknessMm, 6),
       primaryMaterialId: massProps.material.id,
       warnings,
     };
@@ -580,30 +594,36 @@ export function resolveSurfaceThermalAssembly(
 
   // 3. Bare scalar R/U without complete mass-bearing material + thickness -> existing Material:NoMass path
   if (targetMaterialRSi !== null && Number.isFinite(targetMaterialRSi)) {
-    const rRounded = roundN(Math.max(0.05, targetMaterialRSi), 3);
-    const rTag = String(rRounded).replace(".", "_");
-    const matName = `Mat_NoMass_R${rTag}`;
-    const constName = `Const_NoMass_R${rTag}`;
-    const noMassLayer = buildEpNoMassLayer(matName, rRounded);
-    const totalR = rRounded + R_AIR_FILMS_SI;
-    return {
-      constructionName: constName,
-      thermalMassMode: "no_mass",
-      layers: [noMassLayer],
-      materialRSiM2KPerW: rRounded,
-      totalRSiM2KPerW: roundN(totalR, 4),
-      uValueWPerM2K: roundN(1 / totalR, 4),
-      heatCapacityJPerM2K: 0,
-      massThicknessMm: 0,
-      warnings,
-    };
+    return noMassAssembly(targetMaterialRSi, warnings);
   }
 
   // 4. Category ASHRAE baseline fallback
-  const defaultR = defaultMaterialRSiForCategory(surface.category);
+  return defaultAssembly(surface.category, warnings);
+}
+
+function noMassAssembly(targetMaterialRSi: number, warnings: string[]): ResolvedSurfaceThermalAssembly {
+  const rRounded = roundN(Math.max(0.05, targetMaterialRSi), 3);
+  const rTag = String(rRounded).replace(".", "_");
+  const noMassLayer = buildEpNoMassLayer(`Mat_NoMass_R${rTag}`, rRounded);
+  const totalR = rRounded + R_AIR_FILMS_SI;
+  return {
+    constructionName: `Const_NoMass_R${rTag}`,
+    thermalMassMode: "no_mass",
+    layers: [noMassLayer],
+    materialRSiM2KPerW: rRounded,
+    totalRSiM2KPerW: roundN(totalR, 4),
+    uValueWPerM2K: roundN(1 / totalR, 4),
+    heatCapacityJPerM2K: 0,
+    massThicknessMm: 0,
+    warnings,
+  };
+}
+
+function defaultAssembly(category: AnalyticalSurface["category"], warnings: string[]): ResolvedSurfaceThermalAssembly {
+  const defaultR = defaultMaterialRSiForCategory(category);
   const totalR = defaultR + R_AIR_FILMS_SI;
   return {
-    constructionName: defaultConstructionForCategory(surface.category),
+    constructionName: defaultConstructionForCategory(category),
     thermalMassMode: "default",
     layers: [],
     materialRSiM2KPerW: defaultR,
@@ -613,4 +633,111 @@ export function resolveSurfaceThermalAssembly(
     massThicknessMm: 0,
     warnings,
   };
+}
+
+// EnergyPlus Construction has Outside Layer followed by Layer 2 through Layer 10.
+// Check the final list, including any residual needed for the authored R or U.
+const MAX_CONSTRUCTION_LAYERS = 10;
+
+function layeredAssembly(
+  constructionName: string,
+  layers: readonly ResolvedThermalMassLayer[],
+  warnings: string[],
+  layerSetId: string,
+): ResolvedSurfaceThermalAssembly {
+  if (layers.length > MAX_CONSTRUCTION_LAYERS) {
+    // Preserve the exposed finish, layer order and as much actual heat capacity
+    // as possible. Replace only the smallest required adjacent range with its
+    // steady-state resistance. A tie goes to the innermost range.
+    const width = layers.length - MAX_CONSTRUCTION_LAYERS + 1;
+    let first = layers.length - width;
+    let leastHeat = Infinity;
+    for (let start = first; start >= 1; start--) {
+      const heat = layers.slice(start, start + width).reduce((sum, l) => sum + l.heatCapacityJPerM2K, 0);
+      if (heat < leastHeat) {
+        first = start;
+        leastHeat = heat;
+      }
+    }
+    const replaced = layers.slice(first, first + width);
+    const r = roundN(replaced.reduce((sum, l) => sum + l.rSiM2KPerW, 0), 4);
+    const equivalent = buildEpNoMassLayer(`Mat_Equivalent_R${String(r).replace(".", "_")}`, r);
+    const reduced = [...layers.slice(0, first), equivalent, ...layers.slice(first + width)];
+    const issue = `layer set ${layerSetId} requires ${layers.length} layers including any residual, exceeding the EnergyPlus limit of ${MAX_CONSTRUCTION_LAYERS}`;
+    const names = replaced.map((l) => l.materialId ?? l.epMaterialName).join(", ");
+    warnings.push(`Thermal: ${issue}. Layers ${first + 1}–${first + width} (${names}) use equivalent resistance without thermal mass. Dynamic results are approximate. Simplify the assembly before compliance review.`);
+    return {
+      ...layeredAssembly(constructionName, reduced, warnings, layerSetId),
+      layerSetIssue: issue,
+      reducedLayers: { first: first + 1, last: first + width },
+    };
+  }
+  let materialR = 0;
+  let heatCap = 0;
+  let massThicknessMm = 0;
+  let primaryMaterialId: string | undefined;
+  for (const l of layers) {
+    materialR += l.rSiM2KPerW;
+    heatCap += l.heatCapacityJPerM2K;
+    if (l.kind === "material" && l.thicknessM !== undefined) {
+      massThicknessMm += l.thicknessM * 1000;
+      if (!primaryMaterialId && l.materialId) primaryMaterialId = l.materialId;
+    }
+  }
+  const totalR = materialR + R_AIR_FILMS_SI;
+  return {
+    constructionName,
+    thermalMassMode: primaryMaterialId ? "layered_mass" : "no_mass",
+    layers,
+    materialRSiM2KPerW: roundN(materialR, 4),
+    totalRSiM2KPerW: roundN(totalR, 4),
+    uValueWPerM2K: roundN(1 / totalR, 4),
+    heatCapacityJPerM2K: roundN(heatCap, 1),
+    massThicknessMm: roundN(massThicknessMm, 6),
+    ...(layers.some((layer) => layer.resistanceLimited) ? { resistanceLimited: true as const } : {}),
+    ...(primaryMaterialId ? { primaryMaterialId } : {}),
+    warnings,
+    layerSetId,
+  };
+}
+
+/**
+ * One EnergyPlus layer per layer-set layer thicker than 0 mm. A layer whose
+ * material has conductivity, density and specific heat is a `Material`; one
+ * with only a conductivity is a `Material:NoMass` of R = t / k (and a
+ * warning); one with no conductivity or no registered material is listed in
+ * `missing` and emits nothing.
+ */
+export function resolveLayerSetLayers(set: MaterialLayerSet, elements?: ModelState["elements"]): {
+  readonly layers: readonly ResolvedThermalMassLayer[];
+  readonly missing: readonly AssemblyMissingLayer[];
+  readonly warnings: readonly string[];
+} {
+  const layers: ResolvedThermalMassLayer[] = [];
+  const missing: AssemblyMissingLayer[] = [];
+  const warnings: string[] = [];
+  set.layers.forEach((layer, i) => {
+    if (!(layer.thicknessMm > 0)) return;
+    const mat = materialIn(elements, layer.materialId);
+    const k = positiveFinite(mat?.thermalConductivityWPerMK);
+    if (!mat || k === null) {
+      missing.push({ layer: i + 1, materialId: layer.materialId, thicknessMm: layer.thicknessMm, missing: mat ? "thermalConductivityWPerMK" : "material" });
+      return;
+    }
+    const props = extractMassBearingMaterialProps(mat);
+    if (props) {
+      layers.push(buildEpMaterialLayer(layer.materialId, layer.thicknessMm, props));
+      return;
+    }
+    const thicknessM = layer.thicknessMm / 1000;
+    const name = sanitizeEpName(`NoMass_${layer.materialId}_t${formatThicknessTag(layer.thicknessMm)}`);
+    const noMass = buildEpNoMassLayer(name, thicknessM / k);
+    layers.push({ ...noMass, materialId: layer.materialId, thicknessM });
+    if (noMass.resistanceLimited) {
+      warnings.push(`Thermal: layer ${i + 1} of ${set.id} lacks mass data. Its resistance is below the EnergyPlus Material:NoMass minimum of ${MIN_NO_MASS_R_SI} m²·K/W. The export uses that minimum. Provide density and specific heat before checking compliance.`);
+      return;
+    }
+    warnings.push(`Thermal: ${layer.materialId} has a conductivity but no density or specific heat; layer ${i + 1} of layer set ${set.id} is modelled without mass (R = thickness / k).`);
+  });
+  return { layers, missing, warnings };
 }

@@ -894,6 +894,38 @@ describe("plumbing.connectCombustionVent intake start (#287)", () => {
 });
 
 describe("WS-5 mechanical kit (pack-decoupled)", () => {
+  it("replaces a rated pressure drop with a design drop or a loss coefficient", async () => {
+    const script = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true },
+      run(ctx) {
+        const diffusers = [10, 20].map((x) => equipment.place(ctx, {
+          level: "L1",
+          type: "builtin:supply-diffuser-24@1",
+          at: { x: units.ft(x), y: units.ft(10) },
+          height: units.ft(9),
+          mark: `SD-${x}`,
+        }));
+        mechanical.setPressureDrop(ctx, { parts: diffusers, drop: 0.1, atCfm: 300 });
+        mechanical.setPressureDrop(ctx, { parts: diffusers[0]!, drop: 0.08 });
+        mechanical.setPressureDrop(ctx, { parts: diffusers[1]!, lossCoefficient: 1.5 });
+        ctx.report("ids", diffusers.map((d) => d.id));
+      },
+    });
+    const { result, output, model } = await execScript(emptyModel(), script);
+    expect(result.ok).toBe(true);
+    if (!result.ok || !output) return;
+    const [first, second] = reportValue(output, "ids") as [string, string];
+    const design = (model.elements[first] as PartInstance).values;
+    const coefficient = (model.elements[second] as PartInstance).values;
+    expect(design["mechanical.pressure_drop"]).toBe(0.08);
+    expect(design["mechanical.pressure_drop_airflow"]).toBeUndefined();
+    expect(coefficient["mechanical.loss_coefficient"]).toBe(1.5);
+    expect(coefficient["mechanical.pressure_drop"]).toBeUndefined();
+    expect(coefficient["mechanical.pressure_drop_airflow"]).toBeUndefined();
+  });
+
   it("sets duct design, connects diffusers with CFM, sizes ducts, inserts dampers & inline fans, and runs airBalance", async () => {
     const script = defineScript({
       kind: "layout",

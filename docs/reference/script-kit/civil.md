@@ -29,6 +29,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.siteUtilities`](#civilsiteutilities): Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`).
 - [`civil.importLandXmlPipeNetworks`](#civilimportlandxmlpipenetworks): Imports LandXML 1.2 `<PipeNetworks>` & `<Alignments>` (`civil.import_landxml_pipe_networks`).
 - [`civil.exportLandXml`](#civilexportlandxml): Exports civil pipe networks, surfaces & alignments to LandXML 1.2 (`civil.export_landxml`).
+- [`civil.plant`](#civilplant): Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight).
+- [`civil.groundcover`](#civilgroundcover): A groundcover planting as an area fill: a civil.site_surface of civil.groundcover, depth thick (default 6 in.) on the level.
+- [`civil.amenity`](#civilamenity): Places a built-in amenity: sling chaise lounge, 9 ft market umbrella (open: false furls it), 10 ft freestanding cabana, or round fire pit in a curved bench (its fire glows at dusk).
+- [`civil.scaleFigure`](#civilscalefigure): Places a scale figure: standing adult 1750 mm tall, or seated with hips on an 18 in. seat (on a bench or chair).
+- [`civil.siteLight`](#civilsitelight): Places a dusk light with an emissive lens: in-grade uplight 2700K or 3000K, string lights (span, hangHeight, sag), or surface-mount pool light on a pool wall (onWall, height).
 - [`civil.siteZone`](#civilsitezone): Creates a civil parcel, setback, easement, parking bay, pavement, open-space, E&SC, or landscape zone.
 - [`civil.siteStatistics`](#civilsitestatistics): Live Site Statistics, zoning/FAR/open-space, metes-and-bounds, parking/ADA §208.2 & ITE trips (`civil.site_statistics`).
 - [`civil.escTakeoff`](#civilesctakeoff): Phased E&SC BMP takeoffs (SF, SSF, CE, IP, LOD, seeding), soils & inlet checks (`civil.esc_quantities`).
@@ -657,6 +662,142 @@ export default defineScript({
   run(ctx) {
     const out = civil.exportLandXml(ctx, { linearUnit: "foot", includeSurfaces: true });
     ctx.report("LandXML export", out);
+  },
+});
+```
+
+</details>
+
+## civil.plant
+
+Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight). True-size plan symbol; on grade or onSlab. Example landscape-amenity-deck.
+
+```ts
+plant(ctx: ScriptContext, spec: CivilPlantSpec): PlacedPart
+```
+
+Topics: civil, landscape, planting, palm, royal palm, sabal, cabbage palm, foxtail, date palm, medjool, shrub, hedge, ornamental grass, tropical, tree
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const palm = civil.plant(ctx, { species: "royal_palm", level: "L1", at: { x: units.ft(0), y: units.ft(0) }, trunkHeight: units.ft(20) });
+    civil.plant(ctx, { species: "clipped_hedge", level: "L1", at: { x: units.ft(12), y: units.ft(0) }, length: units.ft(10), plantHeight: units.ft(3) });
+    ctx.report("Planting", { palm: palm.id });
+  },
+});
+```
+
+</details>
+
+## civil.groundcover
+
+A groundcover planting as an area fill: a civil.site_surface of civil.groundcover, depth thick (default 6 in.) on the level. Plans hatch it; 3D draws low foliage. Returns its id.
+
+```ts
+groundcover(ctx: ScriptContext, spec: CivilGroundcoverSpec): string
+```
+
+Topics: civil, landscape, groundcover, ground cover, planting bed, area fill, lawn, planting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const bed = civil.groundcover(ctx, { level: "L1", species: "Asiatic jasmine", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }, { x: units.ft(20), y: units.ft(6) }, { x: units.ft(0), y: units.ft(6) }] });
+    ctx.report("Groundcover", { bed });
+  },
+});
+```
+
+</details>
+
+## civil.amenity
+
+Places a built-in amenity: sling chaise lounge, 9 ft market umbrella (open: false furls it), 10 ft freestanding cabana, or round fire pit in a curved bench (its fire glows at dusk). Real size, plan symbol, on grade or onSlab.
+
+```ts
+amenity(ctx: ScriptContext, spec: CivilAmenitySpec): PlacedPart
+```
+
+Topics: civil, amenity, pool deck, pool furniture, chaise, lounger, umbrella, cabana, fire pit, seating, site furniture
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    civil.amenity(ctx, { item: "chaise_lounge", level: "L1", at: { x: units.ft(0), y: units.ft(0) }, rotationDeg: 90 });
+    civil.amenity(ctx, { item: "market_umbrella", level: "L1", at: { x: units.ft(4), y: units.ft(0) }, open: false });
+    civil.amenity(ctx, { item: "fire_pit", level: "L1", at: { x: units.ft(20), y: units.ft(0) } });
+  },
+});
+```
+
+</details>
+
+## civil.scaleFigure
+
+Places a scale figure: standing adult 1750 mm tall, or seated with hips on an 18 in. seat (on a bench or chair). Simple massing facing -Y for views and renders.
+
+```ts
+scaleFigure(ctx: ScriptContext, spec: CivilScaleFigureSpec): PlacedPart
+```
+
+Topics: civil, scale figure, person, people, entourage, human scale, render
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    civil.scaleFigure(ctx, { pose: "standing", level: "L1", at: { x: units.ft(0), y: units.ft(0) } });
+  },
+});
+```
+
+</details>
+
+## civil.siteLight
+
+Places a dusk light with an emissive lens: in-grade uplight 2700K or 3000K, string lights (span, hangHeight, sag), or surface-mount pool light on a pool wall (onWall, height). Visual accents for renders, not photometric luminaires.
+
+```ts
+siteLight(ctx: ScriptContext, spec: CivilSiteLightSpec): PlacedPart
+```
+
+Topics: civil, lighting, dusk, night, uplight, landscape lighting, string lights, festoon, pool light, emissive, glow
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    civil.siteLight(ctx, { item: "uplight_2700k", level: "L1", at: { x: units.ft(0), y: units.ft(0) } });
+    civil.siteLight(ctx, { item: "string_lights", level: "L1", at: { x: units.ft(10), y: units.ft(0) }, span: units.ft(24), sag: units.in(10) });
   },
 });
 ```

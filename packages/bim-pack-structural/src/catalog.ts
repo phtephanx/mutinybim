@@ -1,4 +1,6 @@
 import type { PackClass, PackParameterSet, ServiceRow } from "@permitzip/bim-pack/runtime";
+import { ANCHOR_ASSEMBLY_CLASS, PATTERN_MAX_LENGTH, RODS_MAX_LENGTH } from "./anchorage";
+import { BLOCKOUTS_MAX_LENGTH } from "./blockouts";
 import { WIDE_FLANGE_SECTIONS } from "./sections";
 import { PRECAST_SECTIONS } from "./sections-precast";
 
@@ -11,22 +13,72 @@ import { PRECAST_SECTIONS } from "./sections-precast";
  * honours it, so nothing here is recognised by guessing.
  */
 
+/**
+ * The class of a frame piece drawn as a part: a column, rafter, base or cap
+ * plate, brace rod, purlin or girt of a supplier's frame brought in as part
+ * types. A part takes it explicitly (`set_element_class`); nothing is
+ * recognised by guessing, so a `generic` part nobody classed stays what it
+ * was. It draws under Structure, and the coordination check reads the same
+ * answer: such a part is an obstacle to services, as a column or beam is,
+ * and starts no clash of its own.
+ */
+export const FRAMING_PART_CLASS_ID = "struct.framing_part";
+
 export const STRUCT_CLASSES: readonly PackClass[] = [
   { id: "struct.beam_steel", label: "Steel beams", discipline: "structure", parent: "struct.beam", ifc: { entity: "IfcBeam", predefinedType: "BEAM", typeEntity: "IfcBeamType", import: { rule: "kernel.beam", options: { sectionNameField: "struct.section" } } }, description: "A rolled steel beam placed along a line, with a section from the catalogue." },
-  { id: "struct.column_steel", label: "Steel columns", discipline: "structure", parent: "struct.column", ifc: { entity: "IfcColumn", predefinedType: "COLUMN", typeEntity: "IfcColumnType" }, description: "A rolled steel column placed along a vertical line from its base to its top." },
+  { id: "struct.column_steel", label: "Steel columns", discipline: "structure", parent: "struct.column", ifc: { entity: "IfcColumn", predefinedType: "COLUMN", typeEntity: "IfcColumnType", import: { rule: "kernel.column", options: { sectionNameField: "struct.section" } } }, description: "A rolled steel column placed along a vertical line from its base to its top." },
   { id: "struct.beam_precast", label: "Precast concrete beams", discipline: "structure", parent: "struct.beam", description: "A precast concrete member placed along a line (double tee, inverted tee, L-beam, rectangular beam or spandrel), with its section from the precast catalogue." },
   { id: "struct.column_precast", label: "Precast concrete columns", discipline: "structure", parent: "struct.column", description: "A precast concrete column with its section from the precast catalogue." },
   { id: "struct.footing_pad", label: "Pad footings", discipline: "structure", parent: "struct.footing", ifc: { entity: "IfcFooting", predefinedType: "PAD_FOOTING", typeEntity: "IfcFootingType" }, description: "A spread footing under one column, placed at a point." },
+  { id: "struct.pile_cap", label: "Pile caps", discipline: "structure", parent: "struct.footing", ifc: { entity: "IfcFooting", predefinedType: "PILE_CAP", typeEntity: "IfcFootingType" }, description: "A concrete cap that a column bears on, standing on piles below it, placed at a point." },
   { id: "struct.roof_deck", label: "Roof decks", discipline: "structure", parent: "arch.slab", ifc: { entity: "IfcSlab", predefinedType: "ROOF", typeEntity: "IfcSlabType" }, drawsUnder: "structure", description: "A one-way roof deck over an area, spanning between beams in its span direction." },
   { id: "struct.floor_deck", label: "Floor decks", discipline: "structure", parent: "arch.slab", ifc: { entity: "IfcSlab", predefinedType: "FLOOR", typeEntity: "IfcSlabType" }, drawsUnder: "structure", description: "A one-way floor deck over an area, spanning between beams in its span direction." },
+  { id: ANCHOR_ASSEMBLY_CLASS, label: "Base plate and anchor rod assemblies", discipline: "structure", parent: "arch.component", ifc: { entity: "IfcPlate", predefinedType: "BASE_PLATE", typeEntity: "IfcPlateType", exportOnly: true }, drawsUnder: "structure", description: "A rectangular base plate with anchor rods at explicit coordinates, placed at a point and turned. Every size, length and embedment is entered by the modeler; nothing is designed or checked against a capacity." },
+  // A child of the generic model: it lists and schedules with the parts it came from. Written to IFC as the generic model writes it (an imported plate stays an
+  // IfcPlate), and export only: no product of a file comes in as structure because it is a proxy.
+  { id: FRAMING_PART_CLASS_ID, label: "Structural framing parts", discipline: "structure", parent: "gen.generic_model", ifc: { entity: "IfcBuildingElementProxy", typeEntity: "IfcBuildingElementProxyType", exportOnly: true }, recognize: { elementKinds: ["part"], where: [{ path: "classId", op: "equals", value: FRAMING_PART_CLASS_ID }] }, drawsUnder: "structure", description: "A frame piece drawn as a part (a column, rafter, base or cap plate, brace rod, purlin or girt of a frame brought in as part types). Services and equipment are checked against it as against a column or beam; it starts no clash of its own." },
 ];
 
 const MEMBERS = ["struct.beam_steel", "struct.column_steel"];
 const SECTIONED = [...MEMBERS, "struct.beam_precast", "struct.column_precast"];
+const STRUCTURAL_BEAMS = ["struct.beam_steel", "struct.beam_precast"];
+const STEEL_BEAMS = ["struct.beam_steel"];
+
+/** Boundary choices are explicit analysis inputs; the pack never infers them from drawn geometry. */
+export const STRUCTURAL_BOUNDARY_CONDITIONS = [
+  "Fixed–Fixed",
+  "Pinned–Pinned",
+  "Fixed–Pinned",
+  "Pinned–Fixed",
+  "Cantilever",
+] as const;
 
 /** The element kinds a shared section types. */
 export const SECTION_TYPE_KINDS = ["beam", "column"] as const;
 const DECKS = ["struct.roof_deck", "struct.floor_deck"];
+
+const ANCHOR = [ANCHOR_ASSEMBLY_CLASS];
+const anchorLength = (key: string, label: string, description: string, property: string): PackParameterSet["parameters"][number] => ({ key, label, classes: ANCHOR, valueType: "quantity", kind: "length", unit: "mm", group: "Anchorage", description, ifc: { pset: "MutinyBIM_Anchorage", property } });
+const anchorText = (key: string, label: string, description: string, property: string, maxLength = 200): PackParameterSet["parameters"][number] => ({ key, label, classes: ANCHOR, valueType: "text", maxLength, group: "Anchorage", description, ifc: { pset: "MutinyBIM_Anchorage", property } });
+
+/** The assembly's own values: all typed by the modeler, none defaulted, none computed from a load. */
+function anchorParameters(): PackParameterSet["parameters"] {
+  return [
+    anchorLength("struct.plate_thickness_mm", "Plate thickness", "Base plate thickness as entered.", "PlateThickness"),
+    anchorLength("struct.plate_hole_diameter_mm", "Plate hole diameter", "Diameter of every rod hole in the plate as entered, at least the rod diameter.", "HoleDiameter"),
+    anchorLength("struct.rod_diameter_mm", "Anchor rod diameter", "Nominal anchor rod diameter as entered. Not selected or checked against any load.", "RodDiameter"),
+    anchorLength("struct.rod_length_mm", "Anchor rod length", "Overall anchor rod length as entered.", "RodLength"),
+    anchorLength("struct.rod_embedment_mm", "Anchor rod embedment", "Embedment below the plate's bearing surface as entered, at most the rod length. Not computed from a capacity.", "RodEmbedment"),
+    { key: "struct.rod_count", label: "Anchor rod count (stated)", classes: ANCHOR, valueType: "quantity", kind: "dimensionless", unit: "1", group: "Anchorage", description: "How many rods the author meant; checked against the listed coordinates.", ifc: { pset: "MutinyBIM_Anchorage", property: "RodCount" } },
+    anchorText("struct.rod_coordinates", "Anchor rod coordinates", "Rod centres as compact JSON [[x,y],...] in mm, in the plate frame: origin at the plate centre, x along its width, y along its depth, before the plate's rotation.", "RodCoordinates", RODS_MAX_LENGTH),
+    anchorText("struct.rod_pattern", "Anchor rod pattern (record)", "How the coordinates were made: a rectangular nx by ny pattern or a custom list. A record only; the coordinates are the geometry.", "RodPattern", PATTERN_MAX_LENGTH),
+    anchorText("struct.supported_column_id", "Supported column", "Element id of the column that stands on the plate (any element id; its class is not read).", "SupportedColumn"),
+    anchorText("struct.supporting_element_id", "Supporting pedestal or footing", "Element id of the concrete the plate bears on (any element id; its class is not read).", "SupportingElement"),
+    anchorText("struct.plate_material_label", "Plate material (label)", "Free label for the plate material. Not a strength or a grade the program uses.", "PlateMaterial"),
+    anchorText("struct.rod_material_label", "Rod material (label)", "Free label for the rod material. Not a strength or a grade the program uses.", "RodMaterial"),
+    anchorText("struct.rod_mark", "Rod mark", "Mark the Anchor Rod Schedule lists these rods under.", "RodMark", 40),
+  ];
+}
 
 /**
  * The `struct.*` parameter set: what the Inspector, schedules, agent tools
@@ -40,10 +92,21 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
   parameters: [
     { key: "struct.section", label: "Section", classes: SECTIONED, valueType: "choice", choices: [...WIDE_FLANGE_SECTIONS.map((s) => s.id), ...PRECAST_SECTIONS.map((s) => s.id)], group: "Structural", description: "A wide-flange steel or precast concrete section from the Structural pack's catalogues.", ifc: { pset: "MutinyBIM_Structural", property: "Section" } },
     { key: "struct.flange_width", label: "Flange width", classes: ["struct.beam_precast"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "A double tee's flange width where it is cut down or cast wider than its section's nominal width; the stems stay where they are.", ifc: { pset: "MutinyBIM_Structural", property: "FlangeWidth" } },
+    { key: "struct.blockouts", label: "Blockouts", classes: ["struct.beam_precast"], valueType: "text", maxLength: BLOCKOUTS_MAX_LENGTH, group: "Structural", description: "Rectangular cuts down through a precast beam from one side face (a double tee's flange blocked out round a column at a tee joint), as compact JSON in mm: along (start to centre), side (left or right looking from start to end), length and depth. Set with building.beam blockouts or building.setBeamBlockouts.", ifc: { pset: "MutinyBIM_Structural", property: "Blockouts" } },
     { key: "struct.grade", label: "Steel grade", classes: MEMBERS, valueType: "choice", choices: ["A992", "A36", "A572 Gr. 50"], group: "Structural", ifc: { pset: "MutinyBIM_Structural", property: "Grade" } },
     { key: "struct.elastic_modulus", label: "Elastic modulus (E)", classes: MEMBERS, valueType: "quantity", kind: "stress", unit: "ksi", group: "Structural", description: "Modulus of elasticity E for elastic bending deflection (e.g. 29,000 ksi for ASTM A992 steel per AISC 360).", ifc: { pset: "MutinyBIM_Structural", property: "ElasticModulus" } },
+    { key: "struct.section_behavior", label: "Section behavior", classes: SECTIONED, valueType: "choice", choices: ["Non-composite", "Composite"], group: "Structural design", description: "Records whether the member is treated as composite. Selecting Composite records intent only; it does not enable composite design calculations.", ifc: { pset: "MutinyBIM_Structural", property: "SectionBehavior" } },
+    { key: "struct.boundary_condition", label: "Boundary condition", classes: SECTIONED, valueType: "choice", choices: [...STRUCTURAL_BOUNDARY_CONDITIONS], group: "Structural design", description: "Explicit analytical end restraint input. It is not inferred from the modeled geometry or connectivity.", ifc: { pset: "MutinyBIM_Structural", property: "BoundaryCondition" } },
+    { key: "struct.top_flange_continuously_restrained", label: "Top flange continuously restrained", classes: STEEL_BEAMS, valueType: "boolean", group: "Structural design", description: "Explicit lateral restraint input for steel beam design; unknown remains unset.", ifc: { pset: "MutinyBIM_Structural", property: "TopFlangeContinuouslyRestrained" } },
+    { key: "struct.bottom_flange_continuously_restrained", label: "Bottom flange continuously restrained", classes: STEEL_BEAMS, valueType: "boolean", group: "Structural design", description: "Explicit lateral restraint input for steel beam design; unknown remains unset.", ifc: { pset: "MutinyBIM_Structural", property: "BottomFlangeContinuouslyRestrained" } },
+    { key: "struct.unbraced_length", label: "Unbraced length (Lb)", classes: STEEL_BEAMS, valueType: "quantity", kind: "length", unit: "mm", group: "Structural design", description: "Explicit positive unbraced length. No bracing or length is inferred from model geometry.", ifc: { pset: "MutinyBIM_Structural", property: "UnbracedLength" } },
+    { key: "struct.moment_gradient_factor", label: "Moment gradient factor (Cb)", classes: STEEL_BEAMS, valueType: "quantity", kind: "dimensionless", unit: "1", group: "Structural design", description: "Explicit positive moment gradient factor. No value is inferred from modeled loads.", ifc: { pset: "MutinyBIM_Structural", property: "MomentGradientFactor" } },
+    { key: "struct.serviceability.relative_deflection_limit", label: "Relative serviceability limit (L/Δ)", classes: STRUCTURAL_BEAMS, valueType: "quantity", kind: "dimensionless", unit: "1", group: "Structural design", description: "Store the positive denominator; for example, 360 represents L/360. This is a member criterion, not a calculation result.", ifc: { pset: "MutinyBIM_Structural", property: "RelativeDeflectionLimit" } },
+    { key: "struct.serviceability.absolute_deflection_limit", label: "Absolute serviceability limit", classes: STRUCTURAL_BEAMS, valueType: "quantity", kind: "length", unit: "mm", group: "Structural design", description: "Explicit positive member-level absolute deflection limit. Project-wide criteria are outside this member setting.", ifc: { pset: "MutinyBIM_Structural", property: "AbsoluteDeflectionLimit" } },
     { key: "struct.occupancy", label: "Live load use", classes: DECKS, valueType: "text", group: "Structural", description: "The use the deck's live load comes from (struct.roof_ordinary, office_space).", ifc: { pset: "MutinyBIM_Structural", property: "LiveLoadUse" } },
+    ...anchorParameters(),
     { key: "struct.footing_thickness_mm", label: "Footing thickness", classes: ["struct.footing"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "Thickness of a concrete footing below its top of footing elevation (a pad footing without one is 18 in.).", ifc: { pset: "MutinyBIM_Structural", property: "FootingThickness" } },
+    { key: "struct.pile_length_mm", label: "Pile length", classes: ["struct.pile"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "Length from the pile top to its tip. Specify a positive length on the pile or its type for takeoff and IFC export.", ifc: { pset: "MutinyBIM_Structural", property: "PileLength" } },
   ],
 };
 

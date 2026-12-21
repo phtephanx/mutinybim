@@ -16,7 +16,7 @@ import { ELECTRICAL_MANIFEST, PackDefinitionError, PackSet, PackSetError, active
 import { FIRST_PARTY_ADDONS as FIRST_PARTY_PACKS } from "@permitzip/bim-first-party";
 import { ARCHITECTURE_FIELD_PROVIDER } from "@permitzip/bim-pack-architecture";
 import { CIVIL_FIELD_PROVIDER } from "@permitzip/bim-pack-civil";
-import { STRUCTURAL_FIELD_PROVIDER } from "@permitzip/bim-pack-structural";
+import { ANCHOR_FIELD_PROVIDER, STRUCTURAL_FIELD_PROVIDER } from "@permitzip/bim-pack-structural";
 
 const WIDGET_POINT = defineExtensionPoint<{ readonly id: string }>({ id: "test.widget", version: 1, label: "Widgets", idOf: (w) => w.id });
 
@@ -42,7 +42,7 @@ describe("c6k first-party add-ons are the base of every set", () => {
     const zz = definePack({ id: "zz", name: "Zed", version: "1.0.0", kernel: "^1.3.0" }, [contribute(WIDGET_POINT, [{ id: "zz.one" }])]);
     const set = PackSet.create([zz]);
     // Round 13: Architecture (rank 10) follows Electrical; round 14: Structural (rank 10) follows; Civil (rank 10) follows Structural.
-    const order = [SPATIAL_FIELD_PROVIDER, ELECTRICAL_FIELD_PROVIDER, ARCHITECTURE_FIELD_PROVIDER, STRUCTURAL_FIELD_PROVIDER, CIVIL_FIELD_PROVIDER, PLUMBING_FIELD_PROVIDER, GAS_FIELD_PROVIDER, MECHANICAL_FIELD_PROVIDER, SERVES_PROVIDER, PLACEMENT_FIELD_PROVIDER, LOADS_FIELD_PROVIDER, qtoFieldProvider(), VENTILATION_FIELD_PROVIDER];
+    const order = [SPATIAL_FIELD_PROVIDER, ELECTRICAL_FIELD_PROVIDER, ARCHITECTURE_FIELD_PROVIDER, STRUCTURAL_FIELD_PROVIDER, CIVIL_FIELD_PROVIDER, PLUMBING_FIELD_PROVIDER, ANCHOR_FIELD_PROVIDER, GAS_FIELD_PROVIDER, MECHANICAL_FIELD_PROVIDER, SERVES_PROVIDER, PLACEMENT_FIELD_PROVIDER, LOADS_FIELD_PROVIDER, qtoFieldProvider(), VENTILATION_FIELD_PROVIDER];
     for (const where of [activePackSet(), set]) {
       withPackSet(where, () => {
         expect(activePackSet().items(NETWORK_ADAPTER_POINT).map((i) => i.id)).toEqual(["electrical", "plumbing", "mechanical", "struct.load_path", "civil.storm_network"]);

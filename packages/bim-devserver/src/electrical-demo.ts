@@ -37,10 +37,10 @@ export function createElectricalDemoModel(modelId = "electrical-plan-demo"): Mod
     return t;
   };
 
-  const mdp = must("builtin:switchboard-800-480@2");
+  const mdp = must("builtin:switchboard-800-480@3");
   const xfmr = must("builtin:transformer-75kva@1");
   const lp = must("builtin:panelboard-225@1");
-  const hp = must("builtin:panelboard-225-480@2");
+  const hp = must("builtin:panelboard-225-480@3");
   const duplex = must("builtin:duplex-receptacle@1");
   const gfci = must("builtin:gfci-receptacle@1");
   const quad = must("builtin:quad-receptacle@1");

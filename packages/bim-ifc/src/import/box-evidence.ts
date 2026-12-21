@@ -1,4 +1,4 @@
-import type { ImportPoint, ImportProduct } from "@permitzip/bim-kernel";
+import type { ImportPiece, ImportPoint, ImportProduct } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepToken } from "../read";
 import { apply, compose, numberList, type Frame, type GeometryReader } from "./geometry";
 
@@ -103,6 +103,79 @@ export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, sh
   if (item.type === "IFCEXTRUDEDAREASOLID") return geo.exactProfile(ref) ?? undefined;
   if (fromType) return;
   return facedEvidence(geo, frame, scale, item, body?.args[0]);
+}
+
+/** The most separate solids read one by one for a product: a part type keeps at most 64 (`partTypeDefinitionSchema`). */
+export const MAX_PIECES = 64;
+
+/** What a piece is in words, when it can't be read one by one. */
+const PIECE_WORDS: Readonly<Record<string, string>> = {
+  IFCSWEPTDISKSOLID: "a round tube swept along a path",
+  IFCSWEPTDISKSOLIDPOLYGONAL: "a round tube swept along a path",
+  IFCBOOLEANCLIPPINGRESULT: "a solid cut by another shape",
+  IFCBOOLEANRESULT: "a solid cut by another shape",
+  IFCREVOLVEDAREASOLID: "a solid turned about an axis",
+  IFCSURFACECURVESWEPTAREASOLID: "a section swept along a curve",
+  IFCFIXEDREFERENCESWEPTAREASOLID: "a section swept along a curve",
+  IFCEXTRUDEDAREASOLIDTAPERED: "a tapered extrusion",
+  IFCADVANCEDBREP: "a solid with curved faces",
+};
+
+/**
+ * A body of several separate items (a railing's posts, rails and balusters), each traced on its own as `boxEvidence`
+ * traces one: an extrusion's outline, a faceted shape's faces, through maps that only turn and move them. Undefined
+ * for a body of one item (`boxEvidence` reads that), a shape only its type gives, or more than `MAX_PIECES` items.
+ * A piece that can't be traced is kept with the reason, so the product stays linked saying which.
+ */
+export function pieceEvidence(geo: GeometryReader, frame: Frame, scale: number, shape: StepToken | undefined): readonly ImportPiece[] | undefined {
+  if (shape?.kind === "null") return;
+  const body = geo.bodyRepresentation(shape);
+  if (!body) return;
+  const pieces: ImportPiece[] = [];
+  const unread = (why: string) => pieces.push({ extrusions: [], unread: why });
+  const visit = (ref: StepToken, at: Frame, context: StepToken | undefined, depth: number): void => {
+    if (pieces.length > MAX_PIECES) return;
+    const item = geo.entity(ref);
+    if (!item) return void unread("a shape that couldn't be read");
+    if (item.type === "IFCMAPPEDITEM") {
+      const map = geo.entity(item.args[0]);
+      const rep = geo.entity(map?.args[1]);
+      const turn = rigidTarget(geo, item.args[1]);
+      if (depth > 4 || map?.type !== "IFCREPRESENTATIONMAP" || !geo.readsAxisPlacement(map.args[0], 3) || rep?.type !== "IFCSHAPEREPRESENTATION" || !turn) {
+        return void unread("a copy of a shape placed by a map that scales or mirrors it");
+      }
+      const inner = compose(compose(at, turn), geo.axis2(map.args[0]));
+      for (const sub of list(rep.args[3])) visit(sub, inner, rep.args[0], depth + 1);
+      return;
+    }
+    if (item.type === "IFCEXTRUDEDAREASOLID") {
+      const exact = geo.exactProfile(ref);
+      const read = geo.readItem(ref, at);
+      if (!exact || read.unread || read.holed || read.extrusions.length !== 1) return void unread("an extrusion of a section with arcs or holes");
+      pieces.push({ extrusions: read.extrusions, boxEvidence: exact, unread: null });
+      return;
+    }
+    if (FACED.has(item.type)) {
+      const faces = facedEvidence(geo, at, scale, item, context);
+      if (!faces) return void unread(manyCorners(geo, item) ? `a solid with a face of more than ${MAX_FACE_CORNERS} corners, more than a part's outline keeps` : "a mesh with faces that couldn't be read one by one");
+      pieces.push({ extrusions: [], boxEvidence: faces, unread: null });
+      return;
+    }
+    unread(PIECE_WORDS[item.type] ?? "a shape that couldn't be read");
+  };
+  for (const ref of list(body.args[3])) visit(ref, frame, body.args[0], 0);
+  if (pieces.length < 2) return;
+  if (pieces.length > MAX_PIECES) return [{ extrusions: [], unread: `more than ${MAX_PIECES} separate solids, more than a part keeps` }];
+  return pieces;
+}
+
+/** Whether a faceted shape has a face of more corners than a part's outline keeps (a tube of many flat sides). */
+function manyCorners(geo: GeometryReader, item: ReadEntity): boolean {
+  const set = geo.entity(item.type === "IFCFACETEDBREP" ? item.args[0] : single(list(item.args[0])));
+  return list(set?.args[0]).some((ref) => {
+    const bound = geo.entity(single(list(geo.entity(ref)?.args[0])));
+    return list(geo.entity(bound?.args[0])?.args[0]).length > MAX_FACE_CORNERS;
+  });
 }
 
 /** The faces of a faceted shape placed by `frame`, with its representation's precision. */

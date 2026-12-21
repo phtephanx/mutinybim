@@ -101,6 +101,12 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
           mark: "EM-2",
         });
 
+        const inferred = electrical.runPhotometrics<{ run: { values: readonly { key: string; value: unknown }[] } }>(ctx, {
+          calculationMode: "detailed",
+          workplaneHeight: units.in(0),
+        });
+        ctx.report("inferred_status", inferred.run.values.find((v) => v.key === "status")?.value);
+
         // Attach inline IES (>400 chars) on f1, and catalog-backed IES on f2
         electrical.setLuminaireIes(ctx, f1, {
           iesText: CUSTOM_TROFFER_IES,
@@ -122,6 +128,10 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
           gridSpacing: units.ft(2),
           workplaneHeight: units.in(0),
         });
+        const advisory = electrical.runEgressLightingCheck<{ run: { values: readonly { key: string; value: unknown }[] } }>(ctx, {});
+        ctx.report("advisory_status", advisory.run.values.find((v) => v.key === "status")?.value);
+        ctx.report("advisory_end", advisory.run.values.find((v) => v.key === "end_90min_avg_fc")?.value);
+        electrical.setLuminaireIes(ctx, [f1, f2], { emergencyRuntimeMin: 90, emergencyEndFactor: 0.6 });
         const egress = electrical.runEgressLightingCheck<{ ok: boolean; run: { values: readonly { key: string; value: unknown }[] } }>(ctx, {
           gridSpacing: units.ft(2),
         });
@@ -148,8 +158,11 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
     });
 
     expect(out.kind).toBe("edits");
+    expect(out.report?.find((r) => r.label === "inferred_status")?.value).toBe("NOT CHECKED");
     expect(out.report?.find((r) => r.label === "normal_ok")?.value).toBe(true);
     expect(out.report?.find((r) => r.label === "normal_status")?.value).toBe("PASS");
+    expect(out.report?.find((r) => r.label === "advisory_status")?.value).toBe("NOT CHECKED");
+    expect(out.report?.find((r) => r.label === "advisory_end")?.value).toBeNull();
     expect(out.report?.find((r) => r.label === "egress_ok")?.value).toBe(true);
     expect(out.report?.find((r) => r.label === "egress_status")?.value).toBe("PASS");
 
@@ -184,6 +197,9 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
     expect(dts).toContain('export type PhotometricsCalculationMode = "simplified" | "detailed" | "surfaces";');
     expect(dts).toContain('export type RadiosityMethod = "patch_radiosity" | "cavity";');
     expect(dts).toContain('export type DaylightSkyModel = "cie_overcast" | "cie_clear" | "cie_intermediate";');
+    expect(dts.includes('exitDoors?: "designated" | readonly string[]')).toBe(true);
+    const egress = searchReference("exitDoors").find((hit) => hit.name === "electrical.runEgressLightingCheck");
+    expect(egress && "options" in egress ? egress.options : []).toContain("exitDoors");
     expect(dts).toContain("runDaylightAnalysis<T = unknown>(");
     expect(dts).toContain("exportRadiance<T = unknown>(");
     expect(dts).toContain("calculationMode?: PhotometricsCalculationMode;");
@@ -195,6 +211,32 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
     expect(refPhot.some((h) => h.kind === "recipe" && h.name.toLowerCase().includes("photometrics"))).toBe(true);
     const refRad = searchReference("radiance");
     expect(refRad.some((h) => h.kind === "function" && h.name === "electrical.exportRadiance")).toBe(true);
+  });
+
+  it("reads only authored exit flags and refuses an unreadable designation", async () => {
+    const run = (flag: boolean | string) => {
+      const model: ModelState = { modelId: "exit-test", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+      const script = defineScript({
+        kind: "layout", parameters: {}, reads: { levels: true, kinds: ["opening"], calc: ["electrical.photometrics_egress"] },
+        run(ctx) {
+          const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+          const corners = [[0, 0], [40, 0], [40, 8], [0, 8]].map(([x, y]) => ({ x: units.ft(x!), y: units.ft(y!) }));
+          const walls = building.walls(ctx, { level, points: corners, closed: true, thickness: units.in(6), height: units.ft(10) });
+          building.room(ctx, { level, name: "Corridor", number: "100", outline: corners });
+          const exit = building.door(ctx, { wall: walls.element(1), along: units.ft(8), width: units.in(36), mark: "D1" });
+          const other = building.door(ctx, { wall: walls.element(1), along: units.ft(30), width: units.in(36), mark: "D2" });
+          ctx.edit({ type: "set_element_values", elementIds: [exit], values: { "openings.egress_door": true } });
+          ctx.edit({ type: "set_element_values", elementIds: [other], values: { "openings.egress_door": flag } });
+          const check = electrical.runEgressLightingCheck<{ run: { detail: { coverage: { exitDoors: { sampled: string[] } } } } }>(ctx, { exitDoors: "designated" });
+          ctx.report("Only D1", { sampled: check.run.detail.coverage.exitDoors.sampled, exit });
+        },
+      });
+      return runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:egress-selection" });
+    };
+    const out = await run(false);
+    const report = out.report?.[0]?.value as { sampled: string[]; exit: string };
+    expect(report.sampled).toEqual([report.exit]);
+    await expect(run("yes")).rejects.toThrow(/Designated exit/);
   });
 
   it("executes electrical.runDaylightAnalysis and electrical.exportRadiance cleanly inside a script", async () => {

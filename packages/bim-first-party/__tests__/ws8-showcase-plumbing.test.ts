@@ -200,6 +200,17 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     if (dripRtu1?.kind === "run_fitting") expect(dripRtu1.family).toBe("pipe.gas.drip_leg");
   });
 
+  it("dimensions the drafted RPZ discharge at the grate in active sheet units", () => {
+    const metric = executeCommand(model, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    if (!metric.ok) throw new Error(metric.error.message);
+    for (const [state, gap] of [[model, "0'-2\" GAP"], [metric.model, "51 GAP"]] as const) {
+      const scene = buildSheetSceneFor(state, "sheet-p501", { projectName: "MutinyBIM Showcase" });
+      const labels = scene.primitives.flatMap(p => p.kind === "text" ? [p.text] : []);
+      expect(labels).toContain(gap);
+      expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("NO DIRECT CONNECTION");
+    }
+  });
+
   it("builds the flagship 5-sheet plumbing set (P-001..P-501) with live calc sheets, WS-6 linkedElementIds, and WS-9 clickable cut_sheet links", () => {
     const expectedSheets = [
       { id: "sheet-p001", number: "P-001" },
@@ -451,6 +462,12 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     // Building storm storm-rd1 extends to x = -13' at y = 17.5' (meeting st-102); sanitary main connects to MH-1
     const stormSegs = elementsOfKind(model.elements, "run_segment").filter((s) => s.id.startsWith("storm-rd1"));
     expect(Math.min(...stormSegs.flatMap((s) => [s.start.x, s.end.x]))).toBeLessThanOrEqual(-3900);
+    const buried = stormSegs.filter(s => s.start.z < 0 && s.end.z < 0);
+    expect(buried.length).toBeGreaterThan(0);
+    for (const segment of buried) expect(segment.partition?.level).toBe("Level 1");
+    expect(buildViewScene(model, "view-plumb-dwv-l1").scene.primitives.some(
+      p => p.kind === "line" && p.runGroup === "sys-plumb-storm" && Math.abs(p.b.x - p.a.x) > 5,
+    )).toBe(true);
 
     // 2. P-103 Fuel Gas: split into Level 1 Fuel Gas Plan (viewTopMm <= 3300 mm, zero L2 conference table bleed!) + Roof Fuel Gas Plan
     const gasL1View = model.elements["view-plumb-gas-l1"];

@@ -1,31 +1,10 @@
-import type { ViewAtmosphere, ViewLightingPreset } from "@permitzip/bim-kernel";
+import { resolveViewLighting, type ViewAtmosphere, type ViewLightingPreset } from "@permitzip/bim-kernel";
 import {
   DEFAULT_ATMOSPHERE_STATE,
   DEFAULT_SITE_CONTEXT_VISIBILITY,
   type AtmosphereState,
 } from "./atmosphere-controller";
 import type { SceneLightingPreset } from "./scene-lighting";
-
-function resolveLightingPreset(preset: ViewLightingPreset | undefined): {
-  readonly preset: SceneLightingPreset;
-  readonly overcastHdri: boolean;
-} {
-  switch (preset) {
-    case "morning":
-    case "noon":
-    case "afternoon":
-    case "evening":
-    case "night":
-    case "night_blackout":
-      return { preset, overcastHdri: false };
-    case "dusk":
-      return { preset: "evening", overcastHdri: false };
-    case "overcast":
-      return { preset: "noon", overcastHdri: true };
-    default:
-      return { preset: DEFAULT_ATMOSPHERE_STATE.preset, overcastHdri: false };
-  }
-}
 
 /**
  * Resolve a viewer `AtmosphereState` from a saved kernel `ViewAtmosphere`.
@@ -37,16 +16,12 @@ export function atmosphereStateFromView(
 ): AtmosphereState {
   if (!viewAtmosphere) return DEFAULT_ATMOSPHERE_STATE;
   const sc = viewAtmosphere.siteContext;
-  const resolved = resolveLightingPreset(viewAtmosphere.lightingPreset);
+  const resolved = resolveViewLighting(viewAtmosphere);
   return {
     preset: resolved.preset,
-    useSolarTime:
-      viewAtmosphere.useSolarTime ??
-      (viewAtmosphere.localTimeHours !== undefined || viewAtmosphere.dayOfYear !== undefined
-        ? true
-        : DEFAULT_ATMOSPHERE_STATE.useSolarTime),
-    localTimeHours: viewAtmosphere.localTimeHours ?? DEFAULT_ATMOSPHERE_STATE.localTimeHours,
-    dayOfYear: viewAtmosphere.dayOfYear ?? DEFAULT_ATMOSPHERE_STATE.dayOfYear,
+    useSolarTime: resolved.useSolarTime,
+    localTimeHours: resolved.localTimeHours,
+    dayOfYear: resolved.dayOfYear,
     hdriMode: viewAtmosphere.hdriMode ?? (resolved.overcastHdri ? "overcast" : DEFAULT_ATMOSPHERE_STATE.hdriMode),
     hdriUri: viewAtmosphere.hdriUri !== undefined ? viewAtmosphere.hdriUri : DEFAULT_ATMOSPHERE_STATE.hdriUri,
     hdriIntensity: viewAtmosphere.hdriIntensity ?? DEFAULT_ATMOSPHERE_STATE.hdriIntensity,

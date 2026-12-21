@@ -24,6 +24,9 @@ export type Tone = "ink" | "halftone" | "screened";
 /** Grey level (0 = black) per tone, shared by the SVG and PDF writers. */
 export const TONE_GREY: Record<Tone, number> = { ink: 0, halftone: 0.5, screened: 0.68 };
 
+/** Grey level of text per tone. Darker than the lines' so a background trade's labels keep 4.5:1 on paper. */
+export const TEXT_TONE_GREY: Record<Tone, number> = { ink: 0, halftone: 0.4, screened: 0.46 };
+
 /** Printed grey of a fill: its own grey, lifted toward white by the tone exactly as lines are. */
 export function fillGrey(grey: number, tone: Tone | undefined): number {
   const g = Math.min(1, Math.max(0, grey));

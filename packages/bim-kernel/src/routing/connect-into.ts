@@ -21,6 +21,7 @@ import { gripRoutesDomain } from "./commands";
 import { RUN_DOMAINS, type MepSystem, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "./types";
 import { serviceBranchesFrom } from "./service-branch";
 import { partLabelOf, runLabel } from "./validate";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Connect into (contract 1.13.0): join one or many open ends (a part's
@@ -40,7 +41,7 @@ export const ROUTING_CONNECT_INTO_FEATURE = "routing:connect_into";
 /** What contract 1.13.0's placeholder refused every request with; round 15 builds the planner and nothing returns it now. */
 export const CONNECT_INTO_NOT_BUILT = "Connect into isn't built yet";
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 /** An open end: a part's connector (its id) or a run's `start` / `end`, as `connect_runs` names one. */
 export const connectIntoSourceSchema = z.object({ elementId: idSchema, port: z.string().min(1).max(40) }).strict();

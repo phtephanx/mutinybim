@@ -200,6 +200,7 @@ describe('Wave 8 (#838.3): "Update from Main" terminology & clear Propose merge 
       loading: false,
       error: null,
       refresh: jest.fn(async () => {}),
+      isCurrent: () => true,
     }
 
     const { container } = render(

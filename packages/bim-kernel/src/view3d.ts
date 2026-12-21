@@ -5,6 +5,7 @@ import { round } from "./geometry";
 import { modelLevels, viewFloorMm } from "./levels";
 import { levelOf } from "./fields/providers/level-room";
 import { slabTopRange } from "./placement/slab-top";
+import { readSlabEdgeThickenings } from "./placement/slab-edge-thickening";
 import { componentBaseMm, storedComponentHeightMm } from "./elements/component-box";
 import { elementSlots, elementValues, freezeElements } from "./store";
 import { activePackSet } from "./packs/scope";
@@ -95,9 +96,20 @@ export const cropBox3dSchema = z
 
 export const aabb3Schema = z.object({ min: point3, max: point3 }).strict();
 
+/** Body dimensions for a saved walkthrough. Bound the work per frame for every client. */
+export const walkProfileSchema = z.object({
+  eyeHeightMm: z.number().finite().positive(),
+  bandsMm: z.array(z.number().finite().nonnegative()).min(1).max(16).readonly(),
+  maxStepMm: z.number().finite().nonnegative(),
+}).strict().refine(p => p.bandsMm.some(h => h > p.maxStepMm), {
+  message: "At least one walk probe must be above the step limit.",
+});
+export type WalkProfile = z.infer<typeof walkProfileSchema>;
+
 /** The saved-3D-view fields a view record carries (restore and undo take them back). */
 export const view3dPropsShape = {
   camera3d: camera3dSchema,
+  walkProfile: walkProfileSchema,
   cropBox3d: cropBox3dSchema,
   /** A person's working 3D view (their "{3D}"): the user id it belongs to. Not placed on sheets. */
   workingFor: z.string().min(1).max(200),
@@ -354,7 +366,9 @@ function drawnBodyHeights(el: BimElement, floorMm: number): readonly [number, nu
   if (el.kind === "slab") {
     if (el.outline.length === 0 || !Number.isFinite(el.thickness)) return null;
     const top = slabTopRange(el);
-    const lo = floorMm + top.lowMm - Math.max(0, el.thickness);
+    // Turned-down edges hang below the underside, so the lowest point goes down with the deepest.
+    const hang = Math.max(0, ...readSlabEdgeThickenings(el).resolved.map((r) => r.thickening.depthMm));
+    const lo = floorMm + top.lowMm - Math.max(0, el.thickness) - hang;
     const hi = floorMm + top.highMm;
     return Number.isFinite(lo) && Number.isFinite(hi) ? [lo, hi] : null;
   }
@@ -699,6 +713,7 @@ export function boxFollowingPlanCrop(box: CropBox3d, crop: Rect): CropBox3d {
 /** Saved-3D-view fields on a view that is not a 3D view, as a refusal; null when fine. */
 export function view3dPropsProblem(viewType: ViewElement["viewType"], props: ViewProps): string | null {
   if (viewType === "three_d") return null;
+  if (props.walkProfile) return "Only a 3D view can carry a walk profile.";
   if (props.camera3d || props.cropBox3d) return "Only 3D views have a 3D camera and crop box.";
   if (props.workingFor) return "Only a 3D view can be someone's working 3D view.";
   return null;

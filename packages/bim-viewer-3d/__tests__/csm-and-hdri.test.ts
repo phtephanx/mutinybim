@@ -17,6 +17,7 @@ import {
   isSafeHdriUri,
   type PmremGeneratorLike,
 } from "../src/hdri-environment";
+import { SCENE_LIGHTING_PRESETS, SceneLightingController } from "../src/scene-lighting";
 
 describe("resolveCsmConfig", () => {
   it("gates CSM activation by WebGL texture unit budget, quality tier, projection, and enabled flag", () => {
@@ -531,5 +532,128 @@ describe("HdriEnvironmentLoader", () => {
     expect(scene.backgroundRotation.y).toBeCloseTo(Math.PI, 5);
 
     loader.dispose();
+  });
+});
+
+/**
+ * Three's CSM fragment chunk walks every shadow-casting directional light
+ * (`NUM_DIR_LIGHT_SHADOWS`) and reads `CSM_cascades[i]`, an array sized by
+ * `CSM_CASCADES`. One extra shadow-casting directional light beside the
+ * cascades makes every CSM material fail to compile ("array index out of
+ * range"). These tests pin the invariant on the shared lighting code.
+ */
+describe("CSM directional shadow invariant", () => {
+  /** The lights three's WebGLLights would count into NUM_DIR_LIGHT_SHADOWS. */
+  function shadowCastingDirectionalLights(scene: THREE.Scene): THREE.DirectionalLight[] {
+    const out: THREE.DirectionalLight[] = [];
+    scene.traverseVisible((obj) => {
+      if (obj instanceof THREE.DirectionalLight && obj.castShadow) out.push(obj);
+    });
+    return out;
+  }
+
+  function rig() {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 300);
+    const sun = new THREE.DirectionalLight(0xfff6ea, 2.2);
+    sun.castShadow = true;
+    const fill = new THREE.DirectionalLight(0xdfe8ff, 0.5);
+    scene.add(sun, fill);
+    const lighting = new SceneLightingController(
+      { toneMappingExposure: 1 } as unknown as THREE.WebGLRenderer,
+      scene,
+      new THREE.HemisphereLight(),
+      sun,
+      fill,
+      new THREE.Group(),
+      null,
+      new THREE.Color(0xffffff),
+    );
+    const csm = new SunCsmController();
+    const syncCsm = (cascades: number) =>
+      csm.sync({
+        scene,
+        camera,
+        sunDirection: new THREE.Vector3(0.5, 0.8, 0.3),
+        sunColorHex: 0xfff6ea,
+        sunIntensity: 2.2,
+        cascades,
+        maxFarM: 120,
+        shadowMapSize: 1024,
+        enabled: true,
+        replacesLights: [sun],
+      });
+    return { scene, camera, sun, fill, lighting, csm, syncCsm };
+  }
+
+  it("keeps the legacy sun from casting a fourth directional shadow when lighting is re-applied while CSM is on", () => {
+    const { scene, sun, lighting, csm, syncCsm } = rig();
+    lighting.apply("noon", { is3d: true, shadowsEnabled: true, renderQuality: "high" });
+    expect(syncCsm(3)).toBe(true);
+    lighting.setSunDrivenByCsm(true);
+
+    const mat = new THREE.MeshPhysicalMaterial({ emissive: 0xffaa66, emissiveIntensity: 2 });
+    csm.setupMaterial(mat);
+    const cascades = mat.defines?.CSM_CASCADES as number;
+    expect(cascades).toBe(3);
+
+    // The camera walking into a room, a time-of-day change, a dusk preset with
+    // glowing fixtures and a flythrough frame all re-apply lighting in the
+    // same frame, before the realistic pipeline's next async sync.
+    lighting.applyCustomConfig(SCENE_LIGHTING_PRESETS.evening, { is3d: true, shadowsEnabled: true, renderQuality: "high" });
+    lighting.apply("noon", { is3d: true, shadowsEnabled: true, renderQuality: "standard" });
+
+    const casters = shadowCastingDirectionalLights(scene);
+    expect(casters.length).toBeLessThanOrEqual(cascades);
+    expect(casters.every((l) => l.userData.isCsmLight === true)).toBe(true);
+    expect(sun.castShadow).toBe(false);
+    // CSM's cascades carry the sun; the legacy sun must not double it.
+    expect(sun.intensity).toBe(0);
+
+    // Released: the sun gets back what the current preset asks for.
+    lighting.setSunDrivenByCsm(false);
+    csm.dispose();
+    expect(sun.castShadow).toBe(true);
+    expect(sun.intensity).toBe(SCENE_LIGHTING_PRESETS.noon.sunIntensity);
+    expect(shadowCastingDirectionalLights(scene)).toEqual([sun]);
+    mat.dispose();
+  });
+
+  it("re-suppresses a replaced light before each frame when something else turns its shadow back on", () => {
+    const { scene, sun, csm, syncCsm } = rig();
+    expect(syncCsm(3)).toBe(true);
+    expect(sun.castShadow).toBe(false);
+
+    // e.g. a shadows toggle or render-quality switch writing the sun directly.
+    sun.castShadow = true;
+    sun.intensity = 2.2;
+    csm.update();
+
+    expect(sun.castShadow).toBe(false);
+    expect(sun.intensity).toBe(0);
+    expect(shadowCastingDirectionalLights(scene).length).toBe(3);
+    csm.dispose();
+  });
+
+  it("keeps every patched material's CSM_CASCADES equal to the live cascade count when the count changes", () => {
+    const { scene, csm, syncCsm } = rig();
+    expect(syncCsm(3)).toBe(true);
+    const mat = new THREE.MeshPhysicalMaterial();
+    csm.setupMaterial(mat);
+    expect(mat.defines?.CSM_CASCADES).toBe(3);
+    const versionAt3 = mat.version;
+
+    expect(syncCsm(4)).toBe(true);
+    csm.setupMaterial(mat);
+    expect(mat.defines?.CSM_CASCADES).toBe(4);
+    expect(mat.version).toBeGreaterThan(versionAt3);
+    expect(shadowCastingDirectionalLights(scene).length).toBe(4);
+
+    expect(syncCsm(2)).toBe(true);
+    csm.setupMaterial(mat);
+    expect(mat.defines?.CSM_CASCADES).toBe(2);
+    expect(shadowCastingDirectionalLights(scene).length).toBe(2);
+    csm.dispose();
+    mat.dispose();
   });
 });

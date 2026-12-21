@@ -170,7 +170,7 @@ function wallDevice(base: LibraryEntry, slug: string): LibraryEntry {
   if (ceiling) {
     // Turn the same device face down at the ceiling datum.
     for (const g of geometry) {
-      if (g.kind === "extrusion") continue;
+      if (g.kind === "extrusion" || g.kind === "oriented_extrusion") continue;
       const [x, y, z] = g.center;
       g.center = [x, Number(z) - h, -Number(y)];
       if (g.kind === "box") g.size = [g.size[0], g.size[2], g.size[1]];

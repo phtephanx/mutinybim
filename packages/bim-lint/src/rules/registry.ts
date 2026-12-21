@@ -53,7 +53,7 @@ export interface RuleContext {
   bodiesNear(box: Aabb): BodyRecord[];
   /** Native components whose conservative plan bounds meet this rectangle, regardless of height. */
   componentsNear(min: Vec2, max: Vec2): Component[];
-  /** Like bodiesNear, without linked bodies that are never clash obstacles (spaces, openings, ceilings, furniture). */
+  /** Like bodiesNear, without linked bodies that are never clash obstacles (spaces, openings, furniture). */
   obstaclesNear(box: Aabb): BodyRecord[];
   /** Surfaces (slabs, roofs, spaces, rooms) whose plan footprint contains the point. */
   surfacesAt(x: number, y: number): Surface[];

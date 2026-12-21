@@ -5,6 +5,7 @@ import type { ModelState, PartInstance } from "../types";
 import { elementsOfKind } from "../store";
 import { resolvePartModel } from "./resolve";
 import { boundsOf } from "./resolve-common";
+import { meshFileBodyOf } from "./mesh-file";
 import type { RigidContactObstacle } from "./rigid-contact";
 
 type Bounds = { min: Vec3; max: Vec3 };
@@ -33,7 +34,10 @@ export function travelObstacles(model: ModelState, mover: PartInstance, reach: B
     const def = type.definition;
     if (def.model) {
       const resolved = resolvePartModel(def.model, d => resolveDim(def, part.values, d));
-      if (resolved.issues.length || resolved.unloaded?.length || !resolved.featureBounds.length) {
+      // A mesh file not loaded here still has its box on the type: out of reach it is no obstacle; within reach it is
+      // one this check can't resolve (`consider`, never a contact witness).
+      const unloadedMesh = !resolved.issues.length && meshFileBodyOf(def) !== null;
+      if (!unloadedMesh && (resolved.issues.length || resolved.unloaded?.length || !resolved.featureBounds.length)) {
         out.push({ id: part.id });
         continue;
       }

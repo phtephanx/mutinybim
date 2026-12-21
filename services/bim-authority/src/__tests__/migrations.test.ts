@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * The authority's own migrator (src/migrations.ts) against an in-memory
  * database: ordering, the checksum guard, the lock, baselining hand-applied

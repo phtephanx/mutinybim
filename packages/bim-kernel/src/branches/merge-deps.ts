@@ -69,6 +69,7 @@ function hostRefs(el: BimElement): ElementId[] {
  */
 export function mergeReferencedIds(el: BimElement): ElementId[] {
   const out = new Set(hostRefs(el));
+  if (el.kind === "part" && el.supportedRunId) out.add(el.supportedRunId);
   for (const key of ["levelId", "typeId", "systemId"]) {
     const id = idAt(el, key);
     if (id) out.add(id);

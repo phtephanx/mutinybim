@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { dedicatedSpaceZone } from '@permitzip/bim-pack-electrical'
 import {
-  CLEARANCE_FACES, clearancePurposeLabel, clearancePurposeTable, localBounds, resolveClearances, resolveDim, resolveGeometry,
+  CLEARANCE_FACES, clearancePurposeLabel, clearancePurposeTable, localBounds, placeClearance, resolveClearances, resolveDim, resolveGeometry,
   type ClearanceZone as Zone, type Dim, type PartTypeDefinition as Definition,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
@@ -38,8 +38,14 @@ function preview(def: Definition, zone: Zone) {
     const geometry = resolveGeometry(def)
     if (!geometry.length) return
     const body = localBounds(geometry)
-    const space = resolveClearances([zone], undefined, body, d => resolveDim(def, {}, d))[0]
-    if (!space) return
+    const local = resolveClearances([zone], undefined, body, d => resolveDim(def, {}, d))[0]
+    if (!local) return
+    // The type has no mounting elevation yet. Preview it on its insertion plane.
+    const placed = placeClearance(local, { id: zone.id, position: { x: 0, y: 0 }, rotationDeg: 0 }, 0, 0)
+    const space: typeof body = {
+      min: [local.min[0], local.min[1], placed.bottomMm],
+      max: [local.max[0], local.max[1], placed.topMm],
+    }
     const projection = (a: 0 | 1, b: 1 | 2, name: string) => {
       const left = Math.min(body.min[a], space.min[a]), right = Math.max(body.max[a], space.max[a])
       const bottom = Math.min(body.min[b], space.min[b]), top = Math.max(body.max[b], space.max[b])
@@ -204,8 +210,26 @@ export function ClearancesPanel({ def, unit, canEdit, change }: Props) {
             </Select>
           </label>
           {overhead && <>
+            <label className="flex flex-col gap-1"><span>Vertical extent</span>
+              <Select disabled={!canEdit || fixed} value={!zone.fromFloor ? 'top' : zone.depthFromFace ? 'extend' : 'floor'}
+                onValueChange={v => update({ fromFloor: v !== 'top', depthFromFace: v === 'extend' })}>
+                <SelectTrigger size="sm" className="h-8 w-full text-xs" aria-label="Vertical extent">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="top">Above part only</SelectItem>
+                    <SelectItem value="extend">Floor to depth above part</SelectItem>
+                    <SelectItem value="floor">Measure depth from floor</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </label>
+            {zone.fromFloor && <p className="text-muted-foreground">Preview assumes the part is mounted at floor level.</p>}
             <label className="flex items-center gap-2"><Checkbox disabled={!canEdit} aria-label="Stop at structure above" checked={!!zone.toStructure} onCheckedChange={v => update({ toStructure: v === true })} />Stop at structure above</label>
             <label className="flex items-center gap-2"><Checkbox disabled={!canEdit} aria-label="Stop at a suspended ceiling" checked={!!zone.endsAtSuspendedCeiling} onCheckedChange={v => update({ endsAtSuspendedCeiling: v === true })} />Stop at a suspended ceiling</label>
+            {zone.purpose === 'dedicated_space' && zone.endsAtSuspendedCeiling &&
+              <p role="status">A removable ceiling does not normally limit dedicated space. Verify this exception before issue.</p>}
           </>}
           <label className="flex flex-col gap-1"><span>Code or installation reference</span>
             <Input key={zone.cite} defaultValue={zone.cite} maxLength={80} placeholder="e.g. Installation guide, page 4"

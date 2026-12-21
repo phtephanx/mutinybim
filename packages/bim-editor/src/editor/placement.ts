@@ -174,7 +174,7 @@ export function nearestPlacementFace(model: ModelState, levelId: string, raw: Ve
   for (const item of linked?.items ?? []) {
     if (!item.rule.snap) continue
     const display = resolveReferenceDisplay(view?.view.props?.references?.[item.ref.sourceId], 'drawing', 'architecture')
-    if (!display.visible || display.categories[item.ifcClass]?.visible === false) continue
+    if (!display.visible || display.categories[item.ifcClass]?.visible === false || display.hiddenElements.includes(item.ref.globalId)) continue
     const wall = indexedWall(item, backgrounds)
     if (wall) walls.push(wall)
   }

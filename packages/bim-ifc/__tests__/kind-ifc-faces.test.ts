@@ -30,6 +30,27 @@ function pack(kind = row, taggedEndpoints = false, missingSyntheticKey?: string)
 }
 
 describe("optional IFC kind and synthetic-object faces", () => {
+  it("keeps a complete source notice on the credited add-on object alone", () => {
+    const m = twoLevels("source-notice").head;
+    const sourceNotice = "© Provider's data. " + "Use subject to the source agreement. ".repeat(9) + "No liability.";
+    const object = (id: string, credit?: string) => ({
+      id, kind: row.kind, levelId: "L1", position: { x: 1000, y: 2000, z: 300 }, rotationDeg: 0,
+      version: 0, authoredRev: {}, ...(credit ? { sourceNotice: credit } : {}),
+    }) as unknown as BimElement;
+    const elements = { ...m.elements, imported: object("imported", sourceNotice), local: object("local") };
+    const out = withPackSet(PackSet.create([pack()]), () => exportIfc({
+      model: { ...m, elements }, project: { id: "sources", name: "Sources" }, timeStamp: "2026-01-01T00:00:00Z",
+    }));
+    const file = readStep(out.text);
+    const source = ofType(file, "IFCPROPERTYSET").filter(p => text(p, 2) === "MutinyBIM_Source");
+    expect(source).toHaveLength(1);
+    const property = file.entities.get(refs(source[0]!, 4)[0]!);
+    expect(text(property, 0)).toBe("Notice");
+    expect(property?.args[2]).toEqual({ kind: "typed", type: "IFCTEXT", value: { kind: "string", value: sourceNotice } });
+    const links = ofType(file, "IFCRELDEFINESBYPROPERTIES").filter(r => ref(r, 5) === source[0]!.id);
+    expect(links.flatMap(r => refs(r, 4)).map(id => text(file.entities.get(id), 0))).toEqual([out.report.globalIds.imported]);
+  });
+
   it("an outside add-on can supply a subtype and part placement without exporter kind checks", () => {
     const addon = pack();
     expect(runPackConformance(addon)).toEqual({ ok: true, problems: [] });

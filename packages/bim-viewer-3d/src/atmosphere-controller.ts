@@ -1,5 +1,7 @@
 import {
   solarPositionForSite,
+  resolveViewLighting,
+  solarClockLabel,
   type SiteFrame,
   type SolarPosition,
 } from "@permitzip/bim-kernel";
@@ -65,11 +67,12 @@ export interface AtmosphereState {
   readonly siteContext: SiteContextVisibility;
 }
 
+const defaultLight = resolveViewLighting();
 export const DEFAULT_ATMOSPHERE_STATE: AtmosphereState = {
-  preset: "noon",
-  useSolarTime: false,
-  localTimeHours: 14.0,
-  dayOfYear: 172,
+  preset: defaultLight.preset,
+  useSolarTime: defaultLight.useSolarTime,
+  localTimeHours: defaultLight.localTimeHours,
+  dayOfYear: defaultLight.dayOfYear,
   hdriMode: "auto",
   hdriUri: null,
   hdriIntensity: 1.0,
@@ -153,15 +156,6 @@ function lerpHex(hexA: number, hexB: number, t: number): number {
 
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
-}
-
-function formatClockLabel(localTimeHours: number): string {
-  const wrapped = ((Number.isFinite(localTimeHours) ? localTimeHours : 12) % 24 + 24) % 24;
-  let totalMinutes = Math.round(wrapped * 60) % (24 * 60);
-  if (totalMinutes < 0) totalMinutes += 24 * 60;
-  const hh = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
-  const mm = String(totalMinutes % 60).padStart(2, "0");
-  return `Solar ${hh}:${mm}`;
 }
 
 /**
@@ -372,7 +366,7 @@ export function synthesizeSolarSceneConfig(
 
   const config: ScenePresetConfig = {
     preset,
-    label: formatClockLabel(safeHour),
+    label: `Solar ${solarClockLabel(safeHour)}`,
     mood,
     backgroundHex: sample.backgroundHex,
     envIntensity: sample.envIntensity,

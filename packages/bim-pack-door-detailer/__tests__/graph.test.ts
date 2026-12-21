@@ -52,6 +52,29 @@ function constantsOf(o: Opening, c: CaseRow): ModelConstants {
 /** The complete graph, no checks: what TLC dumps with INIT Init / NEXT Next. */
 const completeGraph = (o: Opening, k: ModelConstants) => explore(o.model.spec(k, { invariants: [], properties: [] }));
 const graphSha = (spec: Spec<State>) => sha(serializeGraph(canonicalFromExploration(explore(spec)).graph));
+
+function summarize(x: ReturnType<typeof completeGraph>) {
+  const { graph, occurrences, repeated } = canonicalFromExploration(x);
+  const json = serializeGraph(graph);
+  return Object.freeze({
+    generated: x.generated, states: x.distinct, edges: graph.edges.length, depth: x.depth, occurrences,
+    bytes: Buffer.byteLength(json), sha256: sha(json),
+    repeatedEdges: repeated.length, repeatedSha256: sha(JSON.stringify(repeated)),
+  });
+}
+
+// Only MAG-1 has multi-megabyte graphs. Share its completed scalar results
+// across this file's checks, never the exploration, serialized bytes or a failed attempt.
+const magSummaries = new Map<CaseRow, ReturnType<typeof summarize>>();
+function original(o: Opening, c: CaseRow, k: ModelConstants) {
+  if (o.id !== "MAG-1") return summarize(completeGraph(o, k));
+  const cached = magSummaries.get(c);
+  if (cached) return cached;
+  const result = summarize(completeGraph(o, k));
+  magSummaries.set(c, result);
+  return result;
+}
+
 /** TLC's graph for a case as its receipt pins it (the receipt test holds a committed file to the same hash). */
 const tlcEntry = (o: Opening, short: string) => {
   const g = loadReceipt(o.dir)?.graphs.find((k) => k.id === short);
@@ -78,11 +101,10 @@ describe("every opening in formal/openings/ is ported, and every port has its fo
 
 describe.each(OPENINGS)("$id complete graphs: TypeScript explorer against cases.json", (o) => {
   it.each(o.cases.map((c) => [c.short, c] as const))("%s: generated, distinct and labelled edges match cases.json", (_, c) => {
-    const x = completeGraph(o, constantsOf(o, c));
-    const { graph, occurrences } = canonicalFromExploration(x);
-    expect({ generated: x.generated, states: x.distinct, edges: graph.edges.length }).toEqual(c.completeGraph);
+    const x = original(o, c, constantsOf(o, c));
+    expect({ generated: x.generated, states: x.states, edges: x.edges }).toEqual(c.completeGraph);
     // TLC's "generated" counts the initial state plus every successor produced, as the explorer does.
-    expect(occurrences + 1).toBe(x.generated);
+    expect(x.occurrences + 1).toBe(x.generated);
   });
 });
 
@@ -117,15 +139,14 @@ describe.each(GATED)("$id complete graphs: TLC's committed graphs (mandatory gat
   });
 
   it.each(o.cases.map((c) => [c.short, c] as const))("%s: the explorer's canonical graph is byte-identical to TLC's (file, or pinned hash over the limit)", (_, c) => {
-    const { graph, repeated } = canonicalFromExploration(completeGraph(o, constantsOf(o, c)));
-    const ours = serializeGraph(graph);
+    const ours = original(o, c, constantsOf(o, c));
     const tlc = tlcEntry(o, c.short);
-    if (tlc.file !== null) expect(sha(ours)).toBe(sha(readFileSync(graphFile(c.short, o.dir))));
+    if (tlc.file !== null) expect(ours.sha256).toBe(sha(readFileSync(graphFile(c.short, o.dir))));
     // A graph under the limit can't hide behind its hash: it must be a file.
-    else expect([Buffer.byteLength(ours) > GRAPH_FILE_LIMIT_BYTES, tlc.bytes]).toEqual([true, Buffer.byteLength(ours)]);
-    expect(sha(ours)).toBe(tlc.sha256);
-    if (tlc.repeatedSha256 !== undefined) expect([tlc.repeatedEdges, tlc.repeatedSha256]).toEqual([repeated.length, sha(JSON.stringify(repeated))]);
-    else expect(repeated).toEqual([]);
+    else expect([ours.bytes > GRAPH_FILE_LIMIT_BYTES, tlc.bytes]).toEqual([true, ours.bytes]);
+    expect(ours.sha256).toBe(tlc.sha256);
+    if (tlc.repeatedSha256 !== undefined) expect([tlc.repeatedEdges, tlc.repeatedSha256]).toEqual([ours.repeatedEdges, ours.repeatedSha256]);
+    else expect(ours.repeatedEdges).toBe(0);
   });
 
   it("the receipt is TLC 2.19 from the pinned jar, bound to today's bytes of the modules this opening reads, its cases and configs, every result matched", () => {
@@ -149,9 +170,9 @@ describe.each(GATED)("$id complete graphs: TLC's committed graphs (mandatory gat
   it("TLC's depth and counts for every graph equal the explorer's", () => {
     const r = loadReceipt(o.dir)!;
     for (const c of o.cases) {
-      const x = completeGraph(o, constantsOf(o, c));
+      const x = original(o, c, constantsOf(o, c));
       const g = r.graphs.find((k) => k.id === c.short);
-      expect([c.short, g?.depth, g?.generated, g?.states, g?.edges]).toEqual([c.short, x.depth, x.generated, x.distinct, canonicalFromExploration(x).graph.edges.length]);
+      expect([c.short, g?.depth, g?.generated, g?.states, g?.edges]).toEqual([c.short, x.depth, x.generated, x.states, x.edges]);
     }
   });
 });
@@ -185,12 +206,12 @@ describe.each(GATED)("$id: the gate rejects wrong ports whose counts all match",
   it.each(o.cases.map((c) => [c.short, c] as const))("%s: FireOn and FireOff named the other way round keep every count but not TLC's graph", (_, c) => {
     const k = constantsOf(o, c);
     const wrong = relabel(o.model.spec(k, { invariants: [], properties: [] }), { FireOn: "FireOff", FireOff: "FireOn" });
-    const x = explore(wrong);
-    expect({ generated: x.generated, states: x.distinct, edges: canonicalFromExploration(x).graph.edges.length, depth: x.depth }).toEqual({
+    const x = summarize(explore(wrong));
+    expect({ generated: x.generated, states: x.states, edges: x.edges, depth: x.depth }).toEqual({
       ...c.completeGraph,
-      depth: completeGraph(o, k).depth,
+      depth: original(o, c, k).depth,
     });
-    expect(graphSha(wrong)).not.toBe(tlcSha(o, c.short));
+    expect(x.sha256).not.toBe(tlcSha(o, c.short));
   });
 });
 

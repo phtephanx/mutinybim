@@ -3,8 +3,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  asRevision,
+  branchModelId,
   compareModelSnapshots,
   findImpactedSheets,
+  unitSystemOf,
   type BimElement,
   type BranchRef,
   type ImpactedSheet,
@@ -12,17 +15,22 @@ import {
   type ModelState,
 } from '@permitzip/bim-kernel'
 import { STATE_AT_MAX_IDS } from '@permitzip/bim-sync/branch-limits'
+import { NativeSelect } from '@permitzip/bim-ui'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { ArrowLeftRight, Eye, FileText, Focus, GitCompare, X } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
+import { Dialog, DialogContent, DialogTitle } from '../../ui/dialog'
 import { Button } from '../../ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Spinner } from '../../ui/spinner'
 import { applyElementOverrides, buildDiffSolids } from './diff-solids'
+import { comparisonSheets, onComparedSource, readPinnedComparison, reviewFields, type PinnedBranchComparison } from './pinned-comparison'
 import { SheetDiffViewer, type SheetDiffMode } from './SheetDiffViewer'
 import { ask, type BranchChannel } from './useBranches'
+
+export type { PinnedBranchComparison }
 
 export type VisualCompareViewer = Pick<
   ModelViewer3D,
@@ -72,9 +80,30 @@ export interface VisualBranchDiffProps {
   readonly rightInsetPx?: number
   /** Optional pre-selected branch id when opened from the Branch & History Graph. */
   readonly initialCompareBranchId?: string | null
+  readonly pinned?: PinnedBranchComparison | null
+  /** From the project desk, hand off the pinned comparison to the model canvas. */
+  readonly onCompare?: (comparison: PinnedBranchComparison) => void
+  readonly onComment?: (kind: 'element' | 'sheet', id: string, label: string) => void
 }
 
-export function VisualBranchDiff({
+export function VisualBranchDiff(props: VisualBranchDiffProps) {
+  const { pinned, connected, channel, model, currentBranch, branches } = props
+  if (!pinned || !props.open) return <Comparison {...props} />
+  if (!connected || !onComparedSource(pinned, model, currentBranch, branches, channel)) {
+    return (
+      <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+        Open {pinned.branchName} at revision {pinned.branchHead} to compare these changes. If it has moved, refresh the pull request.
+        {!props.onCompare && <Button size="sm" variant="outline" onClick={() => props.onOpenChange(false)}>Close comparison</Button>}
+      </div>
+    )
+  }
+  const key = JSON.stringify([pinned.id, model?.modelId, pinned.branchHead, pinned.targetId, pinned.mainHead])
+  return <Comparison key={key} {...props} />
+}
+
+const RECORDS_PER_PAGE = 100
+
+function Comparison({
   channel,
   connected,
   model,
@@ -89,6 +118,9 @@ export function VisualBranchDiff({
   overlayHost = null,
   rightInsetPx = 0,
   initialCompareBranchId = null,
+  pinned,
+  onCompare,
+  onComment,
 }: VisualBranchDiffProps) {
   const allTargets = useMemo<readonly { readonly value: string; readonly target: CompareTarget }[]>(() => {
     const list: { value: string; target: CompareTarget }[] = [{ value: MAIN_VALUE, target: { kind: 'main', label: 'Main' } }]
@@ -148,7 +180,22 @@ export function VisualBranchDiff({
   const [sheetMode, setSheetMode] = useState<SheetDiffMode>('overlay')
   const [isolate, setIsolate] = useState(true)
   const [nonce, setNonce] = useState(0)
-  const [load, setLoad] = useState<CompareLoadState>({ status: 'idle' })
+  const [liveLoad, setLoad] = useState<CompareLoadState>({ status: 'idle' })
+  const [saved, setSaved] = useState<{ channel: BranchChannel; nonce: number; result: CompareLoadState } | null>(null)
+  const load = useMemo<CompareLoadState>(
+    () => (pinned ? (saved?.channel === channel && saved.nonce === nonce ? saved.result : { status: 'loading' as const }) : liveLoad),
+    [pinned, saved, channel, nonce, liveLoad],
+  )
+  useEffect(() => {
+    if (!open || !pinned || !channel) return
+    const controller = new AbortController()
+    readPinnedComparison(channel, pinned, controller.signal).then(result => {
+      if (!controller.signal.aborted) setSaved({ channel, nonce, result })
+    }, err => {
+      if (!controller.signal.aborted) setSaved({ channel, nonce, result: { status: 'error', message: err instanceof Error ? err.message : 'Could not load the saved revisions.' } })
+    })
+    return () => controller.abort()
+  }, [open, channel, pinned, nonce])
   const [activeSheetId, setActiveSheetId] = useState<string | null>(null)
   const [focusRequest, setFocusRequest] = useState<{ readonly elementId: string; readonly nonce: number } | null>(null)
 
@@ -188,6 +235,7 @@ export function VisualBranchDiff({
   }, [open])
 
   useEffect(() => {
+    if (pinned) return
     if (!open || !connected || !channel || !model || !activeBase || !activeOption) {
       setLoad({ status: 'idle' })
       return
@@ -266,34 +314,42 @@ export function VisualBranchDiff({
     return () => {
       live = false
     }
-  }, [open, connected, channel, model, activeBase, activeOption, currentBranch, nonce, options])
+  }, [open, connected, channel, model, activeBase, activeOption, currentBranch, nonce, options, pinned])
 
+  // For multi-batch reviews, list the union immediately. Projecting thousands of
+  // changes onto every viewport can otherwise block even opening the sheet list.
+  const onDemand = !!pinned && load.status === 'ready' && load.diff.counts.total > STATE_AT_MAX_IDS
   const { beforeModel, afterModel, impactedSheets } = useMemo<{
     readonly beforeModel: ModelState | null
     readonly afterModel: ModelState | null
     readonly impactedSheets: readonly ImpactedSheet[]
   }>(() => {
-    if (!open || !model || load.status !== 'ready' || load.diff.changedIds.length === 0) {
+    if (!open || !model || load.status !== 'ready' || (!pinned && load.diff.changedIds.length === 0)) {
       return { beforeModel: null, afterModel: null, impactedSheets: [] }
     }
-    const bModel = applyElementOverrides(model, load.beforeElements, load.diff.changedIds)
-    const aModel = applyElementOverrides(model, load.afterElements, load.diff.changedIds)
+    const base = applyElementOverrides(model, load.beforeElements, load.diff.changedIds)
+    const before = pinned && currentBranch ? {
+      ...base, revision: asRevision(pinned.mainHead),
+      modelId: pinned.targetId === null ? currentBranch.baseModelId : branchModelId(currentBranch.baseModelId, pinned.targetId),
+    } : base
+    const after = pinned ? model : applyElementOverrides(model, load.afterElements, load.diff.changedIds)
+    const impacted = onDemand ? [] : findImpactedSheets(before, after, load.diff)
     return {
-      beforeModel: bModel,
-      afterModel: aModel,
-      impactedSheets: findImpactedSheets(bModel, aModel, load.diff),
+      beforeModel: before, afterModel: after,
+      impactedSheets: pinned ? comparisonSheets(before, after, impacted) : impacted,
     }
-  }, [open, model, load])
+  }, [open, model, load, pinned, currentBranch, onDemand])
 
-  const activeSheet = useMemo(
-    () => (activeSheetId ? impactedSheets.find((s) => s.sheetId === activeSheetId) ?? null : null),
-    [activeSheetId, impactedSheets],
-  )
+  const activeSheet = useMemo(() => {
+    const sheet = activeSheetId ? impactedSheets.find(s => s.sheetId === activeSheetId) : null
+    if (!sheet || !onDemand || !beforeModel || !afterModel || load.status !== 'ready') return sheet ?? null
+    return findImpactedSheets(beforeModel, afterModel, load.diff, { sheetId: sheet.sheetId })[0] ?? sheet
+  }, [activeSheetId, impactedSheets, onDemand, beforeModel, afterModel, load])
 
   const solids = useMemo(() => {
-    if (!open || !model || load.status !== 'ready' || load.diff.changedIds.length === 0) return null
+    if (!open || !model || onCompare || load.status !== 'ready' || load.diff.changedIds.length === 0) return null
     return buildDiffSolids(model, load.beforeElements, load.afterElements, load.diff.changedIds)
-  }, [open, model, load])
+  }, [open, model, load, onCompare])
 
   useLayoutEffect(() => {
     if (!viewer) return
@@ -307,33 +363,58 @@ export function VisualBranchDiff({
     viewer.setRedlineComparison(solids && solids.geometricCount > 0 ? { before: solids.before, after: solids.after } : null)
     // Do not paint blue hover highlight over the crimson Base / emerald Target diff overlays.
     viewer.setHighlight(null)
-    if (isolate) viewer.setFocusIsolation(idSet)
+    if (isolate && (!pinned || solids?.geometricCount)) viewer.setFocusIsolation(idSet)
     else viewer.setFocusIsolation(null)
     return () => {
       viewer.setRedlineComparison(null)
       viewer.setHighlight(null)
       viewer.setFocusIsolation(null)
     }
-  }, [viewer, open, load, solids, isolate])
+  }, [viewer, open, load, solids, isolate, pinned])
 
   useLayoutEffect(() => {
     if (!viewer || !open) return
     viewer.setRedlineComparisonSide(side)
   }, [viewer, open, side])
 
+  const frameComparison = useCallback(async (focusIds?: readonly string[]) => {
+    if (!viewer || load.status !== 'ready' || !load.diff.changedIds.length) return
+    if (focusIds?.length && await viewer.frameElements(focusIds, true)) return
+    // Frame the union of both outlines. The current model alone can omit
+    // removed elements and the former location of a moved wall.
+    if (pinned && solids?.after.length && viewer.frameRedlineComparison) {
+      const proposed = [...new Set(solids.after.map(s => s.elementId))]
+      if (await viewer.frameRedlineComparison(proposed)) return
+    }
+    await viewer.frameElements(load.diff.changedIds, true)
+  }, [viewer, load, pinned, solids])
+
+  useEffect(() => {
+    if (!pinned || !viewer || !open || load.status !== 'ready') return
+    const frame = requestAnimationFrame(() => { void frameComparison(pinned.focusIds) })
+    return () => cancelAnimationFrame(frame)
+  }, [pinned, viewer, open, load, frameComparison, rightInsetPx])
+
   const frameAllChanges = useCallback(() => {
     if (load.status !== 'ready' || load.diff.changedIds.length === 0) return
     setActiveSheetId(null)
-    onShowInModel(load.diff.changedIds, `Branch diff (${load.diff.counts.total})`)
-    if (viewer) void viewer.frameElements(load.diff.changedIds, true)
-  }, [load, onShowInModel, viewer])
+    if (!pinned) onShowInModel(load.diff.changedIds, `Branch diff (${load.diff.counts.total})`)
+    void frameComparison()
+  }, [load, pinned, onShowInModel, frameComparison])
+
+  const allRows = useMemo(() => load.status === 'ready' ? [...load.diff.added, ...load.diff.modified, ...load.diff.removed] : [], [load])
+  // Only page the list. Sheet impact, 3D and totals always use the entire pinned diff.
+  const [recordPage, setRecordPage] = useState(0)
 
   if (!open) return null
 
-  const baseLabel = activeBase?.target.label ?? 'Main'
-  const targetLabel = activeOption?.target.label ?? 'Branch'
-  const allRows = load.status === 'ready' ? [...load.diff.added, ...load.diff.modified, ...load.diff.removed] : []
+  const baseLabel = pinned?.targetName ?? activeBase?.target.label ?? 'Main'
+  const targetLabel = pinned?.branchName ?? activeOption?.target.label ?? 'Branch'
+  const pages = pinned ? Math.ceil(allRows.length / RECORDS_PER_PAGE) : 1
+  const page = Math.min(recordPage, Math.max(0, pages - 1))
+  const visibleRows = pages > 1 ? allRows.slice(page * RECORDS_PER_PAGE, (page + 1) * RECORDS_PER_PAGE) : allRows
 
+  const currentSheet = activeSheet && afterModel?.elements[activeSheet.sheetId]
   const sheetOverlay =
     activeSheet && beforeModel && afterModel ? (
       <SheetDiffViewer
@@ -350,12 +431,13 @@ export function VisualBranchDiff({
           else if (m === 'after') setSide('after')
         }}
         focusRequest={focusRequest}
-        rightInsetPx={docked ? rightInsetPx : 408}
+        rightInsetPx={pinned ? 0 : docked ? rightInsetPx : 408}
+        closeLabel={onCompare ? 'Back to changes' : 'Back to model'}
         onClose={() => {
           setActiveSheetId(null)
           setFocusRequest(null)
         }}
-        {...(onOpenSheet
+        {...(onOpenSheet && (!pinned || currentSheet?.kind === 'sheet' && !currentSheet.deleted)
           ? {
               onOpenSheet: (sheetId: string) => {
                 setActiveSheetId(null)
@@ -368,7 +450,14 @@ export function VisualBranchDiff({
 
   return (
     <>
-      {sheetOverlay ? (overlayHost ? createPortal(sheetOverlay, overlayHost) : sheetOverlay) : null}
+      {sheetOverlay && pinned ? (
+        <Dialog open onOpenChange={next => { if (!next) setActiveSheetId(null) }}>
+          <DialogContent className="h-[94dvh] w-[96vw] max-w-none overflow-hidden p-0 [&>button]:hidden" aria-describedby={undefined}>
+            <DialogTitle className="sr-only">Compare sheet {activeSheet?.number}</DialogTitle>
+            {sheetOverlay}
+          </DialogContent>
+        </Dialog>
+      ) : sheetOverlay && overlayHost ? createPortal(sheetOverlay, overlayHost) : sheetOverlay}
 
       <aside
         aria-label="Visual branch comparison"
@@ -379,18 +468,51 @@ export function VisualBranchDiff({
             : 'pointer-events-auto absolute right-3 top-3 z-30 flex max-h-[82vh] w-96 flex-col rounded-md border border-border bg-background text-foreground shadow-md'
         }
       >
-        <div className={docked ? 'flex items-center justify-between gap-2 border-b border-border pb-2' : 'flex items-center justify-between gap-2 border-b border-border px-3 py-2'}>
+        {!onCompare && <div className={docked ? 'flex items-center justify-between gap-2 border-b border-border pb-2' : 'flex items-center justify-between gap-2 border-b border-border px-3 py-2'}>
           <div className="flex items-center gap-1.5 text-sm font-medium">
             <GitCompare className="size-4 text-muted-foreground" aria-hidden />
-            <span>Compare branches</span>
+            <span>{pinned ? 'Pull request comparison' : 'Compare branches'}</span>
           </div>
           <Button type="button" size="sm" variant="ghost" onClick={() => onOpenChange(false)} aria-label="Close branch comparison">
             <X className="size-4" />
           </Button>
-        </div>
+        </div>}
 
         <div className={docked ? 'flex flex-col gap-2 border-b border-border py-2 text-xs' : 'flex flex-col gap-2 border-b border-border px-3 py-2 text-xs'}>
-          {allTargets.length < 2 ? (
+          {pinned ? (
+            <>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium [overflow-wrap:anywhere]">
+                <span>Before · {pinned.targetName} Rev {pinned.mainHead}</span>
+                <span>After · {pinned.branchName} Rev {pinned.branchHead}</span>
+              </div>
+              {onCompare ? (
+                <Button size="sm" className="self-start" disabled={load.status !== 'ready' || !load.diff.changedIds.length}
+                  data-testid="pull-request-compare-3d" onClick={() => onCompare(pinned)}>
+                  <GitCompare aria-hidden /> Compare in 3D
+                </Button>
+              ) : (
+                <div className="flex flex-wrap gap-1" role="group" aria-label="Comparison outlines">
+                  {solids && load.status === 'ready' && solids.geometricCount < load.diff.counts.total && (
+                    <p className="w-full text-muted-foreground">
+                      {solids.geometricCount} of {load.diff.counts.total} changes have 3D outlines. Review the remaining records below.
+                    </p>
+                  )}
+                  {SIDES.map(({ side: value }) => (
+                    <Button key={value} size="sm" variant={side === value ? 'secondary' : 'outline'} aria-pressed={side === value}
+                      onClick={() => { setSide(value); setSheetMode(value === 'both' ? 'overlay' : value) }}>
+                      {value === 'before' ? 'Before' : value === 'after' ? 'After' : 'Both'}
+                    </Button>
+                  ))}
+                  <Button size="sm" variant="outline" onClick={frameAllChanges} disabled={load.status !== 'ready'}>
+                    <Focus aria-hidden /> Frame
+                  </Button>
+                  <Button size="sm" variant="outline" aria-pressed={isolate} onClick={() => setIsolate(!isolate)}>
+                    {isolate ? 'Show context' : 'Isolate changes'}
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : allTargets.length < 2 ? (
             <p className="text-muted-foreground">No other open working copies to compare yet. Create a branch to compare changes.</p>
           ) : (
             <>
@@ -398,7 +520,7 @@ export function VisualBranchDiff({
                 <div className="flex items-center gap-1.5">
                   <span className="w-14 shrink-0 text-[11px] text-muted-foreground">Base</span>
                   <Select value={activeBase?.value ?? ''} onValueChange={handleSelectBase}>
-                    <SelectTrigger className="h-7 flex-1 text-xs" data-testid="visual-branch-diff-base">
+                    <SelectTrigger className="h-7 flex-1 text-xs" aria-label="Base" data-testid="visual-branch-diff-base">
                       <SelectValue placeholder="Choose base" />
                     </SelectTrigger>
                     <SelectContent>
@@ -425,7 +547,7 @@ export function VisualBranchDiff({
                 <div className="flex items-center gap-1.5">
                   <span className="w-14 shrink-0 text-[11px] text-muted-foreground">Compare</span>
                   <Select value={activeOption?.value ?? ''} onValueChange={handleSelectOption}>
-                    <SelectTrigger className="h-7 flex-1 text-xs" data-testid="visual-branch-diff-select">
+                    <SelectTrigger className="h-7 flex-1 text-xs" aria-label="Compare" data-testid="visual-branch-diff-select">
                       <SelectValue placeholder="Choose branch" />
                     </SelectTrigger>
                     <SelectContent>
@@ -529,7 +651,7 @@ export function VisualBranchDiff({
                   </Button>
                 </AlertAction>
               </Alert>
-            ) : load.status === 'ready' && load.diff.counts.total === 0 ? (
+            ) : load.status === 'ready' && !pinned && load.diff.counts.total === 0 ? (
               <Empty>
                 <EmptyHeader>
                   <EmptyTitle>No differences</EmptyTitle>
@@ -549,7 +671,7 @@ export function VisualBranchDiff({
                   <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
                     <span className="inline-flex items-center gap-1">
                       <FileText className="size-3.5" aria-hidden />
-                      Impacted sheets ({impactedSheets.length})
+                      {pinned ? 'Sheets' : 'Impacted sheets'} ({impactedSheets.length})
                     </span>
                     {activeSheet ? (
                       <Button type="button" size="sm" variant="ghost" className="h-5 px-1.5 text-[11px]" onClick={() => setActiveSheetId(null)}>
@@ -559,37 +681,39 @@ export function VisualBranchDiff({
                   </div>
                   {impactedSheets.length === 0 ? (
                     <p className="rounded-md border border-dashed border-border px-2 py-1.5 text-[11px] text-muted-foreground">
-                      No placed sheets reference these changed elements.
+                      {pinned ? 'Neither revision has sheets.' : 'No placed sheets reference these changed elements.'}
                     </p>
                   ) : (
                     <div className="flex flex-col gap-1">
                       {impactedSheets.map((s) => {
                         const isOpenSheet = activeSheetId === s.sheetId
                         return (
-                          <Button
-                            key={s.sheetId}
-                            type="button"
-                            variant={isOpenSheet ? 'secondary' : 'outline'}
-                            size="sm"
-                            className="h-auto w-full min-w-0 flex-col items-start gap-0.5 overflow-hidden whitespace-normal px-2 py-1.5 text-left"
-                            onClick={() => {
-                              setActiveSheetId(isOpenSheet ? null : s.sheetId)
-                              setFocusRequest(null)
-                            }}
-                            data-testid={`impacted-sheet-${s.number}`}
-                          >
-                            <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                                <span className="font-mono">{s.number}</span> · {s.name}
+                          <div key={s.sheetId} className="flex min-w-0 items-center gap-1">
+                            <Button
+                              type="button"
+                              variant={isOpenSheet ? 'secondary' : 'outline'}
+                              size="sm"
+                              className="h-auto min-w-0 flex-1 flex-col items-start gap-0.5 overflow-hidden whitespace-normal px-2 py-1.5 text-left"
+                              onClick={() => {
+                                setActiveSheetId(isOpenSheet ? null : s.sheetId)
+                                setFocusRequest(null)
+                              }}
+                              data-testid={`impacted-sheet-${s.number}`}
+                            >
+                              <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                                <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                                  <span className="font-mono">{s.number}</span> · {s.name}
+                                </span>
+                                <Badge variant={isOpenSheet ? 'default' : 'secondary'} className="shrink-0 text-[10px]">
+                                  {isOpenSheet ? 'Viewing diff' : 'Sheet diff'}
+                                </Badge>
+                              </div>
+                              <span className="w-full truncate text-[11px] font-normal text-muted-foreground">
+                                {onDemand ? 'Open to compare revisions' : s.reasons[0] ?? (s.changedElementIds.length ? `${s.changedElementIds.length} changed element(s)` : 'No changes identified')}
                               </span>
-                              <Badge variant={isOpenSheet ? 'default' : 'secondary'} className="shrink-0 text-[10px]">
-                                {isOpenSheet ? 'Viewing diff' : 'Sheet diff'}
-                              </Badge>
-                            </div>
-                            <span className="w-full truncate text-[11px] font-normal text-muted-foreground">
-                              {s.reasons[0] ?? `${s.changedElementIds.length} changed element(s)`}
-                            </span>
-                          </Button>
+                            </Button>
+                            {onComment && <Button size="sm" variant="ghost" onClick={() => onComment('sheet', s.sheetId, s.number)}>Comment</Button>}
+                          </div>
                         )
                       })}
                     </div>
@@ -604,17 +728,31 @@ export function VisualBranchDiff({
                   <div className="text-[11px] font-medium text-muted-foreground">
                     Changed records ({allRows.length})
                   </div>
-                  {allRows.map((row) => (
+                  {pages > 1 && (
+                    <NativeSelect aria-label="Changed record range" value={page} onChange={event => setRecordPage(Number(event.target.value))}>
+                      {Array.from({ length: pages }, (_, index) => (
+                        <option key={index} value={index}>
+                          Records {index * RECORDS_PER_PAGE + 1}–{Math.min((index + 1) * RECORDS_PER_PAGE, allRows.length)}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  )}
+                  {visibleRows.map((row) => (
                     <div key={row.id} className="rounded-md border border-border p-2" data-testid="visual-branch-diff-row">
                       <div className="flex items-center justify-between gap-2">
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-auto justify-start px-1 py-0.5 text-left text-xs font-medium"
+                          className="h-auto min-w-0 flex-1 justify-start px-1 py-0.5 text-left text-xs font-medium"
                           onClick={() => {
-                            if (activeSheetId) {
+                            if (pinned && row.kind === 'sheet') {
+                              setActiveSheetId(row.id)
+                              setFocusRequest(null)
+                            } else if (activeSheetId) {
                               setFocusRequest((prev) => ({ elementId: row.id, nonce: (prev?.nonce ?? 0) + 1 }))
+                            } else if (onCompare && pinned) {
+                              onCompare({ ...pinned, focusIds: [row.id] })
                             } else {
                               onShowInModel([row.id], `${row.label} (${row.status})`)
                             }
@@ -622,17 +760,18 @@ export function VisualBranchDiff({
                         >
                           <span className="truncate">{row.label}</span>
                         </Button>
+                        {onComment && <Button size="sm" variant="ghost" onClick={() => onComment(row.kind === 'sheet' ? 'sheet' : 'element', row.id, row.label)}>Comment</Button>}
                         <Badge variant={row.status === 'removed' ? 'destructive' : row.status === 'added' ? 'secondary' : 'outline'}>
                           {row.status}
                         </Badge>
                       </div>
                       <div className="px-1 text-[11px] text-muted-foreground">
-                        {row.kind} · <code>{row.id}</code>
+                        {row.kind}{!pinned && <> · <code>{row.id}</code></>}
                       </div>
                       {row.fields.length > 0 ? (
                         <ul className="mt-1.5 space-y-1 border-t border-border pt-1.5 px-1 text-[11px]">
-                          {row.fields.slice(0, 5).map((f) => (
-                            <li key={f.path} className="break-words">
+                          {(pinned ? reviewFields(row.fields, unitSystemOf(model)) : row.fields).slice(0, 5).map((f) => (
+                            <li key={f.path} className="break-words first-letter:uppercase">
                               <span className="font-medium text-foreground">{f.path}</span>:{' '}
                               <span className="text-muted-foreground line-through">{f.before}</span> →{' '}
                               <span className="text-foreground">{f.after}</span>

@@ -18,6 +18,7 @@
  */
 import { OPENING_SHAPE_KEY, OPENING_SILL_KEY, withUpgradePolicy, type ModelState, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
 import { hullConvex, p3, pointsInBand } from "../src/geometry/convex";
+import { lintEdit } from "../src/block";
 import { openVoidCrossing } from "../src/rules/packs/coordination";
 import { config, engineFor, FT, IN, Model } from "./fixtures";
 
@@ -306,5 +307,25 @@ describe("host opening lifecycle and profile", () => {
         expect(findings(model, id).some((f) => f.rule === "clash-hard")).toBe(clipped);
       }
     }
+  });
+});
+
+describe("an edit to the opening alone", () => {
+  it("cutting the openings rechecks the ducts through them, and deleting them brings the clashes back", () => {
+    const ducts = [{ id: "oa", x: ROUND_AT }, { id: "ex", x: LOUVER_AT, size: RECT_12X8 }];
+    const uncut = unit(ducts, false);
+    const cut = { ...unit(ducts, true), revision: uncut.revision + 1 } as ModelState;
+    const options = { config: config({ ruleset: "issue" }), onlyRules: ["clash-hard"] };
+    const engine = engineFor(uncut);
+    const hard = engine.check(options).filter((f) => f.elementIds.includes("w"));
+    expect(hard).toHaveLength(2);
+    // Only the openings change: neither has a solid of its own, but each void is the edit's box.
+    const openings = ["oa-bore", "louver"];
+    const cutting = lintEdit(engine, { budgetMs: 5_000, before: uncut, after: cut, changedIds: openings, options });
+    expect(cutting.status).toBe("ok");
+    expect([...cutting.resolved].sort()).toEqual(hard.map((f) => f.id).sort());
+    expect(cutting.new).toEqual([]);
+    const filling = lintEdit(engine, { budgetMs: 5_000, before: cut, after: { ...uncut, revision: cut.revision + 1 } as ModelState, changedIds: openings, options });
+    expect(filling.new.map((f) => f.rule)).toEqual(["clash-hard", "clash-hard"]);
   });
 });

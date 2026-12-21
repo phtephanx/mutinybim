@@ -45,12 +45,17 @@ Returns JSON directly consumable by `HttpThermalSolver` and `parseEnergyPlusSumm
   "engineVersion": "26.1.0",
   "summaryJson": { "HVACSizingSummary": { "...": "..." } },
   "tabularCsv": "...",
+  "variablesEso": "...",
   "errText": "...",
   "durationMs": 420,
   "warnings": [],
   "exitCode": 0
 }
 ```
+
+`variablesEso` is the text of `eplusout.eso`. It is returned only when the document asks for report variables (`Output:Variable`), as a design-day ideal-loads document from `@permitzip/bim-pack-thermal` does. The caller reads each zone's coil loads and outdoor air from it: sensible, latent and the outdoor-air flow at the cooling peak. Without it the caller has the sizing tables only, which hold the room's sensible load, so it reports the latent load as unknown and does not write the result back.
+
+The file is left out, with a warning, when it is larger than `THERMAL_WORKER_MAX_ESO_BYTES` (default 4 MiB, about 90 zones on three design days). Raise the limit for larger models where the host's response size allows it (an AWS Lambda response is limited to 6 MB).
 
 | Status | Meaning |
 | --- | --- |

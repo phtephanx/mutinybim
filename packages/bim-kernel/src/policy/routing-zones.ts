@@ -19,6 +19,7 @@ import { boxOf, containsPoint, spaceOutlines } from "../spaces/space-geometry";
 import type { Space } from "../spaces/types";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Room, Slab, Vec2, Wall } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Spatial containment and routing-zone policy rules.
@@ -113,7 +114,7 @@ export interface RoutingZoneRule {
 const idList = z.array(z.string().trim().min(1).max(120)).max(200);
 const tagList = z.array(z.string().trim().min(1).max(120)).max(200);
 
-const chaseWallId = z.string().trim().min(1).max(200);
+const chaseWallId = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const serviceChasesSchema = z.array(z.object({
   wallIds: z.tuple([chaseWallId, chaseWallId]).refine(([a, b]) => a !== b, "Choose two different chase walls."),
   maxGapMm: z.number().finite().positive(),

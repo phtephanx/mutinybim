@@ -6,6 +6,8 @@ export interface ActiveCodeAdoption {
   readonly domain: string;
   readonly codeName: string;
   readonly edition: string;
+  /** The model code the decision names in its `instrument` input ("CSA C22.1"), when it has one. */
+  readonly instrument?: string;
   readonly status: "confirmed";
 }
 
@@ -51,10 +53,12 @@ export function readActiveCodeAdoptions(
     const editionText = (typeof det.edition === "string" ? det.edition.trim() : "") || valueText;
     if (!editionText) continue;
 
+    const instrument = det.inputs?.find((i) => i.key === "instrument")?.value;
     byDomain[domain] = {
       domain,
       codeName: valueText || defaultCodeName?.[domain] || domain.toUpperCase(),
       edition: editionText,
+      ...(typeof instrument === "string" && instrument.trim() ? { instrument: instrument.trim() } : {}),
       status: "confirmed",
     };
   }

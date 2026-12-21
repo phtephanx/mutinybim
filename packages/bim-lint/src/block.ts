@@ -1,6 +1,8 @@
 import { partLabelOf, routingIssues, runLabel, type ModelState, type RunIssue } from "@permitzip/bim-kernel";
+import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Aabb } from "./geometry/convex";
 import { INCOMPLETE_TRAVEL_COVERAGE } from "./rules/packs/spatial";
+import { partBodyRole } from "./shapes";
 import { LintDeadline, type LintEngine, type LintRunOptions } from "./engine";
 import type { Finding, LintConfig } from "./types";
 
@@ -43,6 +45,14 @@ export interface LintBlock {
   readonly truncated: boolean;
   /** Why the run deferred, or a travel whose coverage remained incomplete after this edit. */
   readonly reason?: string;
+}
+
+/** A placed part the coordination rules read as structure (`partBodyRole`): an obstacle that starts no clash pair. */
+function isStructuralPart(model: ModelState, id: string): boolean {
+  const el = model.elements[id];
+  if (el?.kind !== "part") return false;
+  const type = model.elements[el.typeId];
+  return type?.kind === "part_type" && partBodyRole(model.elements, el, type) === "structure";
 }
 
 export function blockFinding(f: Finding): LintBlockFinding {
@@ -91,6 +101,12 @@ export interface LintEditInput {
  */
 export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
   const t0 = performance.now();
+  // Scope edit planning and pair-rule discovery together. The engine resolves
+  // each model snapshot when it crosses from before to after.
+  return withDefaultModelStatePacks(input.before, () => lintModelEdit(engine, input, t0));
+}
+
+function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): LintBlock {
   const { before, after, changedIds, options } = input;
   const config = options.config;
   const budget = input.budgetMs ?? LINT_BUDGET_MS;
@@ -109,7 +125,8 @@ export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
   const obstacleIds = moved.filter((id) => {
     const was = before.elements[id]?.kind;
     const now = after.elements[id]?.kind;
-    return wakesNeighbors(was) || (was !== now && wakesNeighbors(now));
+    // A part in the structure role starts no pair of its own, as a column or beam: the services near it speak, on either side of the edit.
+    return wakesNeighbors(was) || (was !== now && wakesNeighbors(now)) || isStructuralPart(before, id) || isStructuralPart(after, id);
   });
   const pairPadMm = Math.max(Math.max(config.soft_clearance_in, config.structure_clearance_in, 1) * 25.4, config.tolerance_in * 25.4 + obstacles.paddingMm);
   const pairObstacleBoxes = obstacleIds.length === moved.length

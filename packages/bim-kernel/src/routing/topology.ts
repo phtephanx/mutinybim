@@ -1,7 +1,7 @@
 import { loadPointAt } from "../load-points/model";
 import type { BimElement, ElementId } from "../types";
 import { isPlumbRiserSegment, linksOf } from "./geometry";
-import type { PortRef, RunFitting, RunSegment } from "./types";
+import { RUN_FACE_PORT, TAP_FITTING, type PortRef, type RunFitting, type RunSegment } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -11,6 +11,12 @@ export type OrphanedFittingReason = "zero_links" | "dead_branch_takeoff" | "fitt
 /** True for branch takeoffs hosted on a continuous trunk (every hosted fitting except inline accessories). */
 export function isBranchTakeoff(el: RunFitting): boolean {
   return el.host !== undefined && el.fittingType !== "accessory";
+}
+
+/** A face-mounted part is served at the tap itself, without a downstream segment. */
+export function isFaceConnection(elements: Elements, f: RunFitting): boolean {
+  const link = f.ports[0]?.link;
+  return !!f.host && f.fittingType === TAP_FITTING && f.ports.length === 1 && f.ports[0]?.id === RUN_FACE_PORT && !!link && elements[link.elementId]?.kind === "part";
 }
 
 /** True for an inline accessory (`accessory`) still hosted on an existing run segment. */
@@ -82,6 +88,7 @@ function analyzeFittingComponent(
       if (target.kind === "run_segment" || target.kind === "load_point") {
         hasRunOrLoadAnchor = true;
       } else if (target.kind === "part") {
+        if (cur.host && isFaceConnection(elements, cur) && !excluded?.has(cur.host.segmentId) && elements[cur.host.segmentId]?.kind === "run_segment") hasRunOrLoadAnchor = true;
         partConnectorAnchors.add(`${target.id}:${link.port}`);
       } else if (target.kind === "run_fitting" && !seen.has(target.id)) {
         seen.add(target.id);

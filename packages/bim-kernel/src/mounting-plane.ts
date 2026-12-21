@@ -7,6 +7,7 @@ import { draftElements, elementsOfKind } from "./store";
 import type { Command } from "./commands";
 import { Chain } from "./routing/command-chain";
 import { asElementId, type ElementId, type ModelElementBase, type ModelState, type Vec2 } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
 /**
  * A mounting plane: a flat, level surface at a height above a level, covering
@@ -26,7 +27,7 @@ export interface MountingPlane extends ModelElementBase {
   readonly max: Vec2;
 }
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() });
 const heightSchema = z.number().finite().min(-30_000).max(30_000);
 

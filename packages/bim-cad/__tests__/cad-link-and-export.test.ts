@@ -241,6 +241,21 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(edited.elements["source-check"]).toHaveProperty("source.sourceFileDigest", sourceFileDigest);
   });
 
+  it.each(["2d", "3d"] as const)("preserves absolute survey coordinates in %s DXF and DWG", mode => {
+    const x = 400_000_000, y = 4_540_000_000;
+    const model = runAll(sampleBuilding(), [{
+      type: "create_element", elementId: "survey", kind: "wall", levelId: "L1",
+      placement: { kind: "line", start: { x, y }, end: { x: x + 2150, y } },
+      size: { thicknessMm: 200, heightMm: 3100 },
+    }]);
+    for (const [format, write] of [["dxf", exportDxf], ["dwg", exportDwg]] as const) {
+      const out = write(model, { kind: "elements", ids: [asElementId("survey")] }, { mode, unit: "mm", centerAtOrigin: false }, STAMP);
+      expect(parseCadFile(out.bytes, { format }).vectors.bounds).toMatchObject({
+        minX: x, maxX: x + 2150, minY: y - 100, maxY: y + 100,
+      });
+    }
+  });
+
   it("exports deterministic binary DWG (AC1015/AC1018/AC1032) and DXF across model, level, elements, view, and sheet scopes", () => {
     const model = sampleBuilding();
     const project = { id: model.modelId, name: "CAD Test Building" };
@@ -490,6 +505,7 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       ...apartment,
       "showcase-sill-wall",
       "pc-existing-wall", // EW-1 in the separate S-601 bay, about 400 m north and east of the campus.
+      "pc-bp-cmu-1", "pc-bp-bw-3", "pc-bp-bw-4", // S-601's beam pocket walls, just south of that bay.
       "m211-ext-wall", // The M-211 opening study sits outside the campus DWG at (460 m, 250 m).
       "a1080-wall-p1-w", "a1080-wall-p1-e", "a1080-wall-p1-s", "a1080-wall-p1-n", "a1080-wall-p2-n", "p109-entry-wall", "p109-interior-wall",
       "a501-wall-s", "a501-wall-e", "a501-wall-n", "a501-wall-w", // The A-501 material sample pavilion, south of the A-1080 garage.
@@ -497,6 +513,8 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       "a1097-wall-l1-0", "a1097-wall-l1-1", "a1097-wall-l1-2", "a1097-wall-l1-3", "a1097-partition-under-floor", "a1097-partition-under-hole",
       // A-1077's partitions under their own slab at (300 m, 300 m), away from the campus.
       "showcase-heads-as-drawn", "showcase-heads-to-level", "showcase-heads-to-slab",
+      // A-1101's window-trim facade sits outside the campus DWG at (560 m, 560 m).
+      "a1101-facade",
     ];
     // S-603 sits east of the entire DWG. Both bearing walls must be outside the alignment probe.
     // So does A-202's strip of partitions and the two walls its tee bears on.
@@ -511,16 +529,28 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + 500);
     }
     offCampus.push(...troughWalls);
-    // The two basin examples sit east of the entire DWG. Account for each wall only after checking its position.
-    for (const [groupId, count] of [["group-a1096-basin", 8], ["group-a1095-water", 4]] as const) {
-      const basinWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
-      expect(basinWalls).toHaveLength(count);
-      for (const wall of basinWalls) {
+    // These isolated studies sit east of the campus DWG, including the G-058 device host. Check each wall’s actual location before counting it.
+    for (const [groupId, count] of [["group-g058-trial", 1], ["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1110-mediterranean", 4], ["group-a1102-landscape", 4], ["group-g917-ifc-layers", 3], ["group-m307-thermal-shell", 6], ["group-s604-frame-parts", 2]] as const) {
+      const exampleWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
+      expect(exampleWalls).toHaveLength(count);
+      for (const wall of exampleWalls) {
         if (wall.kind !== "wall") throw new Error(`Missing wall in ${groupId}`);
         expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
         offCampus.push(wall.id);
       }
     }
+    // G-912's imported IFC partition is west of the plan. Verify the full
+    // wall clears the search area before expecting this exact ID to miss.
+    const partition = showcase.elements["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"];
+    if (partition?.kind !== "wall") throw new Error("Missing G-912 imported partition");
+    expect(Math.max(partition.start.x, partition.end.x) + partition.thickness / 2)
+      .toBeLessThan(extents.min.x - searchRadiusMm);
+    offCampus.push(partition.id);
+    // So is G-914's imported wall with its openings, 12 m north of it.
+    const holed = showcase.elements["imp.showcase-ifc-holes.3hOlEsWaLl0dQX3x8vUa1L"];
+    if (holed?.kind !== "wall") throw new Error("Missing G-914 imported wall");
+    expect(Math.max(holed.start.x, holed.end.x) + holed.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+    offCampus.push(holed.id);
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));

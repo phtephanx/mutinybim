@@ -14,6 +14,7 @@ import { RunPropagator, carryConnectedRuns } from "../routing/propagate";
 import { partLabelOf } from "../routing/validate";
 import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import { setPartLevel, setPartLevelSchema } from "./part-level";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Spatial commands:
@@ -35,7 +36,7 @@ import { setPartLevel, setPartLevelSchema } from "./part-level";
  *   type, mark, values, plan position, links and joined runs (part-level.ts).
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const spatialCommandSchemas = [
   z
@@ -70,6 +71,12 @@ export const spatialCommandSchemas = [
       position: z.string().min(1).max(40),
     })
     .strict(),
+  z.object({
+    type: z.literal("set_run_support"),
+    partId: idSchema,
+    /** One intentionally supported segment, or null to remove the declaration. */
+    segmentId: idSchema.nullable(),
+  }).strict(),
   setPartLevelSchema,
 ] as const;
 
@@ -84,6 +91,8 @@ export function isSpatialCommand(command: { readonly type: string }): command is
 export function executeSpatialCommand(model: ModelState, command: SpatialCommand): ExecuteResult {
   return guard(() => {
     switch (command.type) {
+      case "set_run_support":
+        return setRunSupport(model, command);
       case "set_part_host":
         return setPartHost(model, command);
       case "set_part_position":
@@ -94,6 +103,30 @@ export function executeSpatialCommand(model: ModelState, command: SpatialCommand
         return setPartClearances(model, command);
     }
   });
+}
+
+/** The contact is intentionally one-way. Never add support hardware to the flow graph.
+ * A missing segment cannot exempt a pair. Clearing stays possible after deletion. */
+function setRunSupport(model: ModelState, command: Extract<SpatialCommand, { type: "set_run_support" }>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const part = requireKind(reader.get(asElementId(command.partId)), "part");
+  const { supportedRunId: _previous, ...base } = part;
+  const working = draftElements(model.elements);
+  if (command.segmentId !== null) {
+    const run = requireKind(reader.get(asElementId(command.segmentId)), "run_segment");
+    const type = requireKind(reader.get(part.typeId), "part_type");
+    if (part.planned || type.definition.connectors.length) {
+      refuse("invalid_value", "Choose a placed support without service connectors.", [part.id]);
+    }
+    if (run.flex || run.levelId !== part.levelId) {
+      refuse("invalid_value", "Choose a straight run on the support's level.", [run.id, part.id]);
+    }
+    working[part.id] = { ...base, supportedRunId: run.id };
+  } else {
+    working[part.id] = base;
+  }
+  const write = { elementId: part.id, field: "supportedRunId", value: canonicalJson(command.segmentId) };
+  return finish(reader, working, [part.id], [write], () => [{ kind: "field_equals", ...write }]);
 }
 
 function partName(p: PartInstance): string {

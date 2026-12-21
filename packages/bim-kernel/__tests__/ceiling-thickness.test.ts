@@ -10,6 +10,7 @@
  * The warning tests pin that a ceiling with no thickness of its own is warned about exactly as on main.
  */
 import { asElementId, ceilingHeightAt, ceilingThicknessMm, isCeiling, storedCeilingThicknessMm, type Ceiling, type ModelState } from "../src";
+import { viewSolid3d } from "../src/drawing/solids";
 import { extractExportScene } from "../src/formats";
 import { twoLevels, type Log } from "./a13a-fixtures";
 import { summaryOf } from "./c7c-fixtures";
@@ -65,6 +66,18 @@ describe("a ceiling's own thickness", () => {
   it("is exported that thick by the mesh export, from the underside up, on its own level", () => {
     const m = drawn();
     expect(exportedZ(m.head, "tile")).toEqual([4000 + 2700, 4000 + 2752]);
+    expect(exportedZ(m.head, "old")).toEqual([2400, 2420]);
+  });
+
+  it("keeps an exposed area on the model without a board in printed 3D or mesh export", () => {
+    const m = drawn();
+    const tile = ceilingOf(m, "tile");
+    expect(viewSolid3d(m.head, tile, 0)).not.toBeNull();
+    m.ok({ type: "edit_ceiling", ceilingId: "tile", form: "open_to_structure" });
+    const area = ceilingOf(m, "tile");
+    expect(area.thicknessMm).toBe(52);
+    expect(viewSolid3d(m.head, area, 0)).toBeNull();
+    expect(extractExportScene(m.head, { kind: "elements", ids: [area.id] }).boundsMm).toBeFalsy();
     expect(exportedZ(m.head, "old")).toEqual([2400, 2420]);
   });
 

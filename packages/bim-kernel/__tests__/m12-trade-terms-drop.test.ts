@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 12 lane M12: the kernel files the move has emptied or changed so far
  * hold fewer trade words, counted the way `src/__tests__/trade-terms.test.ts`

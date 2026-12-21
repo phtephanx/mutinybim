@@ -6,7 +6,7 @@ import { TooltipProvider } from '../src/ui/tooltip'
 
 it('withholds sizing on an unpopulated feeder destination until a spare or recorded load establishes zero', () => {
   const b = referenceDistribution()
-  const nec = { engine: electricalEngineFor('nec-2023', b.head), necEdition: null, label: 'NEC 2023', source: 'project' as const, picked: null, edition: '2023' as const, pick: jest.fn(), problem: null }
+  const nec = { engine: electricalEngineFor('nec-2023', b.head), necEdition: null, label: 'NEC 2023', source: 'project' as const, picked: null, edition: '2023' as const, pick: jest.fn(), outsideNec: null, problem: null }
   const panel = () => (
     <TooltipProvider>
       <PanelView model={b.head} panelId="l1" canEdit editBlocked={null} submit={jest.fn()} nec={nec}

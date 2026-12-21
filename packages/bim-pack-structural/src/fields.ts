@@ -1,9 +1,9 @@
-import { columnVerticalSpan, lineLengthsMm, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
+import { columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
-import { drawnFootingThicknessMm } from "./bodies";
-import { STRUCT_KEYS } from "./frame";
-import { structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
+import { drawnFootingThicknessMm, pileLengthMm, precastSectionOf } from "./bodies";
+import { sectionNameOf } from "./frame";
+import { hasFootingReaction, LOAD_PATH_READ_KINDS, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { memberSectionById } from "./sections";
 
 /**
@@ -27,7 +27,7 @@ const deflectionRatio = (span: Quantity<"length">, deflection: Quantity<"length"
 };
 
 const READS_TYPE = { elementKinds: ["element_type"] } as const;
-const READS_FRAME = { elementKinds: ["level", "column", "beam", "slab", "component", "part", "part_type", "element_type"] } as const;
+const READS_FRAME = { elementKinds: LOAD_PATH_READ_KINDS } as const;
 
 interface LoadPathIndex {
   readonly beams: ReadonlyMap<string, BeamLoadResult>;
@@ -45,7 +45,7 @@ function loadPathFor(elements: Elements): LoadPathIndex {
   const idx: LoadPathIndex = {
     beams: new Map(result.beams.map((b) => [b.id, b] as const)),
     columns: new Map(result.columns.map((c) => [c.id, c] as const)),
-    footings: new Map(result.footings.map((f) => [f.id, f] as const)),
+    footings: new Map(result.footings.filter(hasFootingReaction).map((f) => [f.id, f] as const)),
   };
   loadPathCache.set(elements, idx);
   return idx;
@@ -76,13 +76,6 @@ const forceField = (path: string, label: string, classes: readonly string[], rea
   deps: READS_FRAME,
   read: (el, ctx) => finite(read(el, loadPathFor(ctx.elements))),
 });
-
-function sectionNameOf(elements: Elements, el: BimElement): string | null {
-  const fromVal = textOrNull(elementTypeValue(elements, el, STRUCT_KEYS.section));
-  if (fromVal) return fromVal;
-  if (el.kind === "beam") return textOrNull(el.sectionName);
-  return null;
-}
 
 function sectionDisplayOf(elements: Elements, el: BimElement): string | null {
   const name = sectionNameOf(elements, el);
@@ -124,13 +117,28 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
     { path: "material.id", label: "Material ID", classes: ["struct.beam"], valueType: "text", writer: locked("Set the material on the member or its type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "material.id")) },
     { path: "grade", label: "Steel grade", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.grade on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "struct.grade")) },
 
-    // Beam nominal depth & live structural forces
+    // Read the same width the body uses, including a double tee's selected flange width.
+    mmLength(
+      "width",
+      "Width",
+      ["struct.beam"],
+      (el, els) => {
+        if (el.kind !== "beam") return null;
+        if (memberSectionOutline(el)) return el.widthMm ?? null;
+        const precast = precastSectionOf(els, el);
+        return precast ? to(precast.width, "mm") : el.widthMm ?? null;
+      },
+      locked("Its section sets the width. Choose a catalogue section to replace the outline."),
+      READS_TYPE,
+    ),
+    // Beam nominal depth (its own outline's overall depth, when it has one) & live structural forces
     mmLength(
       "depth",
       "Depth",
       ["struct.beam"],
       (el, els) => {
         if (el.kind !== "beam") return null;
+        if (memberSectionOutline(el)) return el.depthMm ?? null;
         const name = sectionNameOf(els, el);
         const sec = name ? memberSectionById(name) : null;
         return sec ? to(sec.depth, "mm") : null;
@@ -215,6 +223,30 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       },
     },
 
+    mmLength("diameter", "Diameter", ["struct.pile"], (el) => (el.kind === "component" ? el.size.x : null)),
+    mmLength(
+      "pile_length",
+      "Pile length",
+      ["struct.pile"],
+      (el, els) => (el.kind === "component" ? pileLengthMm(els, el) : null),
+      locked("Set struct.pile_length_mm on the pile or its type."),
+      READS_TYPE,
+    ),
+
+    {
+      path: "footing_kind",
+      label: "Footing kind",
+      classes: ["struct.footing"],
+      valueType: "text",
+      writer: locked("The footing class determines its kind."),
+      group: "Identity",
+      read: (el) => {
+        if (el.kind !== "component") return null;
+        if (el.classId === "struct.pile_cap") return "Pile cap";
+        if (el.classId === "struct.footing_pad") return "Pad";
+        return "Unspecified";
+      },
+    },
     // Footing thickness: a pad's stated or 18 in.; any other footing's stated one, as its body and volume
     mmLength(
       "thickness",

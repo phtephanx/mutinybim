@@ -23,7 +23,7 @@ import { decideMergePartFrom, fetchMergesFrom, proposeMergeFrom, recordLandedFro
 import { takeOutcomeWords } from '../responsibilities/signoff-words'
 
 /**
- * In a branch › header › Propose merge to Main. Shows what would merge, by
+ * In a branch › header › Propose merge to the parent. Shows what would merge, by
  * part, with who approves each ("Waiting for approval from: <discipline>
  * (J. Rao), <discipline> (K. The product owner)") and any conflicts in words. Proposing
  * puts it in each approver's Checklist › Merges waiting for you; the
@@ -31,7 +31,7 @@ import { takeOutcomeWords } from '../responsibilities/signoff-words'
  * only what every covering person approved and nothing that hangs on a part
  * still waiting. A merge is never a change order and never a cost. Before
  * the parts, Automated checks shows the clash, validation and Print Proof
- * findings over what the branch changed; they inform and never block.
+ * findings over what the branch changed. They do not block proposing.
  *
  * The model-server calls come in as props (lane B's branch session sends
  * `merge_preview` / `merge_apply`), so this screen holds no socket.

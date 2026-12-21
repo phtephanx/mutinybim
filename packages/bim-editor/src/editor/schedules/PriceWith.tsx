@@ -329,8 +329,15 @@ function PricingIntegrityBanner({
   )
 }
 
-function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevelingComparison; readonly model: ModelState | null }) {
+export function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevelingComparison; readonly model: ModelState | null }) {
   const fmt = (minor: number, currency: string) => formatMoney(money(minor, currency))
+  const qty = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 1 })
+  const excluded = comparison.scopeGaps.filter((g) => g.missingInSources.length > 0).length
+  const partly = comparison.scopeGaps.filter((g) => (g.partialInSources?.length ?? 0) > 0).length
+  const gapWords = [
+    ...(excluded > 0 ? [`${excluded} scope exclusion${excluded === 1 ? '' : 's'}`] : []),
+    ...(partly > 0 ? [`${partly} scope${partly === 1 ? '' : 's'} priced only in part`] : []),
+  ]
   return (
     <div className="flex flex-col gap-2 rounded-md border p-2.5" data-testid="bid-leveling-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -339,7 +346,7 @@ function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevel
         </span>
         {comparison.scopeGaps.length > 0 && (
           <span className="text-xs font-medium text-danger-700" data-testid="bid-leveling-scope-gaps">
-            {comparison.scopeGaps.length} scope exclusion{comparison.scopeGaps.length === 1 ? '' : 's'} flagged vs. contract drawings
+            {gapWords.join(', ')} flagged vs. contract drawings
           </span>
         )}
       </div>
@@ -363,7 +370,7 @@ function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevel
               <TableCell className="font-medium">{line.code}</TableCell>
               <TableCell>{model ? stageName(model, line.stageId) : (line.stageId ?? 'No stage')}</TableCell>
               <TableCell className="text-right tabular-nums">
-                {line.quantity.toLocaleString('en-US', { maximumFractionDigits: 1 })} {line.per}
+                {qty(line.quantity)} {line.per}
               </TableCell>
               {comparison.sources.map((s) => {
                 const cell = line.bySource[s.sourceId]
@@ -380,8 +387,12 @@ function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevel
                         <div className="text-[11px] font-normal text-muted-foreground">
                           {fmt(cell.unitRate.minor, cell.unitRate.currency)}/{line.per}
                           {cell.isBlendedRate ? ' avg' : ''}
-                          {partialQty ? ` · ${cell.quantity.toLocaleString('en-US', { maximumFractionDigits: 1 })} ${line.per}` : ''}
                         </div>
+                        {partialQty && (
+                          <div className="text-[11px] font-medium text-danger-700">
+                            Only {qty(cell.quantity)} of {qty(line.quantity)} {line.per}
+                          </div>
+                        )}
                       </>
                     ) : (
                       'EXCLUDED'
@@ -405,6 +416,7 @@ function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevel
                 <div className="font-semibold">{fmt(s.total.minor, s.total.currency)}</div>
                 {s.breakdownTotals && <div className="text-[11px] font-normal text-muted-foreground">{s.breakdownTotals.laborHours.toLocaleString('en-US')} crew-hrs</div>}
                 {s.missingScopeCodes.length > 0 && <div className="text-[11px] font-medium text-danger-700">Missing {s.missingScopeCodes.length} code(s)</div>}
+                {s.partialScopeCodes.length > 0 && <div className="text-[11px] font-medium text-danger-700">{s.partialScopeCodes.length} code(s) priced only in part</div>}
               </TableCell>
             ))}
             <TableCell />

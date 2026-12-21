@@ -4,7 +4,7 @@ import { parseBranchModelId } from "@permitzip/bim-kernel";
 import type { ObjectStore } from "@permitzip/bim-object-store";
 import { listFolder } from "@permitzip/bim-object-store/list-folder";
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
-import { MODEL_FILE_ID, modelFileId, modelFileRow, type ModelFile } from "./model-files";
+import { MODEL_FILE_ID, modelExportKind, modelFileId, modelFileRow, type ModelFile } from "./model-files";
 import type { SavedModelExport, SaveModelExportInput } from "./model-file-store";
 
 const NAMESPACE = "copy-exports";
@@ -70,7 +70,7 @@ export function createCopyExportStore(store: ObjectStore, origin: string, author
     if (!SAFE_DOWNLOAD_NAME.test(fileName)) throw new Error("The generated download name cannot be stored.");
     const file: SavedCopyFile = {
       id: fileId, model_id: scope.base, created_by: input.personId, created_by_name: null,
-      kind: input.target === "ifc" || input.target.endsWith(".ifc") ? "export_ifc" : "export_3d",
+      kind: modelExportKind(input.target),
       name: label, content_type: input.mime, size_bytes: input.bytes.byteLength, sha256: digest, revision,
       created_at: input.createdAt ?? new Date().toISOString(), storage_key: storageKey, download_name: fileName,
     };
@@ -81,7 +81,9 @@ export function createCopyExportStore(store: ObjectStore, origin: string, author
     }
     // Only the receipt makes a file listable. A role change during rendering
     // can never index bytes as a Main file or give the caller a download.
-    if (!await authorize(input)) throw new Error("Access to this copy changed. No download was published.");
+    if (!await authorize(input) || (input.verifySource && !await input.verifySource())) {
+      throw new Error("Access to this copy or source changed. No download was published.");
+    }
     const receipt = valueOrThrow(await store.put(metaKey, new TextEncoder().encode(JSON.stringify(file)), { contentType: "application/json", ifAbsent: true }));
     if (receipt.existed) {
       const previous = await get(input.modelId, fileId);

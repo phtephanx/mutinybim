@@ -19,6 +19,7 @@ import {
   planCommit,
   setPartMeshProvider,
   withUpgradePolicy,
+  type CategoryOverrides,
   type ModelState,
   type PartTypeDefinition,
   type Primitive,
@@ -122,20 +123,39 @@ describe("r5g plan symbols print as symbols", () => {
     return m;
   }
 
-  const sheetLines = (m: ModelState) => lines(buildSheetSceneFor(m, "s-1", { projectName: "P" }).primitives).length;
-  const sheetTexts = (m: ModelState) => buildSheetSceneFor(m, "s-1", { projectName: "P" }).primitives.filter((p) => p.kind === "text" && p.text === "RTU").length;
+  const sheet = (m: ModelState) => buildSheetSceneFor(m, "s-1", { projectName: "P" }).primitives;
+  const texts = (prims: readonly Primitive[], text: string) => prims.filter((p) => p.kind === "text" && p.text === text);
+  function withoutMarks(model: ModelState, overrides: CategoryOverrides = {}) {
+    const categoryOverrides = { ...overrides, part_marks: { visible: false } };
+    return sheet(commit(model, { type: "set_view_properties", viewId: "v-roof", props: { categoryOverrides } }));
+  }
 
   it("symbol on: the unit prints its plan symbol and no body lines; symbol off: its body and no symbol", () => {
-    const both = roof();
-    const symbol = commit(both, { type: "set_view_properties", viewId: "v-roof", props: { categoryOverrides: { equipment: { planSymbol: true } } } });
-    const body = commit(both, { type: "set_view_properties", viewId: "v-roof", props: { categoryOverrides: { equipment: { planSymbol: false } } } });
-    expect(sheetTexts(both)).toBe(1);
-    expect(sheetTexts(symbol)).toBe(1);
-    expect(sheetTexts(body)).toBe(0);
-    expect(sheetLines(symbol)).toBeLessThan(sheetLines(both));
-    expect(sheetLines(body)).toBe(sheetLines(both));
+    // A distant automatic mark can add a leader to the symbol. Compare the body strokes in isolation.
+    const model = roof();
+    const both = withoutMarks(model);
+    const symbol = withoutMarks(model, { equipment: { planSymbol: true } });
+    const body = withoutMarks(model, { equipment: { planSymbol: false } });
+    expect(texts(both, "RTU")).toHaveLength(1);
+    expect(texts(symbol, "RTU")).toHaveLength(1);
+    expect(texts(body, "RTU")).toHaveLength(0);
+    expect(lines(symbol).length).toBeLessThan(lines(both).length);
+    expect(lines(body)).toEqual(lines(both));
     // A class override reaches the same part through its class (mechanical equipment → Equipment).
-    const byClass = commit(both, { type: "set_view_properties", viewId: "v-roof", props: { categoryOverrides: { "mep.mechanical_equipment": { planSymbol: true } } } });
-    expect(sheetLines(byClass)).toBe(sheetLines(symbol));
+    const byClass = withoutMarks(model, { "mep.mechanical_equipment": { planSymbol: true } });
+    expect(lines(byClass)).toEqual(lines(symbol));
+    expect(texts(byClass, "RTU")).toEqual(texts(symbol, "RTU"));
+  });
+
+  it("the roof unit's automatic mark adds one thin leader and hiding it preserves the body and symbol", () => {
+    const model = roof();
+    const marked = sheet(model);
+    const hidden = withoutMarks(model);
+    expect(texts(marked, "RTU-1")).toHaveLength(1);
+    expect(texts(hidden, "RTU-1")).toHaveLength(0);
+    expect(texts(marked, "RTU")).toEqual(texts(hidden, "RTU"));
+    expect(lines(marked)).toEqual(expect.arrayContaining(lines(hidden)));
+    expect(lines(marked)).toHaveLength(lines(hidden).length + 1);
+    expect(lines(marked).filter((p) => p.pen === "thin")).toHaveLength(lines(hidden).filter((p) => p.pen === "thin").length + 1);
   });
 });

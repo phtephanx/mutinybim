@@ -134,7 +134,7 @@ export const NEC_DEDICATED_SPACE = {
   /** 1.8 m (6 ft) above the equipment, or to the structural ceiling if lower. */
   heightMm: 1828.8,
   clause: "NEC 110.26(E)(1)(a)",
-  /** Suspended ceilings with removable panels are permitted in the zone; what is above them is taken as outside it. */
+  /** Removable ceiling panels may be inside the zone. See also 110.26(E)(1)(d) on dropped ceilings. */
   ceilingClause: "NEC 110.26(E)(1)(a) Exception",
 } as const;
 

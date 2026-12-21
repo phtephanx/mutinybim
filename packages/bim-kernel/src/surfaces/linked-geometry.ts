@@ -1,5 +1,8 @@
+import { classifyLinkedOpening, isLinkedSpace, isLinkedWall, type LinkedOpeningKind } from "./linked-models";
 import { DEFAULT_CUT_HEIGHT_MM } from "../documents";
 import { round, roundVec } from "../geometry";
+import { simpleRingSignedAreaMm2 } from "../placement/area-holes";
+import { signedPolygonArea } from "../placement/area-pieces";
 import { convexHullCcw, lineLikeOf } from "../reference-geometry/index-geometry";
 import { linkedWallFrame, wallFaceFrame, wallFaceSideToward, wallStationOf, type LinkedWallHost } from "../spatial";
 import type { Vec2 } from "../types";
@@ -19,7 +22,14 @@ export interface LinkedWallSegment {
   readonly linkedModelId: string;
   readonly linkedModelLabel: string;
   readonly globalId: string;
+  /** The wall's name as the linked file gives it; its IFC class when the file (or the host's index) gives none. */
   readonly name: string;
+  /** Its type's name, when the linked file names one. */
+  readonly typeName?: string;
+  /** IsExternal as the linked file states it. Absent: not stated, which is not "interior". */
+  readonly isExternal?: boolean;
+  /** ThermalTransmittance as the linked file states it, W/(m²·K). */
+  readonly uValueWPerM2K?: number;
   readonly start: Vec2;
   readonly end: Vec2;
   readonly thicknessMm: number;
@@ -30,13 +40,28 @@ export interface LinkedWallSegment {
   readonly normalLeft: Vec2;
 }
 
-export type LinkedOpeningKind = "door" | "window" | "opening";
+export type { LinkedOpeningKind } from "./linked-models";
 
 export interface LinkedOpening {
+  /** Placement when distinct from the source model id, for matching this row to linked walls. */
+  readonly linkedPlacementId?: string;
   readonly linkedModelId: string;
   readonly linkedModelLabel: string;
   readonly globalId: string;
+  /** The opening's name as the linked file gives it; its IFC class when the file (or the host's index) gives none. */
   readonly name: string;
+  /** Its type's name, when the linked file names one. */
+  readonly typeName?: string;
+  /** IsExternal as the linked file states it. Absent: not stated. */
+  readonly isExternal?: boolean;
+  /** ThermalTransmittance as the linked file states it, W/(m²·K). */
+  readonly uValueWPerM2K?: number;
+  /** Solar heat gain coefficient as the linked file states it, 0 to 1. */
+  readonly shgc?: number;
+  /** GlobalId of the linked wall it sits in, when one is known. */
+  readonly hostGlobalId?: string;
+  /** "ifc": the file relates them. "geometry": the wall whose plan box holds the opening's centre, a reading to check. */
+  readonly hostSource?: "ifc" | "geometry";
   readonly openingKind: LinkedOpeningKind;
   readonly center: Vec2;
   readonly widthMm: number;
@@ -45,13 +70,39 @@ export interface LinkedOpening {
   readonly box: readonly [number, number, number, number, number, number];
 }
 
+/**
+ * Where a linked room's polygon and area came from. "mesh" (the body's faces
+ * projected to plan), "profile", "boundary" and "outline" are the room's own
+ * outline. "hull" and "bounding_box" can enclose floor outside the room.
+ * Open: a host may name another source, and a reader keeps it.
+ */
+export type LinkedFootprintSource = "mesh" | "profile" | "boundary" | "outline" | "hull" | "bounding_box" | (string & {});
+
 export interface LinkedSpace {
+  /** Source of polygon, holes and areaM2. */
+  readonly footprintSource: LinkedFootprintSource;
+  /** Placement when distinct from the source model id, for matching this row to linked walls. */
+  readonly linkedPlacementId?: string;
   readonly linkedModelId: string;
   readonly linkedModelLabel: string;
   readonly globalId: string;
+  /** The room's name (IfcSpace LongName, else Name); its IFC class when the file (or the host's index) gives none. */
   readonly name: string;
+  /** The room's number or short tag (IfcSpace Name), when the linked file gives one. */
+  readonly number?: string;
+  /** Storey the linked file puts it on, when stated. */
+  readonly storey?: string;
+  /** Occupancy type as the linked file states it. */
+  readonly occupancyType?: string;
+  /** Number of occupants as the linked file states it. */
+  readonly occupants?: number;
+  /** IsExternal as the linked file states it. */
+  readonly isExternal?: boolean;
   readonly box: readonly [number, number, number, number, number, number];
+  /** Counter-clockwise outer ring. */
   readonly polygon: readonly Vec2[];
+  /** Clockwise rings cut out of the polygon; areaM2 leaves them out. Only with a room's own outline. */
+  readonly holes?: readonly (readonly Vec2[])[];
   readonly baseMm: number;
   readonly topMm: number;
   readonly areaM2: number;
@@ -88,6 +139,15 @@ const DEFAULT_LEVEL_TOLERANCE_MM = 150;
 const DEFAULT_OPENING_SILL_MAX_MM = 2100;
 const DEFAULT_SNAP_MAX_DISTANCE_MM = 600;
 
+/** What the linked file states about an occurrence, passed through as written. Absent stays absent. */
+function statedOf(el: LinkedSurfaceElement): Pick<LinkedWallSegment, "typeName" | "isExternal" | "uValueWPerM2K"> {
+  return {
+    ...(el.typeName ? { typeName: el.typeName } : {}),
+    ...(typeof el.isExternal === "boolean" ? { isExternal: el.isExternal } : {}),
+    ...(typeof el.uValueWPerM2K === "number" && Number.isFinite(el.uValueWPerM2K) && el.uValueWPerM2K > 0 ? { uValueWPerM2K: el.uValueWPerM2K } : {}),
+  };
+}
+
 function hasFiniteBox(box: LinkedSurfaceElement["box"]): boolean {
   return box.length === 6 && box.every((n) => Number.isFinite(n));
 }
@@ -112,16 +172,6 @@ function boxFootprint(box: readonly [number, number, number, number, number, num
     { x: x1, y: y1 },
     { x: x0, y: y1 },
   ];
-}
-
-function signedPolygonArea(poly: readonly Vec2[]): number {
-  let sum = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i] as Vec2;
-    const b = poly[(i + 1) % poly.length] as Vec2;
-    sum += a.x * b.y - b.x * a.y;
-  }
-  return sum / 2;
 }
 
 function minAreaRect(outline: readonly Vec2[]): {
@@ -215,26 +265,6 @@ function matchesElevation(
   return topMm > elevationMm + 1;
 }
 
-function isLinkedWall(el: LinkedSurfaceElement): boolean {
-  const kind = el.kind.toLowerCase();
-  if (kind === "wall" || kind === "curtain_wall") return true;
-  const cls = el.ifcClass.toUpperCase();
-  return cls === "IFCWALL" || cls === "IFCWALLSTANDARDCASE" || cls === "IFCWALLELEMENTEDCASE" || cls === "IFCCURTAINWALL";
-}
-
-function classifyLinkedOpening(el: LinkedSurfaceElement): LinkedOpeningKind | null {
-  const kind = el.kind.toLowerCase();
-  const cls = el.ifcClass.toUpperCase();
-  if (kind === "door" || cls === "IFCDOOR" || cls === "IFCDOORSTANDARDCASE") return "door";
-  if (kind === "window" || cls === "IFCWINDOW" || cls === "IFCWINDOWSTANDARDCASE") return "window";
-  if (kind === "opening" || cls === "IFCOPENINGELEMENT" || cls === "IFCOPENINGSTANDARDCASE") return "opening";
-  return null;
-}
-
-function isLinkedSpace(el: LinkedSurfaceElement): boolean {
-  return el.kind.toLowerCase() === "space" || el.ifcClass.toUpperCase() === "IFCSPACE";
-}
-
 /**
  * Extract wall centerlines, thicknesses, and local frames from linked model sources.
  * Uses minimum-area bounding rectangles over each element's plan hull (falling back to
@@ -319,6 +349,7 @@ export function extractLinkedWalls(
         linkedModelLabel: source.label,
         globalId: el.globalId,
         name: el.name || el.ifcClass,
+        ...statedOf(el),
         ...(lineLike ? { faces: lineLike.faces } : {}),
         start: roundVec(start),
         end: roundVec(end),
@@ -365,6 +396,7 @@ export function extractLinkedOpenings(
   const out: LinkedOpening[] = [];
   for (const source of sources) {
     if (opts.modelId !== undefined && source.modelId !== opts.modelId) continue;
+    let hostAt: ReturnType<typeof wallHostIndex> | undefined;
     for (const el of source.elements) {
       const openingKind = classifyLinkedOpening(el);
       if (!openingKind || !hasFiniteBox(el.box)) continue;
@@ -374,11 +406,17 @@ export function extractLinkedOpenings(
       const frame = linkedPlanFrame(el);
       const widthMm = frame?.lengthMm ?? Math.max(x1 - x0, y1 - y0);
       const center = frame?.center ?? { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+      // The file's own relation wins. Without one, the wall round the opening is a reading, and says so.
+      const found = el.hostGlobalId ? undefined : (hostAt ??= wallHostIndex(source.elements))(center, z0, z1);
       out.push({
         linkedModelId: source.modelId,
+        ...(source.linkId && source.linkId !== source.modelId ? { linkedPlacementId: source.linkId } : {}),
         linkedModelLabel: source.label,
         globalId: el.globalId,
         name: el.name || el.ifcClass,
+        ...statedOf(el),
+        ...(typeof el.shgc === "number" && el.shgc >= 0 && el.shgc <= 1 ? { shgc: el.shgc } : {}),
+        ...(el.hostGlobalId ? { hostGlobalId: el.hostGlobalId, hostSource: "ifc" as const } : found ? { hostGlobalId: found, hostSource: "geometry" as const } : {}),
         openingKind,
         center: roundVec(center),
         widthMm: round(Math.max(0, widthMm)),
@@ -391,6 +429,118 @@ export function extractLinkedOpenings(
   return out;
 }
 
+const HOST_CELL_MM = 2000;
+const HOST_REACH_MM = 50;
+/** A wall longer than this many cells is kept aside and checked on every ask rather than written into each cell. */
+const HOST_WIDE_CELLS = 256;
+
+/**
+ * Finds the wall an opening sits in from plan boxes: built once per source and
+ * only when an opening does not name its host. Walls go into a plan grid, so an
+ * ask reads one cell. Of the walls whose box (and plan hull, when the host sent
+ * one) holds the centre and whose height overlaps, the one with the smallest
+ * plan box wins: the tightest fit, not the longest wall passing by.
+ */
+function wallHostIndex(elements: readonly LinkedSurfaceElement[]): (center: Vec2, z0: number, z1: number) => string | undefined {
+  const cells = new Map<string, LinkedSurfaceElement[]>();
+  const wide: LinkedSurfaceElement[] = [];
+  for (const el of elements) {
+    if (!isLinkedWall(el) || !hasFiniteBox(el.box)) continue;
+    const [x0, y0, , x1, y1] = el.box;
+    const i0 = Math.floor((x0 - HOST_REACH_MM) / HOST_CELL_MM), i1 = Math.floor((x1 + HOST_REACH_MM) / HOST_CELL_MM);
+    const j0 = Math.floor((y0 - HOST_REACH_MM) / HOST_CELL_MM), j1 = Math.floor((y1 + HOST_REACH_MM) / HOST_CELL_MM);
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > HOST_WIDE_CELLS) { wide.push(el); continue; }
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const key = `${i},${j}`;
+      const list = cells.get(key);
+      if (list) list.push(el);
+      else cells.set(key, [el]);
+    }
+  }
+  const holds = (el: LinkedSurfaceElement, p: Vec2, z0: number, z1: number): boolean => {
+    const [x0, y0, w0, x1, y1, w1] = el.box;
+    if (p.x < x0 - HOST_REACH_MM || p.x > x1 + HOST_REACH_MM || p.y < y0 - HOST_REACH_MM || p.y > y1 + HOST_REACH_MM) return false;
+    if (Math.min(z1, w1) - Math.max(z0, w0) <= 0) return false;
+    const raw = hullPointsOf(el);
+    const hull = raw.length >= 3 ? convexHullCcw(raw) : [];
+    for (let i = 0; i < hull.length && hull.length >= 3; i++) {
+      const a = hull[i] as Vec2, b = hull[(i + 1) % hull.length] as Vec2;
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      // Counter-clockwise: a point more than the reach to the right of an edge is outside.
+      if (length > 1e-6 && ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / length < -HOST_REACH_MM) return false;
+    }
+    return true;
+  };
+  return (center, z0, z1) => {
+    let best: LinkedSurfaceElement | undefined, bestArea = Infinity;
+    const near = cells.get(`${Math.floor(center.x / HOST_CELL_MM)},${Math.floor(center.y / HOST_CELL_MM)}`) ?? [];
+    for (const list of [near, wide]) for (const el of list) {
+      if (!holds(el, center, z0, z1)) continue;
+      const area = (el.box[3] - el.box[0]) * (el.box[4] - el.box[1]);
+      if (area < bestArea) { best = el; bestArea = area; }
+    }
+    return best?.globalId;
+  };
+}
+
+function ringOf(flat: readonly number[] | undefined): Vec2[] | null {
+  if (!flat || flat.length < 6 || flat.length % 2 !== 0) return null;
+  const ring: Vec2[] = [];
+  for (let i = 0; i < flat.length; i += 2) {
+    const x = flat[i] as number, y = flat[i + 1] as number;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    ring.push(roundVec({ x, y }));
+  }
+  return ring;
+}
+
+/** The room's own outline as the host sent it, holes and all, or null when any ring of it is unusable. */
+function ownFootprint(el: LinkedSurfaceElement): Pick<LinkedSpace, "footprintSource" | "polygon" | "holes" | "areaM2"> | null {
+  const polygon = ringOf(el.footprint);
+  if (!polygon) return null;
+  const signed = simpleRingSignedAreaMm2(polygon);
+  if (signed === null) return null;
+  if (signed < 0) polygon.reverse();
+  let areaMm2 = Math.abs(signed);
+  const holes: Vec2[][] = [];
+  for (const flat of el.footprintHoles ?? []) {
+    const hole = ringOf(flat);
+    const cut = hole && simpleRingSignedAreaMm2(hole);
+    // One unreadable hole would overstate the floor; the whole outline goes rather than part of it.
+    if (!hole || cut === null) return null;
+    if (cut > 0) hole.reverse();
+    holes.push(hole);
+    areaMm2 -= Math.abs(cut);
+  }
+  if (!(areaMm2 > 0)) return null;
+  return {
+    footprintSource: el.footprintSource?.trim() || "outline",
+    polygon,
+    ...(holes.length ? { holes } : {}),
+    areaM2: round(areaMm2 / 1_000_000, 4),
+  };
+}
+
+/** Validate the points the script will actually receive. Dropping one bad pair
+ * must not turn an incomplete boundary into a different, plausible room. */
+function spaceFootprint(el: LinkedSurfaceElement): Pick<LinkedSpace, "footprintSource" | "polygon" | "holes" | "areaM2"> | null {
+  const own = ownFootprint(el);
+  if (own) return own;
+  const points = hullPointsOf(el);
+  if (points.length >= 3 && points.length * 2 === el.hull?.length) {
+    const polygon = points.map(roundVec);
+    const signed = simpleRingSignedAreaMm2(polygon);
+    if (signed !== null) {
+      if (signed < 0) polygon.reverse();
+      return { footprintSource: "hull", polygon, areaM2: round(Math.abs(signed) / 1_000_000, 4) };
+    }
+  }
+  const polygon = boxFootprint(el.box).map(roundVec);
+  const areaMm2 = signedPolygonArea(polygon);
+  if (!(areaMm2 > 0) || !Number.isFinite(areaMm2)) return null;
+  return { footprintSource: "bounding_box", polygon, areaM2: round(areaMm2 / 1_000_000, 4) };
+}
+
 /** Extract room/space footprints and areas from linked model sources. */
 export function extractLinkedSpaces(
   sources: readonly LinkedSurfaceSource[],
@@ -401,23 +551,29 @@ export function extractLinkedSpaces(
     if (opts.modelId !== undefined && source.modelId !== opts.modelId) continue;
     for (const el of source.elements) {
       if (!isLinkedSpace(el) || !hasFiniteBox(el.box)) continue;
-      const [, , z0, , , z1] = el.box;
+      const [x0, y0, z0, x1, y1, z1] = el.box;
+      if (x1 <= x0 || y1 <= y0 || z1 < z0) continue;
       if (!matchesElevation(z0, z1, opts.elevationMm, opts.toleranceMm, false)) continue;
-      const rawPts = hullPointsOf(el);
-      const poly = rawPts.length >= 3 ? [...rawPts] : boxFootprint(el.box);
-      const areaMm2 = signedPolygonArea(poly);
-      if (areaMm2 < 0) poly.reverse();
-      const roundedPoly = poly.map((p) => roundVec(p));
+      const baseMm = round(z0);
+      const topMm = round(z1);
+      if (!Number.isFinite(baseMm) || !Number.isFinite(topMm)) continue;
+      const footprint = spaceFootprint(el);
+      if (!footprint || footprint.areaM2 <= 0) continue;
       out.push({
         linkedModelId: source.modelId,
+        ...(source.linkId && source.linkId !== source.modelId ? { linkedPlacementId: source.linkId } : {}),
         linkedModelLabel: source.label,
         globalId: el.globalId,
         name: el.name || el.ifcClass,
+        ...(el.number ? { number: el.number } : {}),
+        ...(el.storey ? { storey: el.storey } : {}),
+        ...(el.occupancyType ? { occupancyType: el.occupancyType } : {}),
+        ...(typeof el.occupants === "number" && Number.isFinite(el.occupants) && el.occupants >= 0 ? { occupants: el.occupants } : {}),
+        ...(typeof el.isExternal === "boolean" ? { isExternal: el.isExternal } : {}),
         box: el.box,
-        polygon: roundedPoly,
-        baseMm: round(z0),
-        topMm: round(z1),
-        areaM2: round(Math.abs(areaMm2) / 1_000_000, 4),
+        ...footprint,
+        baseMm,
+        topMm,
       });
     }
   }

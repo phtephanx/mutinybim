@@ -510,6 +510,32 @@ export function gravityOutfallNode(elements: Readonly<Elements>, nodes: readonly
   return best?.n;
 }
 
+/** Walk once from a known root, including point loads and network coupling overrides. */
+export function runLoadTree(elements: Readonly<Elements>, root: Node) {
+  let incomplete = false;
+  const parent = new Map<Node, Node | null>([[root, null]]);
+  const order: Node[] = [];
+  const queue: Node[] = [root];
+  for (let i = 0; i < queue.length; i++) {
+    const n = queue[i];
+    if (n === undefined) break;
+    order.push(n);
+    for (const m of runNeighbours(elements, n).sort()) {
+      if (parent.has(m)) continue;
+      if (!m.includes("#") && !elements[m]) {
+        incomplete = true;
+        continue;
+      }
+      parent.set(m, n);
+      queue.push(m);
+    }
+  }
+  const rootEl = elements[root.includes("#") ? root.slice(0, root.indexOf("#")) : root];
+  const systemEl = rootEl?.kind === "run_segment" || rootEl?.kind === "run_fitting" ? elements[rootEl.systemId] : undefined;
+  const points = loadPointLoads(elements, { order, parent }, systemEl?.kind === "mep_system" ? systemEl.systemKind : systemKindNear(elements, order), (n) => runNeighbours(elements, n));
+  return { order, parent, points, incomplete };
+}
+
 /** One connected system: walk it, pick the root, sum loads below each node, write segment flows. */
 function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capture: FlowTree[] | null): ElementId[] {
   const nodes: Node[] = [];
@@ -534,23 +560,7 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
   const root = sourceNode ?? outfall ?? nodes.find((n) => isRunEnd(elements, n)) ?? nodes.find((n) => !n.includes("#")) ?? nodes[0];
   if (root === undefined) return [];
 
-  // Iterative post-order over the BFS tree from the root.
-  const parent = new Map<Node, Node | null>([[root, null]]);
-  const order: Node[] = [];
-  const queue: Node[] = [root];
-  for (let i = 0; i < queue.length; i++) {
-    const n = queue[i];
-    if (n === undefined) break;
-    order.push(n);
-    for (const m of runNeighbours(elements, n).sort()) {
-      if (parent.has(m) || (!m.includes("#") && !elements[m])) continue;
-      parent.set(m, n);
-      queue.push(m);
-    }
-  }
-  const rootEl = elements[root.includes("#") ? root.slice(0, root.indexOf("#")) : root];
-  const systemEl = rootEl?.kind === "run_segment" || rootEl?.kind === "run_fitting" ? elements[rootEl.systemId] : undefined;
-  const points = loadPointLoads(elements, { order, parent }, systemEl?.kind === "mep_system" ? systemEl.systemKind : systemKindNear(elements, order), (n) => runNeighbours(elements, n));
+  const { order, parent, points } = runLoadTree(elements, root);
   const sum = new Map<Node, number>();
   const ownOf = capture ? new Map<Node, number>() : null;
   let coupled = points.alsoRead.length > 0;

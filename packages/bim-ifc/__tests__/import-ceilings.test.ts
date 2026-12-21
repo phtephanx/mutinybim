@@ -393,11 +393,22 @@ describe("importIfc: ceilings (#59)", () => {
   const SQ = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]] as const;
   const voids = (t: IfcText, holes: readonly (readonly (readonly [number, number])[])[]) => t.add("IFCARBITRARYPROFILEDEFWITHVOIDS", `.AREA.,$,#${polyline(t, SQ)},(${holes.map((h) => `#${polyline(t, h)}`).join(",")})`);
 
+  it("imports a 200 mm square cutout without applying the whole ceiling's minimum area", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const hole = [[1000, 1000], [1200, 1000], [1200, 1200], [1000, 1200]] as const;
+    board(t, voids(t, [hole]));
+    const plan = read(t);
+    expect(commandsTake(plan)).toBe("a ceiling the commands make");
+    expect(ofKind(plan.records, "ceiling").map((c) => c.holes)).toEqual([[hole.map(([x, y]) => ({ x, y }))]]);
+    expect(ceilingsLine(plan.report)).toMatchObject({ converted: 1, linked: [] });
+  });
+
   it.each([
     ["wholly outside its outline", [[6000, 1000], [7000, 1000], [7000, 2000], [6000, 2000]], "one of its holes isn't inside its outline"],
     ["straddling its outline's edge", [[3500, 1000], [4500, 1000], [4500, 2000], [3500, 2000]], "one of its holes isn't inside its outline"],
     ["bigger than its outline", [[-1000, -1000], [9000, -1000], [9000, 9000], [-1000, 9000]], "one of its holes isn't inside its outline"],
-    ["under a square foot", [[1000, 1000], [1200, 1000], [1200, 1200], [1000, 1200]], "one of its holes covers almost nothing (under 1 sq ft)"],
+    ["with zero area", [[1000, 1000], [1100, 1100], [1200, 1200]], "one of its holes covers less than one square millimetre"],
     ["that crosses itself", [[1000, 1000], [2000, 2000], [2000, 1000], [1000, 2000]], "one of its holes crosses itself"],
   ] as const)("leaves a ceiling with a hole %s on the linked model: the ceiling commands would refuse it", (_name, hole, reason) => {
     const t = IfcText.start();

@@ -1,6 +1,6 @@
 import { Check, Circle, Cloud, Eraser, FileText, Hexagon, KeyRound, Minus, MoveHorizontal, PaintBucket, Palette, PenTool, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, SquareRoundCorner, Tag, Tags, Type, Waves, Waypoints } from 'lucide-react'
 import { DIMENSION_KINDS, detailComponents, type DimensionKind } from '@permitzip/bim-kernel'
-import { STANDARD_NOTE_SETS } from '@permitzip/bim-library'
+import { STANDARD_NOTE_SETS } from '@permitzip/bim-library/editor'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from './types'
 import type { DrawingTool } from '../views-sheets/DrawingCanvas'
 import type { DraftController } from '../views-sheets/draft/useDraftController'

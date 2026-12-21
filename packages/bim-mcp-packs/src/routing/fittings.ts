@@ -460,7 +460,17 @@ export function pressureTable(model: ModelState, report: SystemPressureReport) {
     elements: Object.values(report.elements).map((e) =>
       e.kind === "segment"
         ? { element_id: e.elementId, what: label(e.elementId), cfm: e.flowCfm, velocity_fpm: e.velocityFpm, friction_in_per_100ft: e.frictionRateInPer100Ft, straight_ft: Math.round((e.straightLengthMm / MM_PER_FT) * 100) / 100, loss_in_wc: wc(e.lossPa) }
-        : {
+        : e.kind === "part"
+          ? {
+              element_id: e.elementId,
+              what: e.label,
+              part: e.position,
+              cfm: e.flowCfm,
+              ...(e.basis === "loss_coefficient" ? { c: e.c, velocity_fpm: e.velocityFpm } : { rated_drop_in_wc: e.ratedDropInWc, ...(e.ratedFlowCfm !== undefined ? { rated_at_cfm: e.ratedFlowCfm } : {}) }),
+              entered_on: e.source,
+              loss_in_wc: wc(e.lossPa),
+            }
+          : {
             element_id: e.elementId,
             what: label(e.elementId),
             type: e.familyName,
@@ -470,7 +480,7 @@ export function pressureTable(model: ModelState, report: SystemPressureReport) {
     ),
     ends: report.ends.map((e) => ({ element_id: e.elementId, what: e.label, from_fan_in_wc: wc(e.pathPa) })),
     warnings: report.warnings,
-    note: "Built-in coefficients are published-correlation formulas: verify for permit work, or enter the firm's table / an override.",
+    note: "Built-in coefficients are published-correlation formulas: verify for permit work, or enter the firm's table / an override. Parts and terminals count only the pressure drop entered for them (the manufacturer's or the engineer's).",
   };
 }
 

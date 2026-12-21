@@ -18,6 +18,7 @@ import { QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND, questionAnswersWritable, que
 import { mayAskAgain, nextThreadRecordId, ownerOf, samePerson } from "./thread";
 import { questionForwardPersonWritable } from "./forward";
 import { QUESTION_TYPES, type Question, type QuestionAnchor, type QuestionExternalRef, type QuestionParty, type QuestionStatus } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Question and assumption edits: the one path the Questions list, the plan
@@ -25,7 +26,7 @@ import { QUESTION_TYPES, type Question, type QuestionAnchor, type QuestionExtern
  * say in plain words what to do instead.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const text = (max: number) => z.string().trim().max(max);
 const vec2 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) }).strict();
 

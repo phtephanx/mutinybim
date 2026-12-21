@@ -8,7 +8,7 @@
 import { PDFDocument, PDFName, PDFDict, PDFRawStream } from "pdf-lib";
 import { buildSheetSceneFor, sceneToSvg, type SiteElement } from "@permitzip/bim-kernel";
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- test-only PDF verification of the Showcase sheet scene
-import { renderSheetPdfWith } from "@permitzip/bim-sheets";
+import { nodeNoteFonts, renderSheetPdfWith } from "@permitzip/bim-sheets";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { SHOWCASE_SITE_AERIAL_URI } from "../src/seed/showcase-site-aerial";
 
@@ -51,7 +51,7 @@ describe("Showcase C-001 site aerial", () => {
 
   it("prints the aerial into the PDF", async () => {
     const scene = buildSheetSceneFor(model, "sheet-c001", { projectName: "Showcase" });
-    const pdf = await renderSheetPdfWith(scene, { title: "C-001", modelRevision: model.revision, snapshotSha256: "0".repeat(64), renderer: "test" }, null);
+    const pdf = await renderSheetPdfWith(scene, { title: "C-001", modelRevision: model.revision, snapshotSha256: "0".repeat(64), renderer: "test" }, null, nodeNoteFonts());
     const doc = await PDFDocument.load(pdf.bytes);
     const xobjects = doc.getPage(0).node.Resources()?.lookup(PDFName.of("XObject"), PDFDict);
     const kinds = (xobjects?.keys() ?? []).map((k) => {

@@ -7,7 +7,9 @@ import type { PackSet } from "../packs/set";
 import { lineLengthsMm, polygonAreaAndCentroid, profileAreaMm2 } from "../placement/geometric-math";
 import { measuredPlanRings } from "../placement/plan-rings";
 import { slabSlopeGradient } from "../placement/slab-top";
+import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { columnVerticalSpan } from "../placement/top-tie";
+import { memberSectionAreaMm2 } from "../elements/member-section";
 import { activeClassRegistry } from "../registry";
 import { spaceAreaM2 } from "../spaces/space-geometry";
 import type { BimElement, Wall } from "../types";
@@ -131,7 +133,9 @@ const SLAB_RULE: MeasureRuleDef = {
   measures: [
     primary({ key: "qto.area", kind: "area", unit: "m2", from: "plan area less its holes", label: "Area" }),
     { key: "qto.area_surface", kind: "area", unit: "m2", from: "top surface area along its slope, less its holes", label: "Surface area" },
-    { key: "qto.volume", kind: "volume", unit: "m3", from: "plan area × plumb thickness", label: "Volume" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "plan area × plumb thickness, plus its turned-down edges (below its underside, so never counted twice)", label: "Volume" },
+    { key: "qto.volume_edge_thickening", kind: "volume", unit: "m3", from: "the concrete of its turned-down or thickened edges alone, already in Volume", label: "Edge thickening volume" },
+    { key: "qto.edge_thickening_unbound", kind: "count", unit: "ea", from: "turned-down edges kept on it that no longer fit (their edge is gone from the outline, or they overlap): measured as nothing", label: "Unbound edge thickenings" },
     COUNT,
     MASS_UNIT,
   ],
@@ -145,6 +149,13 @@ const SLAB_RULE: MeasureRuleDef = {
     const out: Record<string, number> = { "qto.area": area, "qto.area_surface": g ? area * Math.sqrt(1 + g.x * g.x + g.y * g.y) : area, "qto.count": 1 };
     const t = num(el.thickness);
     if (t !== null && t > 0) out["qto.volume"] = (area * t) / MM_PER_M;
+    // Turned-down edges hang below the underside: their concrete adds to the slab's, with its own figure beside it. A slab without any measures as it always did.
+    const edges = readSlabEdgeThickenings(el);
+    if (edges.resolved.length > 0 && t !== null && t > 0) {
+      out["qto.volume_edge_thickening"] = edges.volumeM3;
+      out["qto.volume"] = (out["qto.volume"] ?? 0) + edges.volumeM3;
+    }
+    if (edges.dormant.length > 0) out["qto.edge_thickening_unbound"] = edges.dormant.length;
     withUnitMass(out, elements, el, 1);
     return out;
   },
@@ -232,7 +243,7 @@ const COLUMN_RULE: MeasureRuleDef = {
   id: "kernel.column",
   label: "Columns",
   kinds: ["column"],
-  measures: [primary(COUNT), { ...LENGTH, from: "column height (base offset to top constraint or height)" }, { key: "qto.volume", kind: "volume", unit: "m3", from: "width × depth × height", label: "Volume" }, MASS_UNIT],
+  measures: [primary(COUNT), { ...LENGTH, from: "column height (base offset to top constraint or height)" }, { key: "qto.volume", kind: "volume", unit: "m3", from: "width × depth × height (its own section outline's area × height when it has one)", label: "Volume" }, MASS_UNIT],
   reads(_el, elements) {
     const ids: string[] = [];
     for (const other of elementsOfKind(elements, "level")) ids.push(other.id);
@@ -246,7 +257,9 @@ const COLUMN_RULE: MeasureRuleDef = {
     const span = columnVerticalSpan(elements, el, floorMm);
     const length = span.heightMm / MM_PER_M;
     const out: Record<string, number> = { "qto.count": 1, "qto.length": length };
-    if (el.size.x > 0 && el.size.y > 0 && span.heightMm > 0) out["qto.volume"] = (el.size.x * el.size.y * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
+    // A column with its own section (an imported I or H) is that outline's area, not its box.
+    const areaMm2 = memberSectionAreaMm2(el) ?? (el.size.x > 0 && el.size.y > 0 ? el.size.x * el.size.y : null);
+    if (areaMm2 !== null && span.heightMm > 0) out["qto.volume"] = (areaMm2 * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
     withUnitMass(out, elements, el, 1);
     if (out["qto.mass"] === undefined) withLinearMass(out, elements, el, length);
     return out;
@@ -260,7 +273,7 @@ const BEAM_RULE: MeasureRuleDef = {
   measures: [
     primary({ ...LENGTH, from: "centreline length, slope included" }),
     COUNT,
-    { key: "qto.volume", kind: "volume", unit: "m3", from: "width × vertical depth × plan length (its own size, else its type's)", label: "Volume" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "width × vertical depth × plan length (its own size, else its type's; its own section outline's area when it has one)", label: "Volume" },
     MASS_LINEAR,
   ],
   measure(el, elements) {
@@ -271,8 +284,10 @@ const BEAM_RULE: MeasureRuleDef = {
     // The kernel's beam is a rectangle; a pack rule for a sectioned class (or a named catalogue section) measures its own section.
     // Its depth is plumb, so a sloped beam's prism is the plan length × that depth. An unstated size has no volume:
     // the drawing's 200 × 400 mm placeholder is no quantity to price.
+    // A beam with its own section (an imported I, L or angle) is that outline's area, swept with plumb ends like its box.
     const size = statedBeamDimensions(elements, el);
-    if (size) out["qto.volume"] = (size.widthMm * size.depthMm * planMm) / (MM2_PER_M2 * MM_PER_M);
+    const areaMm2 = memberSectionAreaMm2(el) ?? (size ? size.widthMm * size.depthMm : null);
+    if (areaMm2 !== null) out["qto.volume"] = (areaMm2 * planMm) / (MM2_PER_M2 * MM_PER_M);
     withLinearMass(out, elements, el, length);
     return out;
   },

@@ -84,8 +84,11 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Pool, fountain or pond (water as a material)": { stage: "model", packs: ["civil", "architecture"] },
   "Precast concrete framing and its concrete volume": { stage: "model", packs: ["struct"] },
   "Beam concrete volume": { stage: "document", packs: ["struct"] },
+  "Steel members with their own section": { stage: "model", packs: ["struct"] },
   "A part on its side": { stage: "model" },
+  "A railing of many pieces": { stage: "model" },
   "Line-of-sight study": { stage: "check" },
+  "Path of travel past furniture": { stage: "check" },
 } satisfies Record<AuthoredRecipeName, RecipePlanning>;
 
 /** Typechecking requires an entry for every title. The catalogue test also checks uniqueness. */

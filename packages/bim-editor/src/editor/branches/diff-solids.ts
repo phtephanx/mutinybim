@@ -46,6 +46,10 @@ export function buildDiffSolids(
   const beforeModel = applyElementOverrides(baseModel, beforeOverrides, changedIds)
   const afterModel = applyElementOverrides(baseModel, afterOverrides, changedIds)
 
+  return snapshotSolids(beforeModel, afterModel, changedIds)
+}
+
+export function snapshotSolids(beforeModel: ModelState, afterModel: ModelState, changedIds: readonly string[]): DiffSolidsResult {
   const before: Solid[] = []
   const after: Solid[] = []
   let geometricCount = 0

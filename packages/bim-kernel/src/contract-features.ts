@@ -15,3 +15,6 @@ export const WALLS_END_ATTACHMENT_FEATURE = "walls:end_attachment";
 
 /** Bodies by class (`kernel.class_solids`): the peer draws an add-on's body for elements of its classes; lane A15. */
 export const PARTS_CLASS_SOLIDS_FEATURE = "parts:class_solids";
+
+/** A slab's turned-down or thickened edges (`Slab.edgeThickenings`, `set_slab_edge_thickening`). A peer without it would drop the field, so writers refuse first. */
+export const SLABS_EDGE_THICKENING_FEATURE = "slabs:edge_thickening";

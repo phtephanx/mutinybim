@@ -3,6 +3,7 @@
  */
 import * as THREE from "three";
 import { makeCameraControls } from "../src/navigation";
+import { ViewerPalette } from "../src/viewer-colors";
 import { ModelViewer3D } from "../src/viewer";
 
 function element(): HTMLElement {
@@ -101,4 +102,41 @@ describe("restoring a camera over a pinned orbit point", () => {
     expect(cam.getWorldDirection(new THREE.Vector3()).angleTo(beforeDir)).toBeLessThan(1e-6);
     expect(aimOffset(cam, new THREE.Vector3(0, 0, 0))).toBeLessThan(1e-6);
   });
+});
+
+it("frames a path at its target plane even when an orthographic view started at site scale", async () => {
+  const setCamera3d = jest.fn();
+  const viewer = { mode: "3d", camera3dState: () => ({ orthoHeightMm: 500000 }), setCamera3d };
+  const pose = { timeSec: 0, eyeMm: { x: 3000, y: 4000, z: 0 }, targetMm: { x: 0, y: 0, z: 0 }, fovDeg: 90 };
+  await ModelViewer3D.prototype.previewCameraPose.call(viewer as unknown as ModelViewer3D, pose);
+  expect(setCamera3d.mock.calls[0]?.[0].orthoHeightMm).toBeCloseTo(10000);
+  await ModelViewer3D.prototype.previewCameraPose.call(viewer as unknown as ModelViewer3D, { ...pose, fovDeg: 60 });
+  expect(setCamera3d.mock.calls[1]?.[0].orthoHeightMm).toBeCloseTo(10000 / Math.sqrt(3));
+});
+
+it("reveals an occluded solid without exposing hidden elements or changing selection", () => {
+  const viewer = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
+  const xrayRoot = new THREE.Group(), palette = new ViewerPalette();
+  const hiddenElements = new Set<string>(), hiddenGroups = new Set<string>();
+  const solid = { shape: "box", group: "structure", size: [0.36, 1.32, 0.36], center: [20, 0.66, 2], yaw: 0 };
+  Object.assign(viewer, { xrayRoot, palette, hiddenElements, hiddenGroups, solidsById: new Map([["inner", [solid]]]) });
+  viewer.setXrayOverlay("inner");
+  const body = xrayRoot.children[0] as THREE.Mesh;
+  expect(body.position.toArray()).toEqual(solid.center);
+  expect([body, ...body.children].slice(0, 4).map((o) => (o as THREE.Mesh).material)).toEqual([...palette.xray.passes]);
+  for (const pass of palette.xray.passes) expect(pass).toMatchObject({ transparent: true, depthTest: false, depthWrite: false });
+  expect(palette.selected.passes[2].depthTest).toBe(true);
+  hiddenElements.add("inner");
+  viewer.setXrayOverlay("inner");
+  expect(xrayRoot.children).toHaveLength(0);
+  hiddenElements.clear();
+  hiddenGroups.add("structure");
+  viewer.setXrayOverlay("inner");
+  expect(xrayRoot.children).toHaveLength(0);
+  hiddenGroups.clear();
+  viewer.setXrayOverlay("inner");
+  expect(xrayRoot.children).toHaveLength(1);
+  viewer.setXrayOverlay(null);
+  expect(xrayRoot.children).toHaveLength(0);
+  palette.dispose();
 });

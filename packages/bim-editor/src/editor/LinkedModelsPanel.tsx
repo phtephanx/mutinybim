@@ -15,7 +15,7 @@ import {
   AlertDialogTitle,
 } from '../ui/alert-dialog'
 import { Alert, AlertDescription } from '../ui/alert'
-import { Alert as UiAlert, AlertDescription as UiAlertDescription } from '@permitzip/bim-ui'
+import { Alert as UiAlert, AlertDescription as UiAlertDescription, Button as UiButton } from '@permitzip/bim-ui'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import {
@@ -68,6 +68,7 @@ import {
   linkUnavailableReason,
   refreshDocsReferenceFrom,
   retryVersionFrom,
+  sourceIfcDownloadHref,
   startAutodeskExportFrom,
   unlinkReferenceFrom,
   updateFromRevitFrom,
@@ -121,7 +122,10 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
   const unavailable = linked ? null : linkUnavailableReason(sources, host.capabilities.hostName)
   const checksFreshness = Boolean(linked?.freshness)
   const disciplines = disciplineSet?.() ?? undefined
-  const [data, setData] = useState<LinkedModelsResponse | null>(null)
+  // A link is an offer from one host for one project. Never show the last
+  // project's actions while the next list loads, even if a port ignores abort.
+  const [loaded, setLoaded] = useState<{ projectId: string; linked: typeof linked; data: LinkedModelsResponse } | null>(null)
+  const data = loaded?.projectId === projectId && loaded.linked === linked ? loaded.data : null
   const [loadError, setLoadError] = useState<string | null>(null)
   const signatureRef = useRef<string | null>(null)
   const [replacing, setReplacing] = useState<{
@@ -146,12 +150,13 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
     const controller = new AbortController()
     fetchLinkedModelsFrom(linked, projectId, controller.signal)
       .then((next) => {
+        if (controller.signal.aborted) return
         for (const done of finishedUpdates(previousRef.current, next)) {
           if (done.status === 'ready') toast.success(`${done.label} is updated (version ${done.versionNumber}).`)
           else toast.error(`${done.label} didn't update${done.error ? `: ${done.error}` : '.'}`)
         }
         previousRef.current = next
-        setData(next)
+        setLoaded({ projectId, linked, data: next })
         setLoadError(null)
         onCanEditChange(next.canEdit)
         const sig = viewSignature(next)
@@ -161,6 +166,8 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
+        setLoaded(null)
+        onCanEditChange(false)
         console.error('[LinkedModelsPanel] load failed', err)
         setLoadError(err instanceof Error ? err.message : "Couldn't load the linked models.")
       })
@@ -418,7 +425,8 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
         </Alert>
       ))}
 
-      <ItemGroup className="gap-1">
+      {/* With nothing linked this holds a message, not a list. */}
+      <ItemGroup className="gap-1" role={data?.references.length || fixtureReferences.length ? 'list' : 'none'}>
         {linked && data === null && !loadError && (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             <Spinner className="size-3" />
@@ -473,6 +481,7 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
         {data?.references.map((ref) => {
           const latest = ref.versions[0] ?? null
           const current = ref.versions.find((v) => v.id === ref.currentVersionId) ?? null
+          const download = current && isUsable(current) ? sourceIfcDownloadHref(ref.sourceIfcDownloadPath, current.id) : null
           const shown = latest && !isUsable(latest) ? latest : current
           const readyVersions = ref.versions.filter(isUsable)
           const alignment = current ? alignmentState(current, ref) : null
@@ -634,6 +643,11 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuLabel className="text-xs">{ref.label}</DropdownMenuLabel>
+                    {current && download && (
+                      <DropdownMenuItem asChild>
+                        <a href={download} target="_blank" rel="noopener noreferrer">Download source IFC (version {current.number})</a>
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger disabled={readyVersions.length < 2 || !canEdit}>
                         {readyVersions.length < 2 ? 'Only one version so far' : 'Show version'}
@@ -810,6 +824,17 @@ function AdjustPositionDialog({
   )
 }
 
+// Pasted dimensions can have a mathematical minus. Keep the field text intact
+// during entry, including an unfinished sign, and send only numbers to the host.
+function signedText(value: string) {
+  return value.trim().replace(/^−/, '-')
+}
+
+function placementNumber(value: string) {
+  const text = signedText(value)
+  return text ? Number(text) : NaN
+}
+
 function AdjustPositionForm({ reference, converted, onSave }: { reference: LinkedReferenceView; converted: boolean; onSave(adjustment: PlacementAdjustment): void }) {
   const a = reference.adjustment
   const [values, setValues] = useState({
@@ -819,10 +844,10 @@ function AdjustPositionForm({ reference, converted, onSave }: { reference: Linke
     rotationDeg: String(a.rotationDeg),
   })
   const parsed = {
-    x: Number(values.x),
-    y: Number(values.y),
-    z: Number(values.z),
-    rotationDeg: Number(values.rotationDeg),
+    x: placementNumber(values.x),
+    y: placementNumber(values.y),
+    z: placementNumber(values.z),
+    rotationDeg: placementNumber(values.rotationDeg.trim().replace(/°$/, '')),
   }
   const invalid = Object.values(parsed).some((v) => !Number.isFinite(v)) || Math.abs(parsed.rotationDeg) >= 360
   const fields: { key: keyof typeof values; label: string; hint: string }[] = [
@@ -840,7 +865,7 @@ function AdjustPositionForm({ reference, converted, onSave }: { reference: Linke
     {
       key: 'rotationDeg',
       label: 'Turn (degrees)',
-      hint: "Counter-clockwise seen from above, about where the file's own origin sits; less than 360",
+      hint: "Turn less than 360° about the file's origin. Negative turns clockwise viewed from above.",
     },
   ]
   return (
@@ -868,12 +893,27 @@ function AdjustPositionForm({ reference, converted, onSave }: { reference: Linke
         {fields.map((f) => (
           <Field key={f.key}>
             <FieldLabel htmlFor={`adjust-${f.key}`}>{f.label}</FieldLabel>
-            <Input
-              id={`adjust-${f.key}`}
-              inputMode="decimal"
-              value={values[f.key]}
-              onChange={(e) => setValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
-            />
+            <div className="flex items-center gap-1">
+              <Input
+                id={`adjust-${f.key}`}
+                inputMode="decimal"
+                value={values[f.key]}
+                onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+              />
+              <UiButton
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label={`Change sign of ${f.label}`}
+                title="Change sign"
+                onClick={() => {
+                  const text = signedText(values[f.key])
+                  setValues({ ...values, [f.key]: text.startsWith('-') ? text.slice(1) : '-' + text.replace(/^\+/, '') })
+                }}
+              >
+                ±
+              </UiButton>
+            </div>
             <FieldDescription className="text-xs">{f.hint}</FieldDescription>
           </Field>
         ))}
@@ -882,7 +922,7 @@ function AdjustPositionForm({ reference, converted, onSave }: { reference: Linke
         <Button variant="outline" onClick={() => setValues({ x: '0', y: '0', z: '0', rotationDeg: '0' })}>
           Reset to 0
         </Button>
-        <Button onClick={() => onSave(parsed)} disabled={invalid} title={invalid ? 'Enter numbers only; the turn must be less than 360 degrees' : undefined}>
+        <Button onClick={() => onSave(parsed)} disabled={invalid} title={invalid ? 'Enter numbers and a turn strictly between −360° and 360°.' : undefined}>
           Save position
         </Button>
       </DialogFooter>

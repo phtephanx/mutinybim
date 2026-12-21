@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { straightBarMat } from "@permitzip/bim-pack-structural";
+import { measure } from "@permitzip/bim-units";
 import type { Command, ModelState, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 
 /**
@@ -39,6 +41,13 @@ export const FOOTING_BODIES_CROSS_SECTION_VIEW = "view-s505-cross-section";
 export const FOOTING_BODIES_SCHEDULE_VIEW = "view-s505-footing-concrete";
 export const FOOTING_BODY_IDS: readonly string[] = ["s505-pad", "s505-strip", "s505-turned"];
 
+// Synthetic geometry in FB-P1 for inspecting individual bar solids and their plan outlines.
+const mm = (n: number) => measure("length", n, "mm");
+const padBars = straightBarMat("L1", {
+  at: { x: mm(X0), y: mm(Y0) }, xLength: mm(64 * IN), yLength: mm(64 * IN), xCount: 5, yCount: 5,
+  spacing: mm(14 * IN), diameter: mm(IN / 2), lower: "x", bottomCenter: mm(-28 * IN), clearGap: mm(0), mark: "FB-R",
+}, suffix => "s505-rebar-" + suffix);
+
 /** The three footings, by mark. */
 export const FOOTING_CONCRETE_SCHEDULE: ScheduleDefinitionV2 = {
   name: "FOOTING CONCRETE TAKEOFF",
@@ -74,6 +83,7 @@ export function showcaseFootingBodies(): readonly Command[] {
     values: { mark, "material.id": "architecture.concrete_slab", "struct.footing_thickness_mm": Math.round(thicknessIn * IN) },
   });
   return [
+    ...padBars,
     footing("s505-pad", "FB-P1", "struct.footing_pad", 0, 0, 6, 6, 24),
     footing("s505-strip", "FB-S1", "struct.footing", 26, 0, 32, 2, 12),
     footing("s505-turned", "FB-T1", "struct.footing", 52, 0, 12, 4, 18, -32, 30),
@@ -82,7 +92,7 @@ export function showcaseFootingBodies(): readonly Command[] {
 
 /** The plan, the section, the schedule and sheet S-505. Run after `showcaseFootingBodies`. */
 export function showcaseFootingBodiesSheet(model: ModelState): readonly Command[] {
-  const ids = FOOTING_BODY_IDS.filter((id) => model.elements[id] !== undefined);
+  const ids = [...FOOTING_BODY_IDS, ...padBars.map(bar => bar.elementId)].filter((id) => model.elements[id] !== undefined);
   const show = { [FOOTING_BODIES_GROUP]: "show" as const };
   return [
     { type: "create_group", groupId: FOOTING_BODIES_GROUP, name: "S-505 Footings", description: "Footings of every kind drawn at their thickness, shown only on S-505.", defaultVisibility: "hide" },

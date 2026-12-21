@@ -94,7 +94,7 @@ function makeServers(options: SessionOptions) {
     const server = untapped(families);
     return options.onWire ? tapped(server, ++sessions, options.onWire) : server;
   };
-  return { models, make, untapped };
+  return { models, host, make, untapped };
 }
 
 /** A client joined in this process (no HTTP) to a server that `onWire` doesn't see. */
@@ -110,7 +110,7 @@ async function withClient<T>(server: McpServer, work: (client: Client) => Promis
 }
 
 export async function startSession(options: SessionOptions): Promise<Session> {
-  const { models, make, untapped } = makeServers(options);
+  const { models, host, make, untapped } = makeServers(options);
   await models.seed(JSON.parse(JSON.stringify(options.model)) as ModelState);
   const http = await serveHttp(make, { port: 0, host: "127.0.0.1", families: TOOL_FAMILIES });
   const modelId = options.model.modelId;
@@ -130,6 +130,7 @@ export async function startSession(options: SessionOptions): Promise<Session> {
     },
     async close() {
       await http.close();
+      host.dispose();
       await models.close();
     },
   };
@@ -137,11 +138,12 @@ export async function startSession(options: SessionOptions): Promise<Session> {
 
 /** A client joined to a fresh server in this process (no HTTP), for the runner's own calls. */
 async function withLocalClient<T>(options: SessionOptions, work: (client: Client, head: () => Promise<ModelState | null>) => Promise<T>): Promise<T> {
-  const { models, make } = makeServers(options);
+  const { models, host, make } = makeServers(options);
   await models.seed(JSON.parse(JSON.stringify(options.model)) as ModelState);
   try {
     return await withClient(make(), (client) => work(client, () => models.head(options.model.modelId)));
   } finally {
+    host.dispose();
     await models.close();
   }
 }

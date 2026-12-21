@@ -50,8 +50,11 @@ describe("kernel field providers", () => {
 
   it("registers trade fields on the kernel's classes", () => {
     expect(fields.length).toBeGreaterThan(150);
+    expect(registry.field("struct.anchor_assembly", "plate.width")).toMatchObject({
+      source: "provider:struct.anchorage", kind: "length", unit: "mm",
+    });
     expect(new Set(fields.map((f) => f.field.source))).toEqual(
-      new Set(["provider:base.spatial", "provider:mep.electrical", "provider:mep.plumbing", "provider:mep.gas", "provider:mep.mechanical", "provider:placement", "provider:loads", "provider:mep.ventilation", "provider:qto", "provider:pack:architecture", "provider:architecture.building", "provider:pack:electrical", "provider:pack:mechanical", "provider:pack:struct", "provider:struct.members", "provider:pack:civil", "provider:civil.site", "provider:pack:plumbing_gas", expect.stringMatching(/^provider:base:/)]),
+      new Set(["provider:base.spatial", "provider:mep.electrical", "provider:mep.plumbing", "provider:mep.gas", "provider:mep.mechanical", "provider:placement", "provider:loads", "provider:mep.ventilation", "provider:qto", "provider:pack:architecture", "provider:architecture.building", "provider:pack:electrical", "provider:pack:mechanical", "provider:pack:struct", "provider:struct.members", "provider:struct.anchorage", "provider:pack:civil", "provider:civil.site", "provider:pack:plumbing_gas", expect.stringMatching(/^provider:base:/)]),
     );
   });
 

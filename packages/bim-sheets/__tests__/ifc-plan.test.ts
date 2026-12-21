@@ -203,6 +203,25 @@ describe("IFC -> plan background", () => {
     expect(frame.derivation.originsContained).toBe(frame.derivation.originChecks);
   });
 
+  it("calibrates a standard-case wall without a separate generic wall or filling", () => {
+    const step = IFC.replace("=IFCWALL(", "=IFCWALLSTANDARDCASE(").replace("(#67,#73)", "(#73)");
+    const data = new TextEncoder().encode(step);
+    const id = api.OpenModel(data, { COORDINATE_TO_ORIGIN: false });
+    try {
+      expect(listStoreys(api, id, IDENTITY4)).toEqual([{ name: "Level 1", elevationMm: 0 }]);
+      const { plan, frame } = cutIfcPlan(api, id, {
+        id: "standard", file: "standard.ifc", bytes: data, discipline: "architecture",
+        ifcToHostMetres: IDENTITY4, storeyName: "Level 1", cutAboveLevelMm: 4 * FT, display: FIRST_PARTY_LINKED_DISPLAY,
+      });
+      expect(frame.derivation).toMatchObject({ samples: 1, originChecks: 1, originsContained: 1 });
+      expect(extent(layer(plan, "cut:IFCWALLSTANDARDCASE"))).toEqual({
+        minX: 0, maxX: 20 * FT, minY: 0, maxY: expect.closeTo(0.5 * FT, 0),
+      });
+    } finally {
+      api.CloseModel(id);
+    }
+  });
+
   it("uses a directly placed filling to verify a clipped wall without a calibration object", () => {
     const clipped = IFC.replace("#47=IFCSHAPEREPRESENTATION(#15,'Body','SweptSolid',(#46));", `
 #80=IFCCARTESIANPOINT((0.,0.,8.));

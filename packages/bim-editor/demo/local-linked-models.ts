@@ -104,6 +104,8 @@ export function createDemoLinkedModels(name: string, fetcher: typeof fetch = fet
         if (!url.startsWith(ROUTE)) return Promise.resolve({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) })
         return fetcher(url, { signal: options?.signal, cache: 'no-store' })
       },
+      // Mesh files (imported objects' exact shapes) the dev server keeps beside the linked files.
+      meshFile: ({ digest }, options) => fetcher(`/api/local/mesh-files/${encodeURIComponent(digest)}`, { signal: options?.signal }),
       // Local links carry no Revit parameters (they set no `parametersSource`).
       read: async () => {
         const text = JSON.stringify({ available: false })

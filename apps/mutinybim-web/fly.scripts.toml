@@ -1,0 +1,72 @@
+# The script machine of the hosted MutinyBIM app: outside assistants' scripts (bim_run_script previews,
+# the run bim_apply_output repeats, clash and other checks, part previews) run in the sealed script box
+# on processors of their own, so a heavy script never drains the shared processor time the editor and
+# other people need on mutinybim-web (README "Script machine"). Same image as the app, a different
+# command: deploy both from the same commit. From the repository root:
+#   fly deploy . --config apps/mutinybim-web/fly.scripts.toml --dockerfile apps/mutinybim-web/Dockerfile \
+#     --ha=false --no-public-ips --build-arg MUTINYBIM_BUILD="$(git rev-parse HEAD)"
+#
+# Private only: it has no public address and no [http_service]. The app reaches it at
+# http://mutinybim-scripts.flycast over Fly's private network (fly ips allocate-v6 --private), and every
+# request is signed with MUTINYBIM_SCRIPT_SECRET, a Fly secret on this app (the same value as
+# MUTINYBIM_WEB_SCRIPT_SECRET on mutinybim-web). Nothing below is secret. It keeps nothing: no volume,
+# no database, no models. Each run brings only the script and the model slice the app cut for it.
+app = "mutinybim-scripts"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = "10s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  MUTINYBIM_SCRIPT_HOST = "0.0.0.0"
+  MUTINYBIM_SCRIPT_PORT = "3300"
+  # Two scripts at once, as MUTINYBIM_WEB_SCRIPT_RUNS lets two run at once on the app, and two more
+  # waiting; any more are refused in words. Each run is the box's own caps: 1 GB, 30 s, 2 MB.
+  MUTINYBIM_SCRIPT_RUNS = "2"
+  MUTINYBIM_SCRIPT_QUEUE = "2"
+  # This process only receives a run, hands it to the box and returns the answer; the box's processes
+  # take their own memory (1 GB of JavaScript each) and never see this setting (the box's environment is empty).
+  NODE_OPTIONS = "--max-old-space-size=1536"
+
+[processes]
+  scripts = "node --import tsx apps/mutinybim-web/src/script-server.ts"
+
+# Reached only through Fly's proxy on the private (flycast) address. It stops the machine when no
+# request is open, and starts it on the next one. A run's status reads stay open while it runs, so the
+# proxy never stops it mid-run.
+[[services]]
+  processes = ["scripts"]
+  protocol = "tcp"
+  internal_port = 3300
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+
+  [services.concurrency]
+    type = "requests"
+    soft_limit = 8
+    hard_limit = 16
+
+  [[services.http_checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "get"
+    path = "/healthz"
+    timeout = "5s"
+
+[deploy]
+  strategy = "immediate"
+
+# Two dedicated processors: one per script running at once, never throttled by a burst balance, so a
+# run's 30 s is the script's own time. 4 GB: two boxes of about 1.2 GB each and this process.
+# Billed by the second while it runs; stopped, only its root disk (check Fly's current pricing).
+[[vm]]
+  size = "performance-2x"
+  memory = "4gb"
+  processes = ["scripts"]

@@ -74,6 +74,39 @@ describe("script-previews: what a script id is bound to", () => {
     expect(again.previews).toHaveLength(1);
   });
 
+  it("keeps both branches when the same script is previewed concurrently", async () => {
+    const db = new MemoryScriptPreviewStore(() => T0);
+    // Hosted calls have distinct store wrappers over the same account database.
+    const session = (): ScriptPreviewStore => ({ get: id => db.get(id), put: record => db.put(record) });
+    const a = await keepScript(session(), "sam", SOURCE, READS, T0);
+    const b = await keepScript(session(), "sam", SOURCE, READS, T0);
+    expect(b.id).toBe(a.id);
+    const first = preview({ modelId: "demo~a", line: "demo~a", at: T0 + 1 });
+    const second = preview({ modelId: "demo~b", line: "demo~b", outputHash: `sha256:${"b".repeat(64)}`, at: T0 + 2 });
+    await Promise.all([
+      notePreview(session(), a, first),
+      notePreview(session(), b, second),
+      keepScript(session(), "sam", SOURCE, READS, T0 + 3),
+    ]);
+    const kept = await readKeptScript(session(), "sam", a.id, T0 + 4);
+    if (!kept) throw new Error("Expected the checked script");
+    expect(kept.previews).toEqual([second, first]);
+    expect(previewOf(kept, { ...first, modelId: second.modelId })).toBeNull();
+    expect(previewOf(kept, first)).toEqual(first);
+    expect(previewOf(kept, second)).toEqual(second);
+    expect(await readKeptScript(session(), "pat", a.id, T0 + 4)).toBeNull();
+  });
+
+  it("releases a failed write without reviving an expired record or blocking the next preview", async () => {
+    const store = new MemoryScriptPreviewStore(() => T0);
+    const original = await keepScript(store, "sam", SOURCE, READS, T0);
+    await expect(notePreview(store, original, preview({ at: original.expiresAt }))).rejects.toThrow("expired");
+    const restarted = await keepScript(store, "sam", SOURCE, READS, original.expiresAt + 1);
+    expect(restarted.previews).toEqual([]);
+    const run = preview({ at: original.expiresAt + 2 });
+    expect((await notePreview(store, restarted, run)).previews).toEqual([run]);
+  });
+
   it("the same run is noted once, the newest first, and only the newest few are kept", async () => {
     const store = new MemoryScriptPreviewStore(() => T0);
     let kept: KeptScript = await keepScript(store, "sam", SOURCE, READS, T0);

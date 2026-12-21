@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 11 L11 (product owner answer 2): copies of copies with no special cases. No
  * lineage or branch-history code compares an id with the first lineage's

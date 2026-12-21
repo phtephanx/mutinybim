@@ -1,3 +1,4 @@
+import { clipPolygon3, mix, planeCrossing, side } from "../polygon-clip3";
 import type { RunPoint } from "../routing/types";
 import { cameraFrame, type KeepPlane, type View3dCamera } from "../view3d";
 import { centroid, hullProj, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
@@ -23,27 +24,7 @@ export function cameraProjector(camera: View3dCamera): Projector {
   return { toViewer: frame.toViewer, nearMin: -Infinity, nearMax: Infinity, project: (q) => frame.project(q) };
 }
 
-const side = (pl: KeepPlane, q: RunPoint) => pl.normal.x * q.x + pl.normal.y * q.y + pl.normal.z * q.z + pl.constant;
-const mix = (a: RunPoint, b: RunPoint, t: number): RunPoint => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
-
-/** A planar polygon clipped to the kept side of every plane (Sutherland–Hodgman in 3D). */
-export function clipPolygon3(poly: readonly RunPoint[], planes: readonly KeepPlane[]): RunPoint[] {
-  let out = [...poly];
-  for (const pl of planes) {
-    if (out.length === 0) break;
-    const next: RunPoint[] = [];
-    for (let i = 0; i < out.length; i++) {
-      const a = out[i] as RunPoint;
-      const b = out[(i + 1) % out.length] as RunPoint;
-      const da = side(pl, a);
-      const db = side(pl, b);
-      if (da >= -EPS) next.push(a);
-      if ((da >= -EPS) !== (db >= -EPS)) next.push(mix(a, b, da / (da - db)));
-    }
-    out = next;
-  }
-  return out;
-}
+export { clipPolygon3 };
 
 /** A segment clipped to the kept side of every plane; null when nothing is left. */
 export function clipSegment3(a: RunPoint, b: RunPoint, planes: readonly KeepPlane[]): [RunPoint, RunPoint] | null {
@@ -71,7 +52,7 @@ function capOf(corners: readonly RunPoint[], edges: ReadonlyArray<readonly [numb
     const da = side(plane, a);
     const db = side(plane, b);
     if (Math.abs(da) < EPS) crossings.push(a);
-    if ((da > EPS && db < -EPS) || (da < -EPS && db > EPS)) crossings.push(mix(a, b, da / (da - db)));
+    if ((da > EPS && db < -EPS) || (da < -EPS && db > EPS)) crossings.push(planeCrossing(a, b, da, db));
   }
   if (crossings.length < 3) return [];
   // Order them round their centre within the plane, then clip to the box's other faces.

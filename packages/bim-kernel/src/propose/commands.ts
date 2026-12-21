@@ -4,6 +4,7 @@ import { executeSteps } from "../commands/batch";
 import { executePartCommand, type PartCommand } from "../part-commands";
 import { paramValueSchema, partTypeDefinitionSchema } from "../parts";
 import { MARK_MAX_LENGTH, type ModelState } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Accepting a proposal: the devices the engineer kept, placed as one edit
@@ -15,7 +16,7 @@ import { MARK_MAX_LENGTH, type ModelState } from "../types";
 
 export const MAX_PLACE_DEVICES = 500;
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const PARAM_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 

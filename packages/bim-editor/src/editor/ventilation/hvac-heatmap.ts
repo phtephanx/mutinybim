@@ -41,7 +41,7 @@ import {
   type ZonePressurization,
 } from '@permitzip/bim-pack-mechanical'
 import { convert, measureIn, type Kind, type Measure } from '@permitzip/bim-units'
-import type { ScalarHeatmapCell, ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
+import { heatmapCssColor, type ScalarHeatmapCell, type ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
 
 /**
  * Configurable 3D HVAC space & duct color-overlay builder (permitzip/mutinybim#354).
@@ -94,6 +94,10 @@ const DUCT_HIGH_VELOCITY_FPM = 1200
 const CRITICAL_PATH_VALUE = 100
 const NON_CRITICAL_VALUE = 20
 const CRITICAL_PATH_THRESHOLD = 50
+
+/** The key's colour for a run, from the same palette that paints the run. */
+const criticalPathColor = (value: number, fail: boolean) =>
+  heatmapCssColor(value, 0, CRITICAL_PATH_VALUE, 'pass_fail', CRITICAL_PATH_THRESHOLD, fail)
 
 const COOLING_SENSIBLE_KEYS = ['hvac.cooling_sensible', THERMAL_LOAD_CHANNELS.coolingSensible.name] as const
 const COOLING_LATENT_KEYS = ['hvac.cooling_latent', THERMAL_LOAD_CHANNELS.coolingLatent.name] as const
@@ -1099,8 +1103,8 @@ function buildDuctCriticalPathHeatmap(model: ModelState, levelId: ElementId | nu
         ? `Governing: ${governing.rootLabel || governing.systemName} ${governing.systemName} (${governingEspInWc.toFixed(2)} in. w.g.)`
         : 'Static-pressure critical path',
       swatches: [
-        { color: '#dc2626', label: 'Critical Path (Governing ESP)' },
-        { color: '#16a34a', label: 'Non-Critical Branch / Trunk' },
+        { color: criticalPathColor(NON_CRITICAL_VALUE, true), label: 'Critical Path (Governing ESP)' },
+        { color: criticalPathColor(CRITICAL_PATH_VALUE, false), label: 'Non-Critical Branch / Trunk' },
       ],
     },
   }

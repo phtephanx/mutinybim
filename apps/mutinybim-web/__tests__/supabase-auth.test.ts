@@ -14,7 +14,6 @@ import { createApp, type App } from "../src/app";
 import type { WebConfig } from "../src/config";
 import { openSupabaseStore } from "../src/db-supabase";
 import { openDb } from "../src/db";
-import { previewOfStarter } from "../src/models";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
 import { seedTeamShare } from "../__fixtures__/team-share";
 import type { Fetch } from "../src/oauth";
@@ -362,12 +361,6 @@ test("a viewer opening a model during handover sees the direct share or the new 
 });
 
 describe("Provider prompts on My models", () => {
-  // Build the real starter cards before timing the account requests. The
-  // process caches these across users, never the user-specific prompt.
-  beforeAll(() => {
-    expect(previewOfStarter("sample")?.sheets.length).toBeGreaterThan(0);
-  });
-
   test("configured provider domains show a dismissible opt-in link prompt on My models only for matching unlinked users", async () => {
     await start({
       supabase: null,

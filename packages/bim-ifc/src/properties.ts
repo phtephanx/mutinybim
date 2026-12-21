@@ -1,8 +1,8 @@
 import { BASELINE_PARAMETER_SETS } from "@permitzip/bim-library";
-import { paramUnitBinding, type ParamDef, type ParameterIfc, type Registry } from "@permitzip/bim-kernel";
+import { paramUnitBinding, type IfcKeptMeasure, type IfcKeptProperty, type IfcKeptScalar, type IfcKeptSet, type IfcKeptValue, type ParamDef, type ParameterIfc, type Registry } from "@permitzip/bim-kernel";
 import { parameterUnit, LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
-import { $, int, list, real, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
-import { measureOf, type UnitSet } from "./units";
+import { $, bool, en, int, list, opt, real, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
+import { isRatioMeasure, measureOf, unitTypeOfMeasure, type UnitSet } from "./units";
 
 /**
  * Where each parameter goes in IFC (KERNEL-FOUNDATION §3.2): the registry's
@@ -153,8 +153,29 @@ export class PropertyBag {
     this.qto(setName).set(input.name, input);
   }
 
+  /** Sets an imported element kept from its file (`provenance.ifcSets`), by set name then property name: written where the model writes no value of that name. */
+  readonly keptPsets = new Map<string, Map<string, IfcKeptProperty>>();
+  readonly keptQtos = new Map<string, Map<string, IfcKeptProperty>>();
+
+  /** Keep a set the file gave the element. A property already kept under its set and name stays. */
+  keep(set: IfcKeptSet): void {
+    const into = set.kind === "properties" ? this.keptPsets : this.keptQtos;
+    let m = into.get(set.name);
+    if (!m) into.set(set.name, (m = new Map()));
+    for (const p of set.properties) if (!m.has(p.name)) m.set(p.name, p);
+  }
+
   get empty(): boolean {
-    return this.psets.size === 0 && this.qtos.size === 0;
+    return this.psets.size === 0 && this.qtos.size === 0 && this.keptPsets.size === 0 && this.keptQtos.size === 0;
+  }
+
+  /** How many property sets the bag writes, its own and kept ones together. */
+  get propertySetCount(): number {
+    return new Set([...this.psets.keys(), ...this.keptPsets.keys()]).size;
+  }
+
+  get quantitySetCount(): number {
+    return new Set([...this.qtos.keys(), ...this.keptQtos.keys()]).size;
   }
 
   private pset(name: string): Map<string, PropertyInput> {
@@ -229,14 +250,28 @@ function quantityEntity(g: StepGraph, units: UnitSet, q: PropertyInput & { reado
 export interface WrittenSet {
   readonly name: string;
   readonly ref: StepRef;
+  /**
+   * What names the set's GlobalId: its name, or for a quantity set written beside a property set of the same name
+   * (legal IFC, rare) its name and `(quantities)`, so the two never share one.
+   */
+  readonly key: string;
 }
 
-/** Write a bag's property and quantity sets, sorted by name, each property sorted by name. `guidOf` names each set's GlobalId. */
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Write a bag's property and quantity sets, sorted by name, each property sorted by name; then, in each set, the
+ * kept properties of that set the model wrote no value of the same name for, in the file's order. `guidOf` names
+ * each set's GlobalId from its `key`.
+ */
 export function writeSets(g: StepGraph, units: UnitSet, bag: PropertyBag, guidOf: (setName: string) => string): WrittenSet[] {
   const out: WrittenSet[] = [];
-  for (const [name, props] of [...bag.psets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  const kept = new KeptWriter(g, units);
+  const propertySets = new Set<string>();
+  for (const name of [...new Set([...bag.psets.keys(), ...bag.keptPsets.keys()])].sort(byName)) {
+    const props = bag.psets.get(name) ?? new Map<string, PropertyInput>();
     const items = [...props.values()]
-      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      .sort((a, b) => byName(a.name, b.name))
       .map((p) =>
         p.kind === "enum"
           ? g.add("IFCPROPERTYENUMERATEDVALUE", [str(p.name), $, list(p.values.map((v) => typed("IFCLABEL", str(v)))), $])
@@ -244,11 +279,206 @@ export function writeSets(g: StepGraph, units: UnitSet, bag: PropertyBag, guidOf
             ? g.add("IFCPROPERTYBOUNDEDVALUE", [str(p.name), $, $, $, $, nominal(units, p)])
             : g.add("IFCPROPERTYSINGLEVALUE", [str(p.name), $, nominal(units, p), $]),
       );
-    out.push({ name, ref: g.add("IFCPROPERTYSET", [str(guidOf(name)), $, str(name), $, list(items)]) });
+    for (const [propName, p] of bag.keptPsets.get(name) ?? []) {
+      const ref = props.has(propName) ? null : kept.property(p);
+      if (ref) items.push(ref);
+    }
+    if (items.length === 0) continue;
+    propertySets.add(name);
+    out.push({ name, key: name, ref: g.add("IFCPROPERTYSET", [str(guidOf(name)), $, str(name), $, list(items)]) });
   }
-  for (const [name, qs] of [...bag.qtos].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const items = [...qs.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((q) => quantityEntity(g, units, q));
-    out.push({ name, ref: g.add("IFCELEMENTQUANTITY", [str(guidOf(name)), $, str(name), $, $, list(items)]) });
+  for (const name of [...new Set([...bag.qtos.keys(), ...bag.keptQtos.keys()])].sort(byName)) {
+    const qs = bag.qtos.get(name) ?? new Map<string, PropertyInput & { readonly kind: "number" }>();
+    const items = [...qs.values()].sort((a, b) => byName(a.name, b.name)).map((q) => quantityEntity(g, units, q));
+    for (const [qName, q] of bag.keptQtos.get(name) ?? []) {
+      const ref = qs.has(qName) ? null : kept.property(q);
+      if (ref) items.push(ref);
+    }
+    if (items.length === 0) continue;
+    const key = propertySets.has(name) ? `${name} (quantities)` : name;
+    out.push({ name, key, ref: g.add("IFCELEMENTQUANTITY", [str(guidOf(key)), $, str(name), $, $, list(items)]) });
   }
   return out;
+}
+
+/** Measures whose value is an IFC INTEGER. */
+const INTEGER_MEASURES: ReadonlySet<string> = new Set([
+  "IFCINTEGER", "IFCCOUNTMEASURE", "IFCINTEGERCOUNTRATEMEASURE", "IFCDAYINMONTHNUMBER", "IFCDAYINWEEKNUMBER", "IFCMONTHINYEARNUMBER",
+  "IFCYEARNUMBER", "IFCHOURINDAY", "IFCMINUTEINHOUR", "IFCCARDINALPOINTREFERENCE", "IFCTIMESTAMP",
+]);
+const TRUTH_MEASURES: ReadonlySet<string> = new Set(["IFCBOOLEAN", "IFCLOGICAL"]);
+
+/** The quantity entity of each kind of kept quantity. */
+const KEPT_QUANTITY_ENTITY = {
+  length: "IFCQUANTITYLENGTH",
+  area: "IFCQUANTITYAREA",
+  volume: "IFCQUANTITYVOLUME",
+  weight: "IFCQUANTITYWEIGHT",
+  time: "IFCQUANTITYTIME",
+  count: "IFCQUANTITYCOUNT",
+  number: "IFCQUANTITYNUMBER",
+} as const;
+
+/** A number written as a measure that has a unit, with no unit the file settled for it. */
+const unitless = (m: IfcKeptMeasure, values: readonly (IfcKeptScalar | null | undefined)[]): boolean =>
+  !m.unit && !!m.measure && !!unitTypeOfMeasure(m.measure) && !isRatioMeasure(m.measure) && values.some((x) => typeof x === "number");
+
+/** Whether a kept value holds a number in a unit the file didn't settle (a group: any of its properties). */
+function unsettled(v: IfcKeptValue): boolean {
+  switch (v.kind) {
+    case "single": return unitless(v, [v.value]);
+    case "list": return unitless(v, v.values);
+    case "bounded": return unitless(v, [v.lower, v.upper, v.setPoint]);
+    case "enumerated": return unitless(v, v.values);
+    case "table": return unitless(v.definingMeasure ?? {}, v.defining) || unitless(v.definedMeasure ?? {}, v.defined);
+    case "complex": return false;
+    case "quantity": return !v.unit && v.quantity !== "count" && v.quantity !== "number";
+  }
+}
+
+const SIZE_UNIT_TYPES: ReadonlySet<string> = new Set(["LENGTHUNIT", "AREAUNIT", "VOLUMEUNIT"]);
+/**
+ * Whether a value written this way is a size: its measure type is a length, area or volume measure, or its number
+ * is in a length, area or volume unit (an `IfcReal` the file gave a unit in millimetres is a length).
+ */
+const sizeMeasure = (measure: string | undefined, unit?: string): boolean =>
+  (!!measure && SIZE_UNIT_TYPES.has(unitTypeOfMeasure(measure) ?? "")) || (!!unit && SIZE_UNIT_TYPES.has(measureOf(1, unit).unitType ?? ""));
+
+/** Whether a kept value is a length, an area or a volume: a size, which an edit to the element can make wrong. */
+function isSize(v: IfcKeptValue): boolean {
+  switch (v.kind) {
+    case "single":
+    case "list":
+    case "bounded":
+    case "enumerated":
+      return sizeMeasure(v.measure, v.unit);
+    case "table": return sizeMeasure(v.definingMeasure?.measure, v.definingMeasure?.unit) || sizeMeasure(v.definedMeasure?.measure, v.definedMeasure?.unit);
+    case "complex": return false;
+    case "quantity": return true;
+  }
+}
+
+function withoutSizeProperties(props: readonly IfcKeptProperty[], left: string[]): IfcKeptProperty[] {
+  const out: IfcKeptProperty[] = [];
+  for (const p of props) {
+    if (p.value.kind === "complex") {
+      // Removing a nested size can leave the number of direct children unchanged.
+      const before = left.length;
+      const inner = withoutSizeProperties(p.value.properties, left);
+      if (inner.length > 0) out.push(left.length === before ? p : { ...p, value: { ...p.value, properties: inner } });
+    } else if (isSize(p.value)) left.push(p.name);
+    else out.push(p);
+  }
+  return out;
+}
+
+/**
+ * A kept property set without its lengths, areas and volumes (in a group too), for an element edited since it was
+ * imported: a size the file wrote in a property set (a width, an area, a height) no longer describes it. Null when
+ * nothing is left. `left` gets the names left out.
+ */
+export function keptSetWithoutSizes(set: IfcKeptSet, left: string[]): IfcKeptSet | null {
+  const before = left.length;
+  const properties = withoutSizeProperties(set.properties, left);
+  if (left.length === before) return set;
+  return properties.length > 0 ? { ...set, properties } : null;
+}
+
+/** How many kept properties an export of this graph left out because a number in them has no unit the file settled. */
+export function keptValuesLeftOut(g: StepGraph): number {
+  return KeptWriter.leftOut.get(g) ?? 0;
+}
+
+/**
+ * Writes properties an imported element kept from its file as the file wrote them (`IfcKeptProperty`). A number in a
+ * unit is written in the project's unit of its kind, as the measure the file wrote it as. A number whose unit the file
+ * didn't settle is written as a plain real, so it claims no unit. One enumeration is written once per file.
+ */
+class KeptWriter {
+  private static readonly enumerations = new WeakMap<StepGraph, Map<string, { readonly ref: StepRef; readonly key: string }>>();
+  static readonly leftOut = new WeakMap<StepGraph, number>();
+
+  constructor(private readonly g: StepGraph, private readonly units: UnitSet) {}
+
+  /** The property written, or null when it holds a number whose unit the file didn't settle: no measure would say it truly. */
+  property(p: IfcKeptProperty): StepRef | null {
+    if (unsettled(p.value)) {
+      KeptWriter.leftOut.set(this.g, (KeptWriter.leftOut.get(this.g) ?? 0) + 1);
+      return null;
+    }
+    const { g } = this;
+    const name = str(p.name);
+    const description = opt(p.description);
+    const v = p.value;
+    switch (v.kind) {
+      case "single":
+        return g.add("IFCPROPERTYSINGLEVALUE", [name, description, this.scalar(v.value, v), $]);
+      case "list":
+        return g.add("IFCPROPERTYLISTVALUE", [name, description, list(v.values.map((x) => this.scalar(x, v))), $]);
+      case "bounded": {
+        const at = (x: IfcKeptScalar | undefined): StepValue => (x === undefined ? $ : this.scalar(x, v));
+        return g.add("IFCPROPERTYBOUNDEDVALUE", [name, description, at(v.upper), at(v.lower), $, at(v.setPoint)]);
+      }
+      case "enumerated": {
+        const m = { ...(v.measure ? { measure: v.measure } : {}), ...(v.unit ? { unit: v.unit } : {}) };
+        return g.add("IFCPROPERTYENUMERATEDVALUE", [name, description, list(v.values.map((x) => this.scalar(x, m))), v.enumeration ? this.enumeration(v.enumeration, m) : $]);
+      }
+      case "table":
+        return g.add("IFCPROPERTYTABLEVALUE", [
+          name, description,
+          list(v.defining.map((x) => this.scalar(x, v.definingMeasure ?? {}))),
+          list(v.defined.map((x) => this.scalar(x, v.definedMeasure ?? {}))),
+          opt(v.expression), $, $, v.interpolation ? en(v.interpolation) : $,
+        ]);
+      case "complex": {
+        const items = v.properties.flatMap((q) => this.property(q) ?? []);
+        // A group of quantities is an IfcPhysicalComplexQuantity; its Discrimination is required.
+        return v.properties.length > 0 && v.properties.every((q) => q.value.kind === "quantity")
+          ? g.add("IFCPHYSICALCOMPLEXQUANTITY", [name, description, list(items), str(v.usage ?? ""), $, opt(v.usage)])
+          : g.add("IFCCOMPLEXPROPERTY", [name, description, str(v.usage ?? ""), list(items)]);
+      }
+      case "quantity": {
+        const formula = opt(v.formula);
+        if (v.quantity === "count") {
+          const whole = Math.round(v.value);
+          if (Number.isSafeInteger(whole) && Math.abs(v.value - whole) < 1e-9 && whole >= 0) return g.add("IFCQUANTITYCOUNT", [name, description, $, int(whole), formula]);
+          return g.add("IFCQUANTITYNUMBER", [name, description, $, real(v.value), formula]);
+        }
+        const m = v.unit ? measureOf(v.value, v.unit) : null;
+        if (m) this.units.note(m.unitType);
+        return g.add(KEPT_QUANTITY_ENTITY[v.quantity], [name, description, $, real(m && m.unitType ? m.value : v.value), formula]);
+      }
+    }
+  }
+
+  private scalar(x: IfcKeptScalar | null, m: IfcKeptMeasure): StepValue {
+    if (x === null) return m.measure === "IFCLOGICAL" ? typed("IFCLOGICAL", en("U")) : $;
+    if (typeof x === "boolean") return typed(m.measure && TRUTH_MEASURES.has(m.measure) ? m.measure : "IFCBOOLEAN", bool(x));
+    if (typeof x === "string") return typed(m.measure && !TRUTH_MEASURES.has(m.measure) && !INTEGER_MEASURES.has(m.measure) ? m.measure : "IFCLABEL", str(x));
+    if (m.unit) {
+      const w = measureOf(x, m.unit);
+      if (w.unitType) {
+        this.units.note(w.unitType);
+        const measure = m.measure && unitTypeOfMeasure(m.measure) === w.unitType ? m.measure : w.measure;
+        return typed(measure, real(w.value));
+      }
+    }
+    const measure = m.measure;
+    // A measure with a unit and no settled unit: the number is the file's, in a unit this doesn't know; claim none.
+    if (!measure || (unitTypeOfMeasure(measure) && !isRatioMeasure(measure) && !m.unit)) return typed("IFCREAL", real(x));
+    if (INTEGER_MEASURES.has(measure) && Number.isSafeInteger(x)) return typed(measure, int(x));
+    return typed(INTEGER_MEASURES.has(measure) || TRUTH_MEASURES.has(measure) ? "IFCREAL" : measure, real(x));
+  }
+
+  private enumeration(e: { readonly name: string; readonly choices: readonly IfcKeptScalar[] }, m: IfcKeptMeasure): StepValue {
+    let written = KeptWriter.enumerations.get(this.g);
+    if (!written) KeptWriter.enumerations.set(this.g, (written = new Map()));
+    const key = JSON.stringify([e.choices, m.measure ?? null, m.unit ?? null]);
+    const had = written.get(e.name);
+    // An enumeration's name is unique in a file: one of the same name and other choices can't be written again.
+    if (had) return had.key === key ? had.ref : $;
+    const ref = this.g.add("IFCPROPERTYENUMERATION", [str(e.name), list(e.choices.map((x) => this.scalar(x, m))), $]);
+    written.set(e.name, { ref, key });
+    return ref;
+  }
 }

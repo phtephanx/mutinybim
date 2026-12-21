@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type Command, type ScheduleDefinitionV2, type Vec2 } from "@permitzip/bim-kernel";
-import { RAILING_KIND, encodeRailingPath } from "@permitzip/bim-pack-architecture";
+import { RAILING_KIND } from "@permitzip/bim-pack-architecture";
 
 /**
  * A-1093: a raised deck read two ways a script gets wrong.
@@ -38,23 +38,20 @@ const DECK = rect(0, 0, 28, 18);
 const WELL = rect(16, 4, 22, 14);
 const DECK_TOP_MM = Math.round(30 * IN);
 
-const loop = (corners: readonly Vec2[]): Vec2[] => [...corners, corners[0]!];
-
 function railing(elementId: string, corners: readonly Vec2[], style: "picket" | "glass", mark: string): Command {
   return {
     type: "create_element",
     elementId,
     levelId: "L1",
     kind: RAILING_KIND,
-    // A closed loop is placed from its first corner to its last different one; its path closes it.
-    placement: { kind: "line", start: corners[0]!, end: corners[corners.length - 1]! },
+    // A closed loop travels as its corners, the first not repeated: a polyline placement, as building.railing sends it.
+    placement: { kind: "polyline", points: [...corners], closed: true },
     size: { heightMm: Math.round(42 * IN) },
     values: {
       "architecture.railing_style": style,
       "architecture.railing_height_mm": Math.round(42 * IN),
       "architecture.post_spacing_mm": Math.round(6 * FT),
       "architecture.base_offset_mm": DECK_TOP_MM,
-      "architecture.railing_path": encodeRailingPath(loop(corners)),
       mark,
     },
   };

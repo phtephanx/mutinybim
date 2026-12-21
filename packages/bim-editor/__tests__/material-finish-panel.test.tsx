@@ -262,8 +262,9 @@ describe('MaterialFinishPanel', () => {
     }
     const expectedTotalMm = Math.round(layerSetThicknessMm(expectedSet))
     const expectedThermal = assemblyThermalSummary(expectedSet)
+    expect(expectedThermal.complete).toBe(true)
     expect(screen.getByTestId('material-layer-thickness')).toHaveTextContent(`${expectedTotalMm} mm`)
-    expect(screen.getByTestId('material-layer-rvalue')).toHaveTextContent(`R-${expectedThermal.rImperial.toFixed(1)}`)
+    expect(screen.getByTestId('material-layer-rvalue')).toHaveTextContent(`R-${expectedThermal.rImperial!.toFixed(1)}`)
   })
 
   it('overrides Exterior and Interior face materials on a wall and Top and Bottom faces on a slab', () => {

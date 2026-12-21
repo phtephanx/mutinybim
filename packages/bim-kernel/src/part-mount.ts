@@ -59,9 +59,11 @@ export function mountedGeometry(prims: readonly ResolvedPrimitive[], mount: Part
         // Stood on its side, it lies along x: (u, v, t) → (−t, v, u), so its outline becomes the cross-section.
         return { kind: "lying_extrusion", section: p.profile.map((q) => ({ y: q.y, z: q.x })), x: -(p.z + p.height), length: p.height, ...mat };
       }
-      case "lying_extrusion":
-        // Never in a type's own geometry (only made here); kept as it is.
-        return p;
+      case "lying_extrusion": {
+        // A type's `oriented_extrusion`: its own frame turned with the part (a mount is a turn about the part's point).
+        const f = p.frame ?? { x: [1, 0, 0] as Vec3, y: [0, 1, 0] as Vec3, z: [0, 0, 1] as Vec3 };
+        return { ...p, frame: { x: mountPoint(mount, f.x), y: mountPoint(mount, f.y), z: mountPoint(mount, f.z) } };
+      }
     }
   });
 }

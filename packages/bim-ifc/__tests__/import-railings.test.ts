@@ -5,8 +5,8 @@
  * rails; a file gives only the railing's shape, and that drawing would never match it. So a railing the railing class
  * doesn't take (no predefined type, a handrail, a balustrade) comes in through the generic model when it is exactly
  * one box, upright prism or cylinder, keeps its class and predefined type, and is written back as an IfcRailing. One
- * the class takes (GUARDRAIL) stays linked, saying what is missing. Anything not exactly one solid stays linked as
- * before, with the generic model's reason.
+ * the class takes (GUARDRAIL) stays linked, saying what is missing. A railing of several exact solids comes in as all
+ * of them (import-railing-pieces.test.ts); one with a piece that isn't one stays linked, saying which.
  *
  * Fails on main: every railing stays linked as "Railings can't be edited here yet" or as no class taking it, and an
  * IFC2X3 railing's own predefined type wasn't read.
@@ -104,14 +104,15 @@ describe("importIfc: a railing comes in as its exact pieces", () => {
     expect(linkedReasons(plan)).toEqual([{ reason: GUARDRAIL_LINKED, count: 1 }]);
   });
 
-  it("one that isn't exactly one solid stays linked with the generic model's reason", () => {
+  it("one with a piece that isn't an exact solid stays linked, saying which (several exact solids: import-railing-pieces.test.ts)", () => {
     const t = start();
-    // A panel and a post: two solids.
-    railing(t, "$", undefined, t.body([t.extrude(t.rect(2450, 14), 800), t.extrude(t.rect(50, 50, [1300, 0]), 1100)]));
+    // A panel and a round tube swept along a path.
+    const path = t.add("IFCPOLYLINE", `(#${t.pt(0, 0, 900)},#${t.pt(2450, 0, 900)})`);
+    railing(t, "$", undefined, t.body([t.extrude(t.rect(2450, 14), 800), t.add("IFCSWEPTDISKSOLID", `#${path},20.,$,$,$`)]));
     const plan = importIfc(t.text(), opts);
     expect(ofKind(plan.records, "part")).toEqual([]);
     expect(plan.report.stayLinked).toBe(1);
-    expect(linkedReasons(plan).map((r) => r.reason)).not.toContain("Railings can't be edited here yet");
+    expect(linkedReasons(plan)).toEqual([{ reason: "one of its 2 pieces is a round tube swept along a path", count: 1 }]);
   });
 
   it("a user-defined railing stays linked: its label isn't kept on export", () => {

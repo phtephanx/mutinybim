@@ -13,6 +13,9 @@ import {
   executeCommand,
   frameForViewport,
   layoutSheet,
+  sheetDrawingArea,
+  sheetViewportOverhangs,
+  viewTitleBubbleCenter,
   toDocumentRecord,
   viewportHasTitle,
   viewportTitleLayout,
@@ -58,6 +61,49 @@ function withTitle(title: ViewportTitle): ModelState {
 describe("viewport title types", () => {
   const base = run(placed, () => true);
   const usualLines = wideLines(base);
+
+  it("keeps the title and its pick area inside the sheet when a fitted plan's empty margin extends past the left edge", () => {
+    const model = run([
+      placed[0]!,
+      {
+        type: "add_architecture", levelId: "L1", openings: [], rooms: [], casework: [],
+        walls: [{ wallId: "w", start: { x: 0, y: 0 }, end: { x: 15000, y: 4800 }, heightMm: 3000, thicknessMm: 150 }],
+      },
+      { type: "create_view", viewId: "v-1", name: "Assembly plan", viewType: "floor_plan", props: { level: "Level 1", scale: 24 } },
+      placed[2]!,
+      { type: "place_viewport", viewportId: "vp-1", sheetId: "sh-1", viewId: "v-1", center: { x: 400, y: 250 } },
+    ], () => true);
+    const vp = model.elements["vp-1"];
+    const sheet = model.elements["sh-1"];
+    const view = model.elements["v-1"];
+    if (vp?.kind !== "viewport" || view?.kind !== "view" || sheet?.kind !== "sheet") throw new Error("Missing placed view");
+    const frame = frameForViewport(model, vp, view);
+    const left = frame.center.x - frame.size.x / 2;
+    // A 625 mm wall fits. The extra 127 mm on both ends of the fitted crop does not.
+    expect(left).toBeCloseTo(-39.5);
+    expect(sheetViewportOverhangs(model, sheet.id)).toHaveLength(1);
+    const layout = viewportTitleLayout(frame, vp, view.name, false);
+    const edge = sheetDrawingArea(sheet).min.x;
+    expect(layout.left).toBeCloseTo(edge);
+    expect(layout.titleOffsetMm).toEqual({ x: edge - left, y: 0 });
+    expect(layout.hitRect.x).toBeGreaterThan(12.7);
+    expect(viewTitleBubbleCenter(frame)).toEqual(viewportTitleLayout(frame, vp, view.name, true).bubbleCenter);
+    const scene = buildSheetSceneFor(model, sheet.id, { projectName: "P" });
+    expect(scene.primitives).toContainEqual(expect.objectContaining({
+      kind: "text", text: "1  ASSEMBLY PLAN", at: { x: layout.textX, y: layout.titleY },
+    }));
+    expect(layout.northArrowCenter.x).toBeCloseTo(layout.ruleEndX + 14);
+    expect(scene.primitives.some(p => p.kind === "text" && p.text === "N" && p.at.x === layout.northArrowCenter.x)).toBe(true);
+
+    // Explicit offsets stay relative to the actual frame, including after a manual move.
+    const moved = viewportTitleLayout(frame, { titleOffsetMm: { x: 100, y: -9 }, northArrowOffsetMm: { x: 3, y: 5 } }, view.name, false);
+    expect(moved.titleOffsetMm).toEqual({ x: 100, y: -9 });
+    expect(moved.left).toBeCloseTo(left + 100);
+    expect(moved.titleY).toBeCloseTo(layout.titleY - 9);
+    expect(moved.northArrowCenter.x).toBeCloseTo(moved.ruleEndX + 14 + 3);
+    expect(moved.northArrowCenter.y).toBeCloseTo(moved.titleY + 7 + 5);
+    expect(viewportTitleLayout(frame, { titleOffsetMm: { x: 0, y: 0 } }, view.name, false).left).toBeCloseTo(left);
+  });
 
   it("prints the usual title until one is chosen", () => {
     const open = sheetTexts(base);

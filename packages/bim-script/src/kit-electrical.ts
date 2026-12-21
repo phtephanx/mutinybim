@@ -1,8 +1,10 @@
 import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME } from "@permitzip/bim-calc";
+import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
 import type { DemandProfileItem } from "@permitzip/bim-library";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { powerScenario } from "./kit-power-scenario";
@@ -22,6 +24,7 @@ export type { PowerScenarioDevice, PowerScenarioConnection, PowerScenarioSpec, P
  */
 
 export type LuminaireEmergencyMode = "none" | "battery_pack" | "generator_circuit" | "inverter";
+export type LuminaireEmergencyRole = "luminaire" | "emergency_heads" | "exit_sign";
 export type PhotometricOverlayMode = "off" | "normal" | "egress" | "site";
 
 export interface ExteriorPhotometricsSpec {
@@ -63,8 +66,14 @@ export interface LuminaireIesSpec {
   readonly emergencyLumens?: number;
   /** Emergency ballast/driver factor in [0, 1]. */
   readonly emergencyBallastFactor?: number;
+  /** Supported minutes on the stated source at connected load. */
+  readonly emergencyRuntimeMin?: number;
+  /** Minimum fraction of initial emergency output through that duration, in [0, 1]. */
+  readonly emergencyEndFactor?: number;
   /** Explicitly mark luminaire as an emergency egress fixture. */
   readonly egressFixture?: boolean;
+  /** What it does in an emergency, stated rather than read from its name: `"luminaire"`, `"emergency_heads"` (light the floor on power failure only) or `"exit_sign"` (lights no floor). */
+  readonly emergencyRole?: LuminaireEmergencyRole;
   /** Lamp Lumen Depreciation factor (default 0.90). */
   readonly lld?: number;
   /** Luminaire Dirt Depreciation factor (default 0.92). */
@@ -185,6 +194,29 @@ export interface EgressLightingCheckSpec {
   }[];
   /** Evaluate only explicit `egressPaths`, skipping auto-derived corridor/stair/exit-discharge zones. */
   readonly explicitOnly?: boolean;
+  /**
+   * Which doors get an exit discharge pad. `"designated"`: the doors whose Designated exit (Openings) value is Yes, read
+   * from the doors in the script's reads (list `"opening"` in `reads.kinds`). An id list: those doors. A listed door that
+   * isn't an exterior ground-floor door is reported as not checked. Absent: every exterior ground-floor door.
+   */
+  readonly exitDoors?: "designated" | readonly string[];
+}
+
+/** The Openings add-on's stored Yes/No "Designated exit" door value (`openings.egress_door`). Only an authored Yes counts. */
+const DESIGNATED_EXIT_KEY = "openings.egress_door";
+
+function designatedExitDoors(ctx: ScriptContext): string[] {
+  return ctx.model
+    .ofKind("opening")
+    .filter((el) => {
+      if (el.kind !== "opening" || el.openingType !== "door") return false;
+      const value = el.values?.[DESIGNATED_EXIT_KEY];
+      if (value == null || (typeof value === "string" && !value.trim())) return false;
+      if (typeof value !== "boolean") throw new Error(`Door ${el.mark || el.id} has an unreadable Designated exit value. Set it to Yes or No before checking egress lighting.`);
+      return value;
+    })
+    .map((el) => el.id)
+    .sort();
 }
 
 export interface PhotometricOverlaySpec {
@@ -298,6 +330,7 @@ export interface NodeDemandProfileSpec {
 }
 
 export const electrical = {
+  schoolLightingMinimum2020,
   powerScenario,
   comparePowerVariants,
   /** Review the selected saved fixture distributions and aiming, without exporting any IES text. */
@@ -400,7 +433,10 @@ export const electrical = {
     if (spec.emergencyMode !== undefined) values["electrical.emergency_mode"] = spec.emergencyMode;
     if (spec.emergencyLumens !== undefined) values["electrical.emergency_lumens"] = spec.emergencyLumens;
     if (spec.emergencyBallastFactor !== undefined) values["electrical.emergency_ballast_factor"] = spec.emergencyBallastFactor;
+    if (spec.emergencyRuntimeMin !== undefined) values["electrical.emergency_runtime_min"] = spec.emergencyRuntimeMin;
+    if (spec.emergencyEndFactor !== undefined) values["electrical.emergency_end_factor"] = spec.emergencyEndFactor;
     if (spec.egressFixture !== undefined) values["electrical.egress_fixture"] = spec.egressFixture;
+    if (spec.emergencyRole !== undefined) values["electrical.emergency_role"] = spec.emergencyRole;
     if (spec.lld !== undefined) values["electrical.lld"] = spec.lld;
     if (spec.ldd !== undefined) values["electrical.ldd"] = spec.ldd;
     if (spec.llf !== undefined) values["electrical.llf"] = spec.llf;
@@ -409,11 +445,7 @@ export const electrical = {
     if (Object.keys(values).length === 0) return;
     if (elementIds.length === 0) return;
 
-    ctx.edit({
-      type: "set_element_values",
-      elementIds,
-      values,
-    });
+    editElementValues(ctx, elementIds, values);
 
     // Keep control-wiring `emergency` / `emergency_mode` instance params in sync when declared on the part type
     if (spec.emergencyMode !== undefined) {
@@ -534,6 +566,7 @@ export const electrical = {
       ...(p.polyline ? { polyline: p.polyline.map((pt) => ({ x: asMm(pt.x), y: asMm(pt.y) })) } : {}),
       ...(p.widthFt !== undefined ? { widthFt: p.widthFt } : {}),
     }));
+    const exitDoorIds = spec.exitDoors === "designated" ? designatedExitDoors(ctx) : spec.exitDoors;
     const result = ctx.calc({
       calc: "electrical.photometrics_egress",
       inputs: {
@@ -546,6 +579,7 @@ export const electrical = {
         ...(spec.battery90MinDerate !== undefined ? { battery90MinDerate: spec.battery90MinDerate } : {}),
         ...(egressPaths !== undefined ? { egressPaths } : {}),
         ...(spec.explicitOnly !== undefined ? { explicitOnly: spec.explicitOnly } : {}),
+        ...(exitDoorIds !== undefined ? { exitDoorIds } : {}),
       },
     });
     return result as T;

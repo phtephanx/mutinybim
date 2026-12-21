@@ -16,6 +16,7 @@ import {
   builtinPartType,
   executeCommand,
   isPumpedSegment,
+  resolveConnectors,
   validateModel,
   withUpgradePolicy,
   type ModelState,
@@ -226,5 +227,66 @@ describe("Wave 3 M1 script kit (#839 pumped routing + #871 damper flow pass-thro
     expect(seg(model, "sa-s1").flow).toBe(600);
     expect(seg(model, "fd1-cut-s1").flow).toBe(600);
     expect(validateModel(model)).toEqual([]);
+  });
+});
+
+describe("round duct dampers on vertical runs", () => {
+  function damperRun(custom = false, short = false) {
+    return defineScript({
+      kind: "route", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const common = { level: "L1", domain: "duct" as const, size: routes.round(units.in(6)), system: { id: "supply", kind: "supply_air" as const, name: "Supply" } };
+        const point = (x: number, height: number) => ({ x: units.mm(x), y: units.mm(0), height: units.mm(height) });
+        const level = routes.along(ctx, { ...common, id: "level", height: units.mm(3000), points: [point(0, 3000), point(2000, 3000)] });
+        const horizontal = mechanical.placeDamper(ctx, { segment: level.segment(1), id: "level-vd" });
+        for (const [id, x, start, end] of [["rise", 3000, 2000, 4000], ["drop", 4000, 4000, 2000], ["flip", 5000, 2000, 4000]] as const) {
+          const duct = routes.along(ctx, { ...common, id, height: units.mm(start), points: [point(x, start), point(x, short ? start + 200 : end)] });
+          mechanical.placeDamper(ctx, { segment: duct.segment(1), id: id + "-vd", flip: id === "flip", ...(custom ? { typeId: horizontal.typeId } : {}) });
+        }
+      },
+    });
+  }
+
+  test("the inline body and both ports follow the duct axis, with distinct types for opposite flow", async () => {
+    const { model } = await runAndApply(baseModel(), damperRun());
+    expect(seg(model, "level-s1").end.x).toBe(925);
+    for (const [id, near, far, inlet] of [["rise", 2925, 3075, "in"], ["drop", 3075, 2925, "in"], ["flip", 2925, 3075, "out"]] as const) {
+      const lead = seg(model, id + "-s1");
+      expect(lead.end.z).toBe(near);
+      expect(lead.links.end).toMatchObject({ elementId: id + "-vd-part", port: inlet });
+      expect(seg(model, id + "-vd-cut-s1").start.z).toBe(far);
+      const part = model.elements[id + "-vd-part"];
+      if (part?.kind !== "part") throw new Error("Missing damper");
+      const type = model.elements[part.typeId];
+      if (type?.kind !== "part_type") throw new Error("Missing damper type");
+      expect(type.definition.geometry[0]).toMatchObject({ kind: "cylinder", axis: "z" });
+      expect(type.definition.typeValues.damper_kind).toBe("volume");
+    }
+    expect(validateModel(model)).toEqual([]);
+  });
+
+  test("changing a shared length cannot silently move a connected face off its duct", async () => {
+    const { model } = await runAndApply(baseModel(), damperRun());
+    for (const id of ["rise-vd-part", "drop-vd-part", "level-vd-part"]) {
+      const part = model.elements[id];
+      if (part?.kind !== "part") throw new Error("Missing damper");
+      const type = model.elements[part.typeId];
+      if (type?.kind !== "part_type") throw new Error("Missing damper type");
+      const longer = { ...type.definition, typeValues: { ...type.definition.typeValues, length: 300 } };
+      const axis = id === "level-vd-part" ? 0 : 2;
+      expect(resolveConnectors(longer).map((c) => c.position[axis])).toEqual(id === "drop-vd-part" ? [150, -150] : [-150, 150]);
+      const edit = executeCommand(model, { type: "set_parameters", id, scope: "type", values: { length: 300 } });
+      expect(edit).toMatchObject({ ok: false, error: { code: "disconnected" } });
+      expect(type.definition.typeValues.length).toBe(150);
+    }
+    expect(validateModel(model)).toEqual([]);
+  });
+
+  test("a drop still needs enough straight duct on both sides", async () => {
+    await expect(runAndApply(baseModel(), damperRun(false, true))).rejects.toThrow(/can't fit anywhere.*Reroute.*at least 1'-5 3\/4"/);
+  });
+
+  test("a caller-specified level pair is still refused on a vertical run", async () => {
+    await expect(runAndApply(baseModel(), damperRun(true))).rejects.toThrow(/connectors line up level/);
   });
 });

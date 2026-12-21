@@ -21,8 +21,10 @@ import {
   allMaterials,
   allVisualAssets,
   asElementId,
+  assemblyMissingLayerWords,
   assemblyThermalSummary,
   boxOf,
+  cameraPoseHeightMm,
   canonicalJson,
   containsPoint,
   dayOfYearFromMonthDay,
@@ -48,6 +50,7 @@ import {
   SITE_IMAGERY_MAX_URI_CHARS,
   buildSiteImageryDrapeFromGeoBounds,
   buildSiteImageryDrapeFromProjectedBounds,
+  demSurfaceProperties,
   ingestDemGridToLocalPoints,
   prepareSiteMassingImport,
   mergeSiteMassing,
@@ -80,6 +83,7 @@ import {
   type Space,
   type Vec2,
   STILL_RESOLUTION_PRESETS,
+  cameraPathDurationSec,
   cameraPathSchema,
   flythroughSchema,
   flythroughSummary,
@@ -96,6 +100,7 @@ import {
   type StillRenderSpec,
   type StillResolutionPreset,
   type View3dCamera,
+  type WalkProfile,
   type ViewAtmosphere,
   type ViewLightingPreset,
   type VisualAssetBoundsMm,
@@ -104,14 +109,26 @@ import {
   type VisualAssetFilter,
 } from "@permitzip/bim-kernel";
 import {
-  extractExportScene,
-  writeGlb,
+  exportGlb,
   type ExportDetail,
-  type ExportMeshScene,
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
 import { convert, measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import {
+  RENDER_QUALITY_NOTE,
+  RENDER_QUALITY_TIER,
+  flythroughFrameCount,
+  presentationRenderIssue,
+  presentationRenderSchema,
+  renderAtmosphere,
+  renderTargetFor,
+  renderWork,
+  type PresentationRenderJob,
+  type RenderLightInput,
+  type RenderStillJob,
+} from "./render-job";
+import { editElementValues } from "./output";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { mayBeScriptContext, onWorking, onWorkingIfAny, sliceOf } from "./working";
@@ -286,6 +303,8 @@ export interface MaterialFilter {
   readonly pattern?: MaterialPattern;
   /** Case-insensitive substring filter over material id, name, category, or pattern. */
   readonly query?: string;
+  /** `true`: only self-lit materials (an `emissive` colour; `emissiveIntensity` is how bright they draw). */
+  readonly emissive?: boolean;
 }
 
 /** Per-face material assignments written by `rendering(ctx).setFaceMaterials(...)`. */
@@ -354,6 +373,8 @@ export interface RealisticViewSpec {
 
 /** Eye-level walkthrough camera preset centered inside a room or space. */
 export interface WalkthroughPresetSpec {
+  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */
+  readonly walkProfile?: { readonly bands: readonly Measure[]; readonly maxStep: Measure };
   /** Optional explicit view id; generated deterministically via `ctx.id("view3d")` when omitted. */
   readonly id?: string;
   /** Target room or space element id. */
@@ -435,8 +456,14 @@ export interface RenderingLayerSetInfo {
   readonly id: string;
   readonly name: string;
   readonly totalThicknessMm: number;
-  readonly rImperial: number;
-  readonly uValueImperial: number;
+  /** Air-film-to-air-film R-value, hr·ft²·°F/Btu. Null when a layer has no thermal conductivity (see `missingThermal`). */
+  readonly rImperial: number | null;
+  /** U-factor, Btu/(hr·ft²·°F). Null when a layer has no thermal conductivity (see `missingThermal`). */
+  readonly uValueImperial: number | null;
+  /** True when every layer's material has a thermal conductivity, so R and U are computed from all of them. */
+  readonly thermalComplete: boolean;
+  /** Each layer that stops the R-value, in words ("layer 3 architecture.concrete has no thermal conductivity"). */
+  readonly missingThermal: readonly string[];
   readonly exteriorMaterialId?: string;
   readonly interiorMaterialId?: string;
   readonly layers: readonly MaterialLayer[];
@@ -626,6 +653,10 @@ export interface RenderingKit {
   stillSpec(spec?: StillSpecInput): StillRenderSpec;
   /** Validate and build a smooth multi-keyframe Catmull-Rom `CameraPath` for flythrough previews and video/frame recording. */
   cameraPath(spec: CameraPathSpecInput): CameraPath;
+  /** Render a final still on the server from the saved revision (path traced, PNG) and save it as an export file with a download link. */
+  renderStill(spec?: RenderStillSpec): RenderJobInfo;
+  /** Render a camera path on the server as a ZIP of PNG frames (path traced), saved as an export file with a download link. */
+  renderFlythrough(spec: RenderFlythroughSpec): RenderJobInfo;
   /** Save a presentation flythrough (shots, captions, title cards, soundtrack) as a 3D view Render Export lists and exports. Returns the view id. */
   saveFlythrough(spec: FlythroughSpecInput): string;
   /** The model's saved flythroughs, with their shots, captions, title cards and soundtrack. */
@@ -680,7 +711,7 @@ export interface ImportSiteDemGridOptions {
   readonly name?: string;
   /** Surface role (`"existing"` | `"proposed"`, default `"existing"`). */
   readonly role?: "existing" | "proposed";
-  /** Maximum grid samples along each axis (default 24). */
+  /** Maximum samples per axis for untagged grids (default 24). Tagged grids keep every sample. */
   readonly maxGridDim?: number;
 }
 
@@ -768,6 +799,84 @@ export interface CameraPathSpecInput {
   readonly keyframes: readonly CameraPathKeyframeInput[];
 }
 
+/**
+ * A final still the server renders (`rendering.renderStill`). Name a saved 3D
+ * view, give an eye and target, or pass `rendering.stillSpec(...)`'s result.
+ * Light comes from the view, then `atmosphere`, then the light fields.
+ */
+export interface RenderStillSpec extends RenderLightInput {
+  /** A saved 3D view (id or name): its camera, 3D box and light. */
+  readonly view?: string;
+  /** Same as `view` (the field `stillSpec` returns). */
+  readonly viewId?: string;
+  readonly preset?: StillResolutionPreset;
+  /** Pixels (default 1280 × 720). */
+  readonly width?: number;
+  readonly height?: number;
+  /** Samples per pixel (default 32; more is smoother and slower). */
+  readonly samples?: number;
+  /** Indirect light bounces (default 2). */
+  readonly bounces?: number;
+  readonly eye?: readonly [Measure, Measure, Measure];
+  readonly target?: readonly [Measure, Measure, Measure];
+  /** Camera in model millimetres (the fields `stillSpec` returns). */
+  readonly eyeMm?: { readonly x: number; readonly y: number; readonly z: number };
+  readonly targetMm?: { readonly x: number; readonly y: number; readonly z: number };
+  readonly fovDeg?: number;
+  readonly atmosphere?: ViewAtmosphere;
+  /** Name on the file row (default: the view's name, or "Still"). */
+  readonly label?: string;
+  readonly fileName?: string;
+  /** Same as `fileName` (the field `stillSpec` returns). */
+  readonly filename?: string;
+  /** The server writes PNG only. */
+  readonly format?: StillRenderFormat;
+  /** The server path traces; only `"viewer.pathtracer"` is accepted. */
+  readonly backendId?: StillRenderBackendId;
+  /** Ignored for PNG (accepted so a `stillSpec` result passes as is). */
+  readonly quality?: number;
+}
+
+/** A flythrough the server renders as a ZIP of PNG frames (`rendering.renderFlythrough`). */
+export interface RenderFlythroughSpec extends RenderLightInput {
+  /** The camera path: `rendering.cameraPath(...)`'s result or its spec. */
+  readonly path: CameraPath | CameraPathSpecInput;
+  /** A saved 3D view (id or name) whose 3D box and light the frames use. */
+  readonly view?: string;
+  readonly preset?: StillResolutionPreset;
+  /** Frame pixels (default 640 × 360). */
+  readonly width?: number;
+  readonly height?: number;
+  /** Samples per pixel per frame (default 4). */
+  readonly samples?: number;
+  /** Indirect light bounces (default 2). */
+  readonly bounces?: number;
+  /** Frames per second of the sequence (default 12). */
+  readonly fps?: number;
+  readonly atmosphere?: ViewAtmosphere;
+  readonly label?: string;
+  readonly fileName?: string;
+}
+
+/** What a queued render will make: its export row's label and target, its size and cost, and its quality tier. */
+export interface RenderJobInfo {
+  readonly label: string;
+  readonly target: "still" | "flythrough";
+  /** The saved 3D view it frames, or null. */
+  readonly viewId: string | null;
+  readonly width: number;
+  readonly height: number;
+  readonly samples: number;
+  readonly bounces: number;
+  readonly frames: number;
+  readonly fps: number | null;
+  readonly durationSec: number | null;
+  /** width × height × samples × frames. */
+  readonly pixelSamples: number;
+  readonly qualityTier: typeof RENDER_QUALITY_TIER;
+  readonly note: string;
+}
+
 /** One shot of a saved flythrough: a saved 3D view to frame it from, or an explicit eye and target. */
 export interface FlythroughShotInput {
   /** A saved 3D view (id or name): its camera frames the shot and its atmosphere lights it. */
@@ -847,9 +956,52 @@ export interface SavedFlythroughInfo {
   readonly soundtrack?: FlythroughSoundtrackInput;
 }
 
+const RENDER_STILL_OPTIONS = knownOptionKeys<RenderStillSpec>({
+  view: true,
+  viewId: true,
+  preset: true,
+  width: true,
+  height: true,
+  samples: true,
+  bounces: true,
+  eye: true,
+  target: true,
+  eyeMm: true,
+  targetMm: true,
+  fovDeg: true,
+  atmosphere: true,
+  label: true,
+  fileName: true,
+  filename: true,
+  format: true,
+  backendId: true,
+  quality: true,
+  lighting: true,
+  timeOfDay: true,
+  dayOfYear: true,
+  exposure: true,
+});
+const RENDER_FLYTHROUGH_OPTIONS = knownOptionKeys<RenderFlythroughSpec>({
+  path: true,
+  view: true,
+  preset: true,
+  width: true,
+  height: true,
+  samples: true,
+  bounces: true,
+  fps: true,
+  atmosphere: true,
+  label: true,
+  fileName: true,
+  lighting: true,
+  timeOfDay: true,
+  dayOfYear: true,
+  exposure: true,
+});
 const MATERIAL_FILTER_OPTIONS = knownOptionKeys<MaterialFilter>({
   pattern: true,
   query: true,
+  emissive: true,
 });
 
 const LAYER_SET_FILTER_OPTIONS = knownOptionKeys<LayerSetFilter>({
@@ -942,7 +1094,13 @@ const REALISTIC_VIEW_OPTIONS = knownOptionKeys<RealisticViewSpec>({
   discipline: true,
 });
 
+const WALK_PROFILE_OPTIONS = knownOptionKeys<NonNullable<WalkthroughPresetSpec["walkProfile"]>>({
+  bands: true,
+  maxStep: true,
+});
+
 const WALKTHROUGH_PRESET_OPTIONS = knownOptionKeys<WalkthroughPresetSpec>({
+  walkProfile: true,
   id: true,
   roomId: true,
   roomName: true,
@@ -1469,6 +1627,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     return all
       .filter((m) => {
         if (filter?.pattern !== undefined && m.pattern !== filter.pattern) return false;
+        if (filter?.emissive !== undefined && (m.emissive !== undefined) !== filter.emissive) return false;
         if (query) {
           const hay = `${m.id} ${m.name} ${m.category ?? ""} ${m.pattern ?? ""}`.toLowerCase();
           if (!hay.includes(query)) return false;
@@ -1491,8 +1650,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       id: set.id,
       name: set.name ?? set.id,
       totalThicknessMm: Math.round(layerSetThicknessMm(set) * 100) / 100,
-      rImperial: Math.round(thermal.rImperial * 100) / 100,
-      uValueImperial: Math.round(thermal.uValueImperial * 1000) / 1000,
+      rImperial: thermal.rImperial === null ? null : Math.round(thermal.rImperial * 100) / 100,
+      uValueImperial: thermal.uValueImperial === null ? null : Math.round(thermal.uValueImperial * 1000) / 1000,
+      thermalComplete: thermal.complete,
+      missingThermal: thermal.missingLayers.map(assemblyMissingLayerWords),
       ...(outer ? { exteriorMaterialId: outer } : {}),
       ...(inner ? { interiorMaterialId: inner } : {}),
       layers: set.layers,
@@ -1602,21 +1763,13 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   function setMaterial(elementIds: string | readonly string[], materialId: string): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterial");
     const resolved = requireMaterial(ctx, materialId, "rendering.setMaterial");
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values: { [MATERIAL_ID_KEY]: resolved.id },
-    });
+    editElementValues(ctx, ids, { [MATERIAL_ID_KEY]: resolved.id });
   }
 
   function setLayerSet(elementIds: string | readonly string[], layerSetId: string | null): void {
     const ids = normalizeElementIds(elementIds, "rendering.setLayerSet");
     if (layerSetId === null) {
-      ctx.edit({
-        type: "set_element_values",
-        elementIds: ids,
-        values: { [MATERIAL_LAYER_SET_KEY]: null },
-      });
+      editElementValues(ctx, ids, { [MATERIAL_LAYER_SET_KEY]: null });
       return;
     }
     const trimmed = layerSetId.trim();
@@ -1633,11 +1786,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
         `rendering.setLayerSet: unknown layer set "${layerSetId}". Registered layer sets include: ${available || "(none)"}.`,
       );
     }
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values: { [MATERIAL_LAYER_SET_KEY]: found.id },
-    });
+    editElementValues(ctx, ids, { [MATERIAL_LAYER_SET_KEY]: found.id });
   }
 
   function setFaceMaterials(elementIds: string | readonly string[], faces: FaceMaterialsSpec): void {
@@ -1675,11 +1824,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       );
     }
 
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values,
-    });
+    editElementValues(ctx, ids, values);
   }
 
   function attachVisualAsset(partTypeId: string, asset: VisualAssetSpec): void {
@@ -1764,6 +1909,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   }
 
   function realisticView(spec: RealisticViewSpec): string {
+    return savePerspective(spec);
+  }
+
+  function savePerspective(spec: RealisticViewSpec, walkProfile?: WalkProfile): string {
     assertKnownOptions(spec, REALISTIC_VIEW_OPTIONS, "rendering.realisticView");
     const cleanName = typeof spec.name === "string" ? spec.name.trim() : "";
     if (!cleanName) {
@@ -1810,6 +1959,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       type: "set_3d_view_camera",
       viewId,
       camera,
+      ...(walkProfile ? { walkProfile } : {}),
       projection: "perspective",
     });
 
@@ -1859,7 +2009,17 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     const targetYMm = plan.center.y + Math.sin(rad) * plan.lookDistMm;
     const viewName = spec.name?.trim() || `Walkthrough - ${plan.label}`;
 
-    return realisticView({
+    const body = spec.walkProfile;
+    if (body !== undefined && (!body || !Array.isArray(body.bands) || body.bands.length > 16)) {
+      throw new ScriptRunError("rendering.walkthroughPreset: provide 1 to 16 walkProfile bands.");
+    }
+    if (body) assertKnownOptions(body, WALK_PROFILE_OPTIONS, "rendering.walkthroughPreset walkProfile");
+    const profile = body && {
+      eyeHeightMm,
+      bandsMm: body.bands.map(h => mm(h, "rendering.walkthroughPreset probe")),
+      maxStepMm: mm(body.maxStep, "rendering.walkthroughPreset maxStep"),
+    };
+    return savePerspective({
       ...(spec.id !== undefined ? { id: spec.id } : {}),
       name: viewName,
       eye: [measure("length", plan.center.x, "mm"), measure("length", plan.center.y, "mm"), measure("length", eyeZMm, "mm")],
@@ -1872,7 +2032,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       ...(spec.atmosphere !== undefined ? { atmosphere: spec.atmosphere } : {}),
       ...(plan.levelName !== undefined ? { level: plan.levelName } : {}),
       ...(spec.discipline !== undefined ? { discipline: spec.discipline } : {}),
-    });
+    }, profile);
   }
 
   function exportGlbSummary(opts: ExportGlbSummaryOptions & { readonly includeBase64: false }): GlbExportSummaryWithoutBase64;
@@ -1908,11 +2068,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     }
 
     return onWorking(ctx, "rendering.exportGlbSummary", (model) => {
-      const scene: ExportMeshScene = extractExportScene(model, scope, {
+      const { bytes: glbBytes, scene } = exportGlb(model, scope, {
         detail,
         ...(opts?.centerAtOrigin !== undefined ? { centerAtOrigin: opts.centerAtOrigin } : {}),
       });
-      const glbBytes = writeGlb(scene);
       const baseSummary = {
         bytes: glbBytes.byteLength,
         nodeCount: scene.nodes.length,
@@ -2169,6 +2328,130 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     return parsed.data;
   }
 
+  function renderView(ref: string | undefined, caller: string): ViewElement | null {
+    if (ref === undefined) return null;
+    const key = String(ref).trim();
+    if (!key) throw new ScriptRunError(`${caller}: view is empty. Name a saved 3D view by id or name, or leave view out.`);
+    return onWorking(ctx, caller, (model) => {
+      const view = findThreeDView(model, key);
+      if (!view) throw new ScriptRunError(`${caller}: no saved 3D view "${key}". Save one with rendering.realisticView or documents.view3d first, or give an eye and target.`);
+      return view;
+    });
+  }
+
+  function renderSize(spec: { readonly preset?: StillResolutionPreset; readonly width?: number; readonly height?: number }, fallback: { readonly width: number; readonly height: number }, caller: string): { width: number; height: number } {
+    if (spec.preset !== undefined && !(spec.preset in STILL_RESOLUTION_PRESETS)) {
+      throw new ScriptRunError(`${caller}: preset must be one of ${Object.keys(STILL_RESOLUTION_PRESETS).join(", ")}.`);
+    }
+    const presetDims = spec.preset ? STILL_RESOLUTION_PRESETS[spec.preset] : undefined;
+    return { width: spec.width ?? presetDims?.width ?? fallback.width, height: spec.height ?? presetDims?.height ?? fallback.height };
+  }
+
+  function queueRender(caller: string, render: PresentationRenderJob, view: ViewElement | null, label: string, fileName: string | undefined): RenderJobInfo {
+    const parsed = presentationRenderSchema.safeParse(render);
+    if (!parsed.success) {
+      throw new ScriptRunError(`${caller}: ${parsed.error.issues.map((i) => `${i.path.join(".") || "render"}: ${i.message}`).join("; ")}.`);
+    }
+    const job = parsed.data;
+    const issue = presentationRenderIssue(job);
+    if (issue) throw new ScriptRunError(`${caller}: ${issue}`);
+    const target = renderTargetFor(job) as RenderJobInfo["target"];
+    ctx.export({
+      target,
+      scope: view ? { kind: "view", viewId: view.id } : { kind: "model" },
+      label,
+      ...(fileName ? { fileName } : {}),
+      render: job,
+    });
+    const frames = job.kind === "flythrough" ? flythroughFrameCount(job.path, job.fps) : 1;
+    return {
+      label,
+      target,
+      viewId: view?.id ?? null,
+      width: job.width,
+      height: job.height,
+      samples: job.samples,
+      bounces: job.bounces,
+      frames,
+      fps: job.kind === "flythrough" ? job.fps : null,
+      durationSec: job.kind === "flythrough" ? cameraPathDurationSec(job.path) : null,
+      pixelSamples: renderWork(job),
+      qualityTier: RENDER_QUALITY_TIER,
+      note: RENDER_QUALITY_NOTE,
+    };
+  }
+
+  function renderStill(spec: RenderStillSpec = {}): RenderJobInfo {
+    const caller = "rendering.renderStill";
+    assertKnownOptions(spec, RENDER_STILL_OPTIONS, caller);
+    if (spec.format !== undefined && spec.format !== "png") {
+      throw new ScriptRunError(`${caller}: the server writes PNG stills; "${spec.format}" comes from the editor's Render Export. Leave format out or set it to "png".`);
+    }
+    if (spec.backendId !== undefined && spec.backendId !== "viewer.pathtracer") {
+      throw new ScriptRunError(`${caller}: the server path traces every still; backendId "${spec.backendId}" is the editor's. Leave backendId out.`);
+    }
+    if (spec.view !== undefined && spec.viewId !== undefined && spec.view !== spec.viewId) {
+      throw new ScriptRunError(`${caller}: give view or viewId, not both.`);
+    }
+    if ((spec.eye !== undefined || spec.target !== undefined) && (spec.eyeMm !== undefined || spec.targetMm !== undefined)) {
+      throw new ScriptRunError(`${caller}: give eye and target as Measures or eyeMm and targetMm, not both.`);
+    }
+    const view = renderView(spec.view ?? spec.viewId, caller);
+    const eye = spec.eye !== undefined ? tuple3Mm(spec.eye, `${caller} eye`) : spec.eyeMm;
+    const target = spec.target !== undefined ? tuple3Mm(spec.target, `${caller} target`) : spec.targetMm;
+    if ((eye === undefined) !== (target === undefined)) throw new ScriptRunError(`${caller}: give both an eye and a target, or neither.`);
+    let camera: RenderStillJob["camera"];
+    if (eye && target) {
+      if (Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z) < 1) throw new ScriptRunError(`${caller}: the eye and target must be at least 1 mm apart.`);
+      const viewCam = view ? onWorking(ctx, caller, (model) => viewCamera3d(model, view)) : null;
+      camera = { eyeMm: { ...eye }, targetMm: { ...target }, fovDeg: spec.fovDeg ?? viewCam?.fovDeg ?? DEFAULT_REALISTIC_FOV_DEG };
+    } else if (spec.fovDeg !== undefined) {
+      if (!view) throw new ScriptRunError(`${caller}: fovDeg changes a camera; name a view or give an eye and target with it.`);
+      const viewCam = onWorking(ctx, caller, (model) => viewCamera3d(model, view));
+      if (!viewCam) throw new ScriptRunError(`${caller}: 3D view "${view.name}" has no camera yet.`);
+      camera = { eyeMm: { ...viewCam.eye }, targetMm: { ...viewCam.target }, fovDeg: spec.fovDeg };
+    }
+    const atmosphere = renderAtmosphere(spec.atmosphere, spec);
+    const size = renderSize(spec, { width: 1280, height: 720 }, caller);
+    const label = (spec.label ?? "").trim() || (view ? view.name : "Still");
+    return queueRender(caller, {
+      kind: "still",
+      ...size,
+      samples: spec.samples ?? 32,
+      bounces: spec.bounces ?? 2,
+      ...(camera ? { camera } : {}),
+      ...(atmosphere ? { atmosphere } : {}),
+    }, view, label, (spec.fileName ?? spec.filename)?.trim() || undefined);
+  }
+
+  function renderFlythrough(spec: RenderFlythroughSpec): RenderJobInfo {
+    const caller = "rendering.renderFlythrough";
+    if (!spec || typeof spec !== "object") throw new ScriptRunError(`${caller} needs { path }: a camera path from rendering.cameraPath.`);
+    assertKnownOptions(spec, RENDER_FLYTHROUGH_OPTIONS, caller);
+    if (!spec.path || typeof spec.path !== "object") throw new ScriptRunError(`${caller} needs { path }: a camera path from rendering.cameraPath.`);
+    const raw = spec.path as { readonly keyframes?: readonly { readonly eyeMm?: unknown }[] };
+    const path: CameraPath = Array.isArray(raw.keyframes) && raw.keyframes.every((k) => k && typeof k === "object" && "eyeMm" in k)
+      ? (() => {
+          const parsed = cameraPathSchema.safeParse(spec.path);
+          if (!parsed.success) throw new ScriptRunError(`${caller}: invalid camera path (${parsed.error.issues.map((i) => `${i.path.join(".") || "path"}: ${i.message}`).join("; ")}).`);
+          return parsed.data;
+        })()
+      : cameraPath(spec.path as CameraPathSpecInput);
+    const view = renderView(spec.view, caller);
+    const atmosphere = renderAtmosphere(spec.atmosphere, spec);
+    const size = renderSize(spec, { width: 640, height: 360 }, caller);
+    const label = (spec.label ?? "").trim() || path.name;
+    return queueRender(caller, {
+      kind: "flythrough",
+      ...size,
+      samples: spec.samples ?? 4,
+      bounces: spec.bounces ?? 2,
+      fps: spec.fps ?? 12,
+      path,
+      ...(atmosphere ? { atmosphere } : {}),
+    }, view, label, spec.fileName?.trim() || undefined);
+  }
+
   function findThreeDView(model: ModelState, ref: string): ViewElement | null {
     const key = ref.trim();
     const views = elementsOfKind(model.elements, "view").filter((v) => !v.deleted && v.viewType === "three_d");
@@ -2278,7 +2561,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       target: first.targetMm,
       up: Math.abs((first.targetMm.z - first.eyeMm.z) / dist) > 0.999 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 },
       fovDeg: first.fovDeg,
-      orthoHeightMm: Math.min(MAX_CAMERA_MM, Math.max(1000, Math.round(2 * dist * Math.tan(((first.fovDeg * Math.PI) / 180) / 2)))),
+      orthoHeightMm: Math.min(MAX_CAMERA_MM, Math.max(1000, Math.round(cameraPoseHeightMm(first)))),
     };
     const lookAtmosphere = viewAtmosphere ?? first.atmosphere;
 
@@ -2338,17 +2621,13 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   function setMaterialUv(elementIds: string | readonly string[], uv: MaterialUvInput | null): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterialUv");
     if (uv === null) {
-      ctx.edit({
-        type: "set_element_values",
-        elementIds: ids,
-        values: {
+      editElementValues(ctx, ids, {
           [MATERIAL_UV_SCALE_U_KEY]: null,
           [MATERIAL_UV_SCALE_V_KEY]: null,
           [MATERIAL_UV_OFFSET_U_KEY]: null,
           [MATERIAL_UV_OFFSET_V_KEY]: null,
           [MATERIAL_UV_ROTATION_DEG_KEY]: null,
-        },
-      });
+        });
       return;
     }
     const patch: Record<string, number> = {};
@@ -2379,11 +2658,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       patch[MATERIAL_UV_ROTATION_DEG_KEY] = uv.rotationDeg;
     }
     if (Object.keys(patch).length === 0) return;
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values: patch,
-    });
+    editElementValues(ctx, ids, patch);
   }
 
   function resolveGeoOrigin(override?: SiteGeoOrigin, caller = "rendering"): SiteGeoOrigin {
@@ -2439,7 +2714,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     ctx.edit({
       type: "civil.build_grading_surface",
       id: surfaceId,
-      name: opts?.name ?? "Existing Ground (DEM)",
+      ...demSurfaceProperties(demGrid, opts?.name),
       role: opts?.role ?? "existing",
       featureLineIds: [],
       spotPoints: sampled.points.map((p) => ({
@@ -2555,14 +2830,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   ): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterialPlanarReflection");
     if (spec === null) {
-      ctx.edit({
-        type: "set_element_values",
-        elementIds: ids,
-        values: {
+      editElementValues(ctx, ids, {
           [MATERIAL_PLANAR_REFLECTION_KEY]: null,
           [MATERIAL_PLANAR_REFLECTION_OPACITY_KEY]: null,
-        },
-      });
+        });
       return;
     }
     const values: Record<string, boolean | number> = {
@@ -2574,11 +2845,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       }
       values[MATERIAL_PLANAR_REFLECTION_OPACITY_KEY] = spec.opacity;
     }
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values,
-    });
+    editElementValues(ctx, ids, values);
   }
 
   return {
@@ -2605,6 +2872,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     setViewAtmosphere,
     stillSpec,
     cameraPath,
+    renderStill,
+    renderFlythrough,
     saveFlythrough,
     flythroughs,
     setMaterialUv,
@@ -2644,6 +2913,8 @@ export interface RenderingNamespace {
   setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void;
   stillSpec(ctx: ScriptContext, spec?: StillSpecInput): StillRenderSpec;
   cameraPath(ctx: ScriptContext, spec: CameraPathSpecInput): CameraPath;
+  renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo;
+  renderFlythrough(ctx: ScriptContext, spec: RenderFlythroughSpec): RenderJobInfo;
   saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string;
   flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[];
   setMaterialUv(ctx: ScriptContext, elementIds: string | readonly string[], uv: MaterialUvInput | null): void;
@@ -2734,6 +3005,12 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   },
   cameraPath(ctx: ScriptContext, spec: CameraPathSpecInput): CameraPath {
     return createRenderingKit(ctx).cameraPath(spec);
+  },
+  renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo {
+    return createRenderingKit(ctx).renderStill(spec);
+  },
+  renderFlythrough(ctx: ScriptContext, spec: RenderFlythroughSpec): RenderJobInfo {
+    return createRenderingKit(ctx).renderFlythrough(spec);
   },
   saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string {
     return createRenderingKit(ctx).saveFlythrough(spec);

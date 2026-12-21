@@ -20,6 +20,28 @@ function modelWithViewAndSheet(): ModelState {
 }
 
 describe('document tab bar', () => {
+  beforeAll(() => {
+    // Focusing the displayed document opens its Radix tooltip in jsdom.
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  })
+
+  test.each([true, false])('closing a document from the keyboard keeps focus on the displayed document (active=%s)', (active) => {
+    const first = { item: { kind: 'sheet' as const, id: 's-m101' }, kindLabel: 'Sheet', label: 'M1.01', title: 'M1.01 First floor HVAC' }
+    const second = { item: { kind: 'view' as const, id: 'v-l1' }, kindLabel: 'View', label: 'Level 1', title: 'Level 1' }
+    const actions = { onActivate: jest.fn(), onClose: jest.fn() }
+    const { rerender } = render(<DocumentTabBar tabs={[first, second]} active={active ? first.item : second.item} {...actions} />)
+    const close = screen.getByRole('button', { name: 'Close M1.01 First floor HVAC' })
+    close.focus()
+    fireEvent.click(close, { detail: 0 })
+    expect(actions.onClose).toHaveBeenCalledWith(first.item)
+    rerender(<DocumentTabBar tabs={[second]} active={second.item} {...actions} />)
+    expect(screen.getByRole('button', { name: /^View.*Level 1/ })).toHaveFocus()
+  })
+
   test('clicking a tab shows it, and closing it shows the one beside it', () => {
     const onActivate = jest.fn()
     const onClose = jest.fn()
@@ -28,8 +50,10 @@ describe('document tab bar', () => {
       { item: { kind: 'view' as const, id: 'v-l1' }, kindLabel: 'View', label: 'Level 1', title: 'Level 1' },
     ]
     const { rerender } = render(<DocumentTabBar tabs={tabs} active={tabs[0]!.item} onActivate={onActivate} onClose={onClose} />)
-    fireEvent.click(screen.getByRole('tab', { name: /Level 1/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^View.*Level 1/ }))
     expect(onActivate).toHaveBeenCalledWith(tabs[1]!.item)
+    expect(screen.getByRole('button', { name: /^Sheet/ })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Switch document: M1.01, 2 open' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Close 3D model' })).not.toBeInTheDocument()
 
     rerender(<DocumentTabBar tabs={[tabs[0]!]} active={tabs[0]!.item} onActivate={onActivate} onClose={onClose} />)
@@ -42,6 +66,29 @@ describe('document tab bar', () => {
 })
 
 describe('views and sheets browser', () => {
+  test('Enter releases search for walk keys only when the opened view starts a walkthrough', () => {
+    const model = run(modelWithViewAndSheet(), {
+      type: 'create_3d_view', viewId: 'v-approach', name: 'Stair approach',
+      walkProfile: { eyeHeightMm: 1200, bandsMm: [50, 450], maxStepMm: 13 },
+    })
+    const onOpen = jest.fn()
+    render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={model} canEdit blockedReason="" open={{ kind: 'model', mode: '3d' }} onOpen={onOpen} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    const search = screen.getByRole('searchbox', { name: 'Search views and sheets' })
+    search.focus()
+    fireEvent.change(search, { target: { value: 'level 1' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(search).toHaveFocus()
+    fireEvent.change(search, { target: { value: 'stair approach' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: 'view', id: 'v-approach' })
+    expect(search).not.toHaveFocus()
+    expect(search).toHaveValue('stair approach')
+  })
+
   test('finds sheets and placed views together, then restores collapsed folders on Escape', () => {
     const model = run(modelWithViewAndSheet(), { type: 'place_viewport', viewportId: 'vp-1', sheetId: 's-m101', viewId: 'v-l1', center: { x: 400, y: 300 } })
     const onOpen = jest.fn()

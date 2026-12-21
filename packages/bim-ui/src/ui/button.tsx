@@ -10,7 +10,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-(--mutiny-accent) text-(--mutiny-accent-foreground) hover:bg-(--mutiny-accent)/85",
-        outline: "border-(--mutiny-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle)",
+        outline: "border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle)",
         ghost: "text-(--mutiny-text) hover:bg-(--mutiny-subtle)",
         destructive: "bg-(--mutiny-danger) text-(--mutiny-danger-foreground) hover:bg-(--mutiny-danger)/85",
         link: "text-(--mutiny-text) underline-offset-4 hover:underline",

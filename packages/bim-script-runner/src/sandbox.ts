@@ -32,9 +32,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { RUNNER_CONTRACT, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
-import { RUNNER_RESULT_SCHEMA, toScriptRunResult } from "./result";
-import { SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE, type ScriptRunnerRequestFile } from "./protocol";
+import { RUNNER_CONTRACT, type DiscoveryRequest, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
+import { requestFileFor, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "./result";
+import { SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE } from "./protocol";
 
 /** Where the image keeps the runner's two files, root-owned and read-only. */
 export const DEFAULT_RUNNER_DIR = "/usr/local/lib/mutinybim/script-runner";
@@ -143,8 +143,77 @@ export function probeProblem(report: ProbeReport, appUid: number | null): string
 
 interface Run {
   readonly userId: string;
-  readonly request: ScriptRunRequest;
+  readonly request: ScriptRunRequest | DiscoveryRequest;
   readonly resolve: (result: ScriptRunResult) => void;
+}
+
+export interface ScriptRunQueueOptions {
+  /** Runs at once (default 2). */
+  readonly maxRunning?: number;
+  /** Runs one person may have waiting behind their current one (default 2). */
+  readonly maxWaitingPerPerson?: number;
+  /** Runs one request now: this machine's box, or a script machine of its own (the queue only decides when). */
+  readonly runNow: (request: ScriptRunRequest | DiscoveryRequest) => Promise<ScriptRunResult>;
+}
+
+/**
+ * Who runs next: one run at a time per person, a few at once, a short queue
+ * per person, and anything over it refused in words. The same queue holds
+ * whether a run happens in this machine's box (`ScriptSandbox`) or is sent to
+ * a script machine of the app's own, so a person's turn never depends on
+ * where the box is.
+ */
+export class ScriptRunQueue {
+  private readonly maxRunning: number;
+  private readonly maxWaiting: number;
+  private running = 0;
+  private readonly busy = new Set<string>();
+  private readonly queue: Run[] = [];
+
+  constructor(private readonly options: ScriptRunQueueOptions) {
+    this.maxRunning = Math.max(1, options.maxRunning ?? 2);
+    this.maxWaiting = Math.max(0, options.maxWaitingPerPerson ?? 2);
+  }
+
+  /** Queues one person's run (or catalog lookup). */
+  enqueue(userId: string, request: ScriptRunRequest | DiscoveryRequest): Promise<ScriptRunResult> {
+    const theirs = this.queue.filter((r) => r.userId === userId).length + (this.busy.has(userId) ? 1 : 0);
+    if (theirs > this.maxWaiting) {
+      return Promise.resolve({ ok: false, code: "runner_error", message: "you already have scripts running and waiting here; wait for them to finish, then run this one", ms: 0 });
+    }
+    return new Promise((resolve) => {
+      this.queue.push({ userId, request, resolve });
+      this.next();
+    });
+  }
+
+  private next(): void {
+    while (this.running < this.maxRunning) {
+      const index = this.queue.findIndex((r) => !this.busy.has(r.userId));
+      if (index < 0) return;
+      const [run] = this.queue.splice(index, 1);
+      if (!run) return;
+      this.running += 1;
+      this.busy.add(run.userId);
+      let job: Promise<ScriptRunResult>;
+      try {
+        job = this.options.runNow(run.request);
+      } catch (err) {
+        job = Promise.reject(err);
+      }
+      void job
+        .catch((err: unknown): ScriptRunResult => {
+          console.error("[mutinybim-web] a script run failed in the server", { userId: run.userId, err });
+          return { ok: false, code: "runner_error", message: err instanceof Error ? err.message : String(err), ms: 0 };
+        })
+        .then((result) => {
+          this.running -= 1;
+          this.busy.delete(run.userId);
+          run.resolve(result);
+          this.next();
+        });
+    }
+  }
 }
 
 export class ScriptSandbox {
@@ -154,13 +223,9 @@ export class ScriptSandbox {
   private readonly prlimit: string;
   private readonly shell: string;
   private readonly node: string;
-  private readonly maxRunning: number;
-  private readonly maxWaiting: number;
   private probed: { readonly at: number; readonly answer: SandboxAvailability } | null = null;
   private probing: Promise<SandboxAvailability> | null = null;
-  private running = 0;
-  private readonly busy = new Set<string>();
-  private readonly queue: Run[] = [];
+  private readonly queue: ScriptRunQueue;
 
   constructor(private readonly options: ScriptSandboxOptions) {
     this.limits = options.limits ?? RUNNER_CONTRACT;
@@ -168,8 +233,12 @@ export class ScriptSandbox {
     this.prlimit = options.prlimitPath ?? "/usr/bin/prlimit";
     this.shell = options.shellPath ?? "/bin/sh";
     this.node = options.bindCurrentNode ? "/runtime/node" : options.nodePath ?? process.execPath;
-    this.maxRunning = Math.max(1, options.maxRunning ?? 2);
-    this.maxWaiting = Math.max(0, options.maxWaitingPerPerson ?? 2);
+    const runOne = options.runOne;
+    this.queue = new ScriptRunQueue({
+      ...(options.maxRunning !== undefined ? { maxRunning: options.maxRunning } : {}),
+      ...(options.maxWaitingPerPerson !== undefined ? { maxWaitingPerPerson: options.maxWaitingPerPerson } : {}),
+      runNow: (request) => (runOne && !("discover" in request) ? runOne(request) : this.runHere(request)),
+    });
   }
 
   /** Whether scripts can run here, tried once (and again after a few minutes when it failed). */
@@ -257,48 +326,28 @@ export class ScriptSandbox {
 
   /** Queues one person's run; one at a time per person, a few at once on the machine. */
   run(userId: string, request: ScriptRunRequest): Promise<ScriptRunResult> {
-    const theirs = this.queue.filter((r) => r.userId === userId).length + (this.busy.has(userId) ? 1 : 0);
-    if (theirs > this.maxWaiting) {
-      return Promise.resolve({ ok: false, code: "runner_error", message: "you already have scripts running and waiting here; wait for them to finish, then run this one", ms: 0 });
-    }
-    return new Promise((resolve) => {
-      this.queue.push({ userId, request, resolve });
-      this.next();
-    });
+    return this.queue.enqueue(userId, request);
   }
 
-  private next(): void {
-    while (this.running < this.maxRunning) {
-      const index = this.queue.findIndex((r) => !this.busy.has(r.userId));
-      if (index < 0) return;
-      const [run] = this.queue.splice(index, 1);
-      if (!run) return;
-      this.running += 1;
-      this.busy.add(run.userId);
-      void (this.options.runOne ?? ((request: ScriptRunRequest) => this.runNow(request)))(run.request)
-        .catch((err: unknown): ScriptRunResult => {
-          console.error("[mutinybim-web] a script run failed in the server", { userId: run.userId, err });
-          return { ok: false, code: "runner_error", message: err instanceof Error ? err.message : String(err), ms: 0 };
-        })
-        .then((result) => {
-          this.running -= 1;
-          this.busy.delete(run.userId);
-          run.resolve(result);
-          this.next();
-        });
-    }
+  discover(userId: string, request: DiscoveryRequest): Promise<ScriptRunResult> {
+    return this.queue.enqueue(userId, request);
   }
 
-  private async runNow(request: ScriptRunRequest): Promise<ScriptRunResult> {
+  /**
+   * One run in the box now, outside the queue: for a caller that keeps its
+   * own turns (a script machine taking the app's runs, or the app running
+   * here when its script machine can't be reached). Same box, same limits.
+   */
+  async runHere(request: ScriptRunRequest | DiscoveryRequest): Promise<ScriptRunResult> {
     const started = performance.now();
     const ms = () => Math.round(performance.now() - started);
     const ready = await this.availability();
     if (!ready.ok) return { ok: false, code: "runner_error", message: ready.reason, ms: ms() };
     const requestFile = this.requestFile("run");
-    const file: ScriptRunnerRequestFile = { v: 1, limits: this.limits, run: { source: request.source, scriptHash: request.scriptHash, values: request.values, slice: request.slice } };
+    const file = requestFileFor(request, this.limits);
     writeFileSync(requestFile, JSON.stringify(file), { mode: 0o600 });
     try {
-      const answer = await this.box(requestFile, [`${BOX_RUNNER}/${SCRIPT_RUNNER_FILE}`, BOX_REQUEST], this.limits.wallMs + 20_000);
+      const answer = await this.box(requestFile, [`${BOX_RUNNER}/${SCRIPT_RUNNER_FILE}`, BOX_REQUEST], file.limits.wallMs + 20_000);
       if (answer.kind !== "line") {
         // The kernel's out-of-memory killer took the box (it is first in line).
         if (answer.signal === "SIGKILL" || /SIGKILL/.test(answer.message)) return { ok: false, code: "cap_memory", message: "the script used more memory than this server allows", ms: ms() };
@@ -315,6 +364,7 @@ export class ScriptSandbox {
       if (!line.success) return { ok: false, code: "runner_error", message: "the script box's answer isn't a run result", ms: ms() };
       // The supervisor reports its child's out-of-memory kill as an exit by SIGKILL.
       if (!line.data.ok && line.data.code === "runner_error" && /exited SIGKILL/.test(line.data.message)) return { ok: false, code: "cap_memory", message: "the script used more memory than this server allows", ms: line.data.ms };
+      if ("discover" in request) return toDiscoveryResult(line.data);
       return toScriptRunResult(line.data, ms);
     } finally {
       rmSync(requestFile, { force: true });
