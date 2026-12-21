@@ -843,6 +843,20 @@ export interface DoorSpec extends OpeningSpec {
   readonly fireRating?: string;
 }
 
+/** A generic sectional overhead door type and its fixed planning clearances. */
+export interface SectionalDoorSpec extends OpeningSpec {
+  /** Optional new type record id when `typeId` is not an existing sectional-door type. */
+  readonly newTypeId?: string;
+  /** 12 or 15 inch nominal track radius. */
+  readonly trackRadiusIn: 12 | 15;
+  readonly liftType: "standard" | "high_lift";
+  /** High-lift doors only: how far the vertical track continues above the head before it curves. */
+  readonly highLift?: Measure;
+  readonly sections?: number;
+  readonly operator?: "trolley" | "jackshaft";
+  readonly operatorSide?: "left" | "right";
+}
+
 export interface WindowSpec extends OpeningSpec {
   /** Window sash/panel partitioning (IFC4 enum or alias, e.g. `"DOUBLE_PANEL_HORIZONTAL"`, `"TRIPLE_PANEL_VERTICAL"`, or `"double_hung"`, `"double_vertical"`). */
   readonly partitioning?: WindowPartitioning;
@@ -1279,27 +1293,24 @@ const MAT_KEYS = knownOptionKeys<RebarMatSpec & { level: string }>({
 });
 const SWEEP_OPTIONS = knownOptionKeys<Parameters<typeof building.sweep>[1]>({ level: true, points: true, closed: true, section: true, side: true, base: true, material: true, mark: true, id: true });
 const SWEEP_ALONG_WALL_OPTIONS = knownOptionKeys<Parameters<typeof building.sweepAlongWall>[2]>({ section: true, side: true, height: true, extend: true, material: true, mark: true, id: true });
-const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
+const OPENING_KEYS = {
   wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
-  typeId: true, mark: true, material: true, frameDepth: true, external: true,
-  values: true, id: true, operation: true, hinge: true, swing: true,
+  typeId: true, mark: true, material: true, frameDepth: true, external: true, values: true, id: true,
+} as const satisfies Record<keyof OpeningSpec, true>;
+const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
+  ...OPENING_KEYS, operation: true, hinge: true, swing: true,
   handing: true, fireRating: true, glazedLeaf: true, glazingDividers: true,
 });
-const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
-  wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
-  typeId: true, mark: true, material: true, frameDepth: true, external: true,
-  values: true, id: true, partitioning: true,
+const SECTIONAL_DOOR_OPTIONS = knownOptionKeys<SectionalDoorSpec>({
+  ...OPENING_KEYS, newTypeId: true, trackRadiusIn: true, liftType: true, highLift: true,
+  sections: true, operator: true, operatorSide: true,
 });
+const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({ ...OPENING_KEYS, partitioning: true });
 export interface WallOpeningSpec extends OpeningSpec {
   /** Round through-bore. Give this instead of width and height. Sill is the bottom tangent. */
   readonly diameter?: Measure;
 }
-const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
-  diameter: true,
-  wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
-  typeId: true, mark: true, material: true, frameDepth: true, external: true,
-  values: true, id: true,
-});
+const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({ diameter: true, ...OPENING_KEYS });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, definition: true, at: true, height: true, rotationDeg: true, mark: true,
   values: true, onSlab: true, onWall: true, mount: true, zone: true, id: true,
@@ -3352,6 +3363,78 @@ export const building = {
     if (layout === null) checkInheritedDividers(source.typeValue, width, height);
     const value = layout === null ? null : encodeGlazingDividers(layout, width, height, onWorking(ctx, "building.setGlazingDividers", unitSystemOf));
     ctx.edit({ type: "set_element_values", elementIds: [doorId], values: { [GLAZING_DIVIDERS_KEY]: value } });
+  },
+  /** Create a typed sectional door with generic headroom, backroom, sideroom and operator service zones; return its id. */
+  sectionalDoor(ctx: ScriptContext, spec: SectionalDoorSpec): string {
+    assertKnownOptions(spec, SECTIONAL_DOOR_OPTIONS, "sectional door");
+    if (!spec.width || !spec.height) throw new Error("A sectional door needs an explicit width and height.");
+    if (spec.trackRadiusIn !== 12 && spec.trackRadiusIn !== 15) throw new Error("Track radius must be 12 or 15 inches.");
+    if (spec.liftType !== "standard" && spec.liftType !== "high_lift") throw new Error("Lift type must be standard or high_lift.");
+    if (spec.operator !== undefined && spec.operator !== "trolley" && spec.operator !== "jackshaft") throw new Error("Operator must be trolley or jackshaft.");
+    if (spec.operatorSide !== undefined && spec.operatorSide !== "left" && spec.operatorSide !== "right") throw new Error("Operator side must be left or right.");
+    if (spec.typeId && spec.newTypeId) throw new Error("Choose either typeId for an existing sectional door or newTypeId for a new type.");
+    if (spec.liftType === "high_lift" && spec.highLift === undefined) throw new Error("A high-lift sectional door needs its highLift height.");
+    if (spec.liftType === "standard" && spec.highLift !== undefined) throw new Error("highLift applies to high-lift doors only.");
+    const widthMm = mm(spec.width, "Sectional door width");
+    const heightMm = mm(spec.height, "Sectional door height");
+    const highLiftMm = spec.highLift === undefined ? 0 : mm(spec.highLift, "High lift");
+    if ((spec.liftType === "high_lift" && highLiftMm <= 0) || highLiftMm >= heightMm) throw new Error("High lift must be positive and less than the door height.");
+    const radiusMm = spec.trackRadiusIn * 25.4;
+    const sectionCount = spec.sections ?? Math.ceil(heightMm / 450);
+    if (!Number.isInteger(sectionCount) || sectionCount < 1 || sectionCount > 32) throw new Error("Section count must be a whole number from 1 to 32.");
+    const operator = spec.operator ?? "trolley";
+    const operatorSide = spec.operatorSide ?? "right";
+    const typeId = spec.typeId ?? spec.newTypeId ?? ctx.id("sectional-door-type");
+    // Generic planning values, not manufacturer data (verify with the selected manufacturer):
+    // headroom = high lift + track radius + 2 in for the operator; backroom = door height less the high lift
+    // + 18 in, or + 48 in with a trolley operator at the end of its rail; sideroom = 5 1/2 in per jamb;
+    // a jackshaft operator also needs service room beside the jamb on its side, a trolley operator does not.
+    const headroomMm = Math.round(highLiftMm + radiusMm + 2 * 25.4);
+    const backroomMm = Math.round(Math.max(600, heightMm - highLiftMm + (operator === "trolley" ? 48 : 18) * 25.4));
+    const sideMm = Math.round(5.5 * 25.4);
+    const operatorServiceMm = operator === "jackshaft" ? 450 : null;
+    const typeValues = {
+      "architecture.sectional_track_radius_mm": radiusMm,
+      "architecture.sectional_lift_type": spec.liftType,
+      ...(spec.liftType === "high_lift" ? { "architecture.sectional_high_lift_mm": highLiftMm } : {}),
+      "architecture.sectional_section_count": sectionCount,
+      "architecture.sectional_operator": operator,
+      "architecture.keep_out_headroom_mm": headroomMm,
+      "architecture.keep_out_backroom_mm": backroomMm,
+      "architecture.keep_out_sideroom_left_mm": sideMm,
+      "architecture.keep_out_sideroom_right_mm": sideMm,
+      ...(operatorServiceMm === null ? {} : { "architecture.keep_out_operator_service_mm": operatorServiceMm, "architecture.keep_out_operator_side": operatorSide }),
+    } as const;
+    if (spec.typeId) {
+      const existing = ctx.model.get(spec.typeId);
+      if (existing.kind !== "element_type" || existing.classId !== "arch.sectional_door" || !existing.forKinds?.includes("opening")) {
+        throw new Error(`${spec.typeId} must be an existing sectional overhead door type for openings.`);
+      }
+      const compatibleSize = existing.size?.widthMm === widthMm && existing.size?.heightMm === heightMm;
+      const compatibleValues = Object.entries(typeValues).every(([key, value]) => existing.values?.[key] === value);
+      if (!compatibleSize || !compatibleValues) {
+        throw new Error(`${spec.typeId} does not match the requested sectional door dimensions, track, lift, operator, and fixed clearances; use newTypeId to create a separate type.`);
+      }
+    } else {
+      ctx.edit({
+        type: "create_element_type",
+        typeId,
+        name: spec.mark ? `Sectional door ${spec.mark}` : "Sectional overhead door",
+        classId: "arch.sectional_door",
+        forKinds: ["opening"],
+        size: { widthMm, heightMm },
+        values: typeValues,
+      });
+    }
+    const id = opening(ctx, "door", { ...spec, typeId }, {
+      "architecture.door_operation": "ROLLINGUP",
+      "architecture.sectional_track_radius_mm": radiusMm,
+      "architecture.sectional_lift_type": spec.liftType,
+      "architecture.sectional_section_count": sectionCount,
+      "architecture.sectional_operator": operator,
+    }, spec.side ?? 1);
+    ctx.edit({ type: "set_element_class", elementIds: [id], classId: "arch.sectional_door" });
+    return id;
   },
   /** Flip an existing door's hinge/hand (`"hinge"`), swing face (`"swing"`), or both (`"both"`). */
   flipDoor(ctx: ScriptContext, doorId: string, which: "hinge" | "swing" | "both" = "swing"): void {
