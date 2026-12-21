@@ -5,6 +5,7 @@ import { divergencesIn, submittalsIn } from "../submittals/records";
 import type { DivergenceElement, SubmittalElement } from "../submittals/types";
 import type { BimElement, Level, ModelState, Sheet, Vec2, ViewElement } from "../types";
 import { anchorOfRequirementId } from "./engine";
+import { drawingRefsOfRecord } from "./record-bedrock";
 import { isDeterminationRecord, isRequirementStateRecord } from "./records";
 import type { DeterminationBody } from "./types";
 
@@ -405,7 +406,9 @@ export function coordinationRecordsForSheet(model: ModelState, sheetId: string):
   const questions: SheetCoordinationItem[] = [];
   for (const q of elementsOfKind(model.elements, "question") as readonly Question[]) {
     if ((q as { deleted?: boolean }).deleted) continue;
-    const directSheet = q.anchor && "sheetId" in q.anchor && q.anchor.sheetId === sheetId;
+    // An RFI that names this sheet, one of its views, or a detail on either (`anchor.documentRefs`) belongs on it
+    // whether or not any element it is pinned to is drawn there.
+    const directSheet = drawingRefsOfRecord(q).some((ref) => ref.id === sheetId || viewIds.includes(ref.id));
     const ids = questionElementIds(q);
     if (directSheet || anyElementShown(ids)) {
       questions.push(questionToItem(model, q));

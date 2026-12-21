@@ -142,7 +142,7 @@ export type FieldWriter =
       readonly sourceRef?: string;
     }
   | { readonly kind: "parameter"; readonly scope: "instance" | "type"; readonly name: string }
-  | { readonly kind: "command"; readonly command: string; readonly argument: string };
+  | { readonly kind: "command"; readonly command: string; readonly argument: string; readonly valueUnit?: UnitCode };
 
 /** A field's value as read from the model. Quantities are numbers in the field's unit. */
 export type FieldValue = number | string | boolean | null | readonly ElementId[];

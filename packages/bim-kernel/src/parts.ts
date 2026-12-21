@@ -1,4 +1,5 @@
 import { parameterUnit, fromSI, isLegacyParamUnit, isUnitCode, kindsOfUnit, unitAllowed, LEGACY_PARAM_UNIT_SUFFIXES, LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS, toSI, UNITS, type Kind, type UnitBinding, type UnitCode } from "@permitzip/bim-units";
+import { rotatePlanVector } from "./geometry";
 import { z } from "zod";
 import type { ClassId, ParameterDef } from "./registry/types";
 import type { Discipline, ParamValue, PartInstance, PartTypeElement, Vec2 } from "./types";
@@ -9,7 +10,7 @@ import { apply, boxCorners, modelDims2 } from "./part-model/resolve-2";
 import { posePreparedPartModel3, preparePartModel3, resolvePartModel3 } from "./part-model/resolve-3";
 import type { DetailLevel } from "./part-model/schema";
 import { sizeNameCollision } from "./part-model/types-table";
-import { anyPartModelSchema, isPartModel3, isSolidProgramModel } from "./part-model/schema-3";
+import { anyPartModelSchema, isPartModel2, isPartModel3, isSolidProgramModel } from "./part-model/schema-3";
 import { importedBodyGeometryKey } from "./part-model/bodies";
 import { encloseSweptMeshes, escapingRestBounds, foot, largestTurnDeg, MAX_TURN_PER_STEP_DEG, sweepStates, sweptBounds, type RestBounds, type SweepRefusal, type SweepState, type SweptBounds } from "./part-model/motion";
 import { bodiesMeshKey, partMeshProvider, partMeshProviderGeneration } from "./part-model/mesh-provider";
@@ -521,6 +522,16 @@ export function wallRecessOf(def: PartTypeDefinition) {
 export const PART_HOSTING_MODES = ["free", "wall_face", "ceiling", "floor"] as const;
 export type PartHostingMode = (typeof PART_HOSTING_MODES)[number];
 
+export const PARTS_DATUM_FRAMES_FEATURE = "parts:datum_frames";
+
+/** A part-owned datum: authored local point plus an upright orientation, never a face index. */
+export const partDatumNameSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
+export const partDatumFramesSchema = z.array(z.object({
+  name: partDatumNameSchema,
+  originMm: dim3Schema,
+  yawDeg: z.number().finite().min(-360).max(360),
+}).strict()).max(24).refine(frames => new Set(frames.map(f => f.name)).size === frames.length, "Frame names must be unique within a part type");
+
 /** Maximum number of physical connectors on an authored or imported part type, regardless of load capacity. */
 export const PART_CONNECTOR_LIMIT = 96;
 export const LEGACY_PART_CONNECTOR_LIMIT = 24;
@@ -550,6 +561,8 @@ export const partTypeDefinitionSchema = z.object({
   model: anyPartModelSchema.optional(),
   /** Optional high-fidelity visual glTF/GLB asset rendered in 3D beside the parametric/clash body. */
   visualAsset: partVisualAssetSchema.optional(),
+  /** Stable names travel with this definition, independently of its display mesh and type name. */
+  datumFrames: partDatumFramesSchema.optional(),
   /** Space the part needs kept clear (service, combustibles, economizer, NEC 110.26 working space); never solid (part-model/clearance.ts). */
   clearances: clearanceZonesSchema.optional(),
   /** Named positions of a part that moves (open, closed, travel) and the space each takes; read like clearances (part-model/clearance.ts). */
@@ -620,6 +633,7 @@ function drawingDimensions(def: PartTypeDefinition): Dim[] {
  * same dimensions. A broken link in a service clearance can otherwise silently
  * resolve to zero and remove the space from coordination. */
 function visitPartDimensions(def: PartTypeDefinition, visit: (field: string, dim: Dim) => void): void {
+  for (const frame of def.datumFrames ?? []) for (const dim of frame.originMm) visit(frame.name, dim);
   for (const c of def.connectors) {
     for (const d of [...c.position, c.width, c.height, c.diameter, c.flow, c.voltage, c.motorHp]) {
       if (d !== undefined) visit(c.id, d);
@@ -1404,6 +1418,41 @@ export type ResolvedSymbol =
   | ({ readonly kind: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean; readonly fill?: SymbolFill } & ResolvedSymbolCommon)
   | ({ readonly kind: "text"; readonly at: Vec2; readonly text: string; readonly heightMm: number; readonly anchor?: "start" | "middle" | "end"; readonly uprightOffset?: readonly [number, number]; readonly mask?: boolean; readonly orientation?: "upright" | "with_part" } & ResolvedSymbolCommon);
 
+/** Exact rectangular joins from the solid program emitted by PartBuilder.box.
+ * Prove both the authored edges and the resolved rectangle. A chorded curve,
+ * void, hidden step or pattern must never be upgraded from bounds to material. */
+export function resolvedModelBoxes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): ResolvedPrimitive[] | null {
+  const model = def.model;
+  if (!model || !isPartModel2(model) || def.geometry.length || !model.features.length) return null;
+  const sketches = new Map(model.sketches.map(sketch => [sketch.id, sketch]));
+  const profiles = new Map(model.profiles.map(profile => [profile.id, profile]));
+  for (const feature of model.features) {
+    if (feature.kind !== "extrude" || feature.operation !== "join" || feature.visibility) return null;
+    const profile = profiles.get(feature.profile);
+    if (!profile || profile.holes?.length || profile.outer.edges.length !== 4) return null;
+    const sketch = sketches.get(profile.sketch);
+    if (!sketch || !profile.outer.edges.every(id => sketch.entities.find(e => e.id === id)?.kind === "line")) return null;
+  }
+  const resolved = resolvePartModel(model, d => resolveDim(def, values, d), { detail: "fine" });
+  if (resolved.issues.length || resolved.unloaded?.length || resolved.program.steps.length !== model.features.length) return null;
+  const boxes: ResolvedPrimitive[] = [];
+  for (const { op, transform, operation } of resolved.program.steps) {
+    if (operation !== "join" || transform || op.kind !== "extrude" || op.loops.length !== 1 ||
+        op.frame.uAxis[0] !== 1 || op.frame.vAxis[1] !== 1 || op.frame.normal[2] !== 1 || !(op.end > op.start)) return null;
+    const loop = op.loops[0];
+    if (loop?.length !== 4) return null;
+    for (const [i, [x, y]] of loop.entries()) {
+      const [u, v] = loop[(i + 1) % 4]!, [a, b] = loop[(i + 2) % 4]!;
+      if ((x === u) === (y === v) || x === a || y === b) return null;
+    }
+    const [x, y, z] = op.frame.origin;
+    const [x0, y0] = loop[0]!, [x1, y1] = loop[2]!;
+    boxes.push({ kind: "box", center: [x + (x0+x1)/2, y + (y0+y1)/2, z + (op.start+op.end)/2],
+      size: [Math.abs(x1-x0), Math.abs(y1-y0), op.end-op.start] });
+  }
+  return boxes;
+}
+
 export interface ResolvedConnector {
   readonly flowDirection?: PartConnector["flowDirection"];
   readonly id: string;
@@ -1675,10 +1724,8 @@ export function localBounds(prims: readonly ResolvedPrimitive[]): LocalBox {
 
 /** Local plan point → world plan point for a placed part. */
 export function partToWorld(part: Pick<PartInstance, "position" | "rotationDeg">, local: Vec2): Vec2 {
-  const a = (part.rotationDeg * Math.PI) / 180;
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  return { x: part.position.x + local.x * c - local.y * s, y: part.position.y + local.x * s + local.y * c };
+  const q = rotatePlanVector(local, part.rotationDeg);
+  return { x: part.position.x + q.x, y: part.position.y + q.y };
 }
 
 /** Plan footprint corners (world) of a placed part's 3D bounds, for snapping, picking and selection boxes. */

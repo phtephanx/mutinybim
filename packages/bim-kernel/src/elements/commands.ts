@@ -27,6 +27,8 @@ import { areaHolesProblem } from "../placement/area-holes";
 import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/top-tie";
 import { surfaceBindingWords, surfaceBoundPlacement } from "../placement/surface-bind";
 import "../placement/surface-follow";
+import "../placement/anchor-follow";
+import { anchorCommandSchemas, executeAnchorCommand, isAnchorCommand } from "../placement/anchor-commands";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
 import { SLABS_EDGE_THICKENING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { EDGE_THICKENINGS_MAX, edgeThickeningDimensionProblem, readSlabEdgeThickenings, rebindEdgeThickenings, runFromStoredEdges } from "../placement/slab-edge-thickening";
@@ -252,6 +254,7 @@ export const elementCommandSchemas = strictCommands([
   }),
   ...createCommandSchemas,
   ...lineEndCommandSchemas,
+  ...anchorCommandSchemas,
 ]);
 
 export type ElementCommand = z.infer<(typeof elementCommandSchemas)[number]>;
@@ -949,6 +952,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
     if (command.type === "create_element_type") return createElementType(reader, working, command);
     if (isCreateCommand(command)) return executeCreateCommand(reader, working, command);
     if (isLineEndCommand(command)) return executeLineEndCommand(reader, working, command);
+    if (isAnchorCommand(command)) return executeAnchorCommand(reader, working, command);
     if (command.type === "set_wall_end_attachment") {
       const wall = requireKind(reader.get(asElementId(command.wallId)), "wall");
       writable(wall);

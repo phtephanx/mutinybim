@@ -190,6 +190,8 @@ interface ScriptOptions {
    * bundled once and every script still runs in a fresh capped process, as on a local tool server.
    */
   runner?: LocalHostOptions["runner"];
+  /** A rehearsal on a copy: apply only the exact output it previewed, and nothing that writes files or starts jobs. */
+  rehearsalOutputHash?: string;
 }
 
 export async function runConnectedScript(client: Client, model: { model_id: string; project_id?: string }, source: string, options: ScriptOptions): Promise<Omit<CoreToolRun, "model">> {
@@ -207,6 +209,11 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
   const pinnedMain = args?.branch === "main" && preview.branch === null && !parseBranchModelId(model.model_id);
   if (!args || args.model_id !== model.model_id || (args.branch !== undefined && !pinnedMain)) {
     return { ok: false, stage: "bim_run_script", checked, preview: { status: "refused", message: "Preview target changed." }, applied: null };
+  }
+  // A rehearsal may only save the exact model change on its copy. Files and external jobs outlive the copy.
+  if (options.rehearsalOutputHash !== undefined &&
+      (args.output_hash !== options.rehearsalOutputHash || preview.export_manifest || preview.analysis_manifest)) {
+    return { ok: false, stage: "bim_run_script", checked, preview, applied: null };
   }
   if (preview.kind === "part_types") {
     const save = z.object({ tool: z.literal("bim_save_part_type") }).safeParse(preview.apply_with);

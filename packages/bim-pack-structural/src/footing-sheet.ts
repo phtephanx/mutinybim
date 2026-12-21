@@ -4,6 +4,7 @@ import { elementValueSource, recordsOfKinds, type BimElement, type ModelState } 
 import { to } from "@permitzip/bim-units";
 import { barSizeSchema, fmt, passes, round, type BarSize } from "./aci-concrete";
 import { footingThicknessMm } from "./bodies";
+import { readFootingOutline } from "./footing-outline";
 import { frameOf } from "./frame";
 import { structuralLoadPath, type LoadPathResult } from "./load-path";
 import { SPREAD_FOOTING_CALC_ID, spreadFooting, spreadFootingInputSchema } from "./spread-footing";
@@ -55,10 +56,15 @@ function footingFromModel(model: ModelState, footingId: string): { readonly labe
   if (!footing || el?.kind !== "component" || el.classId !== "struct.footing_pad") {
     return { refused: "Pick a pad footing: this sheet checks one isolated spread footing." };
   }
-  const loads = loadPathOf(model).footings.find((f) => f.id === footingId);
+  if (readFootingOutline(el.values).kind !== "none") return { refused: `${footing.label} has a polygon outline. This sheet checks a rectangular pad: use a rectangular footing, or check it by another method.` };
+  const path = loadPathOf(model);
+  const loads = path.footings.find((f) => f.id === footingId);
   // The load path sums all reactions on a pad. This check assumes a single centred reaction.
   if (loads && loads.columnIds.length > 1) return { refused: `${footing.label} supports more than one column. Use a combined footing analysis.` };
   const columnId = loads?.columnIds[0];
+  if (columnId && path.columns.find(c => c.id === columnId)?.bearsOn?.kind === "pedestal") {
+    return { refused: `${footing.label} carries a pedestal. Check the pedestal weight, bearing area and reinforcement separately before sizing the footing.` };
+  }
   const column = columnId ? model.elements[columnId] : undefined;
   if (!loads || column?.kind !== "column") return { refused: `No column bears on ${footing.label}, so there is no load to check it for.` };
   if (Math.hypot(column.position.x - footing.position.x, column.position.y - footing.position.y) > 1e-6) {

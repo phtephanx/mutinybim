@@ -27,10 +27,12 @@ import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
 import { showcaseDataHall } from "../src/seed/showcase-data-hall";
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
-import { FOOTING_BODY_IDS } from "../src/seed/showcase-footing-bodies";
+import { FOOTING_BODY_IDS, PEDESTAL_IDS, PEDESTAL_PAD_IDS } from "../src/seed/showcase-footing-bodies";
+import { FOUNDATION_ANCHORS_IDS } from "../src/seed/showcase-foundation-anchors";
 import { SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
 import { DOUBLE_TEE_TROUGH_IDS } from "../src/seed/showcase-double-tee-trough";
 import { POST_ON_BEAM_IDS } from "../src/seed/showcase-post-on-beam";
+import { STRUCTURAL_ANNOTATION_COLUMNS, STRUCTURAL_ANNOTATION_FOOTINGS } from "../src/seed/showcase-structural-annotation";
 import { IFC_ROOM_IDS } from "../src/seed/showcase-ifc-rooms";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { REJOIN_DIFFUSER } from "../src/seed/showcase-typical-floor-rejoin";
@@ -701,7 +703,7 @@ describe("createShowcaseDemoModel", () => {
     expect(count("wall")).toBeGreaterThanOrEqual(25);
     expect(count("opening")).toBeGreaterThanOrEqual(17);
     expect(count("space")).toBe(21); // 19 parent spaces, plus the two sub-rooms in 219.
-    expect(count("grid")).toBe(17);
+    expect(count("grid")).toBe(22); // 17, plus S-520's five anchored-footing grid lines
     // Three building roofs plus the P-001 vent detail, M-212 wing, A-202 partition,
     // A-501 cool roof, A-1097 gable roof, A-1110 clay barrel tile gable and the M-307 stand-in roof.
     expect(count("architecture.roof")).toBe(10);
@@ -1065,6 +1067,7 @@ describe("createShowcaseDemoModel", () => {
       "G-061",
       "G-075",
       "G-439",
+      "G-440",
       "G-700",
       "G-704",
       "G-706",
@@ -1156,7 +1159,9 @@ describe("createShowcaseDemoModel", () => {
       "S-506",
       "S-507",
       "S-508",
+      "S-509",
       "S-514",
+      "S-520",
       "S-521",
       "S-601",
       "S-603",
@@ -1230,6 +1235,11 @@ describe("createShowcaseDemoModel", () => {
         const svg = sceneToSvg(scene);
         expect(svg).toContain("atan2(1, 1) = 45°");
         expect(svg).toContain("atan2(1, -1) = 135°");
+      } else if (sh.number === "G-440") {
+        // Saved slider proof: one small plan of the rail, shuttle and post.
+        expect(scene.primitives.length).toBeGreaterThanOrEqual(40);
+        const svg = sceneToSvg(scene);
+        for (const mark of ["RAIL-1", "SHUTTLE-1", "POST-1"]) expect(svg).toContain(mark);
       } else if (sh.number === "A-1076") {
         const voids = hostVoidsOf(model.elements, "showcase-sill-wall");
         const verticalExtents = (id: string) => {
@@ -1412,6 +1422,9 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "A-106") {
         // Roof plan: roof, deck and framing plus Roof Mechanical R1, a sparser sheet than the floor plans.
         expect(scene.primitives.length).toBeGreaterThan(100);
+      } else if (sh.number === "S-520") {
+        // One small plan of four columns, three footings and four dimensions, beside its note.
+        expect(scene.primitives.length).toBeGreaterThan(100);
       } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
@@ -1464,6 +1477,7 @@ describe("createShowcaseDemoModel", () => {
       if (sh.number === "G-025") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
         expect(svg).toContain("PROJECT NO.");
+        expect(svg).toContain("ai-summary-check");
         expect(svg).toContain("P-SYN-025");
         expect(svg).toContain("CONTRACT NO.");
         expect(svg).toContain("AG-SYN-462");
@@ -1826,7 +1840,7 @@ describe("createShowcaseDemoModel", () => {
     expect(headings.slice(0, 2)).toEqual(["MARK", "KIND"]);
     // The schedule covers all 39 campus foundations and the four S-501 pads.
     expect(rows).toHaveLength(43);
-    for (const id of [...SHOWCASE_PRECAST_BAY_IDS.footings, ...FOOTING_BODY_IDS, ...POST_ON_BEAM_IDS.footings, DOUBLE_TEE_TROUGH_IDS.footing, ...ANCHORAGE_SUPPORT_IDS]) expect(elementIds.flat()).not.toContain(id);
+    for (const id of [...SHOWCASE_PRECAST_BAY_IDS.footings, ...FOOTING_BODY_IDS, ...PEDESTAL_IDS, ...PEDESTAL_PAD_IDS, ...POST_ON_BEAM_IDS.footings, ...STRUCTURAL_ANNOTATION_FOOTINGS, DOUBLE_TEE_TROUGH_IDS.footing, ...FOUNDATION_ANCHORS_IDS.footings, ...ANCHORAGE_SUPPORT_IDS]) expect(elementIds.flat()).not.toContain(id);
     expect(rows.filter((row) => row[1] === "Pad")).toHaveLength(42);
     const entry = (id: string) => rows[elementIds.findIndex((ids) => ids.includes(id))]?.slice(0, 2);
     for (const n of [1, 2, 3, 4]) expect(entry(`s501-ftg-c${n}`)).toEqual([`F${n}`, "Pad"]);
@@ -1906,10 +1920,12 @@ describe("createShowcaseDemoModel", () => {
     // represented (#1214). S-202 intentionally has no modeled supports.
     // S-601's precast bay (#1226) is left out: the load path doesn't yet follow a tee onto a girder's ledge (#1214),
     // and its concrete members have no catalogue section to weigh. Its seats are checked by struct.bearing_length.
-    // S-505's footings (footings of every kind drawn at their thickness) stand under no column, so they carry no load.
+    // S-505's footings (footings of every kind drawn at their thickness) stand under no column, so they carry no load,
+    // and neither do its two pedestals and their pads (no column bears on them).
     // S-506's own-section members are a section demonstration, not a frame: its beams rest on nothing.
     // S-508's timber frame (#1513) has no catalogue section either; its own test covers it.
-    const bay = new Set<string>([...Object.values(SHOWCASE_PRECAST_BAY_IDS).flat(), ...FOOTING_BODY_IDS, ...Object.values(SECTION_OUTLINE_IDS), ...Object.values(POST_ON_BEAM_IDS).flat(), ...ANCHORAGE_SUPPORT_IDS, ...ANCHORAGE_PLATE_IDS]);
+    // S-520's anchored footings stand under bare columns with nothing above them: a placement demonstration, not a frame.
+    const bay = new Set<string>([...Object.values(SHOWCASE_PRECAST_BAY_IDS).flat(), ...FOOTING_BODY_IDS, ...PEDESTAL_IDS, ...PEDESTAL_PAD_IDS, ...Object.values(SECTION_OUTLINE_IDS), ...Object.values(POST_ON_BEAM_IDS).flat(), ...STRUCTURAL_ANNOTATION_COLUMNS, ...STRUCTURAL_ANNOTATION_FOOTINGS, ...Object.values(FOUNDATION_ANCHORS_IDS).flat(), ...ANCHORAGE_SUPPORT_IDS, ...ANCHORAGE_PLATE_IDS]);
     // S-603's tees and A-202's tee bear on two walls each, which the load path doesn't follow yet (#1214).
     const unsupported = ["s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n", "s603-dt-a", "s603-dt-b", "a202-dt"];

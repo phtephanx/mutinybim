@@ -124,6 +124,10 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
     case "endAttachments.start":
     case "endAttachments.end":
       return el.kind === "wall" ? canonicalJson(el.endAttachments?.[field === "endAttachments.start" ? "start" : "end"] ?? null) : undefined;
+    case "anchor":
+      return el.kind === "component" ? canonicalJson(el.anchor ?? null) : undefined;
+    case "supports":
+      return el.kind === "component" ? canonicalJson(el.supports ?? []) : undefined;
     case "coefficientOverride.c":
       return el.kind === "run_fitting" ? el.coefficientOverride?.c ?? "none" : undefined;
     case "design":
@@ -164,6 +168,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "part" ? (el.mount ?? "as_drawn") : undefined;
     case "intakes":
       return el.kind === "part" ? canonicalJson(el.intakes ?? null) : undefined;
+    case "straightSlider":
+      return el.kind === "part" ? canonicalJson(el.straightSlider ?? null) : undefined;
     case "connectorDispositions":
       return el.kind === "part" ? canonicalJson(el.connectorDispositions ?? null) : undefined;
     case "elevationMm":

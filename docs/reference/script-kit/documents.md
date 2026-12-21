@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`documents.componentCatalogDigest`](#documentscomponentcatalogdigest): Pin one retained component catalog.
 - [`documents.reviewComponentRatings`](#documentsreviewcomponentratings): Compare exactly matching variant and measured conditions.
+- [`documents.structuralAnnotation`](#documentsstructuralannotation): Sets a plan view's structural annotation: `notation` (`"compact"` prints each steel beam and column with the compact key; `"legacy"` keeps the earlier labels) and `references`, the engineer's reference tops of steel.
 - [`documents.previewPublicationMetadata`](#documentspreviewpublicationmetadata): Review client correspondence address, physical site location, official contact, contract ID and drawing code as separate sourced facts.
 - [`documents.stagePublicationMetadata`](#documentsstagepublicationmetadata): Stage the exact reviewed registry and an optional fresh native paper draft for ordinary model approval.
 - [`documents.reviewAudienceDates`](#documentsreviewaudiencedates): Preview dates explicitly scoped for one receiving audience.
@@ -129,7 +130,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.reviewNativeStageDateRebase`](#documentsreviewnativestagedaterebase): Review planned-date candidates for explicitly mapped implementation activities.
 - [`documents.applyNativeStageDateRebase`](#documentsapplynativestagedaterebase): Queue an exact previously reviewed native date mapping for normal human approval.
 - [`documents.reviewStyledGantt`](#documentsreviewstyledgantt): Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend.
-- [`documents.addQuestion`](#documentsaddquestion): Record an RFI, assumption, or field-verify question anchored to model elements or a plan point.
+- [`documents.addQuestion`](#documentsaddquestion): Record an RFI, assumption, or field-verify question anchored to model elements or a plan point. `documentRefs` names the drawings it is about (`{ kind: "sheet" | "view" | "detail", id, detail? }`: "see detail 4 on S-501"); each must be an existing sheet or view, and a detail needs its mark.
 - [`documents.recordConflicts`](#documentsrecordconflicts): Record document conflicts as questions pinned to the affected elements.
 - [`documents.conflictTable`](#documentsconflicttable): Recorded document conflicts as a table.
 - [`documents.addSubmittal`](#documentsaddsubmittal): Record a vendor submittal package offered for model elements and requirement references.
@@ -266,6 +267,33 @@ export default defineScript({
       conditions: { ...conditions, ambient: { value: -20, unit: "degC" } }, metrics: ["heating_output"],
     });
     ctx.report("Outside the tested extent", colder);
+  },
+});
+```
+
+</details>
+
+## documents.structuralAnnotation
+
+Sets a plan view's structural annotation: `notation` (`"compact"` prints each steel beam and column with the compact key; `"legacy"` keeps the earlier labels) and `references`, the engineer's reference tops of steel. Each reference has an `id`, a marker position `at`, a datum (`level` with an optional `offset`, or a stated `elevation`), an optional `region` it governs (absent: the whole plan) and a `label`. Beams print their offset from the reference, `[-6"]`, worked out at draw time and never stored; none when at the reference. Two references that could both apply print nothing rather than a guess. Replaces the view's whole record. A new floor plan made with `discipline: "structure"` starts on `"compact"` with no references.
+
+```ts
+structuralAnnotation(ctx: ScriptContext, viewId: string, spec: StructuralAnnotationSpec): void
+```
+
+Topics: structural annotation, reference TOS, top of steel, relative offset, compact notation, plan notation, reference elevation, region, view properties, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });
+    documents.structuralAnnotation(ctx, plan, { notation: "compact", references: [{ id: "tos-typ", at: { x: units.ft(-6), y: units.ft(10) }, level: "L1", offset: units.in(0), label: "Typical TOS" }] });
   },
 });
 ```
@@ -2174,10 +2202,10 @@ export default defineScript({
 
 ## documents.dimension
 
-A dimension between two points in a view, tied to elements with refs so it follows them; returns its id. On a locked, orthographic saved 3D view give `from` and `to` as model points (`{ x, y, z }`) or points on elements (`{ element, at? }`, which follow the element), or `along: { element, edge: "length" | "width" | "height" }` for one edge of its body: it prints the true distance in the model, never the shortened length on paper (`axis` measures along one model axis). Refused, in words, on a perspective view and along a direction the view looks straight down. See the annotated-3d-detail example.
+A dimension between two points in a view, tied to elements with refs so it follows them; returns its id. A ref names an element id and a point on it, worked out again each time the view draws, so the dimension follows a moved, resized, turned or re-anchored element: a line's `start`, `end`, `mid`; a point-placed element's `center`; and a footing's, pedestal's or column's plan sides `edge_minx`, `edge_maxx`, `edge_miny`, `edge_maxy` (the middle of each side, in its own turned axes). For a grid line to a footing across the grid, give `kind: "linear"` and `direction`. A ref to a deleted element reads as orphaned and keeps its drawn point; a ref to a point the element lacks (an edge of a grid line) is orphaned too. On a locked, orthographic saved 3D view give `from` and `to` as model points (`{ x, y, z }`) or points on elements (`{ element, at? }`, which follow the element), or `along: { element, edge: "length" | "width" | "height" }` for one edge of its body: it prints the true distance in the model, never the shortened length on paper (`axis` measures along one model axis). Refused, in words, on a perspective view and along a direction the view looks straight down. See the annotated-3d-detail example.
 
 ```ts
-dimension(ctx: ScriptContext, spec: { view: string; from: PlanPoint; to: PlanPoint; refs?: ({ elementId: string; anchor: string } | null)[]; offset?: Measure; kind?: "linear" | "aligned"; id?: string } | Dimension3dSpec): string
+dimension(ctx: ScriptContext, spec: { view: string; from: PlanPoint; to: PlanPoint; refs?: ({ elementId: string; anchor: string } | null)[]; offset?: Measure; kind?: "linear" | "aligned"; direction?: "horizontal" | "vertical"; id?: string } | Dimension3dSpec): string
 ```
 
 Topics: dimension, dimensions, measure, annotate, dimension in 3d view, isometric dimension, true length, locked 3d view, edge length, along edge
@@ -4447,13 +4475,13 @@ export default defineScript({
 
 ## documents.addQuestion
 
-Record an RFI, assumption, or field-verify question anchored to model elements or a plan point.
+Record an RFI, assumption, or field-verify question anchored to model elements or a plan point. `documentRefs` names the drawings it is about (`{ kind: "sheet" | "view" | "detail", id, detail? }`: "see detail 4 on S-501"); each must be an existing sheet or view, and a detail needs its mark. They are not a pin (name elements or a point too). A sheet or view an RFI names lists it among that sheet's linked records (`documents`/`coordinationRecordsForSheet`, the editor's Linked records strip), whether or not its pinned elements are drawn there. To change them later send `edit_question` with `anchor: { elementIds, documentRefs }` (an anchor edit keeps the references unless it states them; `[]` clears them). An RFI's workflow number, routing and dates belong to the host in `externalRefs`; this is the model's own RFI record, not a submission to anyone.
 
 ```ts
-addQuestion(ctx: ScriptContext, spec: { readonly id?: string; readonly number?: string; readonly type?: "question" | "assumption" | "field_verify"; readonly text: string; readonly askOf: string; readonly elementIds?: readonly string[]; readonly point?: { readonly levelId: string; readonly position: { readonly x: number; readonly y: number } }; readonly blocksIssue?: boolean; readonly closeBy?: string }): string
+addQuestion(ctx: ScriptContext, spec: { readonly id?: string; readonly number?: string; readonly type?: "question" | "assumption" | "field_verify"; readonly text: string; readonly askOf: string; readonly elementIds?: readonly string[]; readonly point?: { readonly levelId: string; readonly position: { readonly x: number; readonly y: number } }; readonly documentRefs?: readonly { readonly kind: "sheet" | "view" | "detail"; readonly id: string; readonly detail?: string }[]; readonly blocksIssue?: boolean; readonly closeBy?: string }): string
 ```
 
-Topics: rfi, question, construction admin, coordination, field verify
+Topics: rfi, question, construction admin, coordination, field verify, RFI sheet, drawing reference
 
 <details><summary>Example script</summary>
 

@@ -71,10 +71,13 @@ function seam(a: PlanarPlate, b: PlanarPlate, minMm: number): Vec2 | null {
   if (distance(a.tilt?.rise ?? flat, b.tilt?.rise ?? flat) > 1e-12) return null;
   const sameHeight = (p: Vec2) => Math.abs(tiltedZ(a.z0, a.tilt, p) - tiltedZ(b.z0, b.tilt, p)) <= EPS_MM;
   for (const [i, p] of a.outline.entries()) {
-    const q = a.outline[(i + 1) % a.outline.length]!;
+    const q = a.outline[(i + 1) % a.outline.length];
+    if (!p || !q) return null;
     const u = unit(sub(q, p));
     for (const [j, r] of b.outline.entries()) {
-      const start = sub(r, p), end = sub(b.outline[(j + 1) % b.outline.length]!, p);
+      const next = b.outline[(j + 1) % b.outline.length];
+      if (!r || !next) return null;
+      const start = sub(r, p), end = sub(next, p);
       if (Math.abs(cross(u, start)) > EPS_MM || Math.abs(cross(u, end)) > EPS_MM) continue;
       const lo = Math.max(0, dot(u, end)), hi = Math.min(distance(p, q), dot(u, start));
       if (hi - lo < minMm) continue;
@@ -148,7 +151,9 @@ function checkWall(ctx: RuleContext, wall: Wall, minMm: number) {
   if (!a) return;
   for (const end of a.line.cleanups) {
     if (end.style !== "butt" || end.with.length !== 1 || wall.endAttachments?.[end.end]) continue;
-    const peer = elements[end.with[0]!];
+    const [peerId] = end.with;
+    if (!peerId) continue;
+    const peer = elements[peerId];
     if (peer?.kind !== "wall" || peer.height !== wall.height || peer.thickness !== wall.thickness ||
         peer.wallType !== wall.wallType || !comparable(ctx, wall, peer)) continue;
     const b = wallCandidate(elements, peer, minMm);

@@ -7,6 +7,7 @@ The builder `parts.part()` returns: boxes, extrusions, sweeps, connectors and pa
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`PartBuilder.mechanism`](#partbuildermechanism): Groups named solid features into rigid bodies and gives them fixed, revolute or prismatic joints.
+- [`PartBuilder.datumFrame`](#partbuilderdatumframe): Adds a unique part-owned point and upright yaw in local axes.
 - [`PartBuilder.position`](#partbuilderposition): Names a parked pose with instance parameter values, or a travel with an instance parameter and its sweep range.
 - [`PartBuilder.planSymbol`](#partbuilderplansymbol): In hidden-line floor plans, paper and minimum-paper symbols on native and linked wall faces print above overhead runs in symbol-only mode.
 - [`PartBuilder.param`](#partbuilderparam): Declare a type parameter.
@@ -101,6 +102,35 @@ export default defineScript({
       closures: [{ kind: "on_line", id: "track", name: "Head track", point: { body: "second", at: { x: 1800, y: 0, z: 2100 } }, line: { body: "ground", at: { x: 0, y: 0, z: 2100 }, along: "x" }, solve: { joints: ["hinge"], branch: 1 } }],
     });
     ctx.parts.define("example.folding-door", b.build());
+  },
+});
+```
+
+</details>
+
+## PartBuilder.datumFrame
+
+Adds a unique part-owned point and upright yaw in local axes. This named datum is stored with the part type; it never refers to a mesh face.
+
+```ts
+datumFrame(spec: { name: string; at: readonly [Length, Length, Length]; yawDeg: number }): PartBuilder
+```
+
+Topics: named datum, frame, mate, workcell, slider
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+    const b = parts.part("Box", { type: "24", category: "generic" });
+    b.box({ length: v.width, width: units.in(12), height: units.in(12) });
+    b.datumFrame({ name: "Shoe", at: [units.mm(0), units.mm(0), units.mm(50)], yawDeg: 0 });
+    ctx.parts.define("acme.box.24", b.build());
   },
 });
 ```

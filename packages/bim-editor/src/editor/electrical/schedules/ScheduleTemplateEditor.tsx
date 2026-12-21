@@ -17,7 +17,7 @@ import type { SubmitCommand } from '../../views-sheets/types'
 
 type Align = (typeof FORM_ALIGNS)[number]
 const ALIGN_LABEL: Record<Align, string> = { left: 'Left', center: 'Centre', right: 'Right' }
-const STARTS_FROM: Record<FieldPathInfo['on'], string> = { panel: 'The panel', device: 'A device on a circuit', circuit: 'A circuit', feeder: 'A feeder', pipe: 'A pipe', load_point: 'A load point', any: 'Any part' }
+const STARTS_FROM: Record<FieldPathInfo['on'], string> = { panel: 'The panel', device: 'A device on a circuit', circuit: 'A circuit', feeder: 'A feeder', pipe: 'A pipe', load_point: 'A load point', any: 'Any part', class: 'Specific classes' }
 
 /** A first schema issue in plain words: "Column 3 value: A { has no closing }". */
 export function templateIssue(template: FormTemplate): string | null {

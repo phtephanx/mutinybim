@@ -23,12 +23,14 @@ import {
   type ModelState,
   type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
+import { LintEngine } from "@permitzip/bim-lint";
 import { serverProtocol } from "@permitzip/bim-sync";
 import {
   checkScriptOutput,
   checks,
   defineScript,
   evaluateClashReport,
+  previewDuplicateReport,
   evaluateOpenEnds,
   evaluateSelfClashes,
   evaluateSelfClashesOnModel,
@@ -122,6 +124,30 @@ function afterEdits(before: ModelState, output: ScriptOutput): { after: ModelSta
 }
 
 describe("a part type edit touches its placed parts", () => {
+  it("reuses the duplicate index across previews and committed revisions without leaking draft heights", () => {
+    const base = apply(model(), [{
+      type: "place_part", partId: "above", typeId: TYPE_ID, levelId: "L1", position: { x: 1500, y: 1500 },
+      offsetMm: 2300, rotationDeg: 0, mark: "C-3", values: {},
+    } as Command]).model;
+    const builds = jest.spyOn(LintEngine.prototype, "build");
+    try {
+      const preview = (head: ModelState, height: number) => {
+        const draft = apply(head, [SAVE(height)]);
+        expect(draft.changedIds).toEqual([TYPE_ID]);
+        return previewDuplicateReport(head, draft.model, draft.changedIds);
+      };
+      expect(preview(base, 2200)).toMatchObject({ total: 1, by_rule: { "duplicate-footprint": 1 } });
+      expect(preview(base, 1500)?.total).toBe(0);
+      expect(preview(base, 2200)?.total).toBe(1);
+      const saved = apply(base, [SAVE(2200)]).model;
+      expect(previewDuplicateReport(saved, saved, ["under"])?.total).toBe(1);
+      expect(preview(saved, 1500)?.total).toBe(0);
+      expect(builds).toHaveBeenCalledTimes(1);
+    } finally {
+      builds.mockRestore();
+    }
+  });
+
   it("the fixture is clear at 1,600 mm and clashes once the type is 2,200 mm tall", () => {
     expect(evaluateClashReport(model(), { scope: "all", types: ["hard"] }).total).toBe(0);
     const tall = evaluateClashReport(model(2200), { scope: "all", types: ["hard"] });

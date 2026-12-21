@@ -108,7 +108,7 @@ describe("discipline plan labels", () => {
   });
 
   it("the power and mechanical plans print the beams without their sizes; the framing plan prints them", () => {
-    const sizes = (name: string) => printedWords(model, viewNamed(model, name)).filter((w) => w.text.startsWith("W16×26"));
+    const sizes = (name: string) => printedWords(model, viewNamed(model, name)).filter((w) => /^W16[×X]26/.test(w.text));
     expect(sizes("Level 2 - Power")).toEqual([]);
     expect(sizes("Level 2 - Mechanical")).toEqual([]);
     expect(sizes("Level 2 - Framing")).toHaveLength(2);
@@ -139,7 +139,7 @@ describe("discipline plan labels", () => {
       const after = runCmds(m, [{ type: "add_drawing_item", itemId: tag.itemId, ownerId: "v", shape: "tag", points: [tag.at], tag: tag.tag }]);
       const view = viewNamed(after, "Framing");
       const [box] = annotationBoxes(after, view, documentIndex(after).itemsByOwner.get("v")!, paperMapping(view).toPaper);
-      const sizes = printedWords(after, view).filter((w) => w.text.startsWith("W16×26"));
+      const sizes = printedWords(after, view).filter((w) => /^W16[×X]26/.test(w.text));
       expect(sizes).toHaveLength(1);
       expect(overlap(box!, sizes[0]!.box)).toBe(false);
     }
@@ -148,7 +148,7 @@ describe("discipline plan labels", () => {
   it("a discipline plan shows another discipline's member labels when asked", () => {
     const mech = viewNamed(model, "Level 2 - Mechanical");
     const withProps = (props: NonNullable<ViewElement["props"]>): ModelState => ({ ...model, elements: { ...model.elements, [mech.id]: { ...mech, props: { ...mech.props, ...props } } } });
-    const sizes = (m: ModelState) => printedWords(m, viewNamed(m, "Level 2 - Mechanical")).filter((w) => w.text.startsWith("W16×26")).length;
+    const sizes = (m: ModelState) => printedWords(m, viewNamed(m, "Level 2 - Mechanical")).filter((w) => /^W16[×X]26/.test(w.text)).length;
     expect(sizes(withProps({ showReferenceDisciplines: ["structure"] }))).toBe(2);
     expect(sizes(withProps({ showReferenceDisciplines: ["all"] }))).toBe(2);
     expect(sizes(withProps({ showReferenceDisciplines: ["architecture"] }))).toBe(0);

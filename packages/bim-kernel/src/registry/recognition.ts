@@ -831,6 +831,15 @@ export function carryClassIndexes(from: ModelState["elements"], to: ModelState["
   refs.length = write;
 }
 
+/** Resolve a single subject, including its explicitly assigned class, without indexing the entire model. */
+export function directClassesOf(registry: Registry, elements: ModelState["elements"], el: BimElement): readonly ClassId[] {
+  const r = recognizerFor(registry);
+  return recognizeElement(r, el,
+    el.kind === "part" ? partTypeWithDefinition(elements[el.typeId]) : undefined,
+    r.systemClasses.size > 0 ? systemIn(elements, el) : undefined,
+    r.paramClasses.size > 0 ? coreTypeIn(elements, el) : undefined);
+}
+
 /** True when the element (and its part type, for parts) passes the class's own recognition rule. */
 export function recognizes(cls: ObjectClass, el: BimElement, elements: ModelState["elements"]): boolean {
   const rule = cls.recognize;

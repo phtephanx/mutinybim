@@ -801,7 +801,7 @@ export function registerBimScheduleTools(server: McpServer, caller: ResolveBimCa
             const access = await libraryAccess(extra);
             const firm = firmName && access.read ? (await (await templates(extra)).list({ kind: formKind })).find((t) => t.name === firmName) : undefined;
             if (firmName && !firm) return failure(access.read ? `No firm ${formKind} template "${firmName}".` : "You have no access to the firm library. Ask an admin for it.");
-            return text({ kind: formKind, template: firm ? firm.template : builtinFormTemplate(formKind), ...(firm ? { revision: firm.revision, is_default: firm.isDefault } : { built_in: true }), field_paths: fieldPaths().map((f) => ({ path: f.path, label: f.label, on: f.on, example: f.example })), template_language: TEMPLATE_LANGUAGE });
+            return text({ kind: formKind, template: firm ? firm.template : builtinFormTemplate(formKind), ...(firm ? { revision: firm.revision, is_default: firm.isDefault } : { built_in: true }), field_paths: fieldPaths().map((f) => ({ ...f })), template_language: TEMPLATE_LANGUAGE });
           }
           const stored: StoredLibraryItem = await provider.get(args.id, args.revision);
           const pin = pinItem(stored);

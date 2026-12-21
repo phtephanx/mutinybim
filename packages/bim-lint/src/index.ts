@@ -42,7 +42,10 @@ export { convexBoundary, plateSolid, planarGap, type PlanarPlate, type PlanarGap
 export { memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, type MemberFrame, type Ranges as MemberRanges, type Axis as MemberAxis } from "./geometry/member";
 export { UniformGrid } from "./spatial/grid";
 export { aabbOfPoints, aabbOverlap } from "./geometry/convex";
+export { p3 } from "./geometry/convex";
+export { classSolidConvexes, partPieces, partPrimitives, placedFloor } from "./shapes";
 export { elementShape, elementName, convexHull2 } from "./shapes";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";
 export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, SHEET_PROOF_SEVERITY, changedSheets, mergeProposalChecks, mergeProposalChecksAsync, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "./proposal-checks";
+export { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE } from "./rules/packs/duplicate-proximity";

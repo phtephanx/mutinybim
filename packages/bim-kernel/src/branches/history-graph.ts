@@ -29,7 +29,7 @@ export interface HistoryCommitSummary {
   readonly synthetic?: boolean;
   /** Source branch id when this commit landed a branch merge (`merge_branch_part`), on Main or on another branch (#1339). */
   readonly mergedFromBranchId?: string;
-  /** The source branch's head a branch-to-branch merge carried (#1339). */
+  /** The source branch's head when this part was merged. */
   readonly mergedFromRevision?: number;
   /** Discipline landed by a partial or full branch merge commit, when recorded. */
   readonly mergedDiscipline?: string;
@@ -125,7 +125,7 @@ function laneColor(index: number): string {
 }
 
 /** Human-readable one-line summary of a kernel `Changeset` without building-discipline coupling. */
-export function summarizeChangeset(cs: Changeset, lineageId: string): HistoryCommitSummary {
+export function summarizeChangeset(cs: Changeset, lineageId: string, readableSources?: ReadonlySet<string>): HistoryCommitSummary {
   const touchedSet = new Set<string>();
   for (const el of cs.elements) touchedSet.add(el.id);
   for (const id of cs.removedIds ?? []) touchedSet.add(id);
@@ -133,7 +133,7 @@ export function summarizeChangeset(cs: Changeset, lineageId: string): HistoryCom
 
   const cmd = cs.command as Record<string, unknown>;
   const cmdType = typeof cmd.type === "string" ? cmd.type : "edit";
-  const summary = formatCommandSummary(cmdType, cmd, cs);
+  let summary = formatCommandSummary(cmdType, cmd, cs);
   let mergedFromBranchId: string | undefined;
   let mergedDiscipline: string | undefined;
   let mergedDisciplines: readonly string[] | undefined;
@@ -142,6 +142,13 @@ export function summarizeChangeset(cs: Changeset, lineageId: string): HistoryCom
     if (typeof cmd.sourceRevision === "number" && Number.isInteger(cmd.sourceRevision)) mergedFromRevision = cmd.sourceRevision;
     if (typeof cmd.branchModelId === "string") {
       mergedFromBranchId = parseBranchModelId(cmd.branchModelId)?.branchId;
+    }
+    // A landing belongs to its readable target, but the source may be a
+    // restricted copy. Its free-form label can include the private name.
+    if (readableSources && (!mergedFromBranchId || !readableSources.has(mergedFromBranchId))) {
+      mergedFromBranchId = undefined;
+      mergedFromRevision = undefined;
+      summary = "Merged changes";
     }
     if (typeof cmd.discipline === "string" && cmd.discipline.trim().length > 0) {
       mergedDiscipline = cmd.discipline.trim();
@@ -514,24 +521,24 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
 
   // Resolve recorded landings on any visible lane, including a session's parent.
   // Older merges to Main recorded only the source branch and timestamp.
-  const mergedBranchesLinked = new Set<string>();
   for (const target of nodes) {
     const source = target.commit.mergedFromBranchId;
     if (!source || !target.isMergeCommit) continue;
     const lane = laneById.get(source);
     if (!lane) continue;
-    mergedBranchesLinked.add(source);
     const at = target.commit.mergedFromRevision;
     let sourceNode: HistoryGraphNode | undefined;
     if (at !== undefined) {
       // An exact source outside the loaded page must not pull in later edits.
       sourceNode = nodeById.get(nodeIdOf(source, at));
+      if (sourceNode?.commit.synthetic) continue;
     } else {
       const chain = branchChains.get(source);
       if (!chain?.length) continue;
       const time = Date.parse(target.commit.committedAt);
-      const prior = target.lineageId === rootId && time > 0 ? chain.findLast(n => n.sortTime > 0 && n.sortTime <= time) : undefined;
-      sourceNode = nodeById.get((prior ?? chain[chain.length - 1]!).id);
+      // Never substitute a newer tip or an empty branch's synthetic fork.
+      const prior = chain.findLast(n => !n.commit.synthetic && n.sortTime > 0 && n.sortTime <= time);
+      if (prior) sourceNode = nodeById.get(prior.id);
     }
     if (!sourceNode) continue;
     edges.push({
@@ -548,38 +555,56 @@ export function buildHistoryGraph(input: BuildHistoryGraphInput): HistoryGraph {
     });
   }
 
-  // Fallback for already-merged branches whose merge commit predated the fetched history window:
-  // connect the branch tip to the earliest Main node strictly above its baseRevision so merged lanes still visually close back into Main.
-  for (const b of sortedBranches) {
-    if (b.state !== "merged" || mergedBranchesLinked.has(b.branchId) || parentLaneOf(b) !== rootId) continue;
-    const lane = laneById.get(b.branchId);
-    const chain = branchChains.get(b.branchId);
-    if (!lane || !chain || chain.length === 0) continue;
-    const tipNode = nodeById.get(chain[chain.length - 1]!.id);
-    if (!tipNode) continue;
-    const targetRev = mainRevsAsc.find((r) => r > b.baseRevision);
-    const targetNode = targetRev !== undefined ? nodeById.get(nodeIdOf(rootId, targetRev)) : undefined;
-    if (!targetNode) continue;
-    edges.push({
-      id: `merge:${tipNode.id}->${targetNode.id}`,
-      fromNodeId: tipNode.id,
-      toNodeId: targetNode.id,
-      fromLane: tipNode.laneIndex,
-      toLane: targetNode.laneIndex,
-      fromRow: tipNode.rowIndex,
-      toRow: targetNode.rowIndex,
-      kind: "merge",
-      lineageId: b.branchId,
-      colorToken: lane.colorToken,
-    });
-  }
-
+  // A merged state alone doesn't identify a landing or even its destination.
   return {
     lanes,
-    nodes,
-    edges,
+    ...orderHistoryRows(nodes, edges),
     mainHead: input.mainHead,
     totalCommits: nodes.filter((n) => !n.commit.synthetic).length,
+  };
+}
+
+/** Revision numbers are local to a lane. Preserve the default row order
+ * where possible, but visit all successors (including landings on slower
+ * lanes) before their source. Iterative postorder keeps long histories safe. */
+function orderHistoryRows(nodes: HistoryGraphNode[], edges: HistoryGraphEdge[]) {
+  if (edges.every(e => e.fromRow > e.toRow)) return { nodes, edges };
+  const successors = nodes.map((): HistoryGraphNode[] => []);
+  for (const edge of edges) {
+    const from = successors[edge.fromRow];
+    const to = nodes[edge.toRow];
+    if (!from || !to) throw new Error("History edge references an unknown row");
+    from.push(to);
+  }
+  const seen = new Set<number>();
+  const rows = new Map<number, number>();
+  const ordered: HistoryGraphNode[] = [];
+  for (const node of nodes) {
+    if (seen.has(node.rowIndex)) continue;
+    const stack = [node];
+    while (stack.length) {
+      const current = stack.at(-1);
+      if (!current) break;
+      const index = current.rowIndex;
+      seen.add(index);
+      const next = successors[index]?.pop();
+      if (next !== undefined) {
+        if (!seen.has(next.rowIndex)) stack.push(next);
+        continue;
+      }
+      stack.pop();
+      rows.set(index, ordered.length);
+      ordered.push({ ...current, rowIndex: ordered.length });
+    }
+  }
+  return {
+    nodes: ordered,
+    edges: edges.map(e => {
+      const fromRow = rows.get(e.fromRow);
+      const toRow = rows.get(e.toRow);
+      if (fromRow === undefined || toRow === undefined) throw new Error("History edge lost an endpoint");
+      return { ...e, fromRow, toRow };
+    }),
   };
 }
 

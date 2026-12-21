@@ -206,7 +206,7 @@
   "packages/bim-mcp/__tests__/core-only-tasks.test.ts": 28,
   "packages/bim-mcp/__tests__/core-tool-budget.test.ts": 6,
   "packages/bim-mcp/__tests__/discard-branch-changes-1335.test.ts": 39,
-  "packages/bim-mcp/__tests__/examples-run.test.ts": 737,
+  "packages/bim-mcp/__tests__/examples-run.test.ts": 1011,
   "packages/bim-mcp/__tests__/funding-scope-example.test.ts": 27,
   "packages/bim-mcp/__tests__/issue-1117-agent-ergonomics.test.ts": 54,
   "packages/bim-mcp/__tests__/large-apply-answer-caps.test.ts": 6,

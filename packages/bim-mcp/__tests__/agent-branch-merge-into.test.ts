@@ -21,6 +21,7 @@ import {
   LOCAL_SCHEMAS,
   createBimToolServer,
   parentLineMergedIntoMain,
+  rebaseChildRefusal,
   resolveMergeIntoTargets,
 } from "@permitzip/bim-mcp";
 import {
@@ -68,6 +69,28 @@ const ref = (over: Partial<BranchRef>): BranchRef => ({
   ...over,
 } as BranchRef);
 
+describe("rebaseChildRefusal", () => {
+  const parent = ref({});
+  const middle = ref({ branchId: "b2", parentBranchId: "b1", state: "merged" });
+  const child = ref({ branchId: "b3", parentBranchId: "b2", name: "Waiting", state: "merge_proposed" });
+
+  it("finds an open review through a merged branch", () => {
+    expect(rebaseChildRefusal(parent, [child, middle, parent])).toContain("Waiting");
+  });
+
+  it("does not name a blocker from a different model with the same branch ids", () => {
+    const foreign = { ...child, baseModelId: "private", modelId: "private~b3", name: "Private review" };
+    expect(rebaseChildRefusal(parent, [parent, middle, foreign])).toBeNull();
+    expect(rebaseChildRefusal(parent, [parent, { ...middle, baseModelId: "other" }, child])).toBeNull();
+  });
+
+  it("ignores siblings, closed copies and incomplete paths", () => {
+    expect(rebaseChildRefusal(parent, [parent, child, ref({ branchId: "sibling" })])).toBeNull();
+    expect(rebaseChildRefusal(parent, [parent, middle, { ...child, state: "closed" }])).toBeNull();
+    expect(rebaseChildRefusal(parent, [parent, { ...middle, state: "closed" }, child])).toBeNull();
+  });
+});
+
 describe("resolveMergeIntoTargets (#1339)", () => {
   const known = [ref({}), ref({ branchId: "b2", modelId: "m~b2", name: "Plumbing", parentBranchId: "b1" }), ref({ branchId: "b3", modelId: "m~b3", name: "Old", state: "closed" })];
 
@@ -100,6 +123,8 @@ describe("parentLineMergedIntoMain (re-parent on merge)", () => {
     expect(parentLineMergedIntoMain(c, [p, c])).toBe(false);
     expect(parentLineMergedIntoMain(c, [{ ...p, state: "closed" }, c])).toBe(false);
     expect(parentLineMergedIntoMain(c, [c])).toBe(false);
+    expect(parentLineMergedIntoMain(c, [{ ...p, baseModelId: "other", modelId: "other~p", state: "merged" }, c])).toBe(false);
+    expect(parentLineMergedIntoMain(c, [{ ...p, parentBranchId: c.branchId, state: "merged" }, c])).toBe(false);
     // C merged into P, P still open: D goes to P, not Main.
     expect(parentLineMergedIntoMain(d, [p, { ...c, state: "merged" }, d])).toBe(false);
   });
@@ -329,6 +354,30 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     expect(JSON.stringify(raw)).toContain("proposeMerge");
     expect((await models.head(model_id))?.revision).toBe(before?.revision);
   }, 120_000);
+
+  it("refuses a parent rebase before approval when a child pins its history, even after preview", async () => {
+    const parent = await apply(script('branches.create(ctx, { name: "Coordination" });'));
+    const branch = (parent.branch as { id: string }).id;
+    const preview = (body: string) => call("bim_run_script", { model_id, branch, script: { source: script(body) } });
+    const before = await preview("branches.rebase(ctx);");
+    expect(before.status).toBe("previewed");
+    const child = await apply(script('branches.create(ctx, { name: "Review copy", from: "Coordination" });'));
+    const count = prompts.length;
+    for (const body of ["branches.rebase(ctx);", "branches.rebaseFromMain(ctx);"]) {
+      const blocked = await preview(body);
+      expect(blocked).toMatchObject({ status: "has_issues", message: expect.stringContaining("Review copy"), nothing_changed: true });
+      expect(blocked.checks).toMatchObject([{ status: "refused", problems: [blocked.message] }]);
+      expect(blocked.apply_with).toBeUndefined();
+      expect(blocked.lands_without_approval).not.toBe(true);
+    }
+    expect(await call("bim_apply_output", (before.apply_with as { args: Body }).args)).toMatchObject({
+      status: "refused", message: expect.stringContaining("Review copy"), nothing_changed: true,
+    });
+    expect(prompts).toHaveLength(count);
+    const target = (child.branch as { id: string }).id;
+    await apply(script(`branches.close(ctx, { target: "${target}", reason: "Finished review" });`));
+    expect((await preview("branches.rebase(ctx);")).status).toBe("previewed");
+  }, 240_000);
 
   it("rebases a child onto its parent, and runs the branch-merge-into example", async () => {
     const a = await apply(script('branches.create(ctx, { name: "Unified 3" });'));

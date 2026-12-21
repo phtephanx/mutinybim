@@ -184,7 +184,7 @@ function lineBox(a: RunPoint, b: RunPoint, half: number): Aabb {
 }
 
 /** A placed part's primitives, already mounted in its local frame, as world convex pieces. */
-function partPieces(el: PartInstance, prims: readonly ResolvedPrimitive[], z: number): Convex[] {
+export function partPieces(el: PartInstance, prims: readonly ResolvedPrimitive[], z: number): Convex[] {
   const world = (x: number, y: number) => partToWorld(el, { x, y });
   const pieces: Convex[] = [];
   for (const prim of prims) {
@@ -300,7 +300,7 @@ export function convexHull2(points: ReadonlyArray<{ readonly x: number; readonly
   return [...lower.slice(0, -1), ...upper.slice(0, -1)];
 }
 
-/** A part's resolved feature primitives, or the reason they don't resolve. */
+/** A part's mounted feature primitives, or the reason they don't resolve. */
 export function partPrimitives(type: PartTypeElement, part: PartInstance): { prims: ResolvedPrimitive[]; extras: ResolvedPrimitive[] } | { error: string } {
   try {
     const prims = mountedGeometry(resolveGeometry(type.definition, part.values), part.mount);
@@ -331,7 +331,7 @@ function sectionPieceConvexes(pieces: readonly ConvexLoft[]): Convex[] {
   return pieces.filter((piece) => piece.r0.length >= 3 && piece.r0.length === piece.r1.length).map((piece) => loftConvex(piece.r0.map((q) => p3(q.x, q.y, q.z)), piece.r1.map((q) => p3(q.x, q.y, q.z))));
 }
 
-function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
+export function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
   const out: Convex[] = [];
   for (const part of parts) {
     const s = part.shape;

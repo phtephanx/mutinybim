@@ -1,7 +1,7 @@
-import { PROJECT_PUBLICATION_FEATURE } from "@permitzip/bim-kernel";
+import { PROJECT_PUBLICATION_FEATURE, PARTS_DATUM_FRAMES_FEATURE, PARTS_SAVED_SLIDER_FEATURE } from "@permitzip/bim-kernel";
 import { DISCIPLINES_REGISTRY_FEATURE, ORGANIZATION_SETUP_FEATURE, ELEMENT_TYPES_FEATURE, ELEMENTS_CORE_FEATURE, LINKS_DESIGN_FEATURE, PARTITION_DISCIPLINES_FEATURE, PARTS_LINE_HOST_FEATURE, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_PACK_VALUES_FEATURE, PARTS_UNIT_CODES_FEATURE, PARTS_LINKED_WALL_FACE_FEATURE, PARTS_WALL_FACE_HOST_FEATURE, SPACES_PARAMETER_RATES_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE, SERVICES_REGISTRY_FEATURE, gatedRecordFeatures } from "@permitzip/bim-kernel";
 import { PACKS_PINS_FEATURE } from "@permitzip/bim-kernel/packs";
-import { QUESTION_ANSWERS_FEATURE, QUESTION_CUSTODY_FEATURE, QUESTION_FORWARD_PERSON_FEATURE, QUESTION_THREADS_FEATURE, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_RECORDS_FEATURE, VALIDITY_RELIANCE_FEATURE } from "@permitzip/bim-kernel";
+import { QUESTION_ANSWERS_FEATURE, QUESTION_CUSTODY_FEATURE, QUESTION_DOCUMENT_REFS_FEATURE, QUESTION_FORWARD_PERSON_FEATURE, QUESTION_THREADS_FEATURE, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_RECORDS_FEATURE, VALIDITY_RELIANCE_FEATURE } from "@permitzip/bim-kernel";
 import { ACTORS_PROVIDER_FEATURE, BRANCHES_IMPORT_FEATURE, CEILINGS_FEATURE, CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, JOIN_PARTS_FEATURE, RUN_FACE_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE } from "@permitzip/bim-kernel";
 import { KINDS_ADDON_SHAPES_FEATURE, PIPES_ADDON_PRODUCTS_FEATURE, SIGNOFFS_CHECKING_CONTEXT_FEATURE, SIGNOFFS_DISPOSITIONS_FEATURE } from "@permitzip/bim-kernel";
 import { FINDINGS_LEDGER_FEATURE } from "@permitzip/bim-kernel/findings";
@@ -14,7 +14,7 @@ import { PARTS_FORMULA_INVERSE_TRIG_FEATURE } from "@permitzip/bim-kernel";
 import { DIAGRAM_OPEN_KINDS_FEATURE, LIBRARY_ADDON_ROWS_FEATURE, ROUTING_INSERT_PART_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "@permitzip/bim-kernel";
 import { DOCUMENTS_SHEET_SETS_FEATURE, GEOMETRY_PART_MECHANISM_1_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_CLASS_SOLIDS_FEATURE, PARTS_POSITION_VALUES_FEATURE, PARTS_SCHEMATIC_FEATURE, PARTS_SECTIONS_FEATURE, PROJECT_PARAMETERS_FEATURE, ROUTING_CONNECT_INTO_FEATURE, ROUTING_PLUS_EVERY_RUN_FEATURE, ROUTING_TEE_RUN_ON_FEATURE, SCHEDULES_EDIT_STEPS_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, WALLS_SURFACE_BINDING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, SLABS_EDGE_THICKENING_FEATURE, ANNOTATION_LINKED_ANCHORS_FEATURE, ELEMENTS_LINKED_COPY_FEATURE } from "@permitzip/bim-kernel";
 import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, LEVELS_BUILDING_STORY_FEATURE, LEVELS_STARTER_FEATURE } from "@permitzip/bim-kernel";
-import { ANNOTATION_TEXT_STYLES_FEATURE, DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_COMPONENT_OPTIONS_FEATURE, SCHEDULES_COLUMN_WIDTHS_FEATURE, SITE_CRS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, VIEW_PROFILE_FEATURE } from "@permitzip/bim-kernel";
+import { ANNOTATION_TEXT_STYLES_FEATURE, DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_COMPONENT_OPTIONS_FEATURE, SCHEDULES_COLUMN_WIDTHS_FEATURE, SITE_CRS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, VIEW_PROFILE_FEATURE } from "@permitzip/bim-kernel";
 import { ELEMENTS_CREATE_FEATURE, ELEMENTS_CREATE_LONG_VALUES_FEATURE, ELEMENTS_CREATE_POLYLINE_FEATURE, PIPES_OPEN_SPECS_FEATURE, ROUTING_PROFILE_FEATURE, ROUTING_TAP_FACES_FEATURE, SPACES_BOUNDED_FEATURE, SPACES_NESTED_FEATURE, SPACES_SEPARATORS_FEATURE } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import { LINEAGES_DELTA_FEATURE, LINEAGES_GRANTS_FEATURE } from "./lineages/features";
@@ -25,6 +25,7 @@ import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
 import { REFERENCE_MEASUREMENTS_FEATURE, UNDERLAYS_CAD_3D_FEATURE } from "@permitzip/bim-kernel";
 import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE } from "@permitzip/bim-kernel";
 import { SHEET_INLINE_IMAGES_FEATURE } from "@permitzip/bim-kernel";
+import { PLACEMENT_ANCHORS_FEATURE } from "@permitzip/bim-kernel";
 
 /**
  * Wire protocol version and features (MIGRATION-PLAN §3, "Protocol").
@@ -94,6 +95,8 @@ export const PROTOCOL_FEATURES = {
   questionsCustody: QUESTION_CUSTODY_FEATURE,
   /** Round 10 lane Q10: a forward names one person (`AuthorRef`) as the new addressee, not only words. */
   questionsForwardPerson: QUESTION_FORWARD_PERSON_FEATURE,
+  /** A question's anchor names the sheet, view or detail on a sheet it is about (`anchor.documentRefs`), not only elements and a point. */
+  questionsDocumentRefs: QUESTION_DOCUMENT_REFS_FEATURE,
   /** Round 9 lane Q9: `submittal` records reviewed per item (reserved in 1.5.0). */
   submittalsRecords: SUBMITTAL_RECORDS_FEATURE,
   /** Round 9 lane Q9: `divergence` records, approved substitutions beside the design (reserved in 1.5.0). */
@@ -230,6 +233,8 @@ export const PROTOCOL_FEATURES = {
   wallsEndAttachment: WALLS_END_ATTACHMENT_FEATURE,
   /** A slab's turned-down or thickened edges (`Slab.edgeThickenings`, `set_slab_edge_thickening`); a peer without it would drop the field, so writers refuse first. Advertised by both peers. */
   slabsEdgeThickening: SLABS_EDGE_THICKENING_FEATURE,
+  /** A component's placement anchor and supports list, and dimension references to the side of a footing or column. */
+  placementAnchors: PLACEMENT_ANCHORS_FEATURE,
   /** Bodies by class, `kernel.class_solids` (lane A15). */
   partsClassSolids: PARTS_CLASS_SOLIDS_FEATURE,
   /** Batch 16-B: tags with an opaque background, their own leader choice, name-and-number words, room and space tag styles. */
@@ -242,6 +247,8 @@ export const PROTOCOL_FEATURES = {
   routingTeeRunOn: ROUTING_TEE_RUN_ON_FEATURE,
   /** Nov 2026 plumbing follow-ups: a tag style's `arrow` along its run (towards the lower or higher end); advertised by both peers. */
   tagsSlopeArrow: TAGS_SLOPE_ARROW_FEATURE,
+  /** Tag styles for beams, columns and footings (`defaultFor` / `appliesTo` of those kinds). No new records; advertised by both peers. */
+  tagsStructuralStyles: TAGS_STRUCTURAL_STYLES_FEATURE,
   /** Batch 16-D: a dimension point anchored to a linked model's element by its key (`linked:<model>:<GlobalId>`). No new records; advertised by both peers. */
   annotationLinkedAnchors: ANNOTATION_LINKED_ANCHORS_FEATURE,
   /** Batch 16-D: an element copied from a linked model carries where it came from (`set_element_linked_copy`) and is kept in step on review. Advertised by both peers. */
@@ -255,6 +262,8 @@ export const PROTOCOL_FEATURES = {
   /** Wall-face mounting hosts (`PartHost` kind `wall_face`) with finish-face snapping and derived wall-follow. */
   partsLinkedWallFace: PARTS_LINKED_WALL_FACE_FEATURE,
   partsWallFaceHost: PARTS_WALL_FACE_HOST_FEATURE,
+  partsDatumFrames: PARTS_DATUM_FRAMES_FEATURE,
+  partsSavedSlider: PARTS_SAVED_SLIDER_FEATURE,
   /** Per-view annotative symbol scale multiplier (`ViewProps.symbolScale`). */
   viewSymbolScale: VIEW_SYMBOL_SCALE_FEATURE,
   /** Model-wide Text Types (`text_style` organization entries) and tag style mask/textStyleId linkage. */
@@ -353,10 +362,234 @@ export function peerHas(protocol: Protocol | undefined, feature: string): boolea
 }
 
 /** Features a client of this release reads. */
-export const CLIENT_FEATURES: readonly string[] = [PROTOCOL_FEATURES.savedSnapshotReceipts, PROTOCOL_FEATURES.modelWriteAccess, PROTOCOL_FEATURES.unknownMessageAck, PROTOCOL_FEATURES.recordSchemaVersion, PROTOCOL_FEATURES.servicesRegistry, PROTOCOL_FEATURES.linksDesign, PROTOCOL_FEATURES.partsConnectorValues, PROTOCOL_FEATURES.packsPins, PROTOCOL_FEATURES.elementsCore, PROTOCOL_FEATURES.spacesParameterRates, PROTOCOL_FEATURES.partsPackValues, PROTOCOL_FEATURES.partsUnitCodes, PROTOCOL_FEATURES.partsLineHost, PROTOCOL_FEATURES.elementTypes, PROTOCOL_FEATURES.partitionClassDisciplines, PROTOCOL_FEATURES.disciplinesRegistry, PROTOCOL_FEATURES.organizationSetup, PROTOCOL_FEATURES.questionsAnswers, PROTOCOL_FEATURES.questionsThreads, PROTOCOL_FEATURES.questionsCustody, PROTOCOL_FEATURES.questionsForwardPerson, PROTOCOL_FEATURES.submittalsRecords, PROTOCOL_FEATURES.submittalsDivergence, PROTOCOL_FEATURES.validityReliance, PROTOCOL_FEATURES.branchesStateBroadcast, PROTOCOL_FEATURES.kindsAddonOwned, PROTOCOL_FEATURES.partsConnectorEndTypes, PROTOCOL_FEATURES.partsDirectJoins, PROTOCOL_FEATURES.routingRunFace, PROTOCOL_FEATURES.actorsProvider, PROTOCOL_FEATURES.pipesAddonProducts, PROTOCOL_FEATURES.kindsAddonShapes, PROTOCOL_FEATURES.signoffsCheckingContext, PROTOCOL_FEATURES.signoffsDispositions, PROTOCOL_FEATURES.typicalsMirror, PROTOCOL_FEATURES.blocksCalc, PROTOCOL_FEATURES.viewsHashMarks, PROTOCOL_FEATURES.diagramsFaultCurrent, PROTOCOL_FEATURES.spacesBounded, PROTOCOL_FEATURES.spacesSeparators, PROTOCOL_FEATURES.spacesNested, PROTOCOL_FEATURES.elementsCreate, PROTOCOL_FEATURES.viewsTypLabels, PROTOCOL_FEATURES.pipesOpenSpecs, PROTOCOL_FEATURES.routingProfilePaths, PROTOCOL_FEATURES.routingTapFaces, PROTOCOL_FEATURES.libraryAddonRows, PROTOCOL_FEATURES.routingTapOffset, PROTOCOL_FEATURES.routingInsertPart, PROTOCOL_FEATURES.diagramsOpenKinds, PROTOCOL_FEATURES.routingConnectInto, PROTOCOL_FEATURES.geometrySolidProgram2, PROTOCOL_FEATURES.schedulesEditSteps, PROTOCOL_FEATURES.tagsMaskLeader, PROTOCOL_FEATURES.schedulesColumnWidths, PROTOCOL_FEATURES.projectParameters, PROTOCOL_FEATURES.routingPlusEveryRun, PROTOCOL_FEATURES.routingTeeRunOn, PROTOCOL_FEATURES.tagsSlopeArrow, PROTOCOL_FEATURES.wallsTopConstraint, PROTOCOL_FEATURES.wallsSurfaceBinding, PROTOCOL_FEATURES.wallsEndAttachment, PROTOCOL_FEATURES.annotationLinkedAnchors, PROTOCOL_FEATURES.elementsLinkedCopy, PROTOCOL_FEATURES.levelsStarter, PROTOCOL_FEATURES.levelsBuildingStory, PROTOCOL_FEATURES.documentsPrintBlackOnly, PROTOCOL_FEATURES.partsWallFaceHost, PROTOCOL_FEATURES.partsLinkedWallFace, PROTOCOL_FEATURES.viewSymbolScale, PROTOCOL_FEATURES.annotationTextStyles, PROTOCOL_FEATURES.viewLinkRouting, PROTOCOL_FEATURES.partsLongTextValues, PROTOCOL_FEATURES.partsExtendedConnectors,  PROTOCOL_FEATURES.viewAnalysisOverlay, PROTOCOL_FEATURES.viewportNorthArrowOffset, PROTOCOL_FEATURES.viewportTitle, PROTOCOL_FEATURES.draftingCadStandards, PROTOCOL_FEATURES.viewsHiddenElements, PROTOCOL_FEATURES.diagramsFilters, PROTOCOL_FEATURES.diagramsLinkLoads, PROTOCOL_FEATURES.organizationElementLocks, PROTOCOL_FEATURES.viewsRangeAndBrowser, PROTOCOL_FEATURES.viewsFloorUnderlay, PROTOCOL_FEATURES.viewsSiteImagery, PROTOCOL_FEATURES.viewsAnnotated3d, PROTOCOL_FEATURES.viewsTemplates, PROTOCOL_FEATURES.documentsSheetMarkups, PROTOCOL_FEATURES.graphDeterminations, PROTOCOL_FEATURES.siteCrs, PROTOCOL_FEATURES.viewProfile, PROTOCOL_FEATURES.siteLocation, PROTOCOL_FEATURES.draftingCallouts, PROTOCOL_FEATURES.draftingComponentOptions, PROTOCOL_FEATURES.underlaysCad3d, PROTOCOL_FEATURES.partsFormulaInverseTrig, PROTOCOL_FEATURES.geometryPartMechanism1, PROTOCOL_FEATURES.partsPositionValues, PROTOCOL_FEATURES.partsConnectorRole, PROTOCOL_FEATURES.partsConnectorDispositions, PROTOCOL_FEATURES.projectPublication, PROTOCOL_FEATURES.viewsFlythrough, PROTOCOL_FEATURES.documentsSheetInlineImages, PROTOCOL_FEATURES.viewsLinkedHiddenElements, PROTOCOL_FEATURES.elementsCreatePolyline, PROTOCOL_FEATURES.elementsCreateLongValues, PROTOCOL_FEATURES.slabsEdgeThickening];
+export const CLIENT_FEATURES: readonly string[] = [
+  PROTOCOL_FEATURES.savedSnapshotReceipts,
+  PROTOCOL_FEATURES.modelWriteAccess,
+  PROTOCOL_FEATURES.unknownMessageAck,
+  PROTOCOL_FEATURES.recordSchemaVersion,
+  PROTOCOL_FEATURES.servicesRegistry,
+  PROTOCOL_FEATURES.linksDesign,
+  PROTOCOL_FEATURES.partsConnectorValues,
+  PROTOCOL_FEATURES.packsPins,
+  PROTOCOL_FEATURES.elementsCore,
+  PROTOCOL_FEATURES.spacesParameterRates,
+  PROTOCOL_FEATURES.partsPackValues,
+  PROTOCOL_FEATURES.partsUnitCodes,
+  PROTOCOL_FEATURES.partsLineHost,
+  PROTOCOL_FEATURES.elementTypes,
+  PROTOCOL_FEATURES.partitionClassDisciplines,
+  PROTOCOL_FEATURES.disciplinesRegistry,
+  PROTOCOL_FEATURES.organizationSetup,
+  PROTOCOL_FEATURES.questionsAnswers,
+  PROTOCOL_FEATURES.questionsThreads,
+  PROTOCOL_FEATURES.questionsCustody,
+  PROTOCOL_FEATURES.questionsForwardPerson,
+  PROTOCOL_FEATURES.questionsDocumentRefs,
+  PROTOCOL_FEATURES.submittalsRecords,
+  PROTOCOL_FEATURES.submittalsDivergence,
+  PROTOCOL_FEATURES.validityReliance,
+  PROTOCOL_FEATURES.branchesStateBroadcast,
+  PROTOCOL_FEATURES.kindsAddonOwned,
+  PROTOCOL_FEATURES.partsConnectorEndTypes,
+  PROTOCOL_FEATURES.partsDirectJoins,
+  PROTOCOL_FEATURES.routingRunFace,
+  PROTOCOL_FEATURES.actorsProvider,
+  PROTOCOL_FEATURES.pipesAddonProducts,
+  PROTOCOL_FEATURES.kindsAddonShapes,
+  PROTOCOL_FEATURES.signoffsCheckingContext,
+  PROTOCOL_FEATURES.signoffsDispositions,
+  PROTOCOL_FEATURES.typicalsMirror,
+  PROTOCOL_FEATURES.blocksCalc,
+  PROTOCOL_FEATURES.viewsHashMarks,
+  PROTOCOL_FEATURES.diagramsFaultCurrent,
+  PROTOCOL_FEATURES.spacesBounded,
+  PROTOCOL_FEATURES.spacesSeparators,
+  PROTOCOL_FEATURES.spacesNested,
+  PROTOCOL_FEATURES.elementsCreate,
+  PROTOCOL_FEATURES.viewsTypLabels,
+  PROTOCOL_FEATURES.pipesOpenSpecs,
+  PROTOCOL_FEATURES.routingProfilePaths,
+  PROTOCOL_FEATURES.routingTapFaces,
+  PROTOCOL_FEATURES.libraryAddonRows,
+  PROTOCOL_FEATURES.routingTapOffset,
+  PROTOCOL_FEATURES.routingInsertPart,
+  PROTOCOL_FEATURES.diagramsOpenKinds,
+  PROTOCOL_FEATURES.routingConnectInto,
+  PROTOCOL_FEATURES.geometrySolidProgram2,
+  PROTOCOL_FEATURES.schedulesEditSteps,
+  PROTOCOL_FEATURES.tagsMaskLeader,
+  PROTOCOL_FEATURES.schedulesColumnWidths,
+  PROTOCOL_FEATURES.projectParameters,
+  PROTOCOL_FEATURES.routingPlusEveryRun,
+  PROTOCOL_FEATURES.routingTeeRunOn,
+  PROTOCOL_FEATURES.tagsSlopeArrow,
+  PROTOCOL_FEATURES.wallsTopConstraint,
+  PROTOCOL_FEATURES.wallsSurfaceBinding,
+  PROTOCOL_FEATURES.wallsEndAttachment,
+  PROTOCOL_FEATURES.annotationLinkedAnchors,
+  PROTOCOL_FEATURES.elementsLinkedCopy,
+  PROTOCOL_FEATURES.levelsStarter,
+  PROTOCOL_FEATURES.levelsBuildingStory,
+  PROTOCOL_FEATURES.documentsPrintBlackOnly,
+  PROTOCOL_FEATURES.partsWallFaceHost,
+  PROTOCOL_FEATURES.partsDatumFrames,
+  PROTOCOL_FEATURES.partsSavedSlider,
+  PROTOCOL_FEATURES.partsLinkedWallFace,
+  PROTOCOL_FEATURES.viewSymbolScale,
+  PROTOCOL_FEATURES.annotationTextStyles,
+  PROTOCOL_FEATURES.viewLinkRouting,
+  PROTOCOL_FEATURES.partsLongTextValues,
+  PROTOCOL_FEATURES.partsExtendedConnectors,
+  PROTOCOL_FEATURES.viewAnalysisOverlay,
+  PROTOCOL_FEATURES.viewportNorthArrowOffset,
+  PROTOCOL_FEATURES.viewportTitle,
+  PROTOCOL_FEATURES.draftingCadStandards,
+  PROTOCOL_FEATURES.viewsHiddenElements,
+  PROTOCOL_FEATURES.diagramsFilters,
+  PROTOCOL_FEATURES.diagramsLinkLoads,
+  PROTOCOL_FEATURES.organizationElementLocks,
+  PROTOCOL_FEATURES.viewsRangeAndBrowser,
+  PROTOCOL_FEATURES.viewsFloorUnderlay,
+  PROTOCOL_FEATURES.viewsSiteImagery,
+  PROTOCOL_FEATURES.viewsAnnotated3d,
+  PROTOCOL_FEATURES.viewsTemplates,
+  PROTOCOL_FEATURES.documentsSheetMarkups,
+  PROTOCOL_FEATURES.graphDeterminations,
+  PROTOCOL_FEATURES.siteCrs,
+  PROTOCOL_FEATURES.viewProfile,
+  PROTOCOL_FEATURES.siteLocation,
+  PROTOCOL_FEATURES.draftingCallouts,
+  PROTOCOL_FEATURES.draftingComponentOptions,
+  PROTOCOL_FEATURES.underlaysCad3d,
+  PROTOCOL_FEATURES.partsFormulaInverseTrig,
+  PROTOCOL_FEATURES.geometryPartMechanism1,
+  PROTOCOL_FEATURES.partsPositionValues,
+  PROTOCOL_FEATURES.partsConnectorRole,
+  PROTOCOL_FEATURES.partsConnectorDispositions,
+  PROTOCOL_FEATURES.projectPublication,
+  PROTOCOL_FEATURES.viewsFlythrough,
+  PROTOCOL_FEATURES.documentsSheetInlineImages,
+  PROTOCOL_FEATURES.viewsLinkedHiddenElements,
+  PROTOCOL_FEATURES.elementsCreatePolyline,
+  PROTOCOL_FEATURES.elementsCreateLongValues,
+  PROTOCOL_FEATURES.slabsEdgeThickening,
+  PROTOCOL_FEATURES.tagsStructuralStyles,
+  PROTOCOL_FEATURES.placementAnchors,
+];
 
 /** Features a model server of this release stores and forwards. */
-export const SERVER_FEATURES: readonly string[] = [PROTOCOL_FEATURES.scriptExactReview, PROTOCOL_FEATURES.unknownMessageAck, PROTOCOL_FEATURES.recordSchemaVersion, PROTOCOL_FEATURES.servicesRegistry, PROTOCOL_FEATURES.linksDesign, PROTOCOL_FEATURES.partsConnectorValues, PROTOCOL_FEATURES.packsPins, PROTOCOL_FEATURES.elementsCore, PROTOCOL_FEATURES.spacesParameterRates, PROTOCOL_FEATURES.partsPackValues, PROTOCOL_FEATURES.partsUnitCodes, PROTOCOL_FEATURES.partsLineHost, PROTOCOL_FEATURES.elementTypes, PROTOCOL_FEATURES.partitionClassDisciplines, PROTOCOL_FEATURES.disciplinesRegistry, PROTOCOL_FEATURES.organizationSetup, PROTOCOL_FEATURES.questionsAnswers, PROTOCOL_FEATURES.questionsThreads, PROTOCOL_FEATURES.questionsCustody, PROTOCOL_FEATURES.questionsForwardPerson, PROTOCOL_FEATURES.submittalsRecords, PROTOCOL_FEATURES.submittalsDivergence, PROTOCOL_FEATURES.validityReliance, PROTOCOL_FEATURES.kindsAddonOwned, PROTOCOL_FEATURES.partsConnectorEndTypes, PROTOCOL_FEATURES.partsDirectJoins, PROTOCOL_FEATURES.routingRunFace, PROTOCOL_FEATURES.actorsProvider, PROTOCOL_FEATURES.pipesAddonProducts, PROTOCOL_FEATURES.kindsAddonShapes, PROTOCOL_FEATURES.signoffsCheckingContext, PROTOCOL_FEATURES.signoffsDispositions, PROTOCOL_FEATURES.typicalsMirror, PROTOCOL_FEATURES.blocksCalc, PROTOCOL_FEATURES.viewsHashMarks, PROTOCOL_FEATURES.diagramsFaultCurrent, PROTOCOL_FEATURES.spacesBounded, PROTOCOL_FEATURES.spacesSeparators, PROTOCOL_FEATURES.spacesNested, PROTOCOL_FEATURES.elementsCreate, PROTOCOL_FEATURES.viewsTypLabels, PROTOCOL_FEATURES.pipesOpenSpecs, PROTOCOL_FEATURES.routingProfilePaths, PROTOCOL_FEATURES.routingTapFaces, PROTOCOL_FEATURES.libraryAddonRows, PROTOCOL_FEATURES.routingTapOffset, PROTOCOL_FEATURES.routingInsertPart, PROTOCOL_FEATURES.diagramsOpenKinds, PROTOCOL_FEATURES.routingConnectInto, PROTOCOL_FEATURES.geometrySolidProgram2, PROTOCOL_FEATURES.schedulesEditSteps, PROTOCOL_FEATURES.tagsMaskLeader, PROTOCOL_FEATURES.schedulesColumnWidths, PROTOCOL_FEATURES.projectParameters, PROTOCOL_FEATURES.routingPlusEveryRun, PROTOCOL_FEATURES.routingTeeRunOn, PROTOCOL_FEATURES.tagsSlopeArrow, PROTOCOL_FEATURES.wallsTopConstraint, PROTOCOL_FEATURES.wallsSurfaceBinding, PROTOCOL_FEATURES.wallsEndAttachment, PROTOCOL_FEATURES.annotationLinkedAnchors, PROTOCOL_FEATURES.elementsLinkedCopy, PROTOCOL_FEATURES.levelsStarter, PROTOCOL_FEATURES.levelsBuildingStory, PROTOCOL_FEATURES.documentsPrintBlackOnly, PROTOCOL_FEATURES.partsWallFaceHost, PROTOCOL_FEATURES.partsLinkedWallFace, PROTOCOL_FEATURES.viewSymbolScale, PROTOCOL_FEATURES.annotationTextStyles, PROTOCOL_FEATURES.viewLinkRouting, PROTOCOL_FEATURES.partsLongTextValues, PROTOCOL_FEATURES.partsExtendedConnectors,  PROTOCOL_FEATURES.viewAnalysisOverlay, PROTOCOL_FEATURES.viewportNorthArrowOffset, PROTOCOL_FEATURES.viewportTitle, PROTOCOL_FEATURES.draftingCadStandards, PROTOCOL_FEATURES.viewsHiddenElements, PROTOCOL_FEATURES.diagramsFilters, PROTOCOL_FEATURES.diagramsLinkLoads, PROTOCOL_FEATURES.organizationElementLocks, PROTOCOL_FEATURES.viewsRangeAndBrowser, PROTOCOL_FEATURES.viewsFloorUnderlay, PROTOCOL_FEATURES.viewsSiteImagery, PROTOCOL_FEATURES.viewsAnnotated3d, PROTOCOL_FEATURES.viewsTemplates, PROTOCOL_FEATURES.documentsSheetMarkups, PROTOCOL_FEATURES.graphDeterminations, PROTOCOL_FEATURES.siteCrs, PROTOCOL_FEATURES.viewProfile, PROTOCOL_FEATURES.siteLocation, PROTOCOL_FEATURES.draftingCallouts, PROTOCOL_FEATURES.draftingComponentOptions, PROTOCOL_FEATURES.underlaysCad3d, PROTOCOL_FEATURES.partsFormulaInverseTrig, PROTOCOL_FEATURES.geometryPartMechanism1, PROTOCOL_FEATURES.partsPositionValues, PROTOCOL_FEATURES.partsConnectorRole, PROTOCOL_FEATURES.partsConnectorDispositions, PROTOCOL_FEATURES.projectPublication, PROTOCOL_FEATURES.viewsFlythrough, PROTOCOL_FEATURES.documentsSheetInlineImages, PROTOCOL_FEATURES.viewsLinkedHiddenElements, PROTOCOL_FEATURES.elementsCreatePolyline, PROTOCOL_FEATURES.elementsCreateLongValues, PROTOCOL_FEATURES.slabsEdgeThickening];
+export const SERVER_FEATURES: readonly string[] = [
+  PROTOCOL_FEATURES.scriptExactReview,
+  PROTOCOL_FEATURES.unknownMessageAck,
+  PROTOCOL_FEATURES.recordSchemaVersion,
+  PROTOCOL_FEATURES.servicesRegistry,
+  PROTOCOL_FEATURES.linksDesign,
+  PROTOCOL_FEATURES.partsConnectorValues,
+  PROTOCOL_FEATURES.packsPins,
+  PROTOCOL_FEATURES.elementsCore,
+  PROTOCOL_FEATURES.spacesParameterRates,
+  PROTOCOL_FEATURES.partsPackValues,
+  PROTOCOL_FEATURES.partsUnitCodes,
+  PROTOCOL_FEATURES.partsLineHost,
+  PROTOCOL_FEATURES.elementTypes,
+  PROTOCOL_FEATURES.partitionClassDisciplines,
+  PROTOCOL_FEATURES.disciplinesRegistry,
+  PROTOCOL_FEATURES.organizationSetup,
+  PROTOCOL_FEATURES.questionsAnswers,
+  PROTOCOL_FEATURES.questionsThreads,
+  PROTOCOL_FEATURES.questionsCustody,
+  PROTOCOL_FEATURES.questionsForwardPerson,
+  PROTOCOL_FEATURES.questionsDocumentRefs,
+  PROTOCOL_FEATURES.submittalsRecords,
+  PROTOCOL_FEATURES.submittalsDivergence,
+  PROTOCOL_FEATURES.validityReliance,
+  PROTOCOL_FEATURES.kindsAddonOwned,
+  PROTOCOL_FEATURES.partsConnectorEndTypes,
+  PROTOCOL_FEATURES.partsDirectJoins,
+  PROTOCOL_FEATURES.routingRunFace,
+  PROTOCOL_FEATURES.actorsProvider,
+  PROTOCOL_FEATURES.pipesAddonProducts,
+  PROTOCOL_FEATURES.kindsAddonShapes,
+  PROTOCOL_FEATURES.signoffsCheckingContext,
+  PROTOCOL_FEATURES.signoffsDispositions,
+  PROTOCOL_FEATURES.typicalsMirror,
+  PROTOCOL_FEATURES.blocksCalc,
+  PROTOCOL_FEATURES.viewsHashMarks,
+  PROTOCOL_FEATURES.diagramsFaultCurrent,
+  PROTOCOL_FEATURES.spacesBounded,
+  PROTOCOL_FEATURES.spacesSeparators,
+  PROTOCOL_FEATURES.spacesNested,
+  PROTOCOL_FEATURES.elementsCreate,
+  PROTOCOL_FEATURES.viewsTypLabels,
+  PROTOCOL_FEATURES.pipesOpenSpecs,
+  PROTOCOL_FEATURES.routingProfilePaths,
+  PROTOCOL_FEATURES.routingTapFaces,
+  PROTOCOL_FEATURES.libraryAddonRows,
+  PROTOCOL_FEATURES.routingTapOffset,
+  PROTOCOL_FEATURES.routingInsertPart,
+  PROTOCOL_FEATURES.diagramsOpenKinds,
+  PROTOCOL_FEATURES.routingConnectInto,
+  PROTOCOL_FEATURES.geometrySolidProgram2,
+  PROTOCOL_FEATURES.schedulesEditSteps,
+  PROTOCOL_FEATURES.tagsMaskLeader,
+  PROTOCOL_FEATURES.schedulesColumnWidths,
+  PROTOCOL_FEATURES.projectParameters,
+  PROTOCOL_FEATURES.routingPlusEveryRun,
+  PROTOCOL_FEATURES.routingTeeRunOn,
+  PROTOCOL_FEATURES.tagsSlopeArrow,
+  PROTOCOL_FEATURES.wallsTopConstraint,
+  PROTOCOL_FEATURES.wallsSurfaceBinding,
+  PROTOCOL_FEATURES.wallsEndAttachment,
+  PROTOCOL_FEATURES.annotationLinkedAnchors,
+  PROTOCOL_FEATURES.elementsLinkedCopy,
+  PROTOCOL_FEATURES.levelsStarter,
+  PROTOCOL_FEATURES.levelsBuildingStory,
+  PROTOCOL_FEATURES.documentsPrintBlackOnly,
+  PROTOCOL_FEATURES.partsWallFaceHost,
+  PROTOCOL_FEATURES.partsDatumFrames,
+  PROTOCOL_FEATURES.partsSavedSlider,
+  PROTOCOL_FEATURES.partsLinkedWallFace,
+  PROTOCOL_FEATURES.viewSymbolScale,
+  PROTOCOL_FEATURES.annotationTextStyles,
+  PROTOCOL_FEATURES.viewLinkRouting,
+  PROTOCOL_FEATURES.partsLongTextValues,
+  PROTOCOL_FEATURES.partsExtendedConnectors,
+  PROTOCOL_FEATURES.viewAnalysisOverlay,
+  PROTOCOL_FEATURES.viewportNorthArrowOffset,
+  PROTOCOL_FEATURES.viewportTitle,
+  PROTOCOL_FEATURES.draftingCadStandards,
+  PROTOCOL_FEATURES.viewsHiddenElements,
+  PROTOCOL_FEATURES.diagramsFilters,
+  PROTOCOL_FEATURES.diagramsLinkLoads,
+  PROTOCOL_FEATURES.organizationElementLocks,
+  PROTOCOL_FEATURES.viewsRangeAndBrowser,
+  PROTOCOL_FEATURES.viewsFloorUnderlay,
+  PROTOCOL_FEATURES.viewsSiteImagery,
+  PROTOCOL_FEATURES.viewsAnnotated3d,
+  PROTOCOL_FEATURES.viewsTemplates,
+  PROTOCOL_FEATURES.documentsSheetMarkups,
+  PROTOCOL_FEATURES.graphDeterminations,
+  PROTOCOL_FEATURES.siteCrs,
+  PROTOCOL_FEATURES.viewProfile,
+  PROTOCOL_FEATURES.siteLocation,
+  PROTOCOL_FEATURES.draftingCallouts,
+  PROTOCOL_FEATURES.draftingComponentOptions,
+  PROTOCOL_FEATURES.underlaysCad3d,
+  PROTOCOL_FEATURES.partsFormulaInverseTrig,
+  PROTOCOL_FEATURES.geometryPartMechanism1,
+  PROTOCOL_FEATURES.partsPositionValues,
+  PROTOCOL_FEATURES.partsConnectorRole,
+  PROTOCOL_FEATURES.partsConnectorDispositions,
+  PROTOCOL_FEATURES.projectPublication,
+  PROTOCOL_FEATURES.viewsFlythrough,
+  PROTOCOL_FEATURES.documentsSheetInlineImages,
+  PROTOCOL_FEATURES.viewsLinkedHiddenElements,
+  PROTOCOL_FEATURES.elementsCreatePolyline,
+  PROTOCOL_FEATURES.elementsCreateLongValues,
+  PROTOCOL_FEATURES.slabsEdgeThickening,
+  PROTOCOL_FEATURES.tagsStructuralStyles,
+  PROTOCOL_FEATURES.placementAnchors,
+];
 
 /** This client's protocol: the release's features plus every gated record shape its kernel registered (it reads them). */
 export function clientProtocol(extra: readonly string[] = []): Protocol {

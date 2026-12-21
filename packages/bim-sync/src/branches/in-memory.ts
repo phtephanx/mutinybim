@@ -2,16 +2,19 @@ import {
   asBranchState,
   branchAcceptsEdits,
   branchClosedMessage,
+  openRebaseChild,
   branchWriteRefusal,
   forkState,
   pullRuleFor,
   type BimElement,
   type BranchRef,
+  type BranchState,
   type Changeset,
   type ModelState,
   type PullRules,
 } from "@permitzip/bim-kernel";
 import {
+  assertLineageAncestry,
   lineageChain,
   lineageLookup,
   lineageModelId,
@@ -456,11 +459,22 @@ export class InMemoryBranchHost {
         sequencer.serialize(async () => {
           const current = (await this.registry.get(modelId)) ?? ref;
           const allRows = await this.registry.rows(base);
-          // An open grandchild can still pin this history through a merged child.
-          const lookup = lineageLookup(allRows.map(row => row.lineage));
-          const hasOpenChild = allRows.some(({ lineage }) => lineage.state === "open" && lineage.parent &&
-            mergeTarget(lineageChain(lookup, lineage.id), ancestor => this.registry.stateOf(lineageModelId(base, ancestor)) === "merged")?.lineage.id === current.branchId);
-          if (hasOpenChild) {
+          // Validate full ancestry even when the preview could see only part of it.
+          const lineages = allRows.map(row => row.lineage);
+          const starts = lineages.filter(l => l.state === "open" && l.parent).map(l => l.id);
+          assertLineageAncestry(lineageLookup(lineages), starts);
+          const links = lineages.map(lineage => {
+            // The lineage reader folds both closed and merged branches into "closed".
+            const state: BranchState = lineage.state === "open" ? "open"
+              : this.registry.stateOf(lineageModelId(base, lineage)) === "merged" ? "merged" : "closed";
+            return {
+              baseModelId: base,
+              branchId: lineage.id,
+              parentBranchId: lineage.parent?.lineageId,
+              state,
+            };
+          });
+          if (openRebaseChild(current, links)) {
             throw new BranchRefusal("This branch has open child copies forked from it. Close or merge them before rebasing.");
           }
           // Onto the parent, or across it onto the line it merged into (re-parent on merge).

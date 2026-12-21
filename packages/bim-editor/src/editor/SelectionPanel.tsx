@@ -23,6 +23,7 @@ import { componentContributions } from './contributions/registry'
 import { PART_SECTION } from './contributions/slots'
 import type { PartSectionProps } from './contributions/types'
 import { PartProperties, type SaveLabel } from './PartProperties'
+import { savedSliderSource } from './inspector/saved-slider-source'
 import type { PartPositionPreview } from './inspector/PartPositionControls'
 import { PartSpaceProperties } from './PartSpaceProperties'
 import { ElementLinkedDetails } from './LinkedDetailsSection'
@@ -33,11 +34,13 @@ const ClassificationSection = dynamic(() => import('./construction/Classificatio
 const MaterialFinishPanel = dynamic(() => import('./architecture/MaterialFinishPanel').then((m) => m.MaterialFinishPanel), { ssr: false })
 const WhySection = dynamic(() => import('./graph/WhySection').then((m) => m.WhySection), { ssr: false })
 const SpaceBoundaryProperties = dynamic(() => import('./spaces/SpaceBoundaryProperties').then((m) => m.SpaceBoundaryProperties), { ssr: false })
+const StructuralAnnotationControls = dynamic(() => import('./structural/StructuralAnnotationControls').then((m) => m.StructuralAnnotationControls), { ssr: false })
 const StructuralMemberDesignSettings = dynamic(() => import('./structural/StructuralMemberDesignSettings').then((m) => m.StructuralMemberDesignSettings), { ssr: false })
 // Only when a run is selected: its sizing and hydraulics stay out of the page's first load.
 const RunProperties = dynamic(() => import('./RunProperties').then((m) => m.RunProperties), { ssr: false })
 // Reads the firm library only when a placed part is selected.
 const PartUpdateReview = dynamic(() => import('./part-editor/PartUpdateReview').then((m) => m.PartUpdateReview), { ssr: false })
+const SavedSliderCard = dynamic(() => import('./inspector/SavedSliderCard').then((m) => m.SavedSliderCard), { ssr: false })
 
 const INSPECTOR_BLOCKED = "Live editing isn't connected, so changes can't be saved"
 
@@ -178,6 +181,8 @@ export function SelectionPanel({
     const type = view?.elements[el.typeId] ?? null
     const level = view?.elements[el.levelId] ?? null
     const definition = type?.kind === 'part_type' ? type.definition : null
+    const sliderModel = el.straightSlider !== undefined ? savedSliderSource(view, session.syncChannel(), saveLabel === 'saved') : null
+
     const submitInstance = (
       values: Record<string, ParamValue | null>,
       mark: string | undefined,
@@ -274,7 +279,12 @@ export function SelectionPanel({
         linkedSupply={linkedSupplyOf(view, el.id)}
         library={equipmentParameters}
         onCommand={(c) => session.submitCommand(c)}
-      />
+      >
+        {el.straightSlider !== undefined && (
+          <SavedSliderCard model={sliderModel} part={el}
+            onPark={canEdit ? () => session.submitCommand({ type: 'park_straight_slider', childId: el.id }, 'Realign saved slider') : undefined} />
+        )}
+      </PartProperties>
     )
   }
   const info = selectionRows(selection.element, units)
@@ -293,6 +303,7 @@ export function SelectionPanel({
       </ItemGroup>
       {view && <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />}
       {view && <ComputedFieldsSection model={view} element={el} />}
+      {view && session && <StructuralAnnotationControls model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
       {view && session && <StructuralMemberDesignSettings model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
       {view && session && !NON_SURFACE_KINDS.has(el.kind) && (
         <>

@@ -14,7 +14,8 @@
   "description": "MutinyBIM Structural pack (namespace struct): steel and precast concrete beams and columns and pad footings placed along lines and at points, a small wide-flange catalogue, a precast concrete section catalogue (double tees, inverted tees, L-beams, rectangular beams, spandrels, columns) with true-section bodies and concrete volume in the takeoff, roof and floor live load by use, tributary areas as derived zones and the gravity load path to the footings. Proof that a discipline is a pack: built only through the add-on contract, with no kernel edits.",
   "exports": {
     ".": "./src/index.ts",
-    "./ui": "./src/ui.ts"
+    "./ui": "./src/ui.ts",
+    "./annotation": "./src/annotation-public.ts"
   },
   "peerDependencies": {
     "@permitzip/bim-pack": "*",

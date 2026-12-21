@@ -22,7 +22,8 @@ import { mergedPhaseOrderProblem } from "../organization/phase-order";
 import { currentSchemaVersion, schemaSteps, schemaVersionOf } from "../schema-version/registry";
 import { draftElements } from "../store";
 import { treeNetwork } from "../tree-network";
-import type { DrawingItem, Viewport } from "../documents";
+import { MAX_VIEW_HIDDEN_ELEMENTS, type DrawingItem, type Viewport } from "../documents";
+import { viewVisibilitySchema } from "../view-visibility";
 import { noteText } from "../annotation/rich-text";
 import { textBlockFor } from "../annotation/text-note";
 import { parseStructuredBlockTable } from "../drawing/table-blocks";
@@ -113,6 +114,32 @@ function collectGraphCouplingConflictFields(
   return touched;
 }
 
+/** Only view visibility uses membership semantics. Keep the receiving order and append new hides. */
+function mergeHiddenIds(base: unknown = [], ours: unknown = [], theirs: unknown = []): string[] | null {
+  const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every(id => typeof id === "string");
+  if (!ids(base) || !ids(ours) || !ids(theirs)) return null;
+  const left = new Set(ours), right = new Set(theirs);
+  const merged = new Set([...left, ...right]);
+  // Revealing a previously hidden element on either side removes it from the result.
+  for (const id of base) if (!left.has(id) || !right.has(id)) merged.delete(id);
+  return merged.size <= MAX_VIEW_HIDDEN_ELEMENTS ? [...merged] : null;
+}
+
+/** Each linked model has one display override. Keep the existing field conflict for competing edits to one override. */
+function mergeReferenceDisplays(base: unknown = {}, ours: unknown = {}, theirs: unknown = {}): Record<string, unknown> | null {
+  if (!isPlainRecord(base) || !isPlainRecord(ours) || !isPlainRecord(theirs)) return null;
+  const result = new Map(Object.entries(ours));
+  for (const id of new Set([...Object.keys(base), ...Object.keys(theirs)])) {
+    const before = Object.hasOwn(base, id) ? base[id] : undefined;
+    const incoming = Object.hasOwn(theirs, id) ? theirs[id] : undefined;
+    if (sameValue(before, incoming)) continue;
+    if (!sameValue(result.get(id), before) && !sameValue(result.get(id), incoming)) return null;
+    if (incoming === undefined) result.delete(id);
+    else result.set(id, incoming);
+  }
+  return Object.fromEntries(result);
+}
+
 /**
  * Recursive field-level 3-way merge over plain objects (e.g. `element`, `element.values`, `element.props`).
  * Disjoint edits merge cleanly; conflicting edits on the same leaf path are collected into `conflicts`.
@@ -125,6 +152,7 @@ function mergeObjectThreeWay(
   conflicts: MergeFieldConflict[],
   skipIgnoredTopLevel: boolean,
   derivedKeys?: ReadonlySet<string>,
+  viewProps = false,
 ): Record<string, unknown> {
   const keys = new Set<string>([...Object.keys(baseObj), ...Object.keys(oursObj), ...Object.keys(theirsObj)]);
   const out: Record<string, unknown> = {};
@@ -154,6 +182,25 @@ function mergeObjectThreeWay(
     }
     if (sameValue(ov, tv)) {
       if (oHas) out[key] = ov;
+      continue;
+    }
+    if (viewProps && key === "hiddenElementIds") {
+      const ids = mergeHiddenIds(bv, ov, tv);
+      if (ids) {
+        if (ids.length) out[key] = ids;
+        continue;
+      }
+    }
+    if (viewProps && key === "references") {
+      const references = mergeReferenceDisplays(bv, ov, tv);
+      if (references) {
+        out[key] = references;
+        continue;
+      }
+    }
+    if (skipIgnoredTopLevel && baseObj.kind === "view" && key === "props" &&
+        (bv === undefined || isPlainRecord(bv)) && isPlainRecord(ov) && isPlainRecord(tv)) {
+      out[key] = mergeObjectThreeWay(bv ?? {}, ov, tv, path, conflicts, false, undefined, true);
       continue;
     }
     // Both sides changed this key differently — recurse into nested plain maps (`values`, `props`, `fields`)
@@ -824,6 +871,14 @@ export function resolveMergeConflicts(
     const ours = main(conflict.elementId);
     const theirs = branch(conflict.elementId);
 
+    const invalidVisibility = (props: unknown) => {
+      if (props === undefined || viewVisibilitySchema.safeParse(props).success) return false;
+      remainingConflicts.push({
+        ...conflict,
+        words: `View ${conflict.elementId} needs valid linked display settings and at most ${MAX_VIEW_HIDDEN_ELEMENTS} hidden element IDs. Correct the custom choice or keep one side.`,
+      });
+      return true;
+    };
     const whole = resList.find((r) => !r.field);
     if (whole) {
       if (whole.choose === "ours") {
@@ -832,6 +887,7 @@ export function resolveMergeConflicts(
         writes.push({ elementId: conflict.elementId, record: theirs });
       } else if (whole.choose === "custom") {
         const record = (whole.value ?? null) as BimElement | null;
+        if (record?.kind === "view" && invalidVisibility(record.props)) continue;
         if (conflict.kind === "duplicate_document" && record !== null) {
           // A whole-record replacement must identify the same document. Reject
           // incomplete edits before the overlap check reads a name or frame.
@@ -879,6 +935,7 @@ export function resolveMergeConflicts(
         merged = setFieldAtPath(merged, fc.path, chosen);
       }
       if (unresolvedFields.length === 0) {
+        if (merged.kind === "view" && resList.some(r => r.choose === "custom") && invalidVisibility(merged.props)) continue;
         autoMerged.push(conflict.elementId);
         writes.push({ elementId: conflict.elementId, record: merged as unknown as BimElement });
       } else {

@@ -1991,6 +1991,20 @@ export interface PhaseReadinessReport {
 export interface DeliverableRequirement {
   readonly id: string; readonly label: string; readonly kind: DeliverableKind; readonly requiredStanding: DeliverableTarget; readonly sheetId?: string;
 }
+export interface BeamAnnotationSpec {
+  readonly reactionStart?: number | null; readonly reactionEnd?: number | null; readonly reactionSource?: string | null; readonly studs?: number | null; readonly gradeNote?: string | null;
+  readonly startConnection?: "moment" | "shear" | null; readonly endConnection?: "moment" | "shear" | null; readonly tosReference?: string | null;
+}
+export interface ColumnAnnotationSpec {
+  readonly footing?: string | null; readonly basePlate?: string | null; readonly basePlateSize?: string | null; readonly note?: string | null; readonly gradeNote?: string | null;
+}
+export interface StructuralAnnotationSpec {
+  readonly notation?: "compact" | "legacy";
+  readonly references?: readonly {
+    readonly id: string; readonly at: { readonly x: Measure; readonly y: Measure }; readonly level?: string; readonly offset?: Measure; readonly elevation?: Measure;
+    readonly region?: { readonly min: { readonly x: Measure; readonly y: Measure }; readonly max: { readonly x: Measure; readonly y: Measure } }; readonly label?: string;
+  }[];
+}
 export interface DesignOptionBrief {
   readonly title: string;
   readonly sources: readonly string[];
@@ -2181,6 +2195,15 @@ export interface ComponentRatingReview {
   }[];
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+/** What a component's plan position follows (\`building.anchor\`): \`free\`, one \`element\` by id, the \`centroid\` of elements, a \`grid_intersection\` of two grid lines, or a \`grid_offset\` along one. \`dx\`/\`dy\`: an eccentric offset in the model's x and y. */
+export type AnchorSpec =
+  | { readonly kind: "free" }
+  | { readonly kind: "element"; readonly id: string; readonly dx?: Measure; readonly dy?: Measure }
+  | { readonly kind: "centroid"; readonly ids: readonly string[]; readonly dx?: Measure; readonly dy?: Measure }
+  | { readonly kind: "grid_intersection"; readonly grids: readonly [string, string]; readonly dx?: Measure; readonly dy?: Measure }
+  | { readonly kind: "grid_offset"; readonly grid: string; readonly along: Measure; readonly offset: Measure; readonly dx?: Measure; readonly dy?: Measure };
+/** A component's anchor state (\`building.anchorStatus\`). \`resolved\`: where the anchor puts it; \`lost\`: the deleted ids of a detached anchor. */
+export interface AnchorRead { readonly state: "none" | "free" | "attached" | "detached"; readonly kind?: "free" | "element" | "centroid" | "grid_intersection" | "grid_offset"; readonly resolved?: PlanPoint; readonly position?: PlanPoint; readonly lost?: readonly string[]; readonly problem?: string }
 export interface SpaceImpact {
   /** Exact membership in native gen.space list schedules. No name matching. */
   readonly schedules: { readonly checked: number; readonly unchecked: number; readonly total: number;
@@ -3797,7 +3820,7 @@ export interface BuildingCodeItem { readonly rule: string; readonly section: str
 /** One building-code rule as it ran: its section, whether a setting turned it off, and every limit in force. */
 export interface BuildingCodeRuleState { readonly id: string; readonly section: string; readonly enabled: boolean; readonly severity: "error" | "warning" | "info"; readonly parameters: readonly { readonly name: string; readonly value: number | string | boolean | readonly string[]; readonly default: number | string | boolean | readonly string[]; readonly unit?: string; readonly overridden: boolean }[]; }
 export interface BuildingCodeReport { readonly code: string; readonly summary: { readonly fail: number; readonly pass: number; readonly unverified: number }; readonly by_rule: Readonly<Record<string, { readonly fail: number; readonly pass: number; readonly unverified: number }>>; readonly rules: readonly BuildingCodeRuleState[]; readonly shown: number; readonly items: readonly BuildingCodeItem[]; readonly note: string; }
-export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions" | "structure" | "door_clearance" | "drawings";
+export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions" | "structure" | "door_clearance" | "drawings" | "duplicates" | "nearby_family";
 /** routes.hostedOn: one fitting hosted on a straight piece. A double fitting (two branches from opposite sides at one station) has openings \`branch\` and \`branch_2\`. */
 export interface HostedFittingInfo { readonly id: string; readonly family: string | null; readonly label: string; readonly stationMm: number; readonly double: boolean; readonly openings: readonly { readonly port: string; readonly joinedTo: { readonly elementId: string; readonly port: string } | null }[]; }
 /** routes.section: a straight piece's cross-section as drawn. widthAxis and heightAxis are unit vectors on the model's axes; plumb is a riser or drop. */
@@ -3945,6 +3968,48 @@ export interface CompactClashFinding {
   readonly subject?: string;
   readonly severityFrom?: "error" | "warning" | "info";
   readonly setBy?: readonly ("firm" | "project" | "session")[];
+}
+export interface StraightSlider {
+  format: "mutiny.straight-slider.v1";
+  parent: { partId: string; frame: string };
+  child: { partId: string; frame: string };
+  from: { name: string; travelMm: number };
+  to: { name: string; travelMm: number };
+}
+export interface SliderPose { name: string; travelMm: number; childOriginMm: readonly [number,number,number]; frameOriginMm: readonly [number,number,number]; yawDeg: number }
+export type SliderProblem = { reason: "invalid-declaration" | "nonfinite-result" }
+  | { reason: "part-unavailable" | "unsupported-placement" | "invalid-placement" | "missing-frame" | "invalid-frame"; endpoint: "parent" | "child"; partId: string; frame: string };
+export type SliderResolution = { readonly state: "unresolved"; readonly problem: SliderProblem }
+  | { readonly state: "resolved"; readonly relation: StraightSlider; readonly parentFrameOriginMm: readonly [number,number,number];
+    readonly parentFrameYawDeg: number; readonly childAxis: readonly [number,number,number]; readonly childLevelElevationMm: number;
+    readonly from: SliderPose; readonly to: SliderPose };
+export type SliderCheck = { readonly state: "unresolved"; readonly problem: SliderProblem; readonly answer: null }
+  | { readonly state: "checked"; readonly resolution: Extract<SliderResolution, { state: "resolved" }>; readonly basis: "hypothetical-from-pose"; readonly relationKey: string; readonly answer: MoveAnswer };
+export interface StraightSliderAttachment {
+  format: "mutiny.straight-slider.v1";
+  parent: StraightSlider["parent"];
+  childFrame: string;
+  from: StraightSlider["from"];
+  to: StraightSlider["to"];
+  parked: string;
+}
+export interface SliderPlacement { readonly position: { readonly x: number; readonly y: number }; readonly offsetMm: number; readonly rotationDeg: number; }
+export type SavedSliderProblem = SliderProblem | { readonly reason: "invalid-attachment" | "cyclic-relation" | "nested-relation" | "occupied-parent-frame"; readonly partId: string };
+export type SavedSliderStatus =
+  | { readonly state: "absent"; readonly childId: string }
+  | { readonly state: "unresolved"; readonly childId: string; readonly problem: SavedSliderProblem }
+  | { readonly state: "aligned" | "needs-realignment"; readonly childId: string; readonly attachment: StraightSliderAttachment;
+      readonly resolution: Extract<SliderResolution, { state: "resolved" }>; readonly expected: SliderPlacement; readonly actual: SliderPlacement };
+export interface SavedSliderRead {
+  readonly status: SavedSliderStatus; readonly basis: { readonly modelId: string; readonly revision: number }; readonly check: SliderCheck | null;
+}
+export interface MoveAnswer {
+  state: "clear" | "blocked" | "not-proven"; firstContactMm:number|null; clearBeforeMm:number;
+  contacts: {obstacleId:string;enterMm:number;exitMm:number}[]; unresolved:string[];
+  unresolvedEvidence: readonly {obstacleId:string;reason:string;earliestPossibleMm:number;possibleSpanMm:readonly [number,number]|null}[];
+  prefix: {distanceMm:number;includesLimit:boolean;limits:readonly {kind:"witness"|"uncertainty";obstacleId:string}[]};
+  coverage: {id:string;grade:"exact"|"outer"|"unknown"|"reference";reason:string}[];
+  basis: {modelId:string;revision:number;moveKey:string;geometryKey:string;contact:"closed";toleranceMm:0};
 }
 export interface ClashReport {
   readonly warning?: string;

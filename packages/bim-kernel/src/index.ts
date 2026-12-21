@@ -14,6 +14,7 @@ export * from "./validate-state";
 export * from "./solver";
 export * from "./commands";
 export * from "./parts";
+export * from "./straight-slider";
 export * from "./part-model/travel-contact";
 export * from "./services";
 export * from "./ids";
@@ -301,6 +302,10 @@ export * from "./placement/top-tie";
 // Nov 8: a wall's top and base bound to surfaces (the structure above, a ceiling, a roof, the floor under it).
 export * from "./placement/surface-bind";
 export { followSurfaceEdits } from "./placement/surface-follow";
+export * from "./placement/anchor";
+export { followAnchors } from "./placement/anchor-follow";
+export { anchorCommandSchemas, type AnchorCommand } from "./placement/anchor-commands";
+export * from "./placement/anchor-read";
 export { surfaceBindingSchema, toBinding } from "./elements/create";
 export { joinLinesInBox } from "./joins/solve";
 // Nov 7 follow-ups: starter element types an add-on ships, adopted by the drawing that names one.
@@ -371,7 +376,13 @@ export * from "./sightline";
 export * from "./circulation";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
-export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
+export {
+  samePlanBoundary, outlineProblem as planOutlineProblem, unionPolygons as unionPlanOutlines, unionRegion as unionPlanRegion,
+  containsPoint as planOutlineContains, SNAP_MM as PLAN_OUTLINE_SNAP_MM,
+  OUTLINE_MIN_VERTICES as PLAN_OUTLINE_MIN_VERTICES, OUTLINE_MAX_VERTICES as PLAN_OUTLINE_MAX_VERTICES,
+  MIN_AREA_MM2 as PLAN_OUTLINE_MIN_AREA_MM2, type UnionResult as PlanUnionResult, type RegionResult as PlanRegionResult,
+} from "./placement/outline-union";
+export { areaConvexPieces, convexIntersectionArea, isConvexRing, signedPolygonArea, subtractPlanPrisms, type PlanPrism, type PlanPoint } from "./placement/area-pieces";
 export { areaRingsProblem, roundBore } from "./placement/area-holes";
 export { planAreaCoverage, type PlanAreaCoverage } from "./placement/plan-coverage";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.

@@ -14,6 +14,8 @@ import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import type { QuestionRow } from './question-rows'
 import { askAgainBlocked, askedBeforeWords, askedByLine, iCarry, keptClosed, threadLines } from './thread-rows'
 import { QuestionLinks } from './QuestionLinks'
+import { QuestionDrawingRefs } from './QuestionDrawingRefs'
+import { drawingRefsCommand, questionById } from './drawing-refs'
 import { ForwardQuestionDialog, type ForwardTarget } from './ForwardQuestionDialog'
 import { QuestionReaders } from './QuestionReaders'
 import type { ForwardCandidate } from '../../contracts/bim/questions/contract'
@@ -55,6 +57,7 @@ export function QuestionThread({ model, row, editReason, me, send, onAnswer, onA
   const locked = keptClosed(model, row.id)
   const carrying = me ? iCarry(model, row.id, me) : false
   const lines = useMemo(() => threadLines(model, row.id), [model, row.id])
+  const question = questionById(model, row.id)
   const askedBy = useMemo(() => askedByLine(model, row.id), [model, row.id])
   const closed = row.status === 'declined' || row.status === 'not_in_scope'
   const reopenable = closed || row.status === 'answered' || row.status === 'withdrawn'
@@ -184,6 +187,15 @@ export function QuestionThread({ model, row, editReason, me, send, onAnswer, onA
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {question ? (
+        <QuestionDrawingRefs
+          model={model}
+          refs={question.anchor.documentRefs ?? []}
+          onChange={(next) => send(drawingRefsCommand(question, next), next.length < (question.anchor.documentRefs ?? []).length ? 'Remove drawing' : 'Add drawing')}
+          editReason={editReason ?? (row.anchorGone ? 'What it is pinned to was deleted, so its drawings can’t be changed. Ask a new question about it.' : null)}
+          idPrefix="question-thread"
+        />
+      ) : null}
       {links ? <QuestionLinks projectId={links.projectId} modelId={links.modelId} recordKind="question" recordId={row.id} number={row.number} editReason={editReason} /> : null}
       {links ? <QuestionReaders projectId={links.projectId} modelId={links.modelId} questionId={row.id} model={model} version={readersVersion} canEdit={editReason === null} /> : null}
       <ForwardQuestionDialog

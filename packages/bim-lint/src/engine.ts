@@ -1,4 +1,4 @@
-import { documentIndex, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, organizationOf, phasesCoexist, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { isMemberPort, documentIndex, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, organizationOf, phasesCoexist, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
@@ -105,15 +105,19 @@ function kindsChangedIn(changed: readonly string[], model: ModelState, previous:
   return kinds;
 }
 
-function neighbours(el: BimElement | undefined): string[] {
+function neighbours(el: BimElement | undefined, elements: Elements): string[] {
   if (!el) return [];
   switch (el.kind) {
     case "run_segment":
       return [el.links.start?.elementId, el.links.end?.elementId, ...el.branches].filter((x): x is NonNullable<typeof x> => x !== undefined) as string[];
     case "run_fitting":
       return [...el.ports.map((p) => p.link?.elementId), el.host?.segmentId].filter((x): x is NonNullable<typeof x> => x !== undefined) as string[];
-    case "part":
-      return Object.values(el.links ?? {}).map((r) => r.elementId as string);
+    case "part": {
+      // Bearing links prove intent only. Still check solid interference and access.
+      const type = elements[el.typeId];
+      const members = type?.kind === "part_type" ? type.definition.connectors.filter(isMemberPort) : [];
+      return Object.entries(el.links ?? {}).filter(([port]) => !members.some(c => c.id === port)).map(([, r]) => r.elementId as string);
+    }
     default:
       return [];
   }
@@ -671,7 +675,7 @@ export class LintEngine {
     const near = (id: string): Set<string> => {
       let set = neighbourCache.get(id);
       if (!set) {
-        set = new Set(neighbours(elements[id]));
+        set = new Set(neighbours(elements[id], elements));
         neighbourCache.set(id, set);
       }
       return set;

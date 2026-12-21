@@ -32,6 +32,17 @@ describe("bidirectional coordination traceability & edit/delete impacts", () => 
     expect(reverse!.submittals.some((item) => item.id === "sub-campus-26-01")).toBe(true);
   });
 
+  it("lists RFI-101 on E-152, the sheet it names in documentRefs, from the reference itself", () => {
+    const q = model.elements["q-campus-busway-clearance"];
+    const refs = q?.kind === "question" ? (q.anchor.documentRefs ?? []) : [];
+    expect(refs).toEqual([{ kind: "sheet", id: "sheet-e152" }, { kind: "view", id: "view-data-hall-electrical" }]);
+    // With the pinned busway hidden from every view, the sheet still lists the RFI because the RFI names it.
+    const elements = { ...model.elements };
+    for (const id of q?.kind === "question" ? q.anchor.elementIds : []) delete (elements as Record<string, unknown>)[id];
+    const onSheet = coordinationRecordsForSheet({ ...model, elements }, "sheet-e152");
+    expect(onSheet?.questions.some((item) => item.id === "q-campus-busway-clearance")).toBe(true);
+  });
+
   it("warns via coordinationImpactsFor and previewEdit when an anchored element is deleted (orphaned anchor)", () => {
     const q = model.elements["q-campus-busway-clearance"];
     const targetId = q?.kind === "question" ? (q.anchor.elementIds?.[1] ?? q.anchor.elementIds?.[0]) : undefined;

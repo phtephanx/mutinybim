@@ -26,9 +26,12 @@ import {
   contribute,
   definePack,
   FIELD_PROVIDER_POINT,
+  FIELD_RESOLVER_POINT,
+  VIEW_GRAPHICS_POINT,
+  TAG_STYLE_PRESET_POINT,
   type RuleDef,
 } from "@permitzip/bim-pack/runtime";
-import { CATALOG_ENTRY_POINT, MEASURE_RULE_POINT } from "@permitzip/bim-kernel";
+import { CATALOG_ENTRY_POINT, MEASURE_RULE_POINT, elementsOfKind } from "@permitzip/bim-kernel";
 import { STRUCTURAL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { ANCHOR_ASSEMBLY_BODY, ANCHOR_ASSEMBLY_PLAN_GRAPHICS } from "./anchorage-views";
@@ -37,6 +40,9 @@ import { anchorGeometryRule, anchorReviewRule } from "./anchorage-lint";
 import { STRUCTURAL_BODIES, pileLengthMm } from "./bodies";
 import { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_SYMBOLS } from "./detail-components";
 import { SIMPLE_BEAM_CALC } from "./calc";
+import { readFootingOutline, readFootingSteps } from "./footing-outline";
+import { readFootingButts } from "./footing-butt";
+import { footingButt } from "./bodies";
 import { FOOTING_BLOCK_DEPENDENCY, SPREAD_FOOTING_SHEET } from "./footing-sheet";
 import { RC_COLUMN_CALC } from "./rc-column";
 import { SPREAD_FOOTING_CALC } from "./spread-footing";
@@ -46,6 +52,9 @@ import { STRUCTURAL_CLASSES } from "./classes";
 import { COLUMN_HEAD_CONTACT_COMMAND, COLUMN_HEAD_CONTACT_ROW } from "./column-head-contact";
 import { COLUMN_HEAD_CONTACT_RULE } from "./column-head-check";
 import { STRUCTURAL_FIELD_PROVIDER } from "./fields";
+import { STRUCTURAL_TAG_FIELD_RESOLVER } from "./tag-fields";
+import { STRUCTURAL_ANNOTATION_VIEW_GRAPHICS } from "./annotation-view-graphics";
+import { STRUCTURAL_TAG_PRESETS } from "./tag-styles";
 import { STRUCTURAL_PLAN_GRAPHICS } from "./graphics";
 import { STRUCT_LIBRARY_ROWS } from "./library-rows";
 import { PRESTRESSED_MEMBER_CALC } from "./prestressed-calc";
@@ -90,9 +99,66 @@ const PILE_LENGTH_RULE: RuleDef = {
   },
 };
 
+const FOOTING_OUTLINE_RULE: RuleDef = {
+  id: "struct.footing_outline_invalid",
+  version: 1,
+  pack: STRUCT_PACK_ID,
+  severity: "error",
+  title: "Footing with an outline that can't be used",
+  scope: "element",
+  kinds: ["component"],
+  reads: [],
+  run(ctx, el) {
+    if (el.kind !== "component" || (el.category !== "footing" && !el.classId?.startsWith("struct.footing") && el.classId !== "struct.pile_cap")) return;
+    const stated = readFootingOutline(el.values);
+    const steps = readFootingSteps(el.values);
+    const problem = stated.kind === "invalid" ? stated.reason : steps.kind === "invalid" ? steps.reason : null;
+    if (problem === null) return;
+    ctx.emit({
+      rule: "struct.footing_outline_invalid",
+      severity: "error",
+      elementIds: [el.id],
+      at: { level: ctx.levelNameOf(el), x_ft: el.position.x / 304.8, y_ft: el.position.y / 304.8, z_ft: 0 },
+      message: `The footing outline or steps can't be used: ${problem}. The footing has no body, area or volume until it is fixed.`.slice(0, 220),
+    });
+  },
+};
+
+/** A strip footing's link to a pad (`struct.footing_butts_to`) that is no longer usable: the pad is left out of the strip's geometry and the strip is drawn and counted without it. */
+const FOOTING_BUTT_INACTIVE_RULE: RuleDef = {
+  id: "struct.footing_butt_inactive",
+  version: 1,
+  pack: STRUCT_PACK_ID,
+  severity: "warning",
+  title: "Strip footing whose link to a pad no longer applies",
+  scope: "element",
+  kinds: ["component"],
+  // A pad deleted, lifted, stepped or reshaped changes the answer for a strip nowhere near the edit.
+  reads: ["component", "level"],
+  run(ctx, el) {
+    if (el.kind !== "component" || el.category !== "footing") return;
+    const stated = readFootingButts(el.values);
+    if (stated.kind === "none") return;
+    const at = { level: ctx.levelNameOf(el), x_ft: el.position.x / 304.8, y_ft: el.position.y / 304.8, z_ft: 0 };
+    if (stated.kind === "invalid") {
+      ctx.emit({ rule: "struct.footing_butt_inactive", severity: "warning", elementIds: [el.id], at, message: `The strip's butt-to list can't be used: ${stated.reason}. It is drawn and counted whole.`.slice(0, 220) });
+      return;
+    }
+    const butt = footingButt(ctx.model.elements as never, el);
+    const label = (id: string) => { const e = ctx.model.elements[id as keyof typeof ctx.model.elements]; const m = e && "values" in e ? (e.values as Record<string, unknown> | undefined)?.mark : undefined; return typeof m === "string" && m ? m : id; };
+    const reasons = butt ? butt.inactive.map((i) => `${label(i.id)}: ${i.reason}`) : [`it can't be worked out (no outline, thickness or level for the strip)`];
+    if (butt && butt.active.length === 0 && reasons.length === 0) reasons.push("the pads no longer overlap the strip");
+    if (reasons.length === 0) return;
+    ctx.emit({ rule: "struct.footing_butt_inactive", severity: "warning", elementIds: [el.id, ...stated.butts.pads.filter((id) => ctx.model.elements[id as keyof typeof ctx.model.elements])], at, message: `Left out of the strip's concrete — ${reasons.join("; ")}.`.slice(0, 220) });
+  },
+};
+
 /** A script that brought columns without what is under them would get an answer from part of the model. */
-const columnSupportsReadIssue = (rule: string): RuleDef["partialModelReadIssue"] => (_model, scope) => {
-  const missing = (["component", "column", "beam", "level"] as const).filter((k) => !scope.holdsAll(k));
+const columnSupportsReadIssue = (rule: string): RuleDef["partialModelReadIssue"] => (model, scope) => {
+  const missing: string[] = (["component", "column", "beam", "level"] as const).filter((k) => !scope.holdsAll(k));
+  if (!scope.holdsAll("element_type") && elementsOfKind(model.elements, "component").some(c => (c.category === "pedestal" || c.classId === "struct.pedestal") && c.typeId)) {
+    missing.push("element_type");
+  }
   return missing.length ? `To run ${rule}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
 };
 
@@ -107,7 +173,7 @@ export const FOOTING_UNSUPPORTED_RULE: RuleDef = {
   // A footing or level removed or moved changes this rule's answer for a column nowhere near the edit.
   // Beams are left out: a post stands on its beam, so an edit's scope, which covers the beam before and after, holds
   // the post. Naming them would rerun every column on each beam edit, past the 50 ms check on a large frame.
-  reads: ["component", "column", "level"],
+  reads: ["component", "column", "level", "element_type"],
   limits: `A column standing on a beam is reported by ${COLUMN_ON_BEAM_RULE_ID}, not here: run both to see every column the load path stops at.`,
   partialModelReadIssue: columnSupportsReadIssue(FOOTING_UNSUPPORTED_RULE_ID),
   run: runFootingUnsupported,
@@ -116,14 +182,14 @@ export const FOOTING_UNSUPPORTED_RULE: RuleDef = {
 /** A column standing on a beam: a warning under its own id, since something is below it but the load path stops there (#1513). */
 export const COLUMN_ON_BEAM_RULE: RuleDef = {
   id: COLUMN_ON_BEAM_RULE_ID,
-  version: 1,
+  version: 2,
   pack: STRUCT_PACK_ID,
   severity: COLUMN_ON_BEAM_SEVERITY,
   title: "Column standing on a beam: the gravity load path does not yet carry its load into that beam",
   scope: "element",
   kinds: ["column"],
   // As for FOOTING_UNSUPPORTED_RULE, beams left out included.
-  reads: ["component", "column", "level"],
+  reads: ["component", "column", "level", "element_type"],
   limits: `Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to ${BEARING_LENGTH_RULE_ID}'s seat_gap_in, or below its top by up to the check's clash tolerance.`,
   partialModelReadIssue: columnSupportsReadIssue(COLUMN_ON_BEAM_RULE_ID),
   run: runColumnOnBeam,
@@ -152,6 +218,9 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(CATALOG_ENTRY_POINT, STRUCTURAL_CATALOG_ENTRY_ROWS),
   contribute(PACK_READ_POINT, [STRUCTURAL_LOAD_CRITERIA_READ]),
   contribute(FIELD_PROVIDER_POINT, [{ id: "struct.members", provider: STRUCTURAL_FIELD_PROVIDER, rank: 10 }, { id: "struct.anchorage", provider: ANCHOR_FIELD_PROVIDER, rank: 20 }]),
+  contribute(FIELD_RESOLVER_POINT, [STRUCTURAL_TAG_FIELD_RESOLVER]),
+  contribute(VIEW_GRAPHICS_POINT, [STRUCTURAL_ANNOTATION_VIEW_GRAPHICS]),
+  contribute(TAG_STYLE_PRESET_POINT, STRUCTURAL_TAG_PRESETS),
   contribute(PARAMETER_SET_POINT, [STRUCT_PARAMETER_SET]),
   contribute(SERVICE_POINT, [GRAVITY_LOAD_SERVICE]),
   contribute(NETWORK_ADAPTER_POINT, [LOAD_PATH_ADAPTER]),
@@ -163,7 +232,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(ELEMENT_KIND_POINT, [COLUMN_HEAD_CONTACT_ROW]),
   contribute(COMMAND_POINT, [COLUMN_HEAD_CONTACT_COMMAND]),
   contribute(SECTION_PARAMETER_POINT, [STRUCT_SECTION_PARAMETER]),
-  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE]),
+  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE, FOOTING_OUTLINE_RULE, FOOTING_BUTT_INACTIVE_RULE]),
   contribute(CALC_POINT, [SIMPLE_BEAM_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC]),
   contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET]),
   contribute(BLOCK_DEPENDENCY_POINT, [FOOTING_BLOCK_DEPENDENCY]),

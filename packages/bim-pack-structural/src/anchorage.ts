@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isPedestal, pedestalIsRound } from "./frame";
 import { fineLengthText, type UnitSystem, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
@@ -25,7 +26,7 @@ import { fineLengthText, type UnitSystem, type BimElement, type Vec2 } from "@pe
  *   or `{"kind":"custom"}` (a record, never read back to move a rod);
  * - `struct.supported_column_id`, `struct.supporting_element_id`: plain element
  *   ids of the column on the plate and the pedestal or footing under it, of
- *   any class; this module never looks at what class the other element is;
+ *   any class, including a pedestal whose type defines its round footprint;
  * - `struct.plate_material_label`, `struct.rod_material_label`: free labels.
  *
  * The plate sits with its underside at the component's base offset above its
@@ -330,7 +331,7 @@ export function plateToPlan(center: Vec2, rotationDeg: number, p: RodPoint): Vec
 }
 
 /** How far the farthest corner of a turned rectangle `inner` lies outside `outer`, mm; 0 when it fits. */
-export function overhangMm(outer: Footprint, inner: Footprint): number {
+export function overhangMm(outer: Footprint, inner: Footprint, roundSupport = false): number {
   const a = (outer.rotationDeg * Math.PI) / 180;
   const cos = Math.cos(a);
   const sin = Math.sin(a);
@@ -340,6 +341,11 @@ export function overhangMm(outer: Footprint, inner: Footprint): number {
       const c = plateToPlan({ x: inner.cx, y: inner.cy }, inner.rotationDeg, { x: sx * inner.hx, y: sy * inner.hy });
       const dx = c.x - outer.cx;
       const dy = c.y - outer.cy;
+      if (roundSupport) {
+        // Pedestal width is its diameter. The farthest plate corner controls in any orientation.
+        worst = Math.max(worst, Math.hypot(dx, dy) - outer.hx);
+        continue;
+      }
       const u = dx * cos + dy * sin;
       const v = -dx * sin + dy * cos;
       worst = Math.max(worst, Math.abs(u) - outer.hx, Math.abs(v) - outer.hy);
@@ -365,9 +371,11 @@ export function anchorReferenceFindings(el: BimElement, elements: Readonly<Recor
   for (const [id, role] of [[a.columnId, "supported column"], [a.supportId, "supporting pedestal or footing"]] as const) {
     if (id !== null && !elements[id]) out.push({ code: "reference-missing", severity: "error", message: `The ${role} ${id} is not in the model. Name an element that exists, or clear the reference.` });
   }
-  const support = a.supportId ? footprintOf(elements[a.supportId]) : null;
+  const host = a.supportId ? elements[a.supportId] : undefined;
+  const support = footprintOf(host);
   if (plate && support) {
-    const over = overhangMm(support, plate);
+    const round = host?.kind === "component" && isPedestal(host) && pedestalIsRound(elements, host);
+    const over = overhangMm(support, plate, round);
     if (over > 0) out.push({ code: "plate-exceeds-support", severity: "warning", message: `The base plate extends ${n(over)} past the ${a.supportId} under it. Check the plate against the concrete it bears on.` });
   }
   const column = a.columnId ? footprintOf(elements[a.columnId]) : null;

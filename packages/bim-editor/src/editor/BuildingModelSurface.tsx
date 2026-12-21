@@ -199,6 +199,7 @@ import { useCrop3d } from './views-sheets/use-crop-3d'
 import { linkDescription, linkSourcesOf, linkUnavailableReason } from './linked-api'
 import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host-capability-reasons'
 import { useLinkedDisplay } from './linked-display/use-linked-display'
+import { clearLinkedReference, setLinkedReferenceError, setLinkedReferenceLoading } from './linked-reference/linked-reference-store'
 import { linkedPickVisibility } from './linked-display/linked-pick-visibility'
 import { useLinkedReferenceLoader } from './linked-reference/use-linked-reference'
 import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rememberClip, subscribeClip, typingIn } from './views-sheets/draft/copy-paste'
@@ -907,18 +908,30 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [live, projectId, firmLibraryPort])
 
   /** A linked model became ready, switched version, moved or was unlinked: update the 3D view in place. */
+  const refreshRequest = useRef(0)
+  const [referenceGeneration, setReferenceGeneration] = useState(0)
   const refreshReferences = useCallback(() => {
+    // Withdraw old evidence before awaiting config. Same-URL replacements and
+    // placement changes still require a new coordination read.
+    const request = ++refreshRequest.current
+    setLinkedReferenceLoading()
     openModelConfig(projectId, { fresh: true })
       .then(async (body: unknown) => {
         if (!isSurfaceConfig(body)) throw new Error('The model service sent an unexpected answer.')
+        if (request !== refreshRequest.current) return
+        if (!body.references.length) clearLinkedReference()
+        setReferenceGeneration(request)
         setReferenceList(body.references)
         await sessionRef.current?.syncReferences(body.references)
       })
       .catch((err: unknown) => {
+        if (request !== refreshRequest.current) return
+        setLinkedReferenceError('The linked model changed. Reload to check its geometry.')
         console.error('[BuildingModelSurface] reference refresh failed', err)
         toast.error("The linked models changed, but the 3D view couldn't update. Reload the page to see them.")
       })
   }, [projectId, openModelConfig])
+  useEffect(() => () => { refreshRequest.current++ }, [projectId])
 
   /** Views, sheets and what is placed on them: unchanged (same object) while an edit touches no document. */
   const documentsModel = useDocumentsModel(modelStore)
@@ -3235,6 +3248,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             ...(input.level ? { level: input.level } : {}),
             ...(levelElevationMm !== undefined ? { levelElevationMm } : {}),
             ...(input.discipline ? { discipline: input.discipline } : {}),
+            // A new structural floor plan starts on the compact beam and column key; the view's properties turn it off.
+            ...(input.discipline === 'structure' && viewType === 'floor_plan' ? { structuralAnnotation: { notation: 'compact' as const, references: [] } } : {}),
           },
         },
         `create ${input.name}`,
@@ -3350,7 +3365,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const others = [...people.entries()].filter(([, p]) => p.actor.id !== userId)
   // The linked models as reference geometry: Wall, Draw space, Route, Place and Dimension snap to their walls; Find rooms uses them.
-  useLinkedReferenceLoader({ port: host.data.coordination, projectId, modelId: authorityModelId ?? model?.modelId ?? null, model, linkedKey: currentReferences.map((r) => `${r.id}:${r.url}`).join('|') })
+  useLinkedReferenceLoader({ port: host.data.coordination, projectId, modelId: authorityModelId ?? model?.modelId ?? null, model, linkedKey: currentReferences.length ? JSON.stringify([referenceGeneration, currentReferences.map(r => [r.id, r.url, r.ifcPlacement])]) : '' })
   const fixtureReferences = currentReferences.filter((r) => r.source === 'fixture')
   const editBlocked = canEdit ? null : blockedReason
   useEffect(() => {

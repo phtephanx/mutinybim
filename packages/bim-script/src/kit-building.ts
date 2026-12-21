@@ -4,9 +4,12 @@ export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from 
 import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
 import { componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
+import { buttFooting as buttFootingImpl, unbuttFooting as unbuttFootingImpl, type ButtFootingResult, type ButtFootingSpec, type UnbuttFootingResult, type UnbuttFootingSpec } from "./kit-footing-butt";
+import { joinFootings as joinFootingsImpl, type JoinFootingsResult, type JoinFootingsSpec } from "./kit-footing-join";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
+  quantityValues,
   ELEMENT_BOUNDARY_CONDITION_KEY,
   ELEMENT_TYPES_FEATURE,
   ELEMENTS_CREATE_LONG_VALUES_FEATURE,
@@ -141,7 +144,7 @@ import {
   DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
-import { straightBarMat, type RebarMatSpec, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
+import { N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly } from "@permitzip/bim-pack-thermal";
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
@@ -161,6 +164,7 @@ import { readCampusFootprints, scaffoldCampus } from "./kit-campus";
 export type { CampusFootprint, CampusFootprintReview, CampusScaffold, CampusFootprintReviewResult, CampusScaffoldResult } from "./kit-campus";
 import { existingLevel, levelOf } from "./levels";
 import { passageBottleneckEvidence } from "./passage-evidence";
+import { foundationAnchors } from "./kit-foundation-anchors";
 import { materialFlow } from "./kit-material-flow";
 import { pathOfTravel } from "./kit-path-of-travel";
 import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
@@ -1426,6 +1430,31 @@ function assemblyThermal(
   return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, thermalOpts);
 }
 
+/** What a steel beam prints on a framing plan, as `building.annotateBeam` takes it. */
+export interface BeamAnnotationSpec {
+  /** Kips at the start end; null clears it (unknown, never zero). */
+  readonly reactionStart?: number | null;
+  readonly reactionEnd?: number | null;
+  /** Where the reactions came from. Kept in the model, never printed. */
+  readonly reactionSource?: string | null;
+  readonly studs?: number | null;
+  readonly gradeNote?: string | null;
+  readonly startConnection?: "moment" | "shear" | null;
+  readonly endConnection?: "moment" | "shear" | null;
+  readonly tosReference?: string | null;
+}
+const BEAM_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["reactionStart", "reactionEnd", "reactionSource", "studs", "gradeNote", "startConnection", "endConnection", "tosReference"]);
+
+/** What a steel column prints on a framing plan, as `building.annotateColumn` takes it. */
+export interface ColumnAnnotationSpec {
+  readonly footing?: string | null;
+  readonly basePlate?: string | null;
+  readonly basePlateSize?: string | null;
+  readonly note?: string | null;
+  readonly gradeNote?: string | null;
+}
+const COLUMN_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["footing", "basePlate", "basePlateSize", "note", "gradeNote"]);
+
 export const building = {
   /** Record the flag and its evidence together. Replacing an existing decision requires its exact id. */
   setSprinklered(ctx: ScriptContext, spec: SprinkleredSpec, replaceId?: string): string {
@@ -2462,7 +2491,7 @@ export const building = {
             ...(flangeWidthMm !== undefined ? { "struct.flange_width": flangeWidthMm } : {}),
             ...(spec.grade ? { "struct.grade": spec.grade } : {}),
             ...(spec.elasticModulus ? { "struct.elastic_modulus": ksi(spec.elasticModulus, "Elastic modulus (E)") } : {}),
-            ...(spec.camber ? { "struct.camber": mm(spec.camber, "Beam camber") } : {}),
+            ...(spec.camber ? quantityValues("struct.camber", mm(spec.camber, "Beam camber"), "mm") : {}),
             ...(spec.mark ? { mark: spec.mark } : {}),
             ...(blockouts !== undefined ? { [BLOCKOUTS_KEY]: blockouts } : {}),
           }
@@ -2527,6 +2556,72 @@ export const building = {
     ctx.edit({ type: "set_element_values", elementIds: [beamId], values: { [BLOCKOUTS_KEY]: value } });
   },
   /**
+   * Set what steel beams print on a framing plan, each value the member's own and none calculated: `reactionStart` and
+   * `reactionEnd` in kips (a number you know, from your own check or a verified analysis; null clears it, unknown is not
+   * zero), `reactionSource` (where they came from, kept in the model and never printed), `studs` (a whole number above
+   * zero, or null), `gradeNote` (typed text such as "65 KSI", not the engineering grade), `startConnection` and
+   * `endConnection` ("moment" draws the filled triangle at that end; "shear" or null draws none), and `tosReference`
+   * (the id of the reference TOS the beam is measured from, for a beam on a boundary between regions). Only the keys
+   * you give change. Values another peer cannot store are refused in words by the kernel.
+   */
+  annotateBeam(ctx: ScriptContext, beamIds: string | readonly string[], spec: BeamAnnotationSpec): void {
+    const ids = typeof beamIds === "string" ? [beamIds] : [...beamIds];
+    if (ids.length === 0) throw new ScriptRunError("building.annotateBeam: name the beams to annotate.");
+    for (const id of ids) {
+      const el = ctx.model.find(id);
+      if (el && el.kind !== "beam") throw new ScriptRunError(`building.annotateBeam: ${id} is a ${el.kind.replace(/_/g, " ")}, not a beam.`);
+    }
+    assertKnownOptions(spec, BEAM_ANNOTATION_OPTIONS, "annotateBeam");
+    const values: Record<string, string | number | null> = {};
+    const kips = (v: number | null | undefined, key: string, what: string) => {
+      if (v === undefined) return;
+      if (v !== null && (!Number.isFinite(v) || v < 0)) throw new ScriptRunError(`building.annotateBeam: ${what} is a number of kips, zero or more, or null when it is not known.`);
+      values[key] = v === null ? null : Math.round(v * N_PER_KIP * 1000) / 1000;
+    };
+    kips(spec.reactionStart, "struct.reaction_start", "reactionStart");
+    kips(spec.reactionEnd, "struct.reaction_end", "reactionEnd");
+    if (spec.reactionSource !== undefined) values["struct.reaction_source"] = spec.reactionSource === null || spec.reactionSource.trim() === "" ? null : spec.reactionSource.trim();
+    if (spec.studs !== undefined) {
+      if (spec.studs !== null && (!Number.isInteger(spec.studs) || spec.studs <= 0)) throw new ScriptRunError("building.annotateBeam: studs is a whole number above zero, or null when unspecified.");
+      values["struct.stud_count"] = spec.studs;
+    }
+    if (spec.gradeNote !== undefined) values["struct.grade_note"] = spec.gradeNote === null || spec.gradeNote.trim() === "" ? null : spec.gradeNote.trim();
+    for (const [key, v, what] of [["struct.connection_start", spec.startConnection, "startConnection"], ["struct.connection_end", spec.endConnection, "endConnection"]] as const) {
+      if (v === undefined) continue;
+      if (v !== null && v !== "moment" && v !== "shear") throw new ScriptRunError(`building.annotateBeam: ${what} is "moment", "shear" or null.`);
+      values[key] = v;
+    }
+    if (spec.tosReference !== undefined) values["struct.tos_reference"] = spec.tosReference === null || spec.tosReference.trim() === "" ? null : spec.tosReference.trim();
+    if (Object.keys(values).length === 0) throw new ScriptRunError("building.annotateBeam: give at least one of reactionStart, reactionEnd, reactionSource, studs, gradeNote, startConnection, endConnection, tosReference.");
+    editElementValues(ctx, ids, values);
+  },
+  /**
+   * Set what steel columns print on a framing plan, each value typed by you: `footing` (the id of the footing the
+   * annotation reads, for a column over two footings; null goes back to the one directly under it), `basePlate` (a mark
+   * such as "BP1"), `basePlateSize`, `note` (a foundation note) and `gradeNote` (such as "65 KSI"). The footing's mark,
+   * size and top of footing are read off the footing each time, never copied. A null or empty value clears it.
+   */
+  annotateColumn(ctx: ScriptContext, columnIds: string | readonly string[], spec: ColumnAnnotationSpec): void {
+    const ids = typeof columnIds === "string" ? [columnIds] : [...columnIds];
+    if (ids.length === 0) throw new ScriptRunError("building.annotateColumn: name the columns to annotate.");
+    for (const id of ids) {
+      const el = ctx.model.find(id);
+      if (el && el.kind !== "column") throw new ScriptRunError(`building.annotateColumn: ${id} is a ${el.kind.replace(/_/g, " ")}, not a column.`);
+    }
+    assertKnownOptions(spec, COLUMN_ANNOTATION_OPTIONS, "annotateColumn");
+    const values: Record<string, string | null> = {};
+    const text = (v: string | null | undefined, key: string) => {
+      if (v !== undefined) values[key] = v === null || v.trim() === "" ? null : v.trim();
+    };
+    text(spec.footing, "struct.footing");
+    text(spec.basePlate, "struct.base_plate");
+    text(spec.basePlateSize, "struct.base_plate_size");
+    text(spec.note, "struct.base_note");
+    text(spec.gradeNote, "struct.grade_note");
+    if (Object.keys(values).length === 0) throw new ScriptRunError("building.annotateColumn: give at least one of footing, basePlate, basePlateSize, note, gradeNote.");
+    editElementValues(ctx, ids, values);
+  },
+  /**
    * Re-section columns or beams in place (`section`: `PC24X36`, `W8X31`, `IT42/24`, `12DT34`): each is redrawn from
    * the catalogue in the same edit (a precast member's box, a steel member's flange width by depth, a beam's section
    * name) and keeps its id, placement, mark, phase and construction stage. An unknown section, a beam section on a
@@ -2565,8 +2660,11 @@ export const building = {
     spec: {
       readonly level: string;
       readonly at: PlanPoint;
-      readonly width: Measure;
+      /** The rectangle's width; with `outline` it is not needed (the footing's size is the outline's bounding box). */
+      readonly width?: Measure;
       readonly depth?: Measure;
+      /** A simple polygon footprint (concave allowed) as corners relative to `at`, in the footing's frame, before `rotationDeg`. */
+      readonly outline?: readonly PlanPoint[];
       readonly thickness?: Measure;
       readonly rotationDeg?: number;
       readonly baseOffset?: Measure;
@@ -2579,11 +2677,24 @@ export const building = {
       readonly id?: string;
     },
   ): string {
-    const size = sizeMm({ width: spec.width, depth: spec.depth ?? spec.width });
+    let outlineValue: string | undefined;
+    let outlineSize: { widthMm: number; depthMm: number } | undefined;
+    if (spec.outline) {
+      if (spec.width !== undefined || spec.depth !== undefined) throw new Error("A footing with an outline takes its size from the outline. Leave width and depth out.");
+      const corners = spec.outline.map((p, i) => ({ x: mm(p.x, `Footing outline corner ${i + 1} x`), y: mm(p.y, `Footing outline corner ${i + 1} y`) }));
+      const problem = outlineProblem(corners);
+      if (problem) throw new Error(`This footing outline can't be used: ${problem}. Give 3 or more corners of a simple polygon (no crossing edges, no repeated corners, some area).`);
+      outlineValue = outlineText(corners);
+      const xs = corners.map((c) => c.x);
+      const ys = corners.map((c) => c.y);
+      outlineSize = { widthMm: Math.max(...xs) - Math.min(...xs), depthMm: Math.max(...ys) - Math.min(...ys) };
+    } else if (spec.width === undefined) throw new Error("A footing needs a width, or an outline of corners.");
+    const size = outlineSize ?? sizeMm({ width: spec.width!, depth: spec.depth ?? spec.width! });
     const mergedValues =
-      spec.material || spec.values || spec.thickness || spec.mark
+      spec.material || spec.values || spec.thickness || spec.mark || outlineValue
         ? {
             ...(spec.values ?? {}),
+            ...(outlineValue ? { [FOOTING_OUTLINE_KEY]: outlineValue } : {}),
             ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
             ...(spec.thickness ? { "struct.footing_thickness_mm": mm(spec.thickness, "Footing thickness") } : {}),
             ...(spec.mark ? { mark: spec.mark } : {}),
@@ -2609,6 +2720,32 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /**
+   * Join two or more footings into one whose footprint is the exact union of theirs (concave and L shapes kept, never a bounding
+   * rectangle). An explicit operation: nothing is merged because footings overlap. Tops, bottoms and thickness must match within
+   * `tolerance` (default 1 mm); a class, type or material difference refuses unless `onConflict: "keepSurvivor"`; tags or
+   * dimensions on a footing that goes away refuse unless `annotations: "drop"`. The survivor (the first, or `survivor`) keeps its
+   * id, mark, tags and the columns that bear on it; the others are deleted and their marks recorded in `struct.footing_joined_from`.
+   * Returns the survivor's id, the absorbed ids, the exact area and the concrete volume counted once.
+   */
+  joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFootingsResult {
+    return joinFootingsImpl(ctx, spec);
+  },
+  /**
+   * Link a strip footing to the pad footings it runs into (`struct.footing_butts_to`): an explicit, reversible
+   * association, not a merge. Each footing keeps its own id, type, mark, tags and schedule row; the strip's body and
+   * concrete leave out the part under each pad (counted once, in the pad) and keep any part deeper than the pad's
+   * bottom. Editing a pad moves the strip's end. Tops must match within `tolerance` (default 1 mm, at most 50 mm);
+   * outlines must be convex and not stepped; no chains. States nothing about structural continuity. Returns the strip,
+   * every pad it now butts to, and its own area and concrete after the pads are taken out.
+   */
+  buttFooting(ctx: ScriptContext, spec: ButtFootingSpec): ButtFootingResult {
+    return buttFootingImpl(ctx, spec);
+  },
+  /** Release a strip footing from some or all of the pads it butts to; it is drawn and counted whole again. */
+  unbuttFooting(ctx: ScriptContext, spec: UnbuttFootingSpec): UnbuttFootingResult {
+    return unbuttFootingImpl(ctx, spec);
   },
   /** A round pile (`struct.pile`) of `diameter`, its top at `level` (plus optional `baseOffset`), running down by `length`; returns its id. */
   pile(
@@ -2658,6 +2795,64 @@ export const building = {
       ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Pile offset") } : {}),
       size: { widthMm: diameterMm, depthMm: diameterMm },
       ...(mergedValues ? { values: mergedValues } : {}),
+    };
+    ctx.edit(command);
+    return command.elementId;
+  },
+  /**
+   * A concrete foundation pedestal or pier (`struct.pedestal`) centred at `at` on `level`: `width` by `depth` (turned
+   * by `rotationDeg`) or, with `shape: "round"`, a circle of `width` as diameter. Its bottom is at `level` plus
+   * `baseOffset` (the top of the footing it stands on) and it rises by `height`; returns its id. A pedestal is not a
+   * footing and not a superstructure column: footing and column schedules leave it out, and a column whose base meets
+   * its top bears on it, its load passing on to the footing under it.
+   */
+  pedestal(
+    ctx: ScriptContext,
+    spec: {
+      readonly level: string;
+      readonly at: PlanPoint;
+      readonly width: Measure;
+      readonly depth?: Measure;
+      readonly height: Measure;
+      readonly shape?: "rectangular" | "round";
+      readonly rotationDeg?: number;
+      readonly baseOffset?: Measure;
+      readonly mark?: string;
+      readonly label?: string;
+      readonly typeId?: string;
+      readonly material?: string;
+      readonly values?: Readonly<Record<string, number | string | boolean>>;
+      readonly id?: string;
+    },
+  ): string {
+    const widthMm = mm(spec.width, "Pedestal width");
+    const heightMm = mm(spec.height, "Pedestal height");
+    if (!(widthMm > 0)) throw new Error("Pedestal width must be more than zero. Give the width across, for example units.in(24).");
+    if (!(heightMm > 0)) throw new Error("Pedestal height must be more than zero. Give the height from its bottom to its top, for example units.in(30).");
+    if (spec.shape !== undefined && spec.shape !== "rectangular" && spec.shape !== "round") throw new Error('Pedestal shape must be "rectangular" or "round".');
+    const round = spec.shape === "round";
+    if (round && spec.depth !== undefined && Math.abs(mm(spec.depth, "Pedestal depth") - widthMm) > 0.05) throw new Error("A round pedestal takes its width as its diameter. Leave depth out, or make it the same.");
+    const depthMm = round || spec.depth === undefined ? widthMm : mm(spec.depth, "Pedestal depth");
+    if (!(depthMm > 0)) throw new Error("Pedestal depth must be more than zero. Give the depth across, for example units.in(24).");
+    const command: CreateElement = {
+      type: "create_element",
+      elementId: spec.id ?? ctx.id("ped"),
+      levelId: levelOf(ctx, spec.level),
+      kind: "component",
+      category: "pedestal",
+      classId: "struct.pedestal",
+      placement: { kind: "point", position: planMm(spec.at, "Pedestal point"), ...(spec.rotationDeg !== undefined && !round ? { rotationDeg: spec.rotationDeg } : {}) },
+      ...(spec.typeId ? { typeId: spec.typeId } : {}),
+      ...(spec.label ? { label: spec.label } : {}),
+      ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Pedestal offset") } : {}),
+      size: { widthMm, depthMm },
+      values: {
+        ...(spec.values ?? {}),
+        ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
+        ...(spec.mark ? { mark: spec.mark } : {}),
+        "struct.pedestal_height_mm": heightMm,
+        ...(round ? { "struct.pedestal_shape": "round" } : {}),
+      },
     };
     ctx.edit(command);
     return command.elementId;
@@ -3875,6 +4070,8 @@ export const building = {
   deleteLoadTemplate(ctx: ScriptContext, key: string): void {
     ctx.edit({ type: "delete_catalog_entry", entryType: "load_template", name: key } as Command);
   },
+  /** Associative placement for footings: `anchor`, `unanchor`, `supports` and their reads (`supportedBy`, `foundationsOf`, `anchoredTo`, `anchorStatus`, `gridIntersection`). */
+  ...foundationAnchors,
 };
 
 export interface LoadTemplateItemSpec {

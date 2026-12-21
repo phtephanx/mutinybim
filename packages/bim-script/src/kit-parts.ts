@@ -7,6 +7,8 @@ import {
   activeServiceRegistry,
   builtinPartTypes,
   clearancePurposeTable,
+  connectorDomainSchema,
+  type ServiceConnector,
   PART_CATEGORIES,
   evaluateFormula,
   parseFormula,
@@ -380,7 +382,7 @@ export interface ConnectorOnFace {
   readonly id: string;
   readonly label: string;
   /** A connector domain the registry knows (duct, pipe, electrical, …). */
-  readonly domain: PartConnector["domain"];
+  readonly domain: Exclude<ServiceConnector, "none">;
   /** A system kind the registry knows. */
   readonly systemKind: PartConnector["systemKind"];
   /** `rect` takes width and height, `round` a diameter, `none` neither (a power point). */
@@ -907,6 +909,7 @@ export class PartBuilder {
   private readonly clearances: NonNullable<PartTypeDefinition["clearances"]> = [];
   private motion: Mechanism | undefined;
   private readonly positions: PartPosition[] = [];
+  private readonly datumFrames: NonNullable<PartTypeDefinition["datumFrames"]> = [];
   private envelope: { readonly length: Dim; readonly width: Dim; readonly height: Dim; readonly x: Dim; readonly y: Dim; readonly base: Dim } | null = null;
   private counter = 0;
   private lastIds: string[] = [];
@@ -930,6 +933,13 @@ export class PartBuilder {
   /** A named parked pose or a travel driven by one instance parameter. */
   position(spec: Omit<PartPosition, "envelopes"> & { envelopes?: PartPosition["envelopes"] }): this {
     this.positions.push({ ...spec, envelopes: spec.envelopes ?? [] });
+    return this;
+  }
+
+  /** An upright named datum in this part's frame, not a reference to a mesh face. */
+  datumFrame(spec: { name: string; at: readonly [Length, Length, Length]; yawDeg: number }): this {
+    const [x,y,z] = spec.at;
+    this.datumFrames.push({ name:spec.name, originMm:[mm(x,"Frame x"),mm(y,"Frame y"),mm(z,"Frame z")], yawDeg:spec.yawDeg });
     return this;
   }
 
@@ -1686,7 +1696,7 @@ export class PartBuilder {
     this.connectors.push({
       id: c.id,
       label: c.label,
-      domain: c.domain,
+      domain: connectorDomainSchema.parse(c.domain),
       systemKind: c.systemKind,
       position,
       direction: [...normal],
@@ -1824,6 +1834,7 @@ export class PartBuilder {
       ...(this.features.length > 0 || this.motion ? { model: this.motion ? { ...model, ...this.motion, schema: 3 } : model } : {}),
       ...(this.clearances.length > 0 ? { clearances: [...this.clearances] } : {}),
       ...(this.positions.length > 0 ? { positions: [...this.positions] } : {}),
+      ...(this.datumFrames.length > 0 ? { datumFrames: [...this.datumFrames] } : {}),
     });
   };
 }

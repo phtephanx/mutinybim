@@ -28,6 +28,9 @@ export type SolidLook = (typeof SOLID_LOOKS)[number];
 export interface ClassSolidPart {
   readonly shape: KindSolidShape;
   readonly look?: SolidLook;
+  /** Contract 1.15.0: the returned prismatic pieces use a resolved engineering section, not a drawing fallback.
+   * Derived provider evidence only; not a document or storage field. */
+  readonly resolvedSection?: true;
 }
 
 /** Null defers to the kind. An empty array withholds an unverified body from checks. */

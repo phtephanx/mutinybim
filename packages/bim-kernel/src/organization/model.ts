@@ -127,7 +127,7 @@ export const ORGANIZATION_ELEMENT_LOCKS_FEATURE = "organization:element_locks";
 export const DEFAULT_TYPICAL_CAP = 10;
 
 /** What a tag style can be the default for: new tags on that kind of element take it. */
-export const TAG_STYLE_CATEGORIES = ["duct", "pipe", "air_terminal", "equipment", "fixture", "part", "room", "space"] as const;
+export const TAG_STYLE_CATEGORIES = ["duct", "pipe", "air_terminal", "equipment", "fixture", "part", "room", "space", "beam", "column", "footing"] as const;
 /**
  * Peers that store a tag's opaque background (`mask`), its own leader choice
  * over its style's (`leaderOverride`), the `name_number` template and room and
@@ -138,6 +138,14 @@ export const TAGS_MASK_LEADER_FEATURE = "annotation:tag_mask_leader";
 /** Kinds only peers advertising `TAGS_MASK_LEADER_FEATURE` store on a tag style. */
 export const TAG_STYLE_CATEGORIES_B16: readonly TagStyleCategory[] = ["room", "space"];
 export type TagStyleCategory = (typeof TAG_STYLE_CATEGORIES)[number];
+/**
+ * Peers that store tag styles for structural members (beams, columns, footings).
+ * An older peer's strict schema refuses those kinds, so a writer asks first.
+ * A model with no such style is read exactly as before.
+ */
+export const TAGS_STRUCTURAL_STYLES_FEATURE = "annotation:tag_structural_styles";
+/** Kinds only peers advertising `TAGS_STRUCTURAL_STYLES_FEATURE` store on a tag style. */
+export const TAG_STYLE_CATEGORIES_STRUCTURAL: readonly TagStyleCategory[] = ["beam", "column", "footing"];
 
 /** The outline drawn round a tag's words. `box` is the square-cornered box every older style has. */
 export const TAG_STYLE_BOXES = ["box", "none", "rounded", "circle", "hexagon", "diamond", "pill"] as const;

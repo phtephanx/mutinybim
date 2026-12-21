@@ -97,6 +97,7 @@
       "@permitzip/bim-units": ["./bim-units/src/index.ts"],
       "@permitzip/bim-units/kinds": ["./bim-units/src/kind-point.ts"],
       "@permitzip/bim-lint": ["./bim-lint/src/index.ts"],
+      "@permitzip/bim-moves": ["./bim-moves/src/index.ts"],
       "@permitzip/bim-geometry": ["./bim-geometry/src/index.ts"],
       "@permitzip/bim-sync": ["./bim-sync/src/index.ts"],
       "@permitzip/bim-sync/lineages": ["./bim-sync/src/lineages/index.ts"],

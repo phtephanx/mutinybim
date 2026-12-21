@@ -3,13 +3,13 @@ import type { LibraryRow } from "@permitzip/bim-pack/runtime";
 /**
  * Structural's rows in the built-in library (`kernel.library_rows`, contract
  * 1.12.0): the footing class the library recognises and the beam's camber
- * field. They used to sit in the built-in AEC bundle; ids, revisions and
- * every field are byte-identical, so a model or firm library that stored
- * them reads them unchanged. With Structural off they are absent.
+ * field. Camber revision 3 requires a unit alongside each new value because
+ * earlier scripts stored millimetres while schedules stored inches.
+ * The existing key and alias remain valid. With Structural off they are absent.
  */
 
 /** Kept in the element's own `values` (then its element type's), written with `set_element_values`. */
-const VALUES = { kind: "values" } as const;
+const VALUES = { kind: "values", explicitUnit: true } as const;
 
 export const STRUCT_LIBRARY_ROWS: readonly LibraryRow[] = [
   {
@@ -28,6 +28,6 @@ export const STRUCT_LIBRARY_ROWS: readonly LibraryRow[] = [
   },
   {
     section: "fields",
-    item: { id: "aec:field:struct.beam.camber", revision: 2, key: "struct.camber", aliases: ["camber"], label: "Camber", appliesTo: ["struct.beam"], valueType: "quantity", kind: "length", unit: "in", group: "Dimensions", editable: true, storage: VALUES },
+    item: { id: "aec:field:struct.beam.camber", revision: 3, key: "struct.camber", aliases: ["camber"], label: "Camber", appliesTo: ["struct.beam"], valueType: "quantity", kind: "length", unit: "in", group: "Dimensions", editable: true, storage: VALUES },
   },
 ];

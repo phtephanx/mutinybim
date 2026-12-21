@@ -79,12 +79,34 @@ export const FOOTING_SCHEDULE = list(
   [
     field("mark", "MARK"),
     field("footing_kind", "KIND"),
+    field("footing_shape", "SHAPE"),
     field("width", "WIDTH"),
     field("depth", "LENGTH"),
+    field("footprint_area", "FOOTPRINT"),
     field("thickness", "THICKNESS"),
     field("gravity_dead", "DEAD"),
     field("gravity_live", "LIVE"),
     field("gravity_equipment", "EQUIP."),
+    field("gravity_total", "TOTAL LOAD"),
+  ],
+  "mark",
+);
+
+/** Foundation pedestals and piers, apart from the footings and the superstructure columns they carry. */
+export const PEDESTAL_SCHEDULE = list(
+  "FOUNDATION PEDESTAL SCHEDULE",
+  ["struct.pedestal"],
+  [
+    field("mark", "MARK"),
+    field("pedestal_shape", "SHAPE"),
+    field("width", "WIDTH"),
+    field("depth", "DEPTH"),
+    field("pedestal_height", "HEIGHT"),
+    field("bottom_elevation", "BOTTOM EL."),
+    field("top_elevation", "TOP EL."),
+    field("footing_below", "FOOTING"),
+    field("supported_columns", "SUPPORTS"),
+    field("qto.volume", "CONCRETE"),
     field("gravity_total", "TOTAL LOAD"),
   ],
   "mark",
@@ -107,5 +129,6 @@ export const STRUCTURAL_SCHEDULE_TEMPLATES: readonly LibraryRow[] = [
   template("column_schedule", COLUMN_SCHEDULE, "Every structural column with its mark, AISC section, grade, base/top levels, height, and live gravity load."),
   template("beam_schedule", BEAM_SCHEDULE, "Every structural beam with its mark, AISC section, grade, level, span, depth, maximum moment, end reaction, live-load and total-load elastic deflection, and their calculated L/Δ ratios."),
   template("precast_schedule", PRECAST_SCHEDULE, "Every precast concrete beam, tee, spandrel and column with its mark, catalogue section, level, depth, length, concrete volume and weight from the true section."),
-  template("footing_schedule", FOOTING_SCHEDULE, "Every footing, including pile caps, with its mark, kind, plan dimensions, thickness, and service-level dead, live, equipment, and total gravity loads.", 2),
+  template("footing_schedule", FOOTING_SCHEDULE, "Every footing, including pile caps, with its mark, kind, plan dimensions, thickness, and service-level dead, live, equipment, and total gravity loads. A polygonal footing shows its shape, with width and length as its bounding box and its exact footprint area.", 3),
+  template("pedestal_schedule", PEDESTAL_SCHEDULE, "Every foundation pedestal or pier with its mark, shape, plan size, height, bottom and top elevation, the footing under it, the columns it carries, concrete volume and total gravity load. Pedestals are kept out of the footing and column schedules."),
 ];

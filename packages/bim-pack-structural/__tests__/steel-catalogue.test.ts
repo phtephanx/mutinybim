@@ -511,10 +511,25 @@ describe("provenance and file format", () => {
   });
 });
 
-describe("existing section resolvers are untouched", () => {
-  it("keeps the eight bundled wide-flange rows and their ids", () => {
-    expect(WIDE_FLANGE_SECTIONS.map((s) => s.id)).toEqual(["W8X31", "W10X33", "W12X26", "W14X22", "W16X26", "W18X35", "W21X44", "W24X55"]);
+describe("bundled model sections", () => {
+  it("keeps stable wide-flange ids and the original default", () => {
+    expect(WIDE_FLANGE_SECTIONS.map((s) => s.id)).toEqual(["W8X31", "W8X10", "W10X33", "W12X26", "W14X22", "W16X26", "W18X35", "W21X44", "W24X55"]);
     expect(sectionById("w16×26")?.id).toBe("W16X26");
+  });
+  it("resolves the light W8 with its own geometry and unverified properties", () => {
+    const row = sectionById(" w8 × 10 ")!;
+    expect(memberSectionById("W8X10")).toBe(row);
+    expect(row.id).toBe("W8X10");
+    expect(row.verified).toBe(false);
+    expect(to(row.depth, "in")).toBeCloseTo(7.89, 3);
+    expect(to(row.flangeWidth, "in")).toBeCloseTo(3.94, 3);
+    expect(to(row.webThickness, "in")).toBeCloseTo(0.17, 3);
+    expect(to(row.flangeThickness, "in")).toBeCloseTo(0.205, 4);
+    expect(to(row.weight, "plf")).toBeCloseTo(10, 2);
+    expect(to(row.area, "in2")).toBeCloseTo(2.96, 2);
+    expect(to(row.ix, "in4")).toBeCloseTo(30.8, 2);
+    expect(to(row.sx, "in3")).toBeCloseTo(7.81, 2);
+    expect(memberSectionById("W8X11")).toBeNull();
   });
   it("does not let a catalogue shape resolve as a model section", () => {
     catalogue();

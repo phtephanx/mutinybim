@@ -55,7 +55,7 @@ export const ANCHOR_FIELD_PROVIDER: FieldProvider = {
     {
       path: "anchor.check", label: "Geometry check", classes: CLASSES, valueType: "text", writer: locked("Computed from the assembly's geometry and the elements it names."), group: "Checks",
       // The named column and support can be of any kind; their size and place are what a check reads.
-      deps: { elementKinds: ["component", "column", "beam", "slab"] },
+      deps: { elementKinds: ["component", "column", "beam", "slab", "element_type"] },
       read: (el, ctx) => {
         const found = allAnchorFindings(el, ctx.elements);
         const errors = found.filter((f) => f.severity === "error").length;

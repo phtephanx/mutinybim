@@ -66,6 +66,7 @@ import {
   serviceRoutingRules,
   siteMapConversion,
   siteOf,
+  roomsOfSpace,
   spaceAreaM2,
   spaceOutlines,
   specOfSize,
@@ -1029,14 +1030,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const ids: unknown = typeof bounds === "object" && bounds !== null && Reflect.get(bounds, "kind") === "rooms" ? Reflect.get(bounds, "roomIds") : null;
     return Array.isArray(ids) ? ids.filter((r): r is string => typeof r === "string") : [];
   };
-  const roomAreaLevel = (room: BimElement | undefined): string | null => {
-    const levelId = room?.kind === "room" ? roomFloorPlacement(room)?.levelId : null;
-    return levelId && (storeys.has(levelId) || levelElevations.has(levelId)) ? levelId : null;
-  };
-  // A stale parent space must not derive its body from a room explicitly moved to another storey.
+  const knownLevel = (levelId: string | null | undefined): string | null => (levelId && (storeys.has(levelId) || levelElevations.has(levelId)) ? levelId : null);
+  const roomAreaLevel = (room: BimElement | undefined): string | null => knownLevel(room?.kind === "room" ? roomFloorPlacement(room)?.levelId : null);
+  // A stale parent space must not derive its body from a room explicitly moved to another storey. Only two known levels
+  // that differ say so: a space with no level of its own, or on the same left-out storey as its room, keeps the room.
   const roomFitsSpaceLevel = (id: string, sp: Space): boolean => {
     const areaLevel = roomAreaLevel(els[id]);
-    return areaLevel === null || (areaLevel === sp.levelId && storeys.has(areaLevel));
+    const spaceLevel = knownLevel(sp.levelId);
+    return areaLevel === null || spaceLevel === null || areaLevel === spaceLevel;
   };
   for (const sp of spaces) for (const r of roomIdsOf(sp)) {
     if (roomFitsSpaceLevel(r, sp) && !roomsInSpaces.has(r)) roomsInSpaces.set(r, sp.id);
@@ -1071,21 +1072,31 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   for (const room of elements) if (room.kind === "room" && !guarded(room, writeRoom)) spaceRefs.delete(room.id);
   const writeSpace = (sp: Space): void => {
     const guid = guids.record(sp);
-    const levelId = sp.levelId && storeys.has(sp.levelId) ? sp.levelId : null;
-    const placement = geo.placement(frameOf(sp.levelId ?? null), geo.axis({ x: 0, y: 0, z: 0 }));
-    // Only the children actually assigned to this space supply its floor geometry and quantities.
+    // Its rooms on its own storey supply its floor geometry and quantities, also one that is grouped under another space.
     const bounds = sp.bounds;
     const forGeometry = bounds.kind === "rooms"
-      ? { ...sp, bounds: { ...bounds, roomIds: bounds.roomIds.filter((id) => roomsInSpaces.get(id) === sp.id) } }
+      ? { ...sp, bounds: { ...bounds, roomIds: bounds.roomIds.filter((id) => roomFitsSpaceLevel(id, sp)) } }
       : sp;
     const outlines = spaceOutlines(els, forGeometry);
+    // A space following one room inherits its floor, including shafts. A missing
+    // space level must not move an upstairs room's derived body to building zero.
+    const room = bounds.kind === "rooms" && outlines.length === 1 ? roomsOfSpace(els, forGeometry)[0] : undefined;
+    const frameLevel = knownLevel(sp.levelId) ?? (room ? roomAreaLevel(room) ?? placementLevelOf(room) : null);
+    const levelId = frameLevel && storeys.has(frameLevel) ? frameLevel : null;
+    const placement = geo.placement(frameOf(frameLevel), geo.axis({ x: 0, y: 0, z: 0 }));
+    const floor = room ? roomBody(room) : undefined;
+    const holes = room ? roomFloorPlacement(room)?.holes : undefined;
     const height = sp.ceilingHeightMm ?? null;
-    const swept = outlines.length === 1 && outlines[0] ? bodyHeight(height, sp.levelId ?? null, sp.id) : null;
-    const body = swept && outlines[0] ? geo.prism(outlines[0], 0, swept.mm) : null;
+    const swept = outlines.length === 1 && outlines[0]
+      ? height === null && floor?.heightMm != null
+        ? { mm: floor.heightMm, source: "Room height" }
+        : bodyHeight(height, frameLevel, sp.id)
+      : null;
+    const body = swept && outlines[0] ? geo.prism(outlines[0], floor?.floorOffsetMm ?? 0, swept.mm, Array.isArray(holes) ? holes : []) : null;
     const ref = g.add("IFCSPACE", [str(guid), $, str255(sp.number), $, $, placement, body ?? $, str255(sp.name), en("ELEMENT"), en("SPACE"), $]);
     spaceRefs.set(sp.id, { ref, guid, levelId });
     counts.spaces++;
-    const rooms = forGeometry.bounds.kind === "rooms" ? forGeometry.bounds.roomIds.map((r) => spaceRefs.get(r)?.ref).filter((r): r is StepRef => !!r) : [];
+    const rooms = forGeometry.bounds.kind === "rooms" ? forGeometry.bounds.roomIds.filter((r) => roomsInSpaces.get(r) === sp.id).map((r) => spaceRefs.get(r)?.ref).filter((r): r is StepRef => !!r) : [];
     aggregate(ref, guid, rooms);
     const bag = new PropertyBag();
     bag.set("Pset_SpaceCommon", { kind: "text", name: "Reference", value: sp.number });
@@ -1737,10 +1748,34 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         // supplies a default depth. A fabricated depth becomes real concrete on re-import.
         const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
         const shape = parts?.length === 1 ? parts[0]?.shape : null;
-        if (shape?.form === "prism" && shape.z1 > shape.z0) {
-          body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: shape.z0 - offsetZ }, { x: el.size.x / 2, y: el.size.y / 2, z: shape.z1 - offsetZ });
+        const stepSlabs = parts && parts.length > 1 ? parts.map((x) => x.shape) : null;
+        if (stepSlabs && stepSlabs.every((sh) => sh.form === "prism" && sh.z1 > sh.z0)) {
+          // A footing drawn as several slabs (a stepped bottom, or a strip that butts to pads) is written as those slabs, in the footing's own frame.
+          const turn = (-el.rotationDeg * Math.PI) / 180;
+          const local = (q: { x: number; y: number }) => ({ x: (q.x - el.position.x) * Math.cos(turn) - (q.y - el.position.y) * Math.sin(turn), y: (q.x - el.position.x) * Math.sin(turn) + (q.y - el.position.y) * Math.cos(turn) });
+          body = geo.solids(stepSlabs.flatMap((sh) => (sh.form === "prism" ? [{ kind: "extrusion" as const, profile: sh.outline.map(local), z: sh.z0 - offsetZ, height: sh.z1 - sh.z0 }] : [])));
+        } else if (shape?.form === "prism" && shape.z1 > shape.z0) {
+          // A footing with a stated polygon footprint (`struct.footing_outline`), or a strip trimmed where it butts to pads
+          // (`struct.footing_butts_to`), is written as its drawn outline extruded, in the footing's own frame, never as its size box.
+          const polygonal = (typeof el.values?.["struct.footing_outline"] === "string" || typeof el.values?.["struct.footing_butts_to"] === "string") && shape.outline.length >= 3;
+          const turn = (-el.rotationDeg * Math.PI) / 180;
+          body = polygonal
+            ? geo.prism(shape.outline.map((p) => ({ x: (p.x - el.position.x) * Math.cos(turn) - (p.y - el.position.y) * Math.sin(turn), y: (p.x - el.position.x) * Math.sin(turn) + (p.y - el.position.y) * Math.cos(turn) })), shape.z0 - offsetZ, shape.z1 - shape.z0)
+            : geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: shape.z0 - offsetZ }, { x: el.size.x / 2, y: el.size.y / 2, z: shape.z1 - offsetZ });
         } else {
           warn(`${el.id}: this footing has no block to export. Check its thickness and class. The file keeps the footing without a body.`);
+        }
+      } else if (el.kind === "component" && el.category === "pedestal" && el.size.x > 0) {
+        // The class body (its stated height up from its bottom), as sections and takeoff use it: a box in the pedestal's own
+        // frame, or a round shaft of its width. One with no stated height keeps no body, and says so.
+        const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
+        const shape = parts?.length === 1 ? parts[0]?.shape : null;
+        if (shape?.form === "prism" && shape.z1 > shape.z0) {
+          body = elementTypeValue(els, el, "struct.pedestal_shape") === "round"
+            ? geo.sweep({ x: 0, y: 0, z: shape.z0 - offsetZ }, { x: 0, y: 0, z: shape.z1 - offsetZ }, { diameter: el.size.x })
+            : geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: shape.z0 - offsetZ }, { x: el.size.x / 2, y: el.size.y / 2, z: shape.z1 - offsetZ });
+        } else {
+          warn(`${el.id}: this pedestal has no height to export. Set its pedestal height. The file keeps the pedestal without a body.`);
         }
       } else if (el.kind === "component" && cls.entity === "IfcReinforcingBar" && el.placement?.kind === "point") {
         // Straight bars are centered on local X. The occurrence placement already
@@ -1794,7 +1829,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       materialName = spec?.materialId === material.id ? spec.name : material.label;
     } else if (cls.entity === "IfcCovering" && cls.predefinedType === "INSULATION") {
       materialName = resolveElementMaterial(model, el)?.name;
-    } else if (el.kind === "column" || el.kind === "beam" || (el.kind === "component" && (el.category === "footing" || el.category === "pile"))) {
+    } else if (el.kind === "column" || el.kind === "beam" || (el.kind === "component" && (el.category === "footing" || el.category === "pile" || el.category === "pedestal"))) {
       const materialId = elementTypeValue(els, el, MATERIAL_ID_KEY);
       if (el.kind === "column" && el.material !== "unspecified") materialName = el.material;
       else if (typeof materialId === "string" && materialId.trim()) materialName = materialOf(materialId)?.name ?? materialId;
