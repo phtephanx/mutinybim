@@ -47,8 +47,27 @@ import {
   type ViewElement,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
+import {
+  DECK_BARE_SYMBOL,
+  DECK_COMPOSITE_SYMBOL,
+  NEGATIVE_MOMENT_SYMBOL,
+  bareDeckNote,
+  compositeDeckNote,
+  PLAN_NOTE_KEYS,
+  planLengthToken,
+  rawPlanNoteOf,
+  negativeMomentNote,
+  planNoteOf,
+  planNoteOptions,
+  planSymbolLinkState,
+  slabToscToken,
+  slabToscFigure,
+  withToscFigure,
+  type PlanSymbolLinkState,
+} from "@permitzip/bim-pack-structural";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { hasSliceFeature, onWorking } from "./working";
+import { hasSliceFeature, onWorking, sliceOf } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { isModel3dTarget, resolveModel3dTarget, view3dForAnnotation, type Model3dTarget } from "./view3d-targets";
 
 /**
@@ -209,6 +228,61 @@ export interface DraftComponentSpec extends DraftStyleSpec {
    */
   readonly options?: Readonly<Record<string, string | number | boolean | Measure>>;
   readonly id?: string;
+}
+
+/** A note split into the symbol's options, refused in words when it is too long. */
+function planNoteOptionsOrRefuse(note: string): Record<string, string> {
+  try {
+    return planNoteOptions(note);
+  } catch (e) {
+    throw new ScriptRunError(`drafting.structuralSymbol: ${(e as Error).message}`);
+  }
+}
+
+/** A length typed as text (`'3"'`) or measured (`units.in(3)`, printed in the project's units). */
+type SymbolText = string | Measure;
+
+export interface StructuralSymbolSpec {
+  readonly view: string;
+  readonly kind: "bare_deck" | "composite_deck" | "negative_moment";
+  /** The symbol's bottom-left corner in the view. */
+  readonly at: DraftPoint;
+  /**
+   * The note, written out. When given it is used as is (manual mode) and the fields below are ignored.
+   * Lines are separated by a new line.
+   */
+  readonly note?: string;
+  /** What the engineer states; a missing field is left out of the note, never filled in. */
+  readonly fields?: {
+    readonly profile?: string;
+    readonly gauge?: string;
+    readonly deckType?: string;
+    readonly reference?: string;
+    readonly instructions?: string;
+    readonly topping?: SymbolText;
+    readonly total?: SymbolText;
+    readonly wwr?: string;
+    readonly tosc?: SymbolText;
+    readonly barSize?: string;
+    readonly barLength?: SymbolText;
+    readonly spacing?: SymbolText;
+    readonly cover?: SymbolText;
+    readonly location?: string;
+  };
+  /** A deck slab whose top elevation the TOSC line should state (composite deck only). Only that line is linked. */
+  readonly slab?: string;
+  /** Layout and size options (printed mm lengths take a Measure); see `drafting.catalog(ctx)`. */
+  readonly options?: Readonly<Record<string, string | number | boolean | Measure>>;
+  readonly rotationDeg?: number;
+  readonly id?: string;
+}
+
+export interface StructuralSymbolLink {
+  readonly itemId: string;
+  readonly slabId: string;
+  readonly state: PlanSymbolLinkState;
+  readonly stated: string | null;
+  readonly current: string | null;
 }
 
 /** One option of a parametric detail component, as `drafting.catalog` lists it. */
@@ -922,6 +996,110 @@ export const drafting = {
       ...styleProps(spec),
     });
     return itemId;
+  },
+
+  /**
+   * Places a structural plan symbol (bare metal roof deck, concrete over metal deck, negative-moment
+   * reinforcement note) from what the engineer states. The note is the engineer's words: a missing
+   * field is left out, nothing is designed or filled in. With `slab`, the composite note's TOSC line
+   * states that slab's own top elevation at placement and the symbol remembers the slab, so
+   * `drafting.structuralSymbolLinks` can report when the elevation has moved. Without it the symbol
+   * is manual. Sizes are printed sizes at the view's scale. Returns the item id.
+   */
+  structuralSymbol(ctx: ScriptContext, spec: StructuralSymbolSpec): string {
+    const symbol = spec.kind === "bare_deck" ? DECK_BARE_SYMBOL : spec.kind === "composite_deck" ? DECK_COMPOSITE_SYMBOL : spec.kind === "negative_moment" ? NEGATIVE_MOMENT_SYMBOL : null;
+    if (!symbol) throw new ScriptRunError(`drafting.structuralSymbol: kind must be "bare_deck", "composite_deck" or "negative_moment"; got ${JSON.stringify(spec.kind)}.`);
+    const reserved = Object.keys(spec.options ?? {}).find((key) => ["linkedSlab", "viewScale", "noteUnits", ...PLAN_NOTE_KEYS].includes(key));
+    if (reserved) throw new ScriptRunError(`drafting.structuralSymbol: "${reserved}" is managed by the helper. Specify the view, note, fields or slab directly.`);
+    if (spec.slab !== undefined) {
+      if (spec.kind !== "composite_deck") throw new ScriptRunError("drafting.structuralSymbol: only a composite deck symbol states a slab's elevation. Leave slab out.");
+      if (spec.note !== undefined || spec.fields?.tosc !== undefined) throw new ScriptRunError("drafting.structuralSymbol: choose a slab or a manual elevation. Leave note and fields.tosc out when linking a slab.");
+    }
+    const owner = ownerOf(ctx, spec.view, "drafting.structuralSymbol");
+    const { units, tosc } = onWorking(ctx, "drafting.structuralSymbol", (m) => ({
+      units: unitSystemOf(m),
+      tosc: spec.slab !== undefined ? slabToscToken(m.elements, spec.slab) : null,
+    }));
+    if (spec.slab !== undefined && tosc === null) throw new ScriptRunError(`drafting.structuralSymbol: slab "${spec.slab}" has no single readable top elevation. Read the slab and its level, check its slope or leave slab out for a manual note.`);
+    const text = (v?: SymbolText) => typeof v === "string" || v === undefined ? v : planLengthToken(mm(v, "structuralSymbol field"));
+    const f = spec.fields ?? {};
+    if (spec.note === undefined && Object.values(f).some((v) => typeof v === "string" && /\{(?:mm|tosc):/i.test(v))) {
+      throw new ScriptRunError("drafting.structuralSymbol: use a Measure for lengths or note for literal text. The structured fields reserve length tokens.");
+    }
+    const fields = { ...f };
+    const note = spec.note ?? (spec.kind === "bare_deck" ? bareDeckNote(fields)
+      : spec.kind === "composite_deck" ? compositeDeckNote({
+          ...fields,
+          topping: text(f.topping) ?? "",
+          total: text(f.total) ?? "",
+          tosc: tosc ?? text(f.tosc) ?? "",
+        })
+      : negativeMomentNote({
+          ...fields,
+          barLength: text(f.barLength) ?? "",
+          spacing: text(f.spacing) ?? "",
+          cover: text(f.cover) ?? "",
+        }));
+    const measured = spec.note === undefined && /\{(?:mm|tosc):/.test(note);
+    return drafting.component(ctx, {
+      view: spec.view,
+      symbol,
+      at: spec.at,
+      ...(spec.rotationDeg !== undefined ? { rotationDeg: spec.rotationDeg } : {}),
+      ...(spec.id ? { id: spec.id } : {}),
+      options: {
+        ...spec.options,
+        viewScale: owner.scale,
+        ...planNoteOptionsOrRefuse(note),
+        ...(spec.slab !== undefined ? { linkedSlab: spec.slab } : {}),
+        ...(measured ? { noteUnits: units } : {}),
+      },
+    });
+  },
+
+  /** For every structural plan symbol linked to a slab: whether its TOSC line still states that slab's elevation. Reads only. */
+  structuralSymbolLinks(ctx: ScriptContext): readonly StructuralSymbolLink[] {
+    const slice = sliceOf(ctx);
+    if (slice && ["slab", "level", "drawing_item"].some((kind) => !sliceHoldsAll(slice, kind))) {
+      throw new ScriptReadError('drafting.structuralSymbolLinks needs every drawing item, slab and level. Use reads: { levels: true, kinds: ["drawing_item", "slab"] }.');
+    }
+    return onWorking(ctx, "drafting.structuralSymbolLinks", (m) => {
+      const units = unitSystemOf(m);
+      const out: StructuralSymbolLink[] = [];
+      for (const el of Object.values(m.elements)) {
+        if (el.kind !== "drawing_item" || el.deleted || el.shape !== "component") continue;
+        const o = el.component?.options;
+        const slabId = o?.["linkedSlab"];
+        if (el.component?.symbolId !== DECK_COMPOSITE_SYMBOL || typeof slabId !== "string" || slabId === "") continue;
+        const r = planSymbolLinkState(m.elements, planNoteOf(o, units), slabId, units);
+        out.push({ itemId: el.id, slabId, state: r.state, stated: r.stated, current: r.current });
+      }
+      return out;
+    });
+  },
+
+  /**
+   * Rewrites only the TOSC line of a slab-linked symbol to the slab's current elevation. Every other
+   * word of the note is the engineer's and stays as written. Refused in words when the symbol has no
+   * TOSC line, its slab is gone or has no single elevation.
+   */
+  refreshStructuralSymbol(ctx: ScriptContext, itemId: string): void {
+    const found = onWorking(ctx, "drafting.refreshStructuralSymbol", (m) => {
+      const el = m.elements[itemId];
+      if (!el || el.kind !== "drawing_item" || el.deleted || el.component?.symbolId !== DECK_COMPOSITE_SYMBOL) throw new ScriptRunError(`drafting.refreshStructuralSymbol: "${itemId}" is not a composite deck symbol in this model.`);
+      const slabId = el.component.options?.["linkedSlab"];
+      if (typeof slabId !== "string" || slabId === "") throw new ScriptRunError(`drafting.refreshStructuralSymbol: "${itemId}" is a manual symbol with no linked slab. Edit its note instead.`);
+      const units = unitSystemOf(m);
+      const measured = el.component.options?.["noteUnits"] === "imperial" || el.component.options?.["noteUnits"] === "metric";
+      const figure = measured ? slabToscToken(m.elements, slabId) : slabToscFigure(m.elements, slabId, units);
+      if (figure === null) throw new ScriptRunError(`drafting.refreshStructuralSymbol: slab "${slabId}" is missing, deleted, sloped or has no level, so it has no single elevation to state.`);
+      const note = withToscFigure(rawPlanNoteOf(el.component.options), figure);
+      if (note === null) throw new ScriptRunError(`drafting.refreshStructuralSymbol: the note of "${itemId}" has no "TOSC EL = " line to refresh; it was edited by hand, so nothing was changed.`);
+      const kept = { ...el.component.options };
+      for (const key of PLAN_NOTE_KEYS) delete kept[key];
+      return { component: { ...el.component, options: { ...kept, ...planNoteOptionsOrRefuse(note) } } };
+    });
+    ctx.edit({ type: "update_drawing_item", itemId, component: found.component });
   },
 
   /** Repeats a 2D detail component along `from → to`. */

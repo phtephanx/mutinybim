@@ -319,7 +319,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string
 - pinned?: boolean
-- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
+- figure?: { kind: "pdf"; pdf: { name: string; page: number; originalPage?: number; fileId?: string; uri: string; aspect: number; crop: {…} } } | { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 
 ## add_field_block
 
@@ -702,8 +702,9 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - sheetId: string
 - number: string
 - name: string
+- showAlignmentGuides?: boolean
 - titleBlock?: "arch_d_mutinybim"|"ansi_b_mutinybim"|"iso_a0_mutinybim"|"iso_a1_mutinybim"|"iso_a2_mutinybim"|"iso_a3_mutinybim"|"iso_a4_mutinybim"
-- titleBlockRow?: { id: string; revision: number; name: string; definition: { schema: 1; paperName: string; paperMm: {…}; marginsMm: {…}; orientation?: "right"|"bottom"; stripWidthMm?: number; stripHeightMm?: number; colors: {…}; fonts: {…}; lines: {…}; slots: {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…}[] } }
+- titleBlockRow?: { id: string; revision: number; name: string; definition: { schema: 1; alignmentGuides?: {…}; paperName: string; paperMm: {…}; marginsMm: {…}; orientation?: "right"|"bottom"; stripWidthMm?: number; stripHeightMm?: number; colors: {…}; fonts: {…}; lines: {…}; slots: {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…}[] } }
 - fields?: object
 - revisions?: { number: string; date: string; description: string }[]
 - discipline?: string
@@ -1032,6 +1033,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - number?: string
 - name?: string
 - levelId?: string
+- retrace?: true
 - outline?: { x: number; y: number }[]
 - tracedOver?: string
 - use?: { libraryId: string; useId: string; name: string; revision?: number; occupantsPerM2?: number; rates?: { key: "wsfu_cold"|"wsfu_hot"|"wsfu_total"|"dfu"|"gpm_fixed"|"gph_demand"|"mbh"|"min_inlet_pressure"|"cfm"|"va"; per: "area"|"occupant"; value: number }[]; parameterRates?: { key: string; per: "area"|"occupant"; value: number }[] } | null
@@ -1491,7 +1493,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## restore_document_elements
 
-- items: { elementId: string; before: { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view"; name: string; viewType: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"schedule"|"detail"|"profile"; cropMin: {…}; cropMax: {…}; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view_template"; name: string; description?: string; viewTypes?: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"detail"|"schedule"|"profile"[]; locks: "view_range"|"category_overrides"|"detail_level"|"visual_style"|"discipline"|"annotations"|"pack_props"[]; props: {…}; sourceLibraryId?: string } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "sheet"; number: string; title: string; viewIds: string[]; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "viewport"; sheetId: string; viewId: string; center: {…}; size: {…}; scale: number; northArrow?: boolean; northArrowOffsetMm?: {…}; titleOffsetMm?: {…}; titleRuleMm?: number; title?: "with_line"|"no_scale"|"no_line"|"number_only"|"none" } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "drawing_item"; ownerId: string; shape: "text"|"line"|"rect"|"cloud"|"dimension"|"tag"|"arc"|"circle"|"polyline"|"spline"|"region"|"component"|"repeat"|"batt"|"callout"|"figure"|"field_block"|"markup"; points: {…}[]; text?: string; textSize?: number; note?: {…}; dim?: {…}; tag?: {…}; callout?: {…}; lineStyle?: {…}; closed?: boolean; ccw?: boolean; fill?: {…}; component?: {…}; batt?: {…}; category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"; detailGroup?: string; pinned?: boolean; figure?: {…} | {…}; block?: {…}; markup?: {…} } | null; expectedVersion: number }[]
+- items: { elementId: string; before: { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view"; name: string; viewType: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"schedule"|"detail"|"profile"; cropMin: {…}; cropMax: {…}; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view_template"; name: string; description?: string; viewTypes?: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"detail"|"schedule"|"profile"[]; locks: "view_range"|"category_overrides"|"detail_level"|"visual_style"|"discipline"|"annotations"|"pack_props"[]; props: {…}; sourceLibraryId?: string } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "sheet"; number: string; title: string; viewIds: string[]; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "viewport"; sheetId: string; viewId: string; center: {…}; size: {…}; scale: number; northArrow?: boolean; northArrowOffsetMm?: {…}; titleOffsetMm?: {…}; titleRuleMm?: number; title?: "with_line"|"no_scale"|"no_line"|"number_only"|"none" } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "drawing_item"; ownerId: string; shape: "text"|"line"|"rect"|"cloud"|"dimension"|"tag"|"arc"|"circle"|"polyline"|"spline"|"region"|"component"|"repeat"|"batt"|"callout"|"figure"|"field_block"|"markup"; points: {…}[]; text?: string; textSize?: number; note?: {…}; dim?: {…}; tag?: {…}; callout?: {…}; lineStyle?: {…}; closed?: boolean; ccw?: boolean; fill?: {…}; component?: {…}; batt?: {…}; category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"; detailGroup?: string; pinned?: boolean; figure?: {…} | {…} | {…}; block?: {…}; markup?: {…} } | null; expectedVersion: number }[]
 
 ## review_reference_measurement
 
@@ -1839,8 +1841,9 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - sheetId: string
 - number?: string
 - name?: string
+- showAlignmentGuides?: boolean
 - titleBlock?: "arch_d_mutinybim"|"ansi_b_mutinybim"|"iso_a0_mutinybim"|"iso_a1_mutinybim"|"iso_a2_mutinybim"|"iso_a3_mutinybim"|"iso_a4_mutinybim"
-- titleBlockRow?: { id: string; revision: number; name: string; definition: { schema: 1; paperName: string; paperMm: {…}; marginsMm: {…}; orientation?: "right"|"bottom"; stripWidthMm?: number; stripHeightMm?: number; colors: {…}; fonts: {…}; lines: {…}; slots: {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…}[] } } | null
+- titleBlockRow?: { id: string; revision: number; name: string; definition: { schema: 1; alignmentGuides?: {…}; paperName: string; paperMm: {…}; marginsMm: {…}; orientation?: "right"|"bottom"; stripWidthMm?: number; stripHeightMm?: number; colors: {…}; fonts: {…}; lines: {…}; slots: {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…}[] } } | null
 - fields?: object
 - fieldReplace?: object
 - revisions?: { number: string; date: string; description: string }[]
@@ -2138,7 +2141,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string | null
 - pinned?: boolean
-- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
+- figure?: { kind: "pdf"; pdf: { name: string; page: number; originalPage?: number; fileId?: string; uri: string; aspect: number; crop: {…} } } | { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 
 ## update_group
 

@@ -13,6 +13,7 @@
 // Every apply carries the run's AgentRun in its request `_meta`; the host's approval gate decides (see approval.ts).
 // The loop never approves anything itself.
 
+import { isObject } from "./record";
 import { isLlmError, PLAIN_WORDS, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
 import { verificationOf, type AgentScript } from "./approval";
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
@@ -105,8 +106,6 @@ const MAX_NUDGES = 2;
 const CUT_KEEP = 1_000;
 
 const user = (text: string): LlmMessage => ({ role: "user", parts: [{ type: "text", text }] });
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n[... ${text.length - max} more characters cut; ask the tool for less]`;
 }

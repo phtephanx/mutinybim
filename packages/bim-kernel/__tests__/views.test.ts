@@ -12,6 +12,7 @@ import {
   documentIndex,
   executeCommand,
   isKind,
+  missingInputsOf,
   planCommit,
   toDocumentRecord,
   type BimElement,
@@ -60,6 +61,14 @@ function withPlanAndSheet(): ModelState {
   m = commit(m, { type: "create_sheet", sheetId: "s-m101", number: "M-101", name: "Mechanical plan - level 1", fields: { drawn_by: "KG" } }).model;
   return m;
 }
+
+test("a sheet lookup records the missing kind locally without changing a serialized refusal", () => {
+  const result = executeCommand(createDemoModel(), { type: "set_sheet_properties", sheetId: "absent", name: "Revised" });
+  if (result.ok) throw new Error("The missing sheet was accepted");
+  expect(missingInputsOf(result.error)).toEqual([{ id: "absent", kind: "sheet" }]);
+  expect(result.error).toStrictEqual({ code: "element_not_found", message: "The sheet no longer exists. Someone may have removed it.", elementIds: ["absent"] });
+  expect(missingInputsOf({ ...result.error })).toBeUndefined();
+});
 
 describe("create_view", () => {
   test("plan for a level gets its level, default cut, crop around the level and a documents partition", () => {

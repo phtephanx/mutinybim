@@ -182,6 +182,8 @@ export const spaceCommandSchemas = [
       number: text(20).optional(),
       name: text(80).optional(),
       levelId: id.optional(),
+      /** Rebuild an existing room from its saved seed, retaining its wall associations. */
+      retrace: z.literal(true).optional(),
       /** Redraw it. With `tracedOver`, the new outline was traced over that underlay. */
       outline: outline.optional(),
       tracedOver: id.optional(),
@@ -546,7 +548,24 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
   const levelId = command.levelId !== undefined ? requireLevel(e, command.levelId) : s.levelId;
   let bounds = s.bounds;
   let origin = s.origin;
-  if (command.outline) {
+  if (command.retrace) {
+    if (!peerReadsServiceFeature(SPACES_BOUNDED_FEATURE)) refuse("invalid_value", SPACES_BOUNDED_NOT_YET);
+    if (bounds.kind !== "bounded" || command.outline || command.tracedOver || command.levelId !== undefined) {
+      refuse("invalid_value", "Retrace a room found from walls on its saved level, without sending a new outline", [s.id]);
+    }
+    if (s.parentId || childrenOf(model.elements, s.id).length) {
+      refuse("invalid_value", "Review the split before changing a nested room's boundary", [s.id]);
+    }
+    if (s.levelId !== undefined && s.levelId !== bounds.levelId) {
+      refuse("invalid_value", "The room and its saved boundary are on different levels. Resolve the level before retracing", [s.id]);
+    }
+    const savedLevel = requireLevel(e, bounds.levelId);
+    const found = previewRoomFromWalls(model.elements, savedLevel, bounds.seed);
+    if (!found.ok) refuse("invalid_value", found.message, found.gap ? [found.gap.elementId] : [s.id]);
+    for (const ref of found.boundary) e.reader.find(ref.elementId);
+    const { open: _closed, ...kept } = bounds;
+    bounds = { ...kept, outline: found.outline, boundary: found.boundary };
+  } else if (command.outline) {
     if (!levelId) refuse("invalid_value", "Put the space on a level before drawing it", [s.id]);
     bounds = { kind: "outline", outline: cleaned(command.outline) };
     origin = command.tracedOver ? { kind: "traced", underlayId: requireTraceable(e, command.tracedOver, levelId).id } : { kind: "drawn" };
@@ -582,6 +601,7 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
   put(e, next);
   if (command.number !== undefined) refuseDuplicateNumbers(e, [next]);
   const what: string[] = [];
+  if (command.retrace) what.push("retraced from walls");
   if (command.outline) what.push(`outline (${bounds.kind === "outline" ? sqft(outlineAreaMm2(bounds.outline)) : "no area"})`);
   if (command.use !== undefined) what.push(command.use ? `use ${command.use.name}` : "use cleared");
   if (command.occupants !== undefined) what.push(command.occupants === null ? "occupants from the use" : `${plural(command.occupants, "occupant")}`);

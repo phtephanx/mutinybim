@@ -85,15 +85,19 @@ export function computeButt(input: ButtInput): ButtResult {
   const uncutArea = area(strip);
   const active: string[] = [];
   for (const pad of input.pads) {
-    const bad = !pad.exists ? "it no longer exists" : !pad.outline || pad.thicknessMm === null || pad.topMm === null ? "it has no usable outline or thickness" : pad.stepped ? "it has a stepped bottom" : !isConvexRing(pad.outline) ? "its outline isn't convex" : Math.abs(pad.topMm - input.strip.topMm) > input.tolMm ? "its top is too far from the strip's top for the specified tolerance" : null;
+    if (!pad.exists || !pad.outline || pad.thicknessMm === null || pad.topMm === null) {
+      inactive.push({ id: pad.id, reason: !pad.exists ? "it no longer exists" : "it has no usable outline or thickness" });
+      continue;
+    }
+    const bad = pad.stepped ? "it has a stepped bottom" : !isConvexRing(pad.outline) ? "its outline isn't convex" : Math.abs(pad.topMm - input.strip.topMm) > input.tolMm ? "its top is too far from the strip's top for the specified tolerance" : null;
     if (bad) {
       inactive.push({ id: pad.id, reason: bad });
       continue;
     }
     // Tolerance decides whether a link applies. It never moves either solid.
-    const fromMm = input.strip.topMm - pad.topMm!;
-    const toMm = fromMm + pad.thicknessMm!;
-    const outline = pad.outline!;
+    const fromMm = input.strip.topMm - pad.topMm;
+    const toMm = fromMm + pad.thicknessMm;
+    const outline = pad.outline;
     if (fromMm >= t || toMm <= 0 ||
         uncutArea - areaConvexPieces(strip, [outline]).reduce((sum, piece) => sum + area(piece), 0) <= EPS_AREA_MM2) {
       inactive.push({ id: pad.id, reason: "it doesn't overlap the strip" });

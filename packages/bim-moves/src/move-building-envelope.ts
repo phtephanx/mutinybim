@@ -25,7 +25,9 @@ function coverShape(out: MoveEnvelope, shape: KindSolidShape): boolean {
     // Only used for known triangulated native surfaces, not arbitrary CAD meshes
     // or a decimated provider. Each facet is contained by the hull of its vertices.
     for (let i = 0; i + 2 < shape.positionsMm.length; i += 3) {
-      out.cover({ x: shape.positionsMm[i]!, y: shape.positionsMm[i + 1]!, z: shape.positionsMm[i + 2]! });
+      const x = shape.positionsMm[i], y = shape.positionsMm[i + 1], z = shape.positionsMm[i + 2];
+      if (x === undefined || y === undefined || z === undefined) return false;
+      out.cover({ x, y, z });
     }
     return true;
   }

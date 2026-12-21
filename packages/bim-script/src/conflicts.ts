@@ -73,7 +73,7 @@ const TEXT_MAX = 1000;
 function checkText(what: string, value: string, max: number): string {
   const t = value.trim();
   if (t === "") throw new Error(`Say ${what}; it is empty.`);
-  if (t.length > max) throw new Error(`${what[0]!.toUpperCase()}${what.slice(1)} is ${t.length} characters; keep it to ${max}.`);
+  if (t.length > max) throw new Error(`${what.charAt(0).toUpperCase()}${what.slice(1)} is ${t.length} characters; keep it to ${max}.`);
   return t;
 }
 
@@ -122,8 +122,8 @@ export function conflictOf(q: Question): Omit<ConflictRow, "elements"> | null {
 function words(el: BimElement | undefined, id: string): string {
   if (!el) return `${id} (not in this read)`;
   if ("deleted" in el && el.deleted) return `${id} (deleted)`;
-  const r = el as unknown as { readonly mark?: unknown; readonly number?: unknown; readonly name?: unknown };
-  for (const v of [r.mark, r.number, r.name]) if (typeof v === "string" && v.trim() !== "") return v.trim();
+  const labels = ["mark" in el && el.mark, "number" in el && el.number, "name" in el && el.name];
+  for (const v of labels) if (typeof v === "string" && v.trim() !== "") return v.trim();
   return id;
 }
 

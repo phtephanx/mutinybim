@@ -19,7 +19,7 @@ import { ELECTRICAL_COMPONENTS, ELECTRICAL_PLAN_SYMBOLS, electricalAdapter } fro
 import { NETWORK_ADAPTER_POINT, adapterForService, networkAdapterOwner, tradeAdapter } from "../src/connections/model";
 import { plumbingAdapter } from "@permitzip/bim-pack-plumbing";
 import { MECHANICAL_DETAIL_SYMBOLS, mechanicalAdapter } from "@permitzip/bim-pack-mechanical";
-import { STRUCTURAL_DETAIL_SYMBOLS } from "@permitzip/bim-pack-structural";
+import { STRUCTURAL_DETAIL_SYMBOLS, STRUCTURAL_PLAN_SYMBOLS } from "@permitzip/bim-pack-structural";
 import type { TradeAdapter } from "../src/connections/adapter";
 import { BUILTIN_SERVICE_REGISTRY, SERVICE_POINT, activeServiceRegistry, firstPartyServiceRegistry, serviceById, serviceLabel, serviceRowOwner } from "../src/services/registry";
 import type { ServiceRow } from "../src/services/builtin";
@@ -101,6 +101,7 @@ describe("c5p kernel points outside any scope: what they answered before packs",
       ...ELECTRICAL_PLAN_SYMBOLS.map((s) => s.id),
       ...MECHANICAL_DETAIL_SYMBOLS.map((s) => s.id),
       ...STRUCTURAL_DETAIL_SYMBOLS.map((s) => s.id),
+      ...STRUCTURAL_PLAN_SYMBOLS.map((s) => s.id),
     ]);
     expect(activeSymbolRegistry()).toBe(activeSymbolRegistry());
     expect(activeCategoryRegistry()).toBe(builtinCategoryRegistry());

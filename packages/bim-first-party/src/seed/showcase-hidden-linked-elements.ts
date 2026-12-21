@@ -100,7 +100,7 @@ export function showcaseHiddenLinkedElementsSheet(): Command[] {
       paragraphs: [
         { runs: [{ text: "SHOWCASE: HIDE ONE LINKED ELEMENT IN A VIEW, BY ITS IFC GLOBALID", bold: true }] },
         { runs: [{ text: "An architect's file can still carry superseded objects, such as an old rooftop unit modelled as a proxy at a location it no longer has. Hiding the whole IFC category would also hide the trees, trim and gutters modelled the same way. A view can hide that one element instead: its 3D canvas, its printed plans, sections and 3D views, and renderView and renderSheet all leave it out." }] },
-        { runs: [{ text: "Here the linked rooms.ifc (G-913) prints twice. View 2 hides the Classroom's exterior wall by its GlobalId; the Art Room's exterior wall, the same IFC category and type, still prints. Right-click a linked element in 3D, then Hide in this view, does the same; the Hidden linked elements list in View properties shows it again." }] },
+        { runs: [{ text: "Here the linked rooms.ifc (G-913) prints twice. View 2 hides the Classroom's exterior wall by its GlobalId; the Art Room's exterior wall, the same IFC category and type, still prints. Right-click a linked element in 3D or on a floor plan, then Hide in this view, saves the same record; Show all on the linked model's card, or Show beside it in View properties > Hidden linked elements, brings it back." }] },
         { runs: [{ text: `Script: documents.hideLinkedElements(ctx, view, { link: "${HIDDEN_LINKED_SHOWCASE_LINK}", globalIds: ["${HIDDEN_LINKED_SHOWCASE_GLOBAL_ID}"] }); documents.showLinkedElements brings it back. See the hide-linked-elements example.` }] },
       ],
     },

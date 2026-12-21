@@ -33,8 +33,9 @@
  */
 import { readFileSync } from "node:fs";
 import { qty, to, type UnitFor } from "@permitzip/bim-units";
-import { commandSchema, DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, commandSchema, DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { bindModelPacks, PackSet, runPackCalc, withPackSet } from "@permitzip/bim-pack";
+import { querySurfaceElevation, sampleSurfaceAlongPath } from "@permitzip/bim-pack/runtime";
 import { IMPORT_LANDXML_SURFACES } from "../src/grading-command";
 import { importLandXml, MAX_TIN_POINTS, MAX_XML_DEPTH } from "../src/landxml";
 import { CIVIL_PACK } from "../src/pack";
@@ -299,6 +300,63 @@ describe("grading surfaces in the model", () => {
     expect(value("overlap_area_ft2")).toBeCloseTo(4000, 3);
     expect(run.run.issues.some((issue) => /licensed civil engineer/.test(issue.message))).toBe(true);
     expect(run.run.citations.map((c) => c.text).join(" ")).toMatch(/Prismoidal volume/);
+  });
+
+  function importControlTin(points: string, faces: string) {
+    const landXml = `<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units>
+      <Surfaces><Surface name="Grade"><Definition surfType="TIN">
+        <Pnts>${points}</Pnts><Faces>${faces}</Faces>
+      </Definition></Surface></Surfaces></LandXML>`;
+    return commit(empty(), { type: IMPORT_LANDXML_SURFACES, landXml });
+  }
+
+  it.each([
+    { name: "SW–NE ridge", faces: "<F>1 2 3</F><F>1 3 4</F>", middleMm: 11000, east: 0, north: 0, flat: false },
+    { name: "NW–SE split", faces: "<F>1 2 4</F><F>2 3 4</F>", middleMm: 9500, east: 0, north: 0, flat: false },
+    { name: "translated ridge", faces: "<F>1 2 3</F><F>1 3 4</F>", middleMm: 11000, east: 25, north: -15, flat: false },
+    { name: "flat control", faces: "<F>1 2 3</F><F>1 3 4</F>", middleMm: 10000, east: 0, north: 0, flat: true },
+  ])("samples the actual metric TIN along both directions of a $name", ({ faces, middleMm, east, north, flat }) => {
+    // LandXML orders coordinates north/east/height. The faces above are CCW in east/north.
+    // SW, SE, NE, NW. Identical noncoplanar points give different planes for the two diagonal choices.
+    const points = `<P id="1">${north} ${east} 10</P><P id="2">${north} ${east + 2} ${flat ? 10 : 9}</P>
+      <P id="3">${north + 2} ${east + 2} ${flat ? 10 : 12}</P><P id="4">${north + 2} ${east} 10</P>`;
+    const model = importControlTin(points, faces);
+    withPackSet(SET, () => {
+      const nw = { x: east * 1000, y: (north + 2) * 1000 };
+      const se = { x: (east + 2) * 1000, y: north * 1000 };
+      const mid = { x: (east + 1) * 1000, y: (north + 1) * 1000 };
+      const halfMm = Math.hypot(1000, 1000);
+      const opts = { elementId: asElementId("gs-grade"), includeSlope: false } as const;
+      expect(querySurfaceElevation(model.elements, mid.x, mid.y, opts)?.elevationMm).toBe(middleMm);
+      // Outer edge, then just outside the surface.
+      expect(querySurfaceElevation(model.elements, nw.x, mid.y, opts)?.elevationMm).toBe(10000);
+      expect(querySurfaceElevation(model.elements, nw.x - 1, mid.y, opts)).toBeNull();
+      const nwZ = 10000;
+      const seZ = flat ? 10000 : 9000;
+      for (const [path, z] of [[[nw, se], [nwZ, seZ]], [[se, nw], [seZ, nwZ]]] as const) {
+        const fine = sampleSurfaceAlongPath(model.elements, path, halfMm, opts);
+        expect(fine.map((s) => s.stationMm)).toEqual([0, halfMm, halfMm * 2]);
+        expect(fine.map((s) => s.elevationMm)).toEqual([z[0], middleMm, z[1]]);
+        // Endpoint-only sampling may report net fall while missing the ridge; it is not continuous.
+        expect(sampleSurfaceAlongPath(model.elements, path, 3000, opts).map((s) => s.elevationMm)).toEqual(z);
+      }
+    });
+  });
+
+  it("does not bridge a missing TIN face or fall back to an unselected surface", () => {
+    // Two disconnected CCW faces with a missing strip inside the overall extent.
+    const model = importControlTin(
+      '<P id="1">0 0 10</P><P id="2">0 1 10</P><P id="3">2 0 10</P>' +
+      '<P id="4">0 3 10</P><P id="5">0 4 10</P><P id="6">2 4 10</P>',
+      "<F>1 2 3</F><F>4 5 6</F>",
+    );
+    withPackSet(SET, () => {
+      const path = [{ x: 250, y: 500 }, { x: 3750, y: 500 }];
+      expect(querySurfaceElevation(model.elements, 2000, 500)).toBeNull();
+      expect(sampleSurfaceAlongPath(model.elements, path, 1750).map((s) => [s.stationMm, s.elevationMm]))
+        .toEqual([[0, 10000], [3500, 10000]]);
+      expect(sampleSurfaceAlongPath(model.elements, path, 1750, { elementId: asElementId("gs-unselected") })).toEqual([]);
+    });
   });
 
   it("imports nothing from a malformed file", () => {

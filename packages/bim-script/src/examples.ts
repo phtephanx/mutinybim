@@ -1,4 +1,5 @@
 import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
+import { kitExampleSource } from "./example-source";
 
 export { KIT_EXAMPLE_SOURCES };
 
@@ -23,6 +24,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "thermal-coverage", title: "Require thermal data on every layer",
+    builds: "Rates a proposed wall with a project material and requireComplete, then reports which layer of a second proposal has no thermal data. Saves one project material and draws nothing.",
+    topics: ["envelope", "assemblyThermal", "requireComplete", "conductivity", "thermal", "incomplete", "project material"] },
   { name: "generic-import-category", title: "Generic imported geometry visibility",
     builds: "Places synthetic generic IFC-proxy geometry beside explicitly categorized equipment. A Structural 3D view hides Equipment while keeping the generic proxy; a second view hides it through the gen.generic_model category override. No structural member is inferred.",
     topics: ["generic models", "imported geometry", "IFC", "category visibility", "equipment", "structural 3D", "categoryOverrides"] },
@@ -43,6 +47,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "structural-member-settings", title: "Structural member design settings",
     builds: "Creates one synthetic W16×26 beam, sets explicit type defaults and a member-level Cb override through set_element_values, and reports both. Values are illustrative; the script runs no design calculation.",
     topics: ["structural", "member settings", "struct.section_behavior", "struct.boundary_condition", "unbraced length", "Lb", "Cb", "serviceability", "type defaults", "member override", "set_element_values"] },
+  { name: "slab-types", title: "Slab types, legend and top of structural concrete notes",
+    builds: "Defines slab type S1 (thickness, bar size, spacing, direction, layer) as an element type, draws two S1 slabs at different elevations, and creates the one tag style that prints either the model-linked slab note or the type key. The legend reads the same type data; a slab concrete schedule can add the type column beside its quantities.",
+    topics: ["slab type", "slab legend", "slab note", "TOSC", "top of structural concrete", "struct.slab_mark", "slab reinforcement", "slab quantities", "create_element_type", "tag style", "struct.slab_tag_note"] },
+  { name: "structural-plan-symbols", title: "Structural deck and reinforcement plan symbols",
+    builds: "Places a bare metal roof deck note, a composite deck note whose TOSC line states a slab's own elevation (linked), a hand-written composite note (manual) and a negative-moment note with two tapered leaders. Drafting notes only: nothing is modeled or designed, and a missing figure is left out.",
+    topics: ["plan symbol", "deck symbol", "metal deck", "composite deck", "TOSC", "negative moment", "reinforcement note", "tapered leader", "boxed note", "drafting.structuralSymbol", "drafting.structuralSymbolLinks", "drafting.refreshStructuralSymbol", "structural.deck_bare", "structural.deck_composite", "structural.negative_moment_note"] },
   { name: "structural-code-of-record", title: "Read Structural Codes of Record", fixture: "showcase",
     builds: "Reads the independently recorded IBC, ASCE 7, AISC 360 and ACI 318 slots, including their saved source references. A missing recorded slot remains unresolved; the script supplies no defaults and makes no design check.",
     topics: ["structural", "code of record", "Code Study", "IBC", "ASCE 7", "AISC 360", "ACI 318", "code edition", "source reference", "determination"] },
@@ -356,6 +366,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "pocket-and-casing",
+    title: "Draw a pocket door beside a cased opening",
+    builds: "One wall and a schedule comparing the leafless opening with a pocket door. Set showcase to inspect A-102 and A-103 without edits.",
+    topics: ["door", "pocket door", "cased opening", "trim", "passage", "no leaf", "sliding", "schedule"],
+  },
+  {
     name: "sheet-values",
     title: "Check sheet values in a generator",
     builds: "Read the G-025 cover on Showcase and report an assumed margin. Remove the ASSUMED comment to see the warning.",
@@ -379,6 +395,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Fit long title block values and proof the sheet",
     builds: "Two structural sheets on the built-in 36x24 title block. The long project name and sheet title of the first wrap to two lines inside their slots; Print Proof finds nothing. The second has a client line too long even at 1.8 mm text and a plan running under the title block: Print Proof reports one title_block_overflow and one viewport_overhang.",
     topics: ["sheets", "title block", "long project name", "text fit", "wrap", "shrink", "overflow", "print proof", "drawing area", "viewport overhang", "issuable"],
+  },
+  {
+    name: "sheet-guides",
+    title: "Use a four-column title block grid",
+    builds: "Places a two-column note using nonprinting alignment guides.",
+    topics: ["documents.alignmentGuides", "sheet guides", "column span"],
   },
   {
     name: "sheet-layout-edits",
@@ -682,7 +704,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "room-rejoin-review",
     title: "Review a saved room rejoin",
-    builds: "Sets up a split office with a sub-room ceiling and zone for a synthetic model. Set review to true after saving to rehearse the rejoin, or set showcase to true to compare the two restrooms and preview rejoining 219 on A-103 without edits.",
+    builds: "Sets up a split office above a stem wall with a sub-room ceiling and zone for a synthetic model. Set review to true after saving to rehearse the rejoin, or set showcase to true to compare the two restrooms and preview rejoining 219 on A-103 without edits.",
     topics: ["room", "space", "split", "rejoin", "zone", "ceiling", "review"],
   },
   {
@@ -913,6 +935,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Column head contact",
     builds: "A flat post head meets a sloping underside at its centre. Separate markers show the gap and overlap at opposite edges.",
     topics: ["column head", "post edges", "rafter", "timber joint", "sloped beam", "junctions"],
+  },
+  {
+    name: "sheet-pdf",
+    title: "Place a cropped PDF detail on a sheet",
+    builds: "Places part of a synthetic vector detail on a new sheet.",
+    topics: ["documents.placePdf", "PDF", "crop", "manufacturer detail"],
   },
   {
     name: "sheet-cover-logo",
@@ -1273,6 +1301,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "refusal-repair-hints",
+    title: "Refusal repair hints",
+    fixture: "showcase",
+    builds: "Probes a known occupied level ID on the synthetic Showcase and reports one scoped repair hint without saving edits.",
+    topics: ["refusal", "repair hint", "saved revision", "reads", "Showcase"],
+  },
+  {
     name: "insulation-fit",
     title: "Roof insulation fit and penetration",
     builds: "Check two explicit Showcase A-201 proxies for solid overlap, an intended air gap and a contact mismatch without changing the model.",
@@ -1332,6 +1367,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Checks the saved limestone pavers on Showcase A-101. Finds a 0.30 m² gap and checks the same zone with a planned border.",
     fixture: "showcase",
     topics: ["floor finish", "coverage", "finish zone", "uncovered area", "flooring gaps", "exclusions"],
+  },
+  {
+    name: "beam-roll",
+    title: "Roll a rectangular beam onto a sloping rafter",
+    builds: "Turns a square purlin about its bottom line with set_element_placement and rollDeg. Checks for a clash with the rafter when flat, lowered and seated flush.",
+    topics: ["beam roll", "rolled beam", "rotate beam", "rollDeg", "purlin", "sloping rafter", "purlin clash", "rotate rectangular beam", "tilt beam section"],
   },
   {
     name: "rafter-insulation",
@@ -1521,7 +1562,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
 ];
 
-export const KIT_EXAMPLES: readonly KitExample[] = ABOUT.map((a) => ({ ...a, source: KIT_EXAMPLE_SOURCES[a.name] ?? "" }));
+export const KIT_EXAMPLES: readonly KitExample[] = ABOUT.map((a) => ({ ...a, source: kitExampleSource(a.name) }));
 
 export function kitExample(name: string): KitExample | undefined {
   const key = name.trim().toLowerCase().replace(/\.ts$/, "");

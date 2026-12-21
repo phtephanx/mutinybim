@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { Flame } from 'lucide-react'
+import Flame from 'lucide-react/icons/flame'
 import { ADDON_UI } from '@permitzip/bim-pack-plumbing/ui'
 import type { BuildingModelRibbonContext } from '../building-model-ribbon'
 import { contributionsFrom, tabsFrom } from '../contributions/screens'

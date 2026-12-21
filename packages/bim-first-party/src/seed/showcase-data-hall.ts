@@ -983,6 +983,10 @@ export function showcaseDataHall(): readonly Command[] {
 
     // A-103. Keep office 219's identity, use and ceiling height. Trace its
     // inside faces and split the lit room without adding another enclosure.
+    // The wall below the slab does not divide the office above it.
+    { type: "create_element", elementId: "w-dh-office-stem", levelId: "L1", kind: "wall",
+      placement: { kind: "line", start: pt(222 * FT, DC_Y0), end: pt(222 * FT, 24 * FT) },
+      baseOffsetMm: -600, size: { thicknessMm: 250, heightMm: 450 } },
     { type: "place_space_in_walls", levelId: "L1", spaceId: "sp-219", number: "219", name: "OPS OFFICE & BREAK", use: officeUse, seed: pt(217 * FT, 8 * FT) },
     { type: "edit_space", spaceId: "sp-219", ceilingHeightMm: 3048 },
     { type: "split_space", spaceId: "sp-219", separatorId: "sp-219-line", childIds: ["sp-219a", "sp-219b"],

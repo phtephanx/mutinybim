@@ -2,7 +2,7 @@
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { modelSetupOf, type Level, type Sheet } from "@permitzip/bim-kernel";
+import { compareSheetNumbers, modelSetupOf, type Level, type Sheet } from "@permitzip/bim-kernel";
 import { starterOutlineOf } from "@permitzip/bim-first-party/seed";
 import { mutinyDarkTheme, mutinyDefaultTheme } from "@permitzip/bim-ui";
 import { createApp, type App } from "../src/app";
@@ -83,7 +83,8 @@ test("preview contents match the actual first snapshots written for both starter
     const builtLevels = rows.filter((el): el is Level => el.kind === "level");
     expect(preview.levels.map(({ name }) => name).sort()).toEqual(builtLevels.map(({ name }) => name).sort());
     expect(preview.sheets).toEqual(rows.filter((el): el is Sheet => el.kind === "sheet" && !el.deleted)
-      .map(({ number, title }) => ({ number, title })).sort((a, b) => a.number.localeCompare(b.number) || a.title.localeCompare(b.title)));
+      .map(({ number, title }) => ({ number, title }))
+      .sort((a, b) => compareSheetNumbers(a, b) || a.title.localeCompare(b.title)));
     expect(preview.pins).toEqual(modelSetupOf(model).pins.map(({ id, version }) => ({ id, version })));
     // The card is drawn from a declared outline; it must be exactly the written snapshot's.
     expect({ levels: preview.levels, sheets: preview.sheets, pins: preview.pins }).toEqual(starterOutlineOf(model));
@@ -93,6 +94,11 @@ test("preview contents match the actual first snapshots written for both starter
     } else {
       expect(preview.levels).toContainEqual({ name: "L1 Ceiling", datum: true });
       expect(preview.sheets.length).toBeGreaterThan(0);
+      // The starter card follows the drawing browser, with General ahead of Architecture.
+      const general = preview.sheets.findIndex(({ number }) => number.startsWith("G-"));
+      const architectural = preview.sheets.findIndex(({ number }) => number.startsWith("A-"));
+      expect(general).toBeGreaterThanOrEqual(0);
+      expect(architectural).toBeGreaterThan(general);
     }
   }
   await expectNoNewModel();

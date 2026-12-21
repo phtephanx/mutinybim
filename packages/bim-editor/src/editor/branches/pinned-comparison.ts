@@ -1,5 +1,5 @@
 import {
-  compareModelSnapshots, documentIndex, fineLengthText, lengthText, parseBranchModelId,
+  compareModelSnapshots, compareSheetNumbers, documentIndex, fineLengthText, lengthText, parseBranchModelId,
   type BimElement, type BranchRef, type ElementFieldDiff, type ImpactedSheet, type ModelState, type UnitSystem,
 } from '@permitzip/bim-kernel'
 import { STATE_AT_MAX_IDS } from '@permitzip/bim-sync/branch-limits'
@@ -87,10 +87,11 @@ export async function readPinnedComparison(channel: BranchChannel, pin: PinnedBr
 
 /** Keep changed sheets first, including removed sheets, then the rest of the set. */
 export function comparisonSheets(before: ModelState, after: ModelState, impacted: readonly ImpactedSheet[]) {
-  const sheets = new Map(impacted.map(sheet => [sheet.sheetId, sheet]))
+  const changed = new Map(impacted.map(sheet => [sheet.sheetId, sheet]))
+  const sheets = new Map<string, ImpactedSheet>()
   for (const model of [after, before]) {
     for (const sheet of documentIndex(model).sheets) {
-      if (!sheets.has(sheet.id)) {
+      if (!changed.has(sheet.id) && !sheets.has(sheet.id)) {
         sheets.set(sheet.id, {
           sheetId: sheet.id, number: sheet.number, name: sheet.title, discipline: '',
           changedElementIds: [], reasons: [], highlights: [],
@@ -98,7 +99,7 @@ export function comparisonSheets(before: ModelState, after: ModelState, impacted
       }
     }
   }
-  return [...sheets.values()]
+  return [...changed.values(), ...[...sheets.values()].sort(compareSheetNumbers)]
 }
 
 /** The kernel reports both placement and its projected endpoints. Collapse

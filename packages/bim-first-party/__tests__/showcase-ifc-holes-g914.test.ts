@@ -3,14 +3,15 @@
 /**
  * Showcase G-914: a wall and a floor slab from an IFC file whose openings nothing fills. The wall comes in with its
  * pass-through, services hole and end doorway as its own openings, each with its file GlobalId; the slab with its
- * shaft and L-shaped stair hole as holes in it. Shown only on G-914, west of the campus and clear of every other sheet.
+ * shaft and L-shaped stair hole as holes in it. A two-leaf wall beside them comes in with no hole, and the window in
+ * its cavity stays linked: drawn in the middle of a leaf it would be 220 mm off. Shown only on G-914, west of the campus and clear of every other sheet.
  */
 import { hostVoidsOf, openingSillMm, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { IFC_HOLES_OPENING_IDS, IFC_HOLES_ORIGIN, IFC_HOLES_SHOWCASE_GROUP, IFC_HOLES_SHOWCASE_SHEET, IFC_HOLES_SLAB_ID, IFC_HOLES_WALL_ID } from "../src/seed/showcase-ifc-holes";
+import { IFC_CAVITY_LEAF_IDS, IFC_CAVITY_WINDOW_GLOBAL_ID, IFC_HOLES_OPENING_IDS, IFC_HOLES_ORIGIN, IFC_HOLES_SHOWCASE_GROUP, IFC_HOLES_SHOWCASE_SHEET, IFC_HOLES_SLAB_ID, IFC_HOLES_WALL_ID, planShowcaseIfcHoles } from "../src/seed/showcase-ifc-holes";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g914");
-const demoIds = new Set([IFC_HOLES_WALL_ID, IFC_HOLES_SLAB_ID, ...IFC_HOLES_OPENING_IDS]);
+const demoIds = new Set([IFC_HOLES_WALL_ID, IFC_HOLES_SLAB_ID, ...IFC_HOLES_OPENING_IDS, ...IFC_CAVITY_LEAF_IDS]);
 
 it("lands the wall with its three openings, each the file's opening element, cut to the wall", () => {
   const wall = model.elements[IFC_HOLES_WALL_ID];
@@ -34,6 +35,19 @@ it("lands the slab with its shaft and L-shaped stair hole", () => {
   if (slab?.kind !== "slab" || slab.placement?.kind !== "area") throw new Error("no imported slab");
   expect(slab.thickness).toBe(200);
   expect((slab.placement.holes ?? []).map((h) => h.length).sort()).toEqual([4, 6]);
+});
+
+it("lands both leaves of the two-leaf wall whole, and leaves the window in its cavity linked with the reason", () => {
+  for (const id of IFC_CAVITY_LEAF_IDS) {
+    expect(model.elements[id]).toMatchObject({ kind: "wall", wallType: "Wall", thickness: 203 });
+    expect(hostVoidsOf(model.elements, id)).toEqual([]);
+  }
+  expect(Object.keys(model.elements).filter((id) => id.includes(IFC_CAVITY_WINDOW_GLOBAL_ID))).toEqual([]);
+  // Planned again as it was before it landed: the importer won't make a record that is already there.
+  const before: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => !demoIds.has(id))) };
+  const plan = planShowcaseIfcHoles(before);
+  expect(plan.converted.has(IFC_CAVITY_WINDOW_GLOBAL_ID)).toBe(false);
+  expect(plan.report.classes.flatMap((c) => c.linked)).toEqual([{ reason: expect.stringContaining("its middle is in front of its wall, not in it"), count: 1 }]);
 });
 
 it("puts G-914 in the sheet list once, with its plan and elevation showing only the demo", () => {

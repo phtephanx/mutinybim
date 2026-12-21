@@ -88,7 +88,7 @@ export function standbySources(elements: Elements): StandbySource[] {
 function servingLinks(elements: Elements, part: PartInstance): ServiceLink[] {
   return electricalConnectorIds(elements, part)
     .map((c) => linkServing(elements, part.id, c))
-    .filter((l): l is ServiceLink => Boolean(l) && isElectrical(l!));
+    .filter((l): l is ServiceLink => l != null && isElectrical(l));
 }
 
 /** Null when traced to a standby source; else what the load is fed from, top first ("MDP"), or [] when it is on no circuit. */

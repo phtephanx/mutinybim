@@ -344,12 +344,34 @@ export function directTouchedIdsOf(result: ExecuteOk): readonly ElementId[] | un
   return directTouched.get(result);
 }
 
+/** The requested records that were missing, distinct from IDs named for context.
+ * Keep this local to execution, like directTouched, without expanding wire errors. */
+interface MissingInput {
+  readonly id: ElementId;
+  readonly kind?: BimElement["kind"];
+}
+
+const missingInputs = new WeakMap<CommandError, readonly MissingInput[]>();
+
+export function missingInputsOf(error: CommandError): readonly MissingInput[] | undefined {
+  return missingInputs.get(error);
+}
+
+export function refuseMissing(message: string, inputs: readonly MissingInput[]): never {
+  const error = new KernelError("element_not_found", message, inputs.map(({ id }) => id));
+  missingInputs.set(error, inputs);
+  throw error;
+}
+
 export function guard(fn: () => ExecuteResult): ExecuteResult {
   try {
     return fn();
   } catch (err) {
     if (err instanceof KernelError) {
-      return { ok: false, error: { code: err.code, message: err.message, elementIds: err.elementIds } };
+      const error = { code: err.code, message: err.message, elementIds: err.elementIds };
+      const missing = missingInputsOf(err);
+      if (missing) missingInputs.set(error, missing);
+      return { ok: false, error };
     }
     throw err;
   }

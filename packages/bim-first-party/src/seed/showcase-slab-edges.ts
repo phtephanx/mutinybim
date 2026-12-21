@@ -44,18 +44,19 @@ export const SLAB_EDGE_IDS: readonly string[] = [SLAB_EDGE_L_SLAB, SLAB_EDGE_REC
 /** What the two slabs measure, worked by hand in `__tests__/showcase-slab-edges.test.ts`: cubic feet of concrete, edges alone and slab alone. */
 export const SLAB_EDGE_EXPECTED_CF = { lSlab: { slab: 432, edges: 205.77 }, rectSlab: { slab: 256, edges: 73.61 } } as const;
 
-/** The two slabs, by mark, with the slab's own concrete and the turned-down edges beside it. */
+/** The two slabs, by mark and slab type (NO TYPE when none), with the slab's own concrete and the turned-down edges beside it. */
 export const SLAB_EDGE_CONCRETE_SCHEDULE: ScheduleDefinitionV2 = {
   name: "SLAB EDGE CONCRETE TAKEOFF",
   source: { kind: "classes", classes: ["arch.slab"], includeSubclasses: true },
   columns: [
     { id: "mark", kind: "field", path: "mark", heading: "MARK" },
+    { id: "slab_type", kind: "field", path: "struct.slab_type_label", heading: "SLAB TYPE" },
     { id: "thickness", kind: "field", path: "thickness", heading: "SLAB THICKNESS" },
-    { id: "qto.area", kind: "field", path: "qto.area", heading: "AREA", unit: "ft2", total: true },
-    { id: "qto.volume_edge_thickening", kind: "field", path: "qto.volume_edge_thickening", heading: "EDGE CONCRETE", unit: "ft3", total: true },
-    { id: "qto.volume", kind: "field", path: "qto.volume", heading: "TOTAL CONCRETE", unit: "ft3", total: true },
+    { id: "qto.area", kind: "field", path: "qto.area", heading: "AREA", total: true },
+    { id: "qto.volume_edge_thickening", kind: "field", path: "qto.volume_edge_thickening", heading: "EDGE CONCRETE", total: true },
+    { id: "qto.volume", kind: "field", path: "qto.volume", heading: "TOTAL CONCRETE", total: true },
   ],
-  filters: [{ path: "group_id", op: "equals", value: SLAB_EDGES_GROUP }],
+  filters: [{ path: "group_id", op: "equals", value: SLAB_EDGES_GROUP }, { path: "struct.slab_concrete_id", op: "present" }],
   sort: [{ path: "mark", direction: "asc" }],
   groups: [],
   grandTotals: true,
@@ -89,12 +90,18 @@ const edge = (slabId: string, thickeningId: string, first: number, count: number
 
 /** The L slab with three runs, the rectangular slab with its perimeter in two. */
 export function showcaseSlabEdges(): readonly Command[] {
+  // Slab types with a mark and a thickness only: no reinforcement is entered, so none is shown.
+  const type = (typeId: string, mark: string, thicknessIn: number): Command => ({ type: "create_element_type", typeId, name: `Slab ${mark}`, forKinds: ["slab"], size: { thicknessMm: Math.round(thicknessIn * IN) }, values: { "struct.slab_mark": mark } });
   return [
+    type("type-s514-s3", "S3", 6),
+    type("type-s514-s4", "S4", 8),
     slab(SLAB_EDGE_L_SLAB, "ET-1", [at(0, 0), at(40, 0), at(40, 16), at(16, 16), at(16, 30), at(0, 30)], 6),
+    { type: "set_element_type", elementIds: [SLAB_EDGE_L_SLAB], typeId: "type-s514-s3" },
     edge(SLAB_EDGE_L_SLAB, "ts1", 0, 2, 12, 24),
     edge(SLAB_EDGE_L_SLAB, "ts2", 2, 2, 10, 20),
     edge(SLAB_EDGE_L_SLAB, "ts3", 5, 1, 12, 24, 6),
     slab(SLAB_EDGE_RECT_SLAB, "ET-2", [at(48, 0), at(72, 0), at(72, 16), at(48, 16)], 8),
+    { type: "set_element_type", elementIds: [SLAB_EDGE_RECT_SLAB], typeId: "type-s514-s4" },
     edge(SLAB_EDGE_RECT_SLAB, "tp1", 0, 3, 8, 18),
     edge(SLAB_EDGE_RECT_SLAB, "tp2", 3, 1, 8, 18, 4),
   ];

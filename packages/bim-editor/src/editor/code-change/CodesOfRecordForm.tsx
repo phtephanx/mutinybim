@@ -121,13 +121,16 @@ export function CodesOfRecordForm({
   const submit = async () => {
     setSave({ state: 'saving' })
     try {
-      const words = await onSaveCode({
+      const code: CodeOfRecord = {
         discipline: codeDiscipline,
         instrument: instrument.trim(),
         edition: edition.trim(),
         ...(adoptedAs.trim() ? { adoptedAs: adoptedAs.trim() } : {}),
         ...(parsedPlace ? { jurisdiction: parsedPlace } : {}),
-      }, discipline === 'structural' ? { confirmation, sourceReference: sourceReference.trim() } : undefined)
+      }
+      const words = discipline === 'structural'
+        ? await onSaveCode(code, { confirmation, sourceReference: sourceReference.trim() })
+        : await onSaveCode(code)
       setSave({ state: 'saved', words })
     } catch (err) {
       console.error('[CodesOfRecordForm] saving the code of record failed', {

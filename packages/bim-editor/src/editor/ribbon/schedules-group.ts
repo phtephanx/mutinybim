@@ -1,4 +1,7 @@
-import { FolderOpen, Library, Sigma, TableProperties } from 'lucide-react'
+import FolderOpen from 'lucide-react/icons/folder-open'
+import Library from 'lucide-react/icons/library'
+import Sigma from 'lucide-react/icons/sigma'
+import TableProperties from 'lucide-react/icons/table-properties'
 import { SCHEDULE_CATEGORIES, type ScheduleCategory } from '@permitzip/bim-kernel'
 import { addonTabsWith } from '../contributions/registry'
 import { isTradeTab, withTradeSectionCommands } from './trade-tab'

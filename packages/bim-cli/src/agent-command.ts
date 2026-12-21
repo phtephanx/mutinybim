@@ -225,7 +225,8 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
     ...(env.USER || env.USERNAME ? { person: env.USER || env.USERNAME } : {}),
     agentName: "mutiny agent",
     approval: (host) => {
-      const gate = approve === "checks" ? checksGated(localRehearsal(host)) : askPerson(io.ask ? (question) => io.ask!(terminalText(question)) : undefined);
+      const ask = io.ask?.bind(io);
+      const gate = approve === "checks" ? checksGated(localRehearsal(host)) : askPerson(ask ? (question) => ask(terminalText(question)) : undefined);
       return {
         mode: gate.mode,
         async decide(review) {

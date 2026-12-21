@@ -220,6 +220,31 @@ describe("sheetProof", () => {
     );
   });
 
+  it("checks a sheet note against printed schedule text in full proof and lint", () => {
+    let m = withDrains(sheetWithPlan());
+    const schedule: ScheduleDefinition = { category: "plumbing_fixture", columns: [{ field: "mark" }] };
+    m = run(m, { type: "create_view", viewId: "v-sched", name: "Fixtures", viewType: "schedule", props: { schedule } });
+    m = run(m, { type: "place_viewport", viewportId: "vp-2", sheetId: "s-1", viewId: "v-sched", center: { x: 650, y: 200 } });
+    const cell = buildSheetSceneFor(m, "s-1", { projectName: "Test" }).primitives.find((p) => p.kind === "text" && p.text === "FD-1" && p.at.x > 500);
+    if (cell?.kind !== "text") throw new Error("Missing fixture mark in schedule");
+    const box = estimatedTextBox(cell);
+    const x = Math.min(...box.map((p) => p.x));
+    const baseline = Math.max(...box.map((p) => p.y));
+    const top = Math.min(...box.map((p) => p.y));
+    const note = (left: number) => run(m, { type: "add_drawing_item", itemId: "check", ownerId: "s-1", shape: "text", points: [{ x: left, y: baseline }], text: "VERIFY", textSize: 2.5 });
+    const rich = run(m, {
+      type: "create_text_note", itemId: "rich", ownerId: "s-1", at: { x, y: top }, width: 25,
+      paragraphs: [{ runs: [{ text: "Check this" }] }], textSize: 2.5,
+    });
+    for (const labelsOnly of [true, false]) {
+      const hits = (model: ModelState) => sheetProof(model, "s-1", { labelsOnly }).findings.filter((f) => f.kind === "collision" && f.ids.includes("v-sched"));
+      expect(hits(m)).toEqual([]);
+      expect(hits(note(x))).toEqual([expect.objectContaining({ ids: expect.arrayContaining(["check", "v-sched"]), message: expect.stringContaining("FD-1") })]);
+      expect(hits(rich)).toEqual([expect.objectContaining({ ids: expect.arrayContaining(["rich", "v-sched"]), message: expect.stringContaining("FD-1") })]);
+      expect(hits(note(x + 70))).toEqual([]);
+    }
+  });
+
   it("expects a schedule's link cell the way the paper prints it: a document reference prints its label, which is no mismatch", () => {
     let m = sheetWithPlan();
     const drain = exampleFloorDrain();

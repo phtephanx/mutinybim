@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { Alert, AlertDescription, AlertTitle, Button } from '@permitzip/bim-ui'
-import { RotateCw } from 'lucide-react'
+import RotateCw from 'lucide-react/icons/rotate-cw'
 import { Spinner } from '../../ui/spinner'
 import {
   reloadPage,

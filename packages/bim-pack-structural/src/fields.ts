@@ -7,6 +7,7 @@ import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthM
 import { frameSupportsOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
 import { hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { memberSectionById } from "./sections";
+import { SLAB_TYPE_FIELDS } from "./slab-types";
 
 /**
  * The structural classes' own fields (beam length/section/loads, column
@@ -129,6 +130,8 @@ function columnTopLevelName(elements: Elements, el: BimElement): string | null {
 export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
   id: "struct.members",
   fields: [
+    // Slab type, direct note and tag fields (slab-types.ts)
+    ...SLAB_TYPE_FIELDS,
     // Original four fields (paths, labels, and groups preserved)
     mmLength("length", "Length", ["struct.beam"], (el) => (el.kind === "beam" ? lineLengthsMm(el).lengthMm : null), locked("Drag the beam's ends.")),
     mmLength("width", "Width", ["struct.column", "struct.footing", "struct.pedestal"], (el) => (el.kind === "column" ? el.size.x : el.kind === "component" ? outlineExtent(el.values, el.size).x : null)),

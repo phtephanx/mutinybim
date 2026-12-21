@@ -24,7 +24,8 @@ export const STRUCT_SECTION_PARAMETER: SectionParameterRow = {
     if (typeof value !== "string" || value.trim() === "") return `${name}: a section is a designation such as "W16X26", "PC24X36" or "12DT30".`;
     const problem = sectionProblem(value, kind);
     if (problem) return `${name}: ${problem}`;
-    const sec = memberSectionById(value)!;
+    const sec = memberSectionById(value);
+    if (!sec) return `${name}: "${value}" isn't a section in the Structural catalogue.`;
     if (classId === `struct.${kind}_precast` && !isPrecastSection(sec)) {
       return `${name} is a precast concrete ${kind}, and ${sec.id} is a steel section. A precast ${kind} takes ${precastFamiliesText(kind)}.`;
     }

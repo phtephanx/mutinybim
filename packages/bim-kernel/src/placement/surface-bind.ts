@@ -1,3 +1,4 @@
+import { wallBodyProfile } from "./wall-span";
 import { lineJoinRow } from "../joins/contract";
 import { surfaceFaceRow } from "../surfaces/faces";
 import { surfacesAt, type SurfaceAt, type SurfaceOrigin } from "../surfaces/surfaces-at";
@@ -344,24 +345,7 @@ export function withBoundBody(el: BimElement, body: BoundBodyOk): BimElement | n
   return { ...rest, placement, ...(body.profile ? { bodyProfile: body.profile } : {}) };
 }
 
-/**
- * A wall's body profile for drawing: the derived one, else a flat body
- * raised by its base offset (start to end), else null (it stands on its
- * level, `height` tall: drawn as it always was).
- */
-export function wallBodyProfile(el: BimElement): readonly WallBodyPoint[] | null {
-  if (el.kind !== "wall") return null;
-  if (el.bodyProfile && el.bodyProfile.length >= 2) return el.bodyProfile;
-  const p = el.placement?.kind === "line" ? el.placement : null;
-  const a = p?.startOffsetMm ?? 0;
-  const b = p?.endOffsetMm ?? a;
-  if (a === 0 && b === 0) return null;
-  const length = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y);
-  return [
-    { atMm: 0, baseMm: a, topMm: a + el.height },
-    { atMm: Math.round(length), baseMm: b, topMm: b + el.height },
-  ];
-}
+export { wallBodyProfile } from "./wall-span";
 
 /**
  * The base elevation (mm above the wall's own level) at distance `sMm` along

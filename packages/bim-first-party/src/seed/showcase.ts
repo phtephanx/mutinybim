@@ -179,6 +179,7 @@ import { siteLight } from "./showcase-lighting";
 import { SHOWCASE_SHEET_MARKUPS } from "./showcase-markups";
 import { appendShowcaseDetails } from "./showcase-details";
 import { appendShowcasePrecastDetails } from "./showcase-precast-details";
+import { appendShowcaseStepSymbol } from "./showcase-step-symbol";
 import { showcaseAssetBasisPlate } from "./showcase-asset-basis";
 import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
 import { showcaseSpaceRegionReview } from "./showcase-space-region";
@@ -246,6 +247,9 @@ import { FOOTING_BODIES_GROUP, showcaseFootingBodies, showcaseFootingBodiesSheet
 import { showcaseSlabEdges, showcaseSlabEdgesSheet } from "./showcase-slab-edges";
 import { FOUNDATION_ANCHORS_GROUP, showcaseFoundationAnchors, showcaseFoundationAnchorsSheet } from "./showcase-foundation-anchors";
 import { showcaseSectionOutlines, showcaseSectionOutlinesSheet } from "./showcase-section-outlines";
+import { showcaseBeamEndStretch, showcaseBeamEndStretchMembers, showcaseBeamEndStretchSheet } from "./showcase-beam-end-stretch";
+import { showcaseSlabTypes } from "./showcase-slab-types";
+import { showcasePlanSymbolSlab, showcasePlanSymbols } from "./showcase-plan-symbols";
 import { showcaseColumnResection, showcaseColumnResectionMembers, showcaseColumnResectionSheet } from "./showcase-column-resection";
 import { POST_ON_BEAM_GROUP, showcasePostOnBeam } from "./showcase-post-on-beam";
 import { STRUCTURAL_ANNOTATION_GROUP, showcaseStructuralAnnotationMembers, showcaseStructuralAnnotationSheet } from "./showcase-structural-annotation";
@@ -1447,7 +1451,10 @@ function buildShowcase(modelId: string): ModelState {
     },
 
     // Level 2 Doors & Windows (ASHRAE 90.1-2019 CZ 4A thermal properties authored on exterior openings)
-    ...opening("d-201", "L2", "w-l2-core", "door", 10 * FT, 3 * FT, 7 * FT, "D201", { "architecture.door_operation": "SINGLE_SWING_LEFT", "host.side": -1 }),
+    // D201 is a pocket door (idea bank #394). Its leaf slides north into a pocket in the core wall, clear of R-201 and the wet-wall tee; A-102 draws the pocket dashed and A-103's door schedule reads "Pocket, sliding to right".
+    // Leafless opening to the floor at 3 ft, before the receptacle at 6 ft and D201 at 8.75 ft. Keep the pocket south of column C2B-2 at 14 ft.
+    { type: "create_hosted", elementId: "co-201", kind: "opening", openingType: "cased_opening", hostId: "w-l2-core", s: Math.round(3 * FT), side: 1, size: { widthMm: Math.round(3 * FT), heightMm: Math.round(7 * FT) }, mark: "CO201", values: { [OPENING_SILL_KEY]: 0 } },
+    ...opening("d-201", "L2", "w-l2-core", "door", 8.75 * FT, 3 * FT, 7 * FT, "D201", { "architecture.door_operation": "SLIDING_TO_RIGHT", "architecture.door_pocket": true, "host.side": -1 }),
     ...opening("d-202", "L2", "w-l2-s-cedar", "door", 8 * FT, 7 * FT, 8 * FT, "D202", { "architecture.door_operation": "SLIDING_TO_RIGHT", "host.side": -1, "architecture.thermal_transmittance": 2.04, "architecture.shgc": 0.34 }),
     ...opening("d-203", "L2", "w-l2-core", "door", 25 * FT, 3 * FT, 7 * FT, "D203", { "architecture.door_operation": "SINGLE_SWING_LEFT", "host.side": -1 }),
     ...opening("win-201", "L2", "w-l2-s-west", "window", 9 * FT, 8 * FT, 5.5 * FT, "W201", { "architecture.window_partitioning": "TRIPLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(2.5 * FT), "architecture.thermal_transmittance": 1.98, "architecture.shgc": 0.34 }),
@@ -1701,7 +1708,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "tree-conf-l2", typeId: SHOWCASE_OLIVE_TREE.id, levelId: "L2", position: pt(2.4 * FT, 2.6 * FT), rotationDeg: 15, mark: "", values: { room: "Conference 201" } },
     { type: "place_part", partId: "sofa-mezzanine-l2", typeId: SHOWCASE_LOUNGE_SOFA.id, levelId: "L2", position: pt(26.0 * FT, 11.4 * FT), rotationDeg: 180, mark: "", values: { room: "Mezzanine Gallery 203" } },
     { type: "place_part", partId: "coffee-mezzanine-l2", typeId: SHOWCASE_COFFEE_TABLE.id, levelId: "L2", position: pt(26.0 * FT, 7.8 * FT), rotationDeg: 0, mark: "", values: { room: "Mezzanine Gallery 203" } },
-    { type: "place_part", partId: "chair-mezzanine-l2", typeId: SHOWCASE_LOUNGE_ARMCHAIR.id, levelId: "L2", position: pt(21.8 * FT, 6.8 * FT), rotationDeg: 35, mark: "", values: { room: "Mezzanine Gallery 203" } },
+    { type: "place_part", partId: "chair-mezzanine-l2", typeId: SHOWCASE_LOUNGE_ARMCHAIR.id, levelId: "L2", position: pt(22.8 * FT, 5.4 * FT), rotationDeg: 35, mark: "", values: { room: "Mezzanine Gallery 203" } },
     { type: "place_part", partId: "tree-mezzanine-l2", typeId: SHOWCASE_OLIVE_TREE.id, levelId: "L2", position: pt(31.8 * FT, 2.4 * FT), rotationDeg: 45, mark: "", values: { room: "Mezzanine Gallery 203" } },
   ]);
 
@@ -2920,7 +2927,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "os-b1", typeId: occ.id, levelId: "L1", position: pt(49.5 * FT, 11.5 * FT), offsetMm: CEILING_Z, mark: "OS-1", values: { switch_leg: "b", control_type: "low_voltage" } },
     { type: "place_part", partId: "sw-c1", typeId: sw1.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(8.2 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "SW-C1", values: { switch_leg: "c", control_type: "line_voltage" } },
     { type: "place_part", partId: "sw-d1", typeId: sw1.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(15.0 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "PC-1", values: { switch_leg: "d", control_type: "low_voltage" } },
-    { type: "place_part", partId: "sw-e1", typeId: swD.id, levelId: "L2", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l2-core", stationMm: Math.round(11.0 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "SW-E1", values: { switch_leg: "e", control_type: "0-10v" } },
+    { type: "place_part", partId: "sw-e1", typeId: swD.id, levelId: "L2", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l2-core", stationMm: Math.round(6.75 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "SW-E1", values: { switch_leg: "e", control_type: "0-10v" } },
 
     // ZERO-CLASH Coordinated Recessed LED Luminaires (277V from HP-1) — photometrically verified for IES normal & NFPA 101 egress!
     // Zone A — Reception & Break 103 architectural downlight grid (clear of col-l1-1 (26,14), SD-3/4, RG-2!)
@@ -3579,6 +3586,7 @@ function buildShowcase(modelId: string): ModelState {
     },
     { type: "create_view", viewId: "view-sched-doors", name: "Door Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: {
       ...DOOR_SCHEDULE,
+      source: { kind: "classes", classes: ["arch.door", "arch.cased_opening"], includeSubclasses: true },
       // The Architecture add-on's editable value, next to the read-only swing evidence.
       columns: [
         ...DOOR_SCHEDULE.columns,
@@ -3652,17 +3660,17 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
     {
       type: "create_text_note", itemId: "note-a103-resize", ownerId: "sheet-a103",
-      at: { x: 125, y: 565 }, width: 215, textSize: 2.5,
+      at: { x: 125, y: 569 }, width: 215, textSize: 2.5,
       paragraphs: [{ runs: [{ text: "Preview resize-door with showcase set to true on a copy. Compare D102 in the door schedule after approval. Its mark, centre and wall stay the same." }] }],
     },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
-    { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 605, y: 420 } },
+    { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 605, y: 408 } },
     { type: "place_viewport", viewportId: "vp-type-swap", sheetId: "sheet-a103", viewId: "view-type-swap", center: { x: 431, y: 205 } },
     {
-      type: "create_text_note", itemId: "note-a103-room-identity", ownerId: "sheet-a103", at: { x: 376, y: 340 }, width: 110, textSize: 2.5,
+      type: "create_text_note", itemId: "note-a103-room-identity", ownerId: "sheet-a103", at: { x: 376, y: 332 }, width: 110, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "ROOM IDS AND REJOIN STUDY", bold: true }] },
-        { runs: [{ text: "Run room-rejoin-review with showcase=true to compare restrooms 102 and 202 and preview a rejoin without edits. Room 219 already includes 219A and 219B. Both would leave the lighting zone." }] },
+        { runs: [{ text: "Run room-rejoin-review with showcase=true to compare restrooms 102 and 202 and preview a rejoin without edits. The stem wall below 219 leaves 219A and 219B intact. Rejoining removes both from the lighting zone." }] },
       ],
     },
     {
@@ -3673,7 +3681,7 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
     {
-      type: "create_text_note", itemId: "note-a103-rating-durations", ownerId: "sheet-a103", at: { x: 347, y: 400 }, width: 100, textSize: 2.5,
+      type: "create_text_note", itemId: "note-a103-rating-durations", ownerId: "sheet-a103", at: { x: 376, y: 110 }, width: 100, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "FIRE RATINGS AS DURATIONS", bold: true }] },
         ...["60 min", "1 h", "1-hour", "90"].map(source => {
@@ -5503,6 +5511,8 @@ function buildShowcase(modelId: string): ModelState {
 
   // Structural S-504: precast connection details drawn with the Structural add-on's parametric detail components
   m = appendShowcasePrecastDetails(m);
+  // S-523: the structural step symbol, a drafting note placed on a footing plan detail.
+  m = appendShowcaseStepSymbol(m);
 
   // Expand two registered SMACNA 2D detail assemblies onto Mechanical Details sheet M-501 via `detailAssemblyCommands`
   const smacnaDetailCmds = withModelStatePacks(m, (): Command[] => {
@@ -7401,6 +7411,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "AUTHOR PDF REVIEW  •  THIS SHEET IS NOT AN AUTHOR PLOT", bold: true }] },
         { runs: [{ text: "" }] },
         { runs: [{ text: "RECEIVED PLOT SCALE & METADATA CHECKLIST", bold: true }] },
+        { runs: [{ text: "Run print-proof on a demo copy. Compare scene hashes with documents.pageRevisionSet and verify the issued files separately." }] },
         { runs: [{ text: "• Compare the received page itself: A1 is 841 × 594 mm in landscape. A paper that opens is not necessarily to scale." }] },
         { runs: [{ text: "• At 1:100 the 10 m control interval is 100 mm on paper. A 90 mm interval needs review even when the page is A1." }] },
         { runs: [{ text: "• Check sheet number, title and revision in the selected title block. Pin the original PDF bytes and keep the result separate from native sheet receipts." }] },
@@ -7536,7 +7547,7 @@ function buildShowcase(modelId: string): ModelState {
     paragraphs: [
       { runs: [{ text: "CHECK A SAVED SCRIPT EDIT", bold: true }] },
       { runs: [{ text: "Preview verify-saved-edit on a disposable copy. It adds one draft note below and a Storybook entry. After approval, compare the response’s saved and read revisions, inspect any differences and reopen this sheet to check the note." }] },
-      { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
+      { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it. Run refusal-repair-hints to see the suggested action and the revision it read." }] },
     ],
   }]);
   m = runCmds(m, [{
@@ -8157,15 +8168,20 @@ function buildShowcase(modelId: string): ModelState {
     { key: "ask", label: "ASK OF", widthMm: 29 },
     { key: "status", label: "STATUS", widthMm: 22 },
   ];
-  const source = (key: string) => `${refs.get("conflict." + key)} — ${refs.get("conflict." + key + ".says")}`;
+  const conflictRef = (key: string) => {
+    const value = refs.get("conflict." + key);
+    if (!value) throw new Error("Missing A-103 conflict reference: " + key);
+    return value;
+  };
+  const source = (key: string) => `${conflictRef(key)} — ${conflictRef(key + ".says")}`;
   m = runCmds(m, [
     {
       type: "create_view", viewId: "view-a103-conflict", name: "Door width RFI", viewType: "schedule",
       props: { discipline: "architecture", scheduleV2: {
         name: "DOCUMENT CONFLICTS AT ISSUE",
         source: { kind: "static", columns, rows: [{
-          number: conflict.number, about: refs.get("conflict.about")!, plan: source("a"), schedule: source("b"),
-          follows: refs.get("conflict." + refs.get("conflict.follows"))!, ask: conflict.askOf, status: conflict.status,
+          number: conflict.number, about: conflictRef("about"), plan: source("a"), schedule: source("b"),
+          follows: conflictRef(conflictRef("follows")), ask: conflict.askOf, status: conflict.status,
         }] },
         columns: columns.map(c => ({ kind: "field" as const, id: c.key, path: c.key, heading: c.label, widthMm: c.widthMm })),
         filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
@@ -8264,6 +8280,10 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseColumnResectionMembers());
   m = runCmds(m, showcaseColumnResection());
   m = runCmds(m, showcaseColumnResectionSheet(m));
+  // S-522: a rolled beam stretched and a second beam shortened from one end, as dragging the end grips (building.moveBeamEnd) does.
+  m = runCmds(m, showcaseBeamEndStretchMembers());
+  m = runCmds(m, showcaseBeamEndStretch(m));
+  m = runCmds(m, showcaseBeamEndStretchSheet(m));
   // S-508 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
   m = runCmds(m, showcasePostOnBeam());
   // S-509: the compact structural annotation (beam keys, reference TOS, moment ends, column and footing annotations).
@@ -8272,6 +8292,11 @@ function buildShowcase(modelId: string): ModelState {
   // S-521: base plates with anchor rods from stated sizes: plan, section, 3D, an anchor rod schedule and a base plate schedule.
   m = runCmds(m, showcaseAnchorage());
   m = runCmds(m, showcaseAnchorageSheet(m));
+  // S-524: slab types (mark, thickness, reinforcement), model-linked slab notes or a type key, the legend and thickness detail by type.
+  m = runCmds(m, showcaseSlabTypes());
+  // S-525: deck and reinforcement plan symbols (bare deck, composite deck, negative-moment note), one linked to a slab and one manual.
+  m = runCmds(m, showcasePlanSymbolSlab());
+  m = runCmds(m, showcasePlanSymbols(m));
   // G-909: a sloping bar clears the sleeper and the pipe clears the L. Check the two inner faces separately.
   // TR-1, a transition between two rectangles of different proportions, has four flat sides.
   m = runCmds(m, showcasePartsOnSide());

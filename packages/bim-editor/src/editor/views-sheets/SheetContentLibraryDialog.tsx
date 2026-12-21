@@ -10,6 +10,7 @@ import {
   detailAssemblyById,
   detailAssemblyCommands,
   detailItemBounds,
+  unitSystemOf,
   disciplineLabel,
   documentIndex,
   executeCommand,
@@ -241,7 +242,7 @@ function contentBoxes(model: ModelState, sheet: Sheet): Map<string, SheetItemBox
   for (const item of documentIndex(model).itemsByOwner.get(sheet.id) ?? []) {
     if (boxes.has(item.id)) continue
     const note = notes.get(item.id)
-    const bounds = note ? null : detailItemBounds(item, (point) => point)
+    const bounds = note ? null : detailItemBounds(item, (point) => point, unitSystemOf(model))
     const points = note ? textBlockCorners(note) : bounds ? [bounds.min, bounds.max] : []
     if (!points.length) continue
     const xs = points.map((p) => p.x)

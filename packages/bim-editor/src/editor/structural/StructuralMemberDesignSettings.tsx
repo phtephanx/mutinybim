@@ -290,7 +290,7 @@ export function StructuralMemberDesignSettings({ model, selectedIds, canEdit, on
   if (!hasStructuralSelection) return null
 
   const exclusions = excluded.length > 0 ? (
-    <div className="rounded border border-amber-500/50 p-2 text-xs" role="status" data-testid="structural-selection-exclusions">
+    <div className="rounded border border-warning-300 bg-warning-50 p-2 text-xs" role="status" data-testid="structural-selection-exclusions">
       <p className="font-medium">{excluded.length} selected element{excluded.length === 1 ? '' : 's'} excluded from structural member settings</p>
       <ul>
         {excluded.map((item) => <li key={item.id}>{item.label}: {item.reason}.</li>)}

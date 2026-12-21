@@ -285,8 +285,8 @@ export class GeometryWriter {
   }
 
   /** Registered rectangular frame and glass parts in the opening's local coordinates. */
-  glazedOpening(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
-    if (!parts.some((p) => p.look === "glazing")) return null;
+  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+    if (!parts.length) return null;
     const a = angleDeg * Math.PI / 180;
     const c = Math.cos(a), s = Math.sin(a);
     const boxes = [];
@@ -301,6 +301,7 @@ export class GeometryWriter {
       if (xs.some((x) => between(x, min.x, max.x)) || ys.some((y) => between(y, min.y, max.y))) return null;
       boxes.push({ min, max, glass: look === "glazing" });
     }
+    const glazed = boxes.some(box => box.glass);
     // The native look distinguishes clear and opaque parts. These presentation
     // styles carry that distinction without inventing optical property values.
     const style = (rgb: number[], transparency: number) => {
@@ -308,13 +309,17 @@ export class GeometryWriter {
       const shade = this.g.add("IFCSURFACESTYLESHADING", [colour, real(transparency)]);
       return this.g.add("IFCSURFACESTYLE", [$, en("BOTH"), list([shade])]);
     };
-    const glass = style([0.55, 0.8, 0.92], 0.72);
-    const frame = style([0.12, 0.12, 0.12], 0);
-    return this.shape(...boxes.map((box) => {
-      const item = this.boxItem(box.min, box.max)!;
-      this.g.add("IFCSTYLEDITEM", [item, list([box.glass ? glass : frame]), $]);
-      return item;
-    }));
+    const glass = glazed ? style([0.55, 0.8, 0.92], 0.72) : null;
+    const frame = glazed ? style([0.12, 0.12, 0.12], 0) : null;
+    const items: StepRef[] = [];
+    for (const box of boxes) {
+      const item = this.boxItem(box.min, box.max);
+      if (!item) return null;
+      const appearance = box.glass ? glass : frame;
+      if (appearance) this.g.add("IFCSTYLEDITEM", [item, list([appearance]), $]);
+      items.push(item);
+    }
+    return this.shape(...items);
   }
 
   /** A plan outline's distinct corners, without a repeated closing point. Null for fewer than three. */
@@ -585,15 +590,16 @@ export class GeometryWriter {
     return solid ? this.shape(solid) : null;
   }
 
-  /** A plumb rectangular end swept obliquely along the beam. Its width is horizontal and its height stays vertical. */
-  plumbSweep(start: Vec3, end: Vec3, section: { readonly width: number; readonly height: number }): StepRef | null {
+  /** Sweep a plumb rectangle, optionally rotated about the line through its stated face.
+   * The roll turns the profile frame and leaves the local extrusion direction unchanged. */
+  plumbSweep(start: Vec3, end: Vec3, section: { readonly width: number; readonly height: number },
+    roll?: { readonly normal: Vec3; readonly across: Vec3; readonly centre: Vec2 } | null): StepRef | null {
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const run = Math.hypot(dx, dy);
     if (!(run > EPS && section.width > EPS && section.height > EPS)) return null;
     const length = Math.hypot(run, dz);
-    // Profile x points left, y up and z along the plan axis. Only the extrusion direction slopes.
-    const frame = this.axis(start, { x: dx / run, y: dy / run, z: 0 }, { x: -dy / run, y: dx / run, z: 0 });
-    return this.shape(this.extrude(this.rectangle(section.width, section.height), frame, length, { x: 0, y: dz / length, z: run / length }));
+    const frame = this.axis(start, roll?.normal ?? { x: dx / run, y: dy / run, z: 0 }, roll?.across ?? { x: -dy / run, y: dx / run, z: 0 });
+    return this.shape(this.extrude(this.rectangle(section.width, section.height, roll?.centre), frame, length, { x: 0, y: dz / length, z: run / length }));
   }
 
   /**

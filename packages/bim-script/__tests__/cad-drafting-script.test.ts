@@ -86,6 +86,9 @@ describe("CAD drafting scripting API", () => {
       "drafting.spline",
       "drafting.region",
       "drafting.component",
+      "drafting.structuralSymbol",
+      "drafting.structuralSymbolLinks",
+      "drafting.refreshStructuralSymbol",
       "drafting.repeat",
       "drafting.batt",
       "drafting.breakLine",
@@ -107,6 +110,7 @@ describe("CAD drafting scripting API", () => {
     const recipe = KIT_RECIPES.find((r) => r.name === "CAD drafting detail views");
     expect(recipe).toBeDefined();
     expect(searchReference("mechanical detail callout hatch").some((h) => h.name === "CAD drafting detail views")).toBe(true);
+    expect(searchReference("footing step", 3).some((h) => h.name === "drafting.component")).toBe(true);
     expect(kitExample("mechanical-details")?.source).toContain("drafting.calloutStack");
   });
 

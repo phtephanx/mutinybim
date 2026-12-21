@@ -1,6 +1,7 @@
 import { hostLineOf, hostVoidRow, openingCutOf, wallBaseAtMm, type BimElement, type ClassSolidPart, type ClassSolidsRow, type KindSolidContext, type Vec2 } from "@permitzip/bim-kernel";
-import { resolveDoorOperation, resolveDoorSide, WINDOW_PARTITIONING_KEY } from "./graphics";
-import { BOTTOM_RAIL_MM, DIVIDER_MM, FRAME_FACE_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
+import { isPocketDoor, resolveDoorOperation, resolveDoorSide, WINDOW_PARTITIONING_KEY } from "./graphics";
+import { BOTTOM_RAIL_MM, DIVIDER_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
+import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM } from "./opening-dimensions";
 import { GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY } from "./parameters";
 import { railingClassParts } from "./railing";
 import { SECTIONAL_DOOR_BODY } from "./sectional-door";
@@ -19,10 +20,6 @@ import { valueOf } from "./values";
 /** The type's frame depth across the wall, mm; absent: the wall's thickness. */
 export const FRAME_DEPTH_KEY = "architecture.frame_depth";
 
-/** A door leaf's thickness, mm. */
-const LEAF_MM = 45;
-/** The gap between two leaves of a double door, mm. */
-const LEAF_GAP_MM = 3;
 /** A window sill's height and how far it stands proud of each wall face, mm. */
 const SILL_MM = 40;
 const SILL_PROUD_MM = 25;
@@ -151,6 +148,19 @@ function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number,
   column(x, right);
 }
 
+/** Three-sided lining only. The wall void stays open to the floor. */
+export const CASED_OPENING_BODY: ClassSolidsRow = {
+  classId: "arch.cased_opening",
+  label: "Cased opening jambs and head",
+  solids(el, ctx) {
+    const h = holeOf(el, ctx);
+    if (!h) return null;
+    const out: ClassSolidPart[] = [];
+    frame(h, h.lo, out);
+    return out;
+  },
+};
+
 export const DOOR_BODY: ClassSolidsRow = {
   classId: "arch.door",
   label: "Door frame and leaf",
@@ -172,7 +182,7 @@ export const DOOR_BODY: ClassSolidsRow = {
       const height = el.kind === "opening" ? el.height : h.hi - h.lo;
       const layout = readGlazingDividers(valueOf(el, ctx.elements, GLAZING_DIVIDERS_KEY), width, height);
       glazedPanel(h, s0, s1, (d0 + d1) / 2, top, out, layout);
-    } else if (op.includes("SLIDING")) {
+    } else if (op.includes("SLIDING") && !isPocketDoor(el, ctx.elements)) {
       const mid = (s0 + s1) / 2;
       glazedPanel(h, s0, mid + 20, -LEAF_MM * 0.45, top, out);
       glazedPanel(h, mid - 20, s1, LEAF_MM * 0.45, top, out);
@@ -291,4 +301,4 @@ export const RAILING_BODY: ClassSolidsRow = {
   },
 };
 
-export const ARCHITECTURE_BODIES: readonly ClassSolidsRow[] = [DOOR_BODY, WINDOW_BODY, RAILING_BODY, SECTIONAL_DOOR_BODY];
+export const ARCHITECTURE_BODIES: readonly ClassSolidsRow[] = [DOOR_BODY, WINDOW_BODY, RAILING_BODY, CASED_OPENING_BODY, SECTIONAL_DOOR_BODY];

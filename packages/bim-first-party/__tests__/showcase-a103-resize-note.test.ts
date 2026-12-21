@@ -1,10 +1,11 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The D102 resize note on Showcase sheet A-103 prints in clear space: off every
- * view and schedule frame, and off everything else the sheet prints.
+ * The D102 resize note and the fire rating note on Showcase sheet A-103 print in
+ * clear space: off every view and schedule frame, and off everything else the
+ * sheet prints.
  *
- * Fails at the note's first position (55, 529), across the door schedule.
+ * Fails at the notes' first positions, (55, 529) and (347, 400), across the door schedule.
  */
 import { buildSheetSceneFor, frameForViewport, sheetViewports, type Primitive } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
@@ -32,13 +33,16 @@ function inkBox(p: Primitive): Box {
 
 const showcase = createShowcaseDemoModel("showcase-a103-resize-note");
 
-it.each(["imperial", "metric"] as const)("the A-103 resize note is clear of everything else on the sheet in %s", (units) => {
+it.each([
+  ["note-a103-resize", "imperial"], ["note-a103-resize", "metric"],
+  ["note-a103-rating-durations", "imperial"], ["note-a103-rating-durations", "metric"],
+] as const)("%s is clear of everything else on A-103 in %s", (noteId, units) => {
   const model = showcaseInUnits(showcase, units);
   const sheet = model.elements["sheet-a103"];
   if (sheet?.kind !== "sheet") throw new Error("Missing sheet A-103");
   const scene = buildSheetSceneFor(model, sheet.id, { projectName: "Showcase" });
-  const printed = (scene.textBlocks ?? []).find((b) => b.itemId === "note-a103-resize");
-  if (!printed) throw new Error("The resize note does not print on A-103");
+  const printed = (scene.textBlocks ?? []).find((b) => b.itemId === noteId);
+  if (!printed) throw new Error(`${noteId} does not print on A-103`);
   const note: Box = {
     minX: printed.origin.x, minY: printed.origin.y,
     maxX: printed.origin.x + printed.layout.width, maxY: printed.origin.y + printed.layout.height,

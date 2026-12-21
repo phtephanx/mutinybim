@@ -17,6 +17,7 @@ import {
   executeCommand,
   isEditBatchCommand,
   linkedDetailImpacts,
+  missingInputsOf,
   modelSetupHostPacks,
   proposersFor,
   readActiveCodeAdoptions,
@@ -74,7 +75,7 @@ import type { WorkNotes } from "./provenance";
 import { markScriptRefusal } from "./refusal";
 import { presentationRenderSchema, renderExportIssue } from "./render-job";
 import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceHoldsAll, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
-import { ScriptBuildError, bindWorking, reportKeys } from "./working";
+import { ScriptBuildError, bindWorking, onCompleteWorking, reportKeys } from "./working";
 
 export { ScriptBuildError };
 
@@ -398,30 +399,38 @@ function addOnSwitchWords(slice: ModelSlice, carried: readonly ScriptAddOn[] | u
  * add to `reads` when the run didn't load or ask for that record. An
  * incomplete slice cannot tell "not on the model" from "not sent".
  */
-function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError, step?: Command): string | null {
-  if (slice.complete) return null;
+function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): { readonly message: string | null; readonly typedIds: readonly string[] } | null {
   const requested = slice.reads.ids === "selection" ? slice.selection : slice.reads.ids;
-  const allRunsInSlice = step?.type === "connect_into" && step.into !== "nearest" && sliceHoldsAll(slice, "run_segment");
+  // When only the declared records happen to exist, the host can mark a
+  // partial request complete. That must not change the script's advice.
+  const declared = { reads: slice.reads };
+  const missing = missingInputsOf(error);
   const { message } = error;
   const outsideScope = (id: string) =>
     id !== "" &&
-    !(allRunsInSlice && id === step.into) &&
-    !(slice.reads.levels && message.includes(`level ${id}`)) &&
+    !(missing === undefined && sliceHoldsAll(declared, "level") && message.includes(`level ${id}`)) &&
     !Object.hasOwn(working.elements, id) &&
     !Object.hasOwn(slice.elements, id) &&
     !requested?.includes(id);
   // A refusal can include the id of a proposed or edited record for context,
   // not just the missing record. Don't tell the script to read that id.
-  const typed = error.elementIds.filter((id) => outsideScope(id) && message.includes(id));
+  const candidates = missing
+    ? missing.filter(({ kind }) => !kind || !sliceHoldsAll(declared, kind)).map(({ id }) => id)
+    : error.elementIds.filter((id) => message.includes(id));
+  const typedIds = [...new Set(candidates.filter(outsideScope))];
+  // The same declared reads must give the same hint for an omitted or absent
+  // ID. Completeness can depend on records outside the slice, so it only
+  // controls the existing prose, not the structured advice.
+  if (slice.complete) return typedIds.length > 0 ? { message: null, typedIds } : null;
   // Older lookup messages can name a missing dependency only in the words
   // (for example a sheet names the missing view, but the ID is the sheet).
-  const named = typed.length > 0 ? typed : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
+  const named = missing || typedIds.length > 0 ? typedIds : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
     .map((m) => m[1] ?? m[2] ?? "").filter(outsideScope);
   const outside = [...new Set(named)];
   if (outside.length === 0) return null;
   const one = outside.length === 1;
   const level = outside.some((id) => message.includes(`level ${id}`)) && !slice.reads.levels;
-  return `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.`;
+  return { typedIds, message: `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.` };
 }
 
 /**
@@ -994,6 +1003,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (!parsed.success) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a valid edit: ${commandIssueMessage(parsed.error, one)}${unitWords(command)}${missingTradesWords(input.slice)}`);
       const step = isEditBatchCommand(parsed.data) ? parsed.data.commands[0] : undefined;
       if (!step) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a single edit.`);
+      // The seed can meet any wall or add-on boundary. Guard helper calls and direct script edits alike.
+      if (step.type === "edit_space" && step.retrace) onCompleteWorking(ctx, "edit_space retrace", () => undefined);
       // An undo or a discard is one result on its own (the kernel never batches either): it lands as the bare command.
       const first = steps[0]?.type;
       if (first === "undo" || first === "discard_branch_changes") throw new ScriptRunError(`Step ${n} (${command.type}): ${first === "undo" ? UNDO_ALONE : DISCARD_ALONE}`);
@@ -1024,13 +1035,21 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const priorElements = working.elements;
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
-        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error, step) : null;
-        if (outside) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside}`), result.error);
+        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
+        // The broad already_exists code also covers names and marks. Only a
+        // typed ID matching the requested create ID proves this remedy.
+        const requestedId = step.type === "create_level" ? step.levelId : step.type === "create_element" ? step.elementId : undefined;
+        const duplicateId = result.error.code === "already_exists" && requestedId !== undefined &&
+          result.error.elementIds.length === 1 && result.error.elementIds[0] === requestedId && Object.hasOwn(working.elements, requestedId)
+          ? requestedId : undefined;
+        const outsideReadIds = !input.slice.reads.all && outside?.typedIds.length ? outside.typedIds : undefined;
+        const site = { revision: input.slice.revision, duplicateId, outsideReadIds };
+        if (outside?.message) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside.message}`), result.error, site);
         const nearest = nearestRunReadWords(input.slice, step, result.error);
-        if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error);
+        if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error, site);
         const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
-        if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error);
-        throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error);
+        if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error, site);
+        throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error, site);
       }
       if (step.type === "undo") {
         // What the undo puts back, by id (#1335): restored elements keep their original ids.

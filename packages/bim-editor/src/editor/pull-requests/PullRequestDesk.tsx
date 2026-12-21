@@ -205,7 +205,7 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
           <PullRequestForm desk={desk} preselected={preselected} result={result} pull={pull} save={save} busy={busy}
             cancel={() => navigate(pull ? 'detail' : 'list')} />}
         {page === 'detail' && pull &&
-          <PullRequestDetail port={port} key={pull.id} pull={pull} viewerId={result.viewerId} desk={desk}
+          <PullRequestDetail port={port} key={pull.id} pull={pull} viewerId={result.viewerId} canConfigure={result.canConfigure} desk={desk}
             save={save} busy={busy} edit={() => navigate('edit')} merge={merge} />}
       </>}
     </div>

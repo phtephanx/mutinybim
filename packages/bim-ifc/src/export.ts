@@ -13,6 +13,7 @@ import {
   tradeSizeEnvelope,
   fieldProviderRegistry,
   hostLineOf,
+  rolledLineSection,
   hostVoidsOf,
   openingCutOf,
   ifcRelationRowsFor,
@@ -877,6 +878,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     return elevation !== undefined ? geo.placement(buildingPlacement, geo.axis({ x: 0, y: 0, z: elevation })) : buildingPlacement;
   };
 
+  const pocketKey = "architecture.door_pocket";
+  const activePocket = (el: BimElement) => homes.activeFlag(pocketKey, key => elementTypeValue(els, el, key));
   const parameterValues = (bag: PropertyBag, values: Readonly<Record<string, ParamValue>>, fallbackSet?: string, entity?: string) => {
     for (const [key, value] of Object.entries(values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const input: PropertyInput = typeof value === "number" ? { kind: "number", name: key, value, unit: parameterUnits.get(key) } : typeof value === "boolean" ? { kind: "bool", name: key, value } : { kind: "text", name: key, value };
@@ -949,7 +952,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       // An unmarked pile can inherit its entire length from the type.
       const length = pileLengths.get(element.id);
       if (length !== undefined) parameterValues(bag, { ...values, "struct.pile_length_mm": length }, undefined, entity);
-      else if (values) parameterValues(bag, values, undefined, entity);
+      else if (element.kind === "opening" && element.openingType === "door" && elementTypeValue(els, element, pocketKey) !== undefined) {
+        // An occurrence can override the operation on a type that still declares a pocket.
+        parameterValues(bag, { ...values, [pocketKey]: activePocket(element) }, undefined, entity);
+      } else if (values) parameterValues(bag, values, undefined, entity);
     }
     // An explicit host side overrides handing and swing. It has no registered IFC
     // home of its own, so preserve the divided leaf's face via the native swing field.
@@ -1461,12 +1467,16 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       } else {
       let body: StepRef | null = null;
       if (el.width > 0 && el.height > 0 && depth > 0) {
-        if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
+        // A pocket door goes out with the frame and closed leaf the model draws.
+        if (el.openingType === "door" && activePocket(el)) {
+          const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
+          if (parts) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
+        } else if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
           const operation = elementTypeValue(els, el, "architecture.door_operation");
           // Blank operations fall back to the handing or default swing in Architecture.
           if (typeof operation !== "string" || !operation.trim() || /^SINGLE_SWING_(LEFT|RIGHT)$/i.test(operation.trim())) {
             const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
-            if (parts) body = geo.glazedOpening(parts, { ...el.position, z: wallBase + sill }, angle);
+            if (parts?.some(p => p.look === "glazing")) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
           }
         }
         body ??= geo.box({ x: -el.width / 2, y: -depth / 2, z: 0 }, { x: el.width / 2, y: depth / 2, z: el.height });
@@ -1677,17 +1687,24 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (stated.depthMm !== undefined) bag.set("MutinyBIM_Placement", { kind: "number", name: "SectionDepth", value: stated.depthMm, unit: "mm" });
         warn(`${el.id}: beam section is incomplete. Only the reference axis is written, without a solid or volume.`);
       }
-      const placement = isSloped || meshBody || ownBody || axisOnly
+      // A plain rectangle uses the exact same section frame as the kernel's clash and drawing bodies.
+      const roll = p && !axisOnly && !stored && !classParts?.length
+        ? rolledLineSection({ ...p, start: el.start, end: el.end }, width, depth) : null;
+      if (roll && p && p.rollDeg !== undefined) {
+        bag.set("MutinyBIM_Placement", { kind: "number", name: "RollDeg", value: p.rollDeg });
+        bag.set("MutinyBIM_Placement", { kind: "text", name: "Lateral", value: p.lateral });
+      }
+      const placement = isSloped || roll || meshBody || ownBody || axisOnly
         ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }))
         : geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: startOff + zShift - depth }, (Math.atan2(dy, dx) * 180) / Math.PI));
       const body = axisOnly
         ? geo.polyline3d(context, [{ ...el.start, z: startOff }, { ...el.end, z: endOff }])
         : ownBody ?? meshBody ?? (len > 0
-          ? isSloped
+          ? isSloped || roll
             ? geo.plumbSweep(
-                { x: el.start.x, y: el.start.y, z: startOff + zShift - depth / 2 },
-                { x: el.end.x, y: el.end.y, z: endOff + zShift - depth / 2 },
-                { width, height: depth },
+                { x: el.start.x, y: el.start.y, z: roll ? startOff : startOff + zShift - depth / 2 },
+                { x: el.end.x, y: el.end.y, z: roll ? endOff : endOff + zShift - depth / 2 },
+                { width, height: depth }, roll,
               )
             : // Its section swept along its axis (local x), as a beam is: an importer reads the sweep as the beam's line.
               geo.sweep({ x: 0, y: 0, z: depth / 2 }, { x: len, y: 0, z: depth / 2 }, { width, height: depth })
@@ -1709,6 +1726,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const solidFace = row?.solid;
       const line = row?.shape?.polyline3d;
       const placement = solidFace || line ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 })) : p ? geo.placement(frame, geo.turned({ x: p.x, y: p.y, z: p.z + offsetZ }, rotation)) : null;
+      const pileLengthMm = el.kind === "component" ? pileLengths.get(el.id) : undefined;
       let body: StepRef | null = null;
       let dimensions: Readonly<Record<string, number>> | undefined;
       if (solidFace || line) {
@@ -1783,9 +1801,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const { x: length, y: diameter } = el.size;
         body = geo.sweep({ x: -length / 2, y: 0, z: 0 }, { x: length / 2, y: 0, z: 0 }, { diameter });
         dimensions = { NominalDiameter: diameter, BarLength: length };
-      } else if (el.kind === "component" && pileLengths.has(el.id)) {
-        const lengthMm = pileLengths.get(el.id)!;
-        body = geo.sweep({ x: 0, y: 0, z: -lengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
+      } else if (el.kind === "component" && pileLengthMm !== undefined) {
+        body = geo.sweep({ x: 0, y: 0, z: -pileLengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
       } else if (el.kind === "component" && keepsOwnHeight(el.category) && el.size.x > 0 && el.size.y > 0) {
         // Furniture and casework: the box the 3D view draws, so another tool shows it and a re-import keeps its height.
         const height = componentHeightMm(el);

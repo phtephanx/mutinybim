@@ -2,7 +2,8 @@
 // Batch 9: closers per leaf on pairs (README trade question 3). Made-up doors and sets only.
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { commandSchema, evaluateFormSchedule, executeCommand, withUpgradePolicy, type FormScheduleDefinition, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { completeLintEdit } from "./helpers/lint-edit";
 import { CLOSING_LEAVES, HARDWARE_SET_FORM, RULE_IDS } from "../src";
 import { saveTable } from "./fixtures/rating-table";
 import { apply, door, emptyModel, level, openingsSet, refusal, saveSet, setValues, wall } from "./helpers/model";
@@ -94,7 +95,7 @@ describe("rated_door_leaf_closing on pairs", () => {
         const res = executeCommand(before, commandSchema.parse(saveSet("HW-1", { pairHardware: "coordinator", closingLeaves: "active_leaf_only" }, "HW-1")));
         if (!res.ok) throw new Error(res.error.message);
         const after = { ...res.model, revision: (before.revision + 1) as Revision };
-        return lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
+        return completeLintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
       }),
     );
     expect(block.status).toBe("ok");

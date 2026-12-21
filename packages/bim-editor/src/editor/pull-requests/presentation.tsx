@@ -4,6 +4,23 @@ import { Badge } from '../../ui/badge'
 
 export type Pull = PullRequestView
 export type Save = (action: PullRequestAction) => Promise<boolean>
+/** Display names can collide. The existing account ID stays stable when the
+ * candidate list is reordered, unlike a numbered suffix. */
+export function personChoices(candidates: readonly PullPerson[], selected: readonly string[] = []) {
+  const people = new Map(candidates.map(person => [person.id, person.name]))
+  for (const id of selected) if (!people.has(id)) people.set(id, 'Former editor (remove to save)')
+  const key = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+  const counts = new Map<string, number>()
+  for (const name of people.values()) {
+    const normalized = key(name)
+    counts.set(normalized, (counts.get(normalized) ?? 0) + 1)
+  }
+  return Array.from(people, ([id, name]) => ({
+    id,
+    name: counts.get(key(name)) === 1 && key(name) ? name : `${name} (${id})`,
+  }))
+}
+
 export const statuses = {
   open: { label: 'Open', icon: GitPullRequest },
   draft: { label: 'Draft', icon: GitPullRequestDraft },

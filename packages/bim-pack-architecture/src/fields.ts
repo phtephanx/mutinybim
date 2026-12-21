@@ -1,7 +1,7 @@
 import { boundsRooms, hostLineOf, measuredPlanRings, openingSillMm, type BimElement, type FieldProvider, type FieldWriter, type Vec2 } from "@permitzip/bim-kernel";
 import { treatmentRow } from "./acoustic-treatment";
 import { ARCHITECTURE_CLASSES } from "./classes";
-import { resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
+import { isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 import { asRailing, railingCompliance, railingSpec } from "./railing";
 import { asSweep, sweepLengthMm, sweepSectionSize } from "./sweep";
 import { FIRE_RESISTANCE_RATING } from "./ratings";
@@ -68,6 +68,7 @@ function typeNameOf(el: BimElement, elements: Elements): string | null {
   const type = typeId === undefined ? undefined : elements[typeId];
   if (type?.kind === "element_type") return textOrNull(type.name);
   if (el.kind === "wall") return textOrNull(el.wallType);
+  if (el.kind === "opening" && el.openingType === "cased_opening") return "Cased opening";
   return "typeName" in el && typeof el.typeName === "string" ? textOrNull(el.typeName) : null;
 }
 
@@ -97,16 +98,17 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
     { path: "function", label: "Wall function", classes: ["arch.wall"], valueType: "text", writer: locked("Set the wall function on the type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => enumWords(valueOf(el, ctx.elements, WALL_FUNCTION_KEY)) },
     { ...mmLength("total_thickness", "Total thickness", ["arch.wall"], () => null, locked("Set the total thickness on the type.")), deps: READS_TYPE, read: (el, ctx) => finite(valueOf(el, ctx.elements, TOTAL_THICKNESS_KEY)) ?? (el.kind === "wall" ? finite(el.thickness) : null) },
     { path: "bounds_rooms", label: "Room bounding", classes: ["arch.wall"], valueType: "boolean", writer: locked("Turn room bounding on or off in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => (el.kind === "wall" ? boundsRooms(el, ctx.elements) : null) },
-    { path: "swing", label: "Swing", classes: ["arch.door"], valueType: "text", writer: locked("Set the door's operation on its type or in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => enumWords(resolveDoorOperation(el, ctx.elements)) },
+    { path: "swing", label: "Swing", classes: ["arch.cased_opening"], valueType: "text", writer: locked("A cased opening has only jambs and a head."), group: "Identity", read: () => "No leaf" },
+    { path: "swing", label: "Swing", classes: ["arch.door"], valueType: "text", writer: locked("Set the door's operation on its type or in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => (isPocketDoor(el, ctx.elements) ? `Pocket, ${(enumWords(resolveDoorOperation(el, ctx.elements)) ?? "").toLowerCase()}` : enumWords(resolveDoorOperation(el, ctx.elements))) },
     { path: "handing", label: "Handing", classes: ["arch.door"], valueType: "text", writer: locked("Set the door's operation, handing, or swing side in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => resolveDoorHanding(el, ctx.elements) },
     { path: "swing_side", label: "Swing side", classes: ["arch.door"], valueType: "text", writer: locked("Flip swing in Properties or set host.side / architecture.door_swing."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => (resolveDoorSide(el, ctx.elements) === -1 ? "Outward (-1)" : "Inward (+1)") },
-    { ...mmLength("sill", "Sill height", ["arch.door", "arch.window"], () => null, locked("Set the sill height on the type or in Properties.")), deps: READS_TYPE, read: (el, ctx) => finite(openingHeights(el, ctx.elements)?.sill) },
-    { ...mmLength("head", "Head height", ["arch.door", "arch.window"], () => null, locked("Change the sill height or the opening's height.")), deps: READS_TYPE, read: (el, ctx) => finite(openingHeights(el, ctx.elements)?.head) },
+    { ...mmLength("sill", "Sill height", ["arch.door", "arch.window", "arch.cased_opening"], () => null, locked("Set the sill height on the type or in Properties.")), deps: READS_TYPE, read: (el, ctx) => finite(openingHeights(el, ctx.elements)?.sill) },
+    { ...mmLength("head", "Head height", ["arch.door", "arch.window", "arch.cased_opening"], () => null, locked("Change the sill height or the opening's height.")), deps: READS_TYPE, read: (el, ctx) => finite(openingHeights(el, ctx.elements)?.head) },
     mmLength("length", "Length", ["arch.wall"], (el) => (el.kind === "wall" ? dist(el.start, el.end) : null), locked("Drag the wall's ends.")),
     mmLength("height", "Height", ["arch.wall"], (el) => (el.kind === "wall" ? el.height : null)),
     mmLength("thickness", "Thickness", ["arch.wall"], (el) => (el.kind === "wall" ? el.thickness : null)),
-    mmLength("width", "Width", ["arch.door", "arch.window"], (el) => (el.kind === "opening" ? el.width : null)),
-    mmLength("height", "Height", ["arch.door", "arch.window"], (el) => (el.kind === "opening" ? el.height : null)),
+    mmLength("width", "Width", ["arch.door", "arch.window", "arch.cased_opening"], (el) => (el.kind === "opening" ? el.width : null)),
+    mmLength("height", "Height", ["arch.door", "arch.window", "arch.cased_opening"], (el) => (el.kind === "opening" ? el.height : null)),
     mmLength("thickness", "Thickness", ["arch.slab"], (el) => (el.kind === "slab" ? el.thickness : null)),
     { path: "area", label: "Area", classes: ["arch.slab"], valueType: "quantity", kind: "area", unit: "m2", writer: locked("Edit the slab's outline."), group: "Dimensions", read: (el) => (el.kind === "slab" ? slabNetAreaM2(el) : null) },
     { path: "number", label: "Room number", classes: ["arch.room"], valueType: "text", writer: locked("Rename the room in the model."), group: "Identity", read: (el) => (el.kind === "room" ? textOrNull(el.number) : null) },

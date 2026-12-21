@@ -632,7 +632,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.0",
-    "lucide-react": ">=0.400.0",
+    "lucide-react": ">=1.77.0",
     "pdfjs-dist": "6.5.438",
     "radix-ui": "^1.4.0",
     "react": "^19.0.0",

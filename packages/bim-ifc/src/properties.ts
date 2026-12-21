@@ -37,6 +37,16 @@ export class ParameterHomes {
     }
   }
 
+  /** Keep the physical flag and the exported property in step after a type or operation changes. */
+  activeFlag(key: string, read: (key: string) => unknown): boolean {
+    if (read(key) !== true) return false;
+    const home = this.byKey.get(key);
+    const condition = home && "pset" in home ? home.trueWhen : undefined;
+    if (!condition) return true;
+    const controlling = read(condition.key);
+    return typeof controlling === "string" && condition.oneOf.includes(controlling.trim().toUpperCase());
+  }
+
   /** The home of the first key that has one. */
   find(keys: readonly string[]): ParameterIfc | null {
     for (const k of keys) {

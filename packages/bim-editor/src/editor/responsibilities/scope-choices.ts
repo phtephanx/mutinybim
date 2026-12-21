@@ -1,4 +1,4 @@
-import { elementsOfKind, listDisciplines, organizationOf, type ModelState } from '@permitzip/bim-kernel'
+import { elementsOfKind, listDisciplines, organizationOf, sheetsByNumber, type ModelState } from '@permitzip/bim-kernel'
 import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
 
 /**
@@ -44,10 +44,8 @@ export function scopeChoices(model: ModelState): ScopeChoices {
       .map((s) => ({ value: s.id, label: s.name }))
       .sort((a, b) => a.label.localeCompare(b.label))
     const groups = organizationOf(model).groups.map((g) => ({ value: g.id, label: g.entry.name }))
-    const sheets = elementsOfKind(model.elements, 'sheet')
-      .filter((sh) => !sh.deleted)
+    const sheets = sheetsByNumber(elementsOfKind(model.elements, 'sheet').filter((sh) => !sh.deleted))
       .map((sh) => ({ value: sh.id, label: sh.title ? `${sh.number} ${sh.title}` : sh.number }))
-      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
     return { disciplines, levels, systems, groups, sheets }
   })
 }

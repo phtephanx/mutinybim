@@ -1564,6 +1564,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const storedRun = pipe ? sets.MutinyBIM_Run : undefined;
     const fittingMake = fittingMakeOf(sets, ownSets?.values ?? []);
     const lineFace = lineFaceOf(sets[PLACEMENT_SET]);
+    const roll = sets[PLACEMENT_SET]?.RollDeg;
+    const lateral = sets[PLACEMENT_SET]?.Lateral;
     const topStorey = sets[PLACEMENT_SET]?.TopStorey;
     const materialId = sets[UNMAPPED_PARAMETER_SET]?.[MATERIAL_ID_KEY] ?? sets.MutinyBIM_Type?.[MATERIAL_ID_KEY];
     const lengths = readLengths([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])]);
@@ -1647,6 +1649,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}), ...(pieces ? { pieces } : {}), ...(mesh ? { mesh } : {}) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
+      ...(roll === undefined ? {} : { lineRoll: typeof roll === "number" && (lateral === "center" || lateral === "left" || lateral === "right")
+        ? { degrees: roll, lateral } : null }),
       ...(axisOnly ? { memberAxis: axis ? {
         ends: axis,
         ...(axisWidth !== undefined ? { widthMm: fromSI(axisWidth, "mm") } : {}),

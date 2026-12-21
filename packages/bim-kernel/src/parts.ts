@@ -1441,12 +1441,15 @@ export function resolvedModelBoxes(def: PartTypeDefinition, values: Readonly<Rec
         op.frame.uAxis[0] !== 1 || op.frame.vAxis[1] !== 1 || op.frame.normal[2] !== 1 || !(op.end > op.start)) return null;
     const loop = op.loops[0];
     if (loop?.length !== 4) return null;
-    for (const [i, [x, y]] of loop.entries()) {
-      const [u, v] = loop[(i + 1) % 4]!, [a, b] = loop[(i + 2) % 4]!;
-      if ((x === u) === (y === v) || x === a || y === b) return null;
-    }
+    const [first, second, opposite, fourth] = loop;
+    if (!first || !second || !opposite || !fourth) return null;
+    const [x0, y0] = first, [x1, y1] = opposite;
+    if (x0 === x1 || y0 === y1 || ![x0, y0, x1, y1].every(Number.isFinite)) return null;
+    // The other two corners must complete this diagonal, in either winding.
+    const across = second[0] === x1 && second[1] === y0 && fourth[0] === x0 && fourth[1] === y1;
+    const along = second[0] === x0 && second[1] === y1 && fourth[0] === x1 && fourth[1] === y0;
+    if (!across && !along) return null;
     const [x, y, z] = op.frame.origin;
-    const [x0, y0] = loop[0]!, [x1, y1] = loop[2]!;
     boxes.push({ kind: "box", center: [x + (x0+x1)/2, y + (y0+y1)/2, z + (op.start+op.end)/2],
       size: [Math.abs(x1-x0), Math.abs(y1-y0), op.end-op.start] });
   }

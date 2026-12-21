@@ -17,6 +17,7 @@ interface Props {
   port: PullRequestPort
   pull: Pull
   viewerId: string
+  canConfigure: boolean
   desk: DeskProps
   save: Save
   busy: boolean
@@ -47,12 +48,12 @@ function CheckCoverage({ checks }: { checks: NonNullable<Pull['checks']> }) {
   </>
 }
 
-function Decisions({ pull, save, desk, busy, merge, viewerId, port }: Props) {
+function Decisions({ pull, save, desk, busy, merge, viewerId, canConfigure, port }: Props) {
   const [note, setNote] = useState('')
   const { id, version, reviewers, canManage, status, branchId, branchName, targetName } = pull
   const { currentBranch, model } = desk
   const active = status === 'draft' || status === 'open'
-  const awaitingAuthor = status === 'open' && !pull.canMerge && pull.author.id !== viewerId && !pull.blockers.length
+  const lacksMergeAccess = status === 'open' && !pull.canMerge && !pull.blockers.length
   const landing = status === 'merged' ? pull.events.find(event => event.kind === 'merged') : undefined
   const onSource = currentBranch?.branchId === branchId && currentBranch.modelId === model?.modelId
   const moved = onSource && pull.branchHead !== model?.revision && !pull.submitted
@@ -95,7 +96,10 @@ function Decisions({ pull, save, desk, busy, merge, viewerId, port }: Props) {
       {status === 'open' && !!pull.blockers.length && <ul className="list-disc space-y-1.5 pl-4 text-xs">
         {pull.blockers.map((reason, i) => <li key={i}>{reason}</li>)}
       </ul>}
-      {awaitingAuthor && !moved && <p className="text-xs">Ready for <bdi>{pull.author.name}</bdi> to merge into <bdi>{targetName}</bdi>.</p>}
+      {lacksMergeAccess && !moved && <p className="text-xs">
+        You don’t have permission to merge this pull request into <bdi>{targetName}</bdi>.
+        {canConfigure && ' Open Branch rules in the pull request list to check who can merge.'}
+      </p>}
       {status === 'open' && pull.canMerge && !desk.connected && <p role="status" className="text-xs">Reconnect to {port.land ? 'the model' : branchName} before merging into {targetName}.</p>}
       {status === 'open' && pull.canMerge && desk.connected && !port.land && !onSource && <p className="text-xs">Open {branchName} to merge into {targetName}.</p>}
       {status === 'open' && pull.canMerge && desk.saving && <p role="status" className="text-xs">Wait for your edits to finish saving before merging.</p>}

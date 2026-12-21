@@ -1,12 +1,20 @@
 /** @jest-environment node */
 import { withUpgradePolicy } from "@permitzip/bim-kernel";
-import { elementShape, lintEdit } from "../src";
+import { ALL_RULES, elementShape, lintEdit } from "../src";
 import { measurePair, prismConvex } from "../src/geometry/convex";
 import { config, engineFor, FT, linkedBuilding, Model, SUPPLY } from "./fixtures";
 
 const rectangle = (x: number, y: number, width: number, depth: number) => [
   { x, y }, { x: x + width, y }, { x: x + width, y: y + depth }, { x, y: y + depth },
 ];
+
+it("checks clearances directly on edits and still explains availability in the full catalog", () => {
+  const available = ALL_RULES.find(rule => rule.id === "clearance-intrusion")!.available!;
+  const ctx = { model: new Model().head, linked: [], hasNativeCeilings: false };
+  expect(available(ctx)).toMatch(/No part or opening/);
+  const edit = { ...ctx, scopedEdit: true };
+  expect(available(edit)).toBeNull();
+});
 
 function garage() {
   const m = new Model();

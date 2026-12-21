@@ -19,7 +19,6 @@ import {
   type CompareRegistersSpec,
   type RegisterComparison,
   type RegisterSide,
-  editDistance,
   elementValues,
   elementsOfKind,
   evaluateRoutingZones,
@@ -68,7 +67,7 @@ import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
-import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { ScriptBuildError, comparingResults, onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
@@ -125,19 +124,6 @@ const SCOPE_MEANS: Readonly<Record<ClashScope, string>> = {
   level: "every finding on the level",
   all: "the whole model",
 };
-
-function nearestOf<T extends string>(given: string, options: readonly T[]): T | null {
-  let best: T | null = null;
-  let bestDistance = Infinity;
-  const threshold = Math.max(1, Math.floor(given.length / 3));
-  for (const o of options) {
-    if (Math.abs(given.length - o.length) > threshold) continue;
-    const d = editDistance(given, o, { adjacentSwaps: true });
-    if (d < bestDistance) [best, bestDistance] = [o, d];
-  }
-  // Only a near spelling: "warnign" is "warning"; "hard" is not "error".
-  return best !== null && bestDistance <= threshold ? best : null;
-}
 
 const alias = <T extends string>(words: Readonly<Record<string, T>>, key: string) => Object.hasOwn(words, key) ? words[key] : undefined;
 const listed = (xs: readonly string[]) => xs.map((x) => `"${x}"`).join(", ");

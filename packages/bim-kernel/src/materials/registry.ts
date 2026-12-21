@@ -159,15 +159,21 @@ export function materialCutGrey(mat: MaterialDef | null | undefined, fallback = 
   return Math.max(0, Math.min(1, lum));
 }
 
+/** Explicit material reference before catalogue lookup or inheritance, including legacy models. */
+export function instanceMaterialId(el: BimElement): string | null {
+  const values = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  const id = values?.[MATERIAL_ID_KEY] ?? values?.material_id;
+  return typeof id === "string" ? id : null;
+}
+
 /** An explicit material on this instance overrides its part's individual finishes. */
 export function instanceMaterial(
   model: Pick<ModelState, "elements">,
   el: BimElement,
   packSet: PackSet = activePackSet(),
 ): MaterialDef | null {
-  const values = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
-  const id = values?.[MATERIAL_ID_KEY] ?? values?.material_id;
-  return typeof id === "string" ? materialIn(model.elements, id, packSet) : null;
+  const id = instanceMaterialId(el);
+  return id === null ? null : materialIn(model.elements, id, packSet);
 }
 
 /**
@@ -351,8 +357,7 @@ export function resolveElementFaceMaterials(
   }
 
   // Tier 3: Explicit instance primary material override beats all type-level defaults
-  const directPrimaryRef = directValues?.[MATERIAL_ID_KEY] ?? directValues?.material_id;
-  const instancePrimary = typeof directPrimaryRef === "string" ? materialIn(elements, directPrimaryRef, packSet) : null;
+  const instancePrimary = instanceMaterial(model, el, packSet);
   if (instancePrimary) {
     return {
       primary,

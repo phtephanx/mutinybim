@@ -341,7 +341,7 @@ export function stairLayout(s: StairRecord, g: StairGeometry, z0: number): Stair
 /** The same native accessory blocks for the viewer and read-only coordination;
  * the IFC body intentionally stays with its normal treads, risers and landings. */
 function stairDisplaySupplement(el: BimElement, ctx: KindSolidContext): KindSolidShape | null {
-  const raw = el as unknown as Record<string, unknown>;
+  const raw: Record<string, unknown> = { ...el };
   const values = typeof raw.values === "object" && raw.values !== null ? raw.values as Record<string, unknown> : undefined;
   const specified = (key: string, legacy: string): unknown => values?.[key] ?? raw[legacy];
   const supported = (v: unknown, choices: ReadonlySet<string>) => v === undefined || typeof v === "string" && choices.has(v.toLowerCase());

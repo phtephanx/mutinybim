@@ -552,6 +552,13 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     if (holed?.kind !== "wall") throw new Error("Missing G-914 imported wall");
     expect(Math.max(holed.start.x, holed.end.x) + holed.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
     offCampus.push(holed.id);
+    // And G-914's two-leaf wall, 3 m south of that one: its inner leaf and the outer leaf's two pieces.
+    for (const id of ["imp.showcase-ifc-holes.3hOlEsInNr0dQX3x8vUa1L", "imp.showcase-ifc-holes.3hOlEsOuTa0dQX3x8vUa1L", "imp.showcase-ifc-holes.3hOlEsOuTb0dQX3x8vUa1L"]) {
+      const leaf = showcase.elements[id];
+      if (leaf?.kind !== "wall") throw new Error(`Missing G-914 imported leaf ${id}`);
+      expect(Math.max(leaf.start.x, leaf.end.x) + leaf.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+      offCampus.push(leaf.id);
+    }
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));

@@ -79,14 +79,19 @@ function list(words: readonly string[]): string {
   return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }
 
+function hasLimit(space: RecirculationSpace): space is RecirculationSpace & { readonly limit: NonNullable<RecirculationSpace["limit"]> } {
+  return space.limit !== null;
+}
+
 export function checkRecirculation(input: RecirculationCheckInput): RecirculationCheck {
   const all = input.zones.flatMap((z) => z.spaces);
-  const limited = all.filter((s) => s.limit !== null);
-  if (limited.length === 0) return { status: "not_applicable", groups: [], steps: [], issues: [] };
+  const limited = all.filter(hasLimit);
+  const first = limited[0];
+  if (!first) return { status: "not_applicable", groups: [], steps: [], issues: [] };
   const rooms = list(limited.map((s) => s.label));
-  const cites = [...new Map(limited.map((s) => [s.limit!.cite.text, s.limit!.cite])).values()];
+  const cites = [...new Map(limited.map((s) => [s.limit.cite.text, s.limit.cite])).values()];
 
-  if (all.every((s) => s.limit?.maxSupplyFraction === limited[0]!.limit!.maxSupplyFraction)) {
+  if (all.every((s) => s.limit?.maxSupplyFraction === first.limit.maxSupplyFraction)) {
     return {
       status: "not_applicable",
       groups: [],
@@ -104,13 +109,13 @@ export function checkRecirculation(input: RecirculationCheckInput): Recirculatio
     };
   }
 
-  const fractions = [...new Set(limited.map((s) => s.limit!.maxSupplyFraction))].sort((a, b) => a - b);
+  const fractions = [...new Set(limited.map((s) => s.limit.maxSupplyFraction))].sort((a, b) => a - b);
   const groups: RecirculationGroup[] = [];
   const steps: RecirculationCheck["steps"][number][] = [];
   const issues: RecirculationCheck["issues"][number][] = [];
   for (const fraction of fractions) {
     const zones = input.zones.filter((z) => z.spaces.some((s) => s.limit?.maxSupplyFraction === fraction));
-    const spaces = zones.flatMap((z) => z.spaces.filter((s) => s.limit?.maxSupplyFraction === fraction));
+    const spaces = zones.flatMap((z) => z.spaces.filter(hasLimit).filter((s) => s.limit.maxSupplyFraction === fraction));
     const suppliedCfm = zones.reduce((t, z) => t + z.supplyCfm, 0);
     const requiredIn = (z: RecirculationZone): number => z.spaces.reduce((t, s) => t + (s.limit?.maxSupplyFraction === fraction ? (s.requiredExhaustCfm ?? 0) : 0), 0);
     const requiredExhaustCfm = zones.reduce((t, z) => t + requiredIn(z), 0);
@@ -123,7 +128,7 @@ export function checkRecirculation(input: RecirculationCheckInput): Recirculatio
     const share = returnedCfm / input.systemSupplyCfm;
     const within = share <= fraction + 1e-9;
     groups.push({ maxSupplyFraction: fraction, spaceIds: spaces.map((s) => s.spaceId), suppliedCfm, requiredExhaustCfm, exhaustCfm, returnedCfm, share, within });
-    const groupCites = [...new Map(spaces.map((s) => [s.limit!.cite.text, s.limit!.cite])).values()];
+    const groupCites = [...new Map(spaces.map((s) => [s.limit.cite.text, s.limit.cite])).values()];
     const who = list(spaces.map((s) => s.label));
     const where = list(zones.map((z) => z.name));
     const counted = `${cfm(suppliedCfm)} supplied to ${where}, less ${cfm(exhaustCfm)} of credited exhaust, against ${cfm(input.systemSupplyCfm)} of supply`;

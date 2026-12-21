@@ -11,6 +11,10 @@ TRADEMARKS.md and packages/bim-ui/assets/LICENSE.md.
 Third-party material included in this repository
 -------------------------------------------------------------------------------
 
+eslint-plugin-react-hooks (development lint checks)
+  Copyright (c) Meta Platforms, Inc. and affiliates. MIT License.
+  https://github.com/facebook/react (license included in the installed package).
+
 @noble/hashes (synchronous content digests for review receipts)
   Copyright (c) 2022 Paul Miller. MIT License.
   https://github.com/paulmillr/noble-hashes (license included in the installed package).

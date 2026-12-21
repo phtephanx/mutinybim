@@ -277,6 +277,9 @@ export const clearanceRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["part", "opening"],
     available: (ctx) => {
+      // The edit visits its local owners and the reach index already includes distant
+      // zones. Check those directly instead of deriving every opening twice per edit.
+      if (ctx.scopedEdit) return null;
       for (const el of elementsOfKind(ctx.model.elements, "part_type", "part")) {
         if ((el.kind === "part_type" && (el.definition.clearances?.length || el.definition.positions?.length)) || (el.kind === "part" && el.clearances)) return null;
       }

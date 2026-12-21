@@ -4,7 +4,8 @@
 // Made-up doors and sets only; no device is named.
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { commandSchema, executeCommand, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { completeLintEdit } from "./helpers/lint-edit";
 import { EGRESS_RULES, ELECTRIFIED_LOCKS, OCCUPANT_LOAD_KEY, RULE_IDS } from "../src";
 import { saveExitTable } from "./fixtures/exit-table";
 import { apply, door, emptyModel, level, openingsSet, recordIdOf, saveSet, setValues, wall } from "./helpers/model";
@@ -89,7 +90,7 @@ describe("per edit: the two ids never stand for each other", () => {
         const res = executeCommand(before, commandSchema.parse(raw));
         if (!res.ok) throw new Error(res.error.message);
         const after: ModelState = { ...res.model, revision: (before.revision + 1) as Revision };
-        return { after, block: lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } }) };
+        return { after, block: completeLintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } }) };
       }),
     );
   }

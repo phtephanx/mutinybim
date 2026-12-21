@@ -74,3 +74,18 @@ test("a script reads which elements and fields conflict, compactly, and nothing 
   expect(await reported([pull])).toEqual({ list: [], total: null });
   expect(await reported(undefined)).toEqual({ list: null, total: null });
 });
+
+test("scripts can explain destination roles without receiving admin identities or merge authority", async () => {
+  const { pull, reads, input } = reviewFixture();
+  const policy = { allowOwnerMerge: true, hasMergeAdmins: true };
+  const visible = scriptPullRequestSchema.parse({
+    ...pull, canMerge: true, mergePolicy: { ...policy, mergeAdminIds: ["private"] },
+  });
+  expect(visible).not.toHaveProperty("canMerge");
+  const script = defineScript({
+    kind: "layout", reads, parameters: {},
+    run(ctx) { ctx.report("roles", pullRequests.get(ctx)?.mergePolicy ?? null); },
+  });
+  const output = await runScript(script, { ...input, slice: { ...input.slice, pullRequests: [visible] } });
+  expect("report" in output && output.report?.[0]?.value).toEqual(policy);
+});

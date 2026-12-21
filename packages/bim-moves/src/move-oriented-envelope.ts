@@ -37,7 +37,8 @@ export function moveExtrusionBox(points:readonly P3[], along:P3):Convex|null {
   };
   const [a,b]=range(u), [c,d]=range(v), [e,f]=range(w);
   if(![a,b,c,d,e,f].every(Number.isFinite)||!(b>a&&d>c&&f>e)) return null;
-  const ring=(z:number)=>[[a,c],[b,c],[b,d],[a,d]].map(([x,y])=>add(origin,add(mul(u,x!),add(mul(v,y!),mul(w,z)))));
+  const xy = [[a,c],[b,c],[b,d],[a,d]] as const;
+  const ring=(z:number)=>xy.map(([x,y])=>add(origin,add(mul(u,x),add(mul(v,y),mul(w,z)))));
   const from=ring(e), to=ring(f);
   return [...from,...to].every(finite)?loftConvex(from,to):null;
 }
@@ -68,7 +69,8 @@ export function moveTiltedPrism(b:MovePrism,pad:number):Convex|null {
     !(b.z1>b.z0&&pad>0&&Number.isFinite(pad))) return null;
   let n:P3|null=null, maxSpan=0;
   for(let i=0;i<b.outline.length;i++){
-    const a=b.outline[i]!, q=b.outline[(i+1)%b.outline.length]!;
+    const a=b.outline[i], q=b.outline[(i+1)%b.outline.length];
+    if(!a || !q) return null;
     const d=p3(q.x-a.x,q.y-a.y,0), length=Math.hypot(d.x,d.y);
     if(length>maxSpan){maxSpan=length; n=norm(d);}
   }
@@ -78,14 +80,14 @@ export function moveTiltedPrism(b:MovePrism,pad:number):Convex|null {
   const us=projected.map(p=>dot(p,u)), vs=projected.map(p=>dot(p,v));
   const [loU,hiU,loV,hiV]=[Math.min(...us),Math.max(...us),Math.min(...vs),Math.max(...vs)];
   if(!(hiU-loU>1e-7&&hiV-loV>1e-7)) return null;
-  const xy=[[loU-pad,loV-pad],[hiU+pad,loV-pad],[hiU+pad,hiV+pad],[loU-pad,hiV+pad]];
+  const xy=[[loU-pad,loV-pad],[hiU+pad,loV-pad],[hiU+pad,hiV+pad],[loU-pad,hiV+pad]] as const;
   const drift=(t:Tilt|undefined)=>pad*(1+Math.abs(t?.rise.x??0)+Math.abs(t?.rise.y??0));
   const ring=(z:number,t:Tilt|undefined,sign:number)=>xy.map(([a,c])=>{
-    const q=add(p3(corner.x,corner.y,0),add(mul(u,a!),mul(v,c!)));
+    const q=add(p3(corner.x,corner.y,0),add(mul(u,a),mul(v,c)));
     return p3(q.x,q.y,tiltedZ(z,t,q)+sign*drift(t));
   });
   const lower=ring(b.z0,b.tilt0,-1), upper=ring(b.z1,b.tilt1,1);
-  if(![...lower,...upper].every(finite)||lower.some((q,i)=>!(q.z<upper[i]!.z))) return null;
+  if(![...lower,...upper].every(finite)||lower.some((q,i)=>!upper[i] || !(q.z<upper[i].z))) return null;
   const convex=loftConvex(lower,upper);
   return convex.normals.length>=3&&convex.edges.length>=3?convex:null;
 }

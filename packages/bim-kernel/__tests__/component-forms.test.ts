@@ -53,8 +53,8 @@ const FORM: ComponentFormDef = {
   },
 };
 
-function acmeSet(): PackSet {
-  const pack = definePack({ id: "acme", name: "Acme", version: "1.0.0", kernel: "^1.0.0" }, [contribute(SYMBOL_POINT, [symbolOfComponent(BOX)]), contribute(COMPONENT_FORM_POINT, [FORM])]);
+function acmeSet(form = FORM): PackSet {
+  const pack = definePack({ id: "acme", name: "Acme", version: "1.0.0", kernel: "^1.0.0" }, [contribute(SYMBOL_POINT, [symbolOfComponent(BOX)]), contribute(COMPONENT_FORM_POINT, [form])]);
   return PackSet.create([pack]);
 }
 
@@ -146,6 +146,96 @@ describe("kernel.component_form: parametric detail components", () => {
       expect(text).toMatchObject({ kind: "text", text: "T-1", size: 2.5, anchor: "start", at: { x: 0, y: -10 + 2.5 } });
       const box = detailItemBounds(g.model.elements.c1 as DrawingItem, (p) => ({ x: p.x / 10, y: p.y / 10 }));
       expect(box?.max.x).toBeCloseTo(40, 6);
+    });
+  });
+
+  it("uses the same display units for shape, label, crop and selection after a unit change", () => {
+    const form: ComponentFormDef = {
+      ...FORM,
+      size: (_o, _given, context) => ({ widthMm: context?.unitSystem === "metric" ? 200 : 300, heightMm: 100 }),
+      draw: (_o, _size, context) => ({ prims: BOX.prims, labels: [
+        { text: context?.unitSystem ?? "missing", at: [0, 0], sizeMm: 2, anchor: "start" },
+      ] }),
+    };
+    withPackSet(acmeSet(form), () => {
+      const placed = run(withView(), place());
+      if (!placed.ok) throw new Error(placed.message);
+      const item = placed.model.elements.c1 as DrawingItem;
+      for (const unitSystem of ["imperial", "metric", "imperial"] as const) {
+        const prims: Primitive[] = [];
+        drawDetailItem({ prims, scale: 1, toPaper: (p) => p, unitSystem }, item);
+        const width = unitSystem === "metric" ? 200 : 300;
+        expect(prims.find((p) => p.kind === "text")).toMatchObject({ text: unitSystem });
+        expect(prims[0]).toMatchObject({ kind: "line", b: { x: width } });
+        expect(detailItemBounds(item, (p) => p, unitSystem)?.max.x).toBe(width);
+      }
+    });
+  });
+
+  it.each([false, true])("rotates only local labels and their hanging offset (mirror %s)", (mirror) => {
+    const form: ComponentFormDef = {
+      ...FORM,
+      draw: () => ({ prims: BOX.prims, labels: [
+        { text: "Local", at: [0, 1], sizeMm: 2.5, anchor: "start", below: true, orientation: "along" },
+        { text: "Level", at: [0, 1], sizeMm: 2.5, anchor: "start", below: true },
+      ] }),
+    };
+    withPackSet(acmeSet(form), () => {
+      const draft = place({ tiles: 3 });
+      const placed = run(withView(), { ...draft, component: { ...draft.component, rotationDeg: 90, mirror } });
+      if (!placed.ok) throw new Error(placed.message);
+      const [local, level] = draw(placed.model.elements.c1 as DrawingItem).filter((p) => p.kind === "text");
+      if (!local || !level) throw new Error("Expected both labels");
+      expect(local.rotate).toBeCloseTo(-90);
+      expect(local.anchor).toBe(mirror ? "end" : "start");
+      expect(local.at.x).toBeCloseTo(-7.5);
+      expect(local.at.y).toBeCloseTo(mirror ? -30 : 0);
+      expect(level.rotate).toBeUndefined();
+      expect(level.at.x).toBeCloseTo(-10);
+      expect(level.at.y).toBeCloseTo(mirror ? -27.5 : 2.5);
+    });
+  });
+
+  it.each([0, 90, 180, 270])("keeps a multiline label in reading order at %i degrees, mirrored or not", (rotationDeg) => {
+    const form: ComponentFormDef = {
+      ...FORM,
+      draw: () => ({ prims: BOX.prims, labels: [
+        { text: "First", at: [0.5, 0.4], sizeMm: 2, anchor: "middle", orientation: "along", lineOffsetMm: -1.5 },
+        { text: "Last", at: [0.5, 0.4], sizeMm: 2, anchor: "middle", orientation: "along", lineOffsetMm: 1.5 },
+      ] }),
+    };
+    withPackSet(acmeSet(form), () => {
+      const placed = run(withView(), place());
+      if (!placed.ok) throw new Error(placed.message);
+      const item = placed.model.elements.c1 as DrawingItem;
+      for (const mirror of [false, true]) {
+        const rows = draw({ ...item, component: { symbolId: BOX.id, rotationDeg, mirror } }).filter((p) => p.kind === "text");
+        const [first, last] = rows;
+        if (!first || !last) throw new Error("Expected both lines");
+        expect(rows.map(row => row.text)).toEqual(["First", "Last"]);
+        const vertical = rotationDeg % 180 === 90;
+        expect(first.rotate ?? 0).toBe(vertical ? -90 : 0);
+        expect(last.at.x - first.at.x).toBeCloseTo(vertical ? 3 : 0);
+        expect(last.at.y - first.at.y).toBeCloseTo(vertical ? 0 : 3);
+      }
+    });
+  });
+
+  it("turns an aligned label with its projected axis, keeping mirrored words upright and on the same side", () => {
+    const aligned: ComponentFormDef = {
+      ...FORM,
+      draw: () => ({ prims: [], labels: [{ at: [0, 1], text: "Tiles", sizeMm: 2.5, anchor: "start", orientation: "along", mask: true }] }),
+    };
+    withPackSet(acmeSet(aligned), () => {
+      const g = run(withView(), place());
+      if (!g.ok) throw new Error(g.message);
+      const item = g.model.elements.c1 as DrawingItem;
+      const label = (rotationDeg: number, mirror = false) => draw({ ...item, component: { symbolId: BOX.id, rotationDeg, mirror } }).find((p) => p.kind === "text");
+      expect(label(90)).toMatchObject({ anchor: "start", rotate: -90, mask: true });
+      expect(label(90, true)).toMatchObject({ anchor: "end", rotate: -90 });
+      expect(label(180)).toMatchObject({ anchor: "end", at: { y: 12.5 } });
+      expect(label(270)).toMatchObject({ anchor: "end", rotate: -90, at: { x: 12.5 } });
+      expect(label(315, true)).toMatchObject({ anchor: "end", rotate: 45 });
     });
   });
 

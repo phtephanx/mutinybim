@@ -3,6 +3,9 @@
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first: sign-off, setup, tests and the
 bedrock rule apply to agents exactly as to people.
 
+After changing TypeScript, run `npm run typecheck:fast` (see
+[Test](CONTRIBUTING.md#test)). It is much faster than the TypeScript 5.9 checks.
+
 ## Developer workflows
 
 For building design in any discipline, use

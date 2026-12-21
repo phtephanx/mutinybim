@@ -96,6 +96,8 @@ export interface PullRequestView {
   conflictsCount?: number;
   threads: PullThread[];
   events: PullEvent[];
+  /** Configured roles, independent of eligibility or approval on this comparison. */
+  mergePolicy?: { allowOwnerMerge: boolean; hasMergeAdmins: boolean };
   canMerge: boolean;
   canReview: boolean;
   canManage: boolean;

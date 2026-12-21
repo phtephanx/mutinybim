@@ -123,7 +123,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
   });
 
-  it("lands all 72 campus beams, two S-503 tie beams, two S-506 steel beams, four S-601 envelopes four S-508 timber beams and four S-509 girders on their original axes", () => {
+  it("lands the campus and example beams on their original axes, including the edited ends on S-522", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
     // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
@@ -135,7 +135,9 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(level.map((b) => b.id).filter((id) => id.startsWith("s508-")).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
     const example = level.filter((beam) => beam.id.startsWith("s509-"));
     expect(example.map((beam) => beam.id).sort()).toEqual(["s509-g1", "s509-g2", "s509-g3", "s509-g4"]);
-    expect(level.length - example.length).toBe(84);
+    const edited = level.filter((beam) => beam.id.startsWith("s522-"));
+    expect(edited.map((beam) => beam.id).sort()).toEqual(["s522-girder", "s522-joist-long", "s522-joist-short"]);
+    expect(level.length - example.length - edited.length).toBe(84);
     const { back, of, out, file } = roundTrip(model);
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
     const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
@@ -147,6 +149,16 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       "s507-it1", "s603-dt-a", "s603-dt-b",
     ]);
     const products = new Map(ofType(file, "IFCBEAM").map((beam) => [text(beam, 0), beam]));
+    // Inspect the actual swept bodies as well as the importer’s reconstructed axes.
+    for (const beam of edited) {
+      const product = products.get(out.report.globalIds[beam.id] ?? "");
+      if (!product) throw new Error(`${beam.id} was not written`);
+      const solid = extrusionOf(file, product);
+      const profile = file.entities.get(ref(solid, 0));
+      if (profile?.type !== "IFCRECTANGLEPROFILEDEF") throw new Error(`${beam.id} lost its rectangular profile`);
+      expect([num(profile, 3), num(profile, 4)]).toEqual([beam.widthMm, beam.depthMm]);
+      expect(num(solid, 3)).toBeCloseTo(Math.hypot(beam.end.x - beam.start.x, beam.end.y - beam.start.y), 3);
+    }
     for (const beam of meshes) {
       const product = products.get(out.report.globalIds[beam.id] ?? "");
       if (!product) throw new Error(`${beam.id} was not written`);

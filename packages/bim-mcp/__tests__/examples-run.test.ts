@@ -133,6 +133,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("pocket-and-casing creates a leafless passage and a pocket door on one wall", async () => {
+    const result = await run("pocket-and-casing");
+    expect(ofKind(result.model, "wall")).toHaveLength(1);
+    expect(ofKind(result.model, "opening").map(e => field<string>(e, "openingType")).sort()).toEqual(["cased_opening", "door"]);
+    expect(result.report).toEqual([{ label: "Opening operations", value: expect.arrayContaining([
+      { mark: "CO201", operation: "No leaf" }, { mark: "D201", operation: "Pocket, sliding to right" },
+    ]) }]);
+  }, 120_000);
+
   it("runs the saved-criteria simple-beam calculation on Showcase through the core script tools without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["structural-load-criteria-simple-beam"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -152,6 +161,15 @@ describe("examples: every showcase script runs through the core tools", () => {
         },
       },
     }]);
+  }, 120_000);
+
+  it("refusal-repair-hints reads one scoped hint on the native Showcase without applying edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["refusal-repair-hints"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Refusal repair hint", value: expect.objectContaining({
+      sheet: "S-101", kernel_code: "already_exists",
+      repair_hint: expect.objectContaining({ action: "use_fresh_id", element_ids: ["L1"], revision: result.model.revision }),
+    }) }]);
   }, 120_000);
 
   // E-201's outage note sends a person here: opening MDP-1,3,5 (the feeder to HP-1) darkens HP-1 and what it feeds.
@@ -1694,6 +1712,9 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
 
   it("room-rejoin-review: saves the setup, then reviews without a new approval or revision", async () => {
     const { model } = await run("room-rejoin-review");
+    const room = model.elements["demo-room-rejoin"];
+    if (room?.kind !== "space" || room.bounds.kind !== "bounded") throw Error("Expected an enclosed office");
+    expect(Math.min(...room.bounds.outline.map(p => p.x))).toBe(100);
     const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["room-rejoin-review"]!, {
       repoRoot: REPO_ROOT, apply: false, values: { review: true },
     });

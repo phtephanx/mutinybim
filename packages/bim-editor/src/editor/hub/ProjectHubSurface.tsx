@@ -25,6 +25,7 @@ import {
   divergencesIn,
   elementsOfKind,
   organizationOf,
+  sheetsByNumber,
   sheetsShowingElements,
   stageMembersOf,
   submittalsIn,
@@ -194,7 +195,7 @@ function ProjectRecords({
   const org = useMemo(() => (model ? organizationOf(model) : null), [model])
   const questions = useMemo(() => (model ? elementsOfKind(model.elements, 'question') : []), [model])
   const { submittals, divergences } = useMemo(() => readSubmittalsAndDivergences(model), [model])
-  const sheets = useMemo(() => (model ? elementsOfKind(model.elements, 'sheet').filter((s) => !s.deleted) : []), [model])
+  const sheets = useMemo(() => (model ? sheetsByNumber(elementsOfKind(model.elements, 'sheet').filter((s) => !s.deleted)) : []), [model])
   const views = useMemo(() => (model ? elementsOfKind(model.elements, 'view').filter((v) => !v.deleted) : []), [model])
   const codes = useMemo(() => (model ? currentCodesFor(model).codesOfRecord : []), [model])
 

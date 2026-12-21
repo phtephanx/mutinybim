@@ -172,10 +172,10 @@ it('finds assigned open requests and distinguishes reviewer requests and finding
   expect(rows[1]).toHaveTextContent('Finding')
 })
 
-it('names the author who must merge after owner approval', async () => {
-  mount(() => ({ ...result, pull: { ...pull, blockers: [], canManage: true, reviewers: [{ ...reviewer, state: 'approved' }] } }),
+it('directs owners without merge permission to branch rules after approval', async () => {
+  mount(() => ({ ...result, canConfigure: true, pull: { ...pull, blockers: [], canManage: true, reviewers: [{ ...reviewer, state: 'approved' }] } }),
     { focusRecordId: pull.id })
-  expect(await screen.findByTestId('pr-merge-status')).toHaveTextContent('Ready for Designer to merge into Wing.')
+  expect(await screen.findByTestId('pr-merge-status')).toHaveTextContent('Open Branch rules')
   expect(screen.getByTestId('pr-merge')).toBeDisabled()
 })
 
@@ -246,11 +246,14 @@ it('identifies partial coverage separately from the revision and finding count',
 })
 
 
-it('confirms the exact reviewed pair from Main without navigating to the source', async () => {
+it.each([
+  { viewerId: author.id, canManage: true },
+  { viewerId: 'merge-admin', canManage: false },
+])('confirms the reviewed pair from Main as $viewerId without navigating to the source', async ({ viewerId, canManage }) => {
   const land = jest.fn(async () => {})
   const onOpenPullRequestBranch = jest.fn()
-  const request = mount(() => ({ ...result, viewerId: author.id, pull: {
-    ...pull, canMerge: true, canManage: true, canReview: false, blockers: [],
+  const request = mount(() => ({ ...result, viewerId, pull: {
+    ...pull, canMerge: true, canManage, canReview: false, blockers: [],
   } }), { currentBranch: null, focusRecordId: pull.id, onOpenPullRequestBranch }, false, land)
   fireEvent.click(await screen.findByTestId('pr-merge'))
   expect(land).not.toHaveBeenCalled()

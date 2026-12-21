@@ -40,6 +40,11 @@ describe("agentRunFrom", () => {
 
 describe("agentRunOf", () => {
   const run = agentRunFrom([receipt()], who);
+  it("rejects incomplete or malformed provenance before the approval gate", () => {
+    for (const record of [who, { ...run, tokens: null }, { ...run, cost: { ...run.cost, usd: "free" } }, { ...run, verified: "true" }]) {
+      expect(agentRunOf({ _meta: { [AGENT_RUN_META_KEY]: record } }, { trusted: true })).toBeNull();
+    }
+  });
   it("reads the record from a tool call's _meta, verified only for the host's own agent", () => {
     const extra = { _meta: { [AGENT_RUN_META_KEY]: run } };
     expect(agentRunOf(extra, { trusted: true })).toEqual(run);

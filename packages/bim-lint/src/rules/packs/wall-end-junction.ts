@@ -15,6 +15,7 @@ function cause(contact: Exclude<WallEndAttachmentContact, { readonly met: true }
     case "other_part": return contact.joinDisabled
       ? `: it is within reach of that wall's ${contact.meets}, but joining is disabled`
       : `: it meets that wall's ${contact.meets} instead`;
+    case "elevation": return ": the walls do not overlap in height";
     case "level": return ": that wall is on another level";
     case "own_end_disallowed": return ": this end is set not to join";
     case "target_end_disallowed": return ": that end is set not to join";

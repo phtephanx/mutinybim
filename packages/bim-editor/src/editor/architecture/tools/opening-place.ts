@@ -1,3 +1,4 @@
+import { newCasedOpeningValues } from '@permitzip/bim-pack-architecture'
 import { hostLineOf, round, type BimElement, type Command, type Vec2 } from '@permitzip/bim-kernel'
 
 /**
@@ -40,9 +41,11 @@ export function aimOpening(elements: Readonly<Record<string, BimElement>>, kind:
   return refusal
 }
 
-export function placeOpening(aim: Extract<OpeningAim, { ok: true }>, kind: OpeningKind, side: 1 | -1, elementId: string, typeId?: string, mark?: string, heightMm = DEFAULT_HEIGHT_MM[kind]): Command {
+export function placeOpening(elements: Readonly<Record<string, BimElement>>, aim: Extract<OpeningAim, { ok: true }>, kind: OpeningKind, side: 1 | -1, elementId: string, typeId?: string, mark?: string, heightMm = DEFAULT_HEIGHT_MM[kind]): Command {
+  const values = kind === 'opening' ? newCasedOpeningValues(elements, typeId) : undefined
   return {
     type: 'create_hosted',
+    ...(values ? { values } : {}),
     elementId,
     kind: 'opening',
     openingType: kind === 'opening' ? 'cased_opening' : kind,

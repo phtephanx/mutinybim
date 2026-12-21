@@ -317,7 +317,11 @@ export function footingPlanFootprint(elements: Elements, el: BimElement): Footin
 function seamFreeEdges(pieces: readonly (readonly Vec2[])[]): (readonly [Vec2, Vec2])[] {
   const TOL = 0.01;
   const edges: [Vec2, Vec2][] = [];
-  for (const piece of pieces) for (let i = 0; i < piece.length; i++) edges.push([piece[i]!, piece[(i + 1) % piece.length]!]);
+  for (const piece of pieces) {
+    const first = piece[0];
+    if (!first) continue;
+    for (const [i, point] of piece.entries()) edges.push([point, piece[i + 1] ?? first]);
+  }
   const out: (readonly [Vec2, Vec2])[] = [];
   edges.forEach(([a, b], i) => {
     const len = Math.hypot(b.x - a.x, b.y - a.y);

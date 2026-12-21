@@ -72,6 +72,9 @@ export interface ApprovalSnapshot {
 
 /** What the host knows about one proposal, read as the person. */
 export interface ProposalSnapshot extends ApprovalSnapshot {
+  /** Bound by the host to this reviewed proposal and authenticated person.
+   * Never a merge message field. Absent for proposer-only hosts. */
+  readonly authorizedMergerId?: string;
   readonly proposal: { readonly id: string; readonly baseModelId: string; readonly branchId: string; readonly status: string; readonly proposedBy: string };
 }
 
@@ -333,9 +336,11 @@ export async function applyMerge(
   const snapshot = await source.proposalFor({ userId: who.userId, token: who.token, proposalId });
   if (snapshot === null) return { ok: false, message: MERGE_WORDS.wrongProposal };
   if ("error" in snapshot) return { ok: false, message: snapshot.error };
-  if (snapshot.proposal.branchId !== sides.branch.branchId || snapshot.proposal.baseModelId !== sides.branch.baseModelId) return { ok: false, message: MERGE_WORDS.wrongProposal };
+  if (snapshot.proposal.id !== proposalId || snapshot.proposal.branchId !== sides.branch.branchId ||
+      snapshot.proposal.baseModelId !== sides.branch.baseModelId) return { ok: false, message: MERGE_WORDS.wrongProposal };
   if (snapshot.proposal.status !== "open" && snapshot.proposal.status !== "partly_merged") return { ok: false, message: MERGE_WORDS.proposalClosed };
-  if (snapshot.proposal.proposedBy !== who.userId) return { ok: false, message: MERGE_WORDS.notProposer };
+  const delegated = snapshot.proposal.proposedBy !== who.userId;
+  if (delegated && snapshot.authorizedMergerId !== who.userId) return { ok: false, message: MERGE_WORDS.notProposer };
 
   const computed = await computeMerge(sides, snapshot);
   // An approval counts only for the digest of the part as the model holds it now (product decision, answer 2).
@@ -344,6 +349,8 @@ export async function applyMerge(
   const name = (id: ElementId) => (id === MODEL_SETTINGS_MERGE_ID ? "Model settings" : mergeElementName(computed.writes.get(id)?.record ?? null, id));
   const plan = planLanding(computed.parts, evaluator.gate, computed.deps, computed.conflicts, { label: labels, name });
   const waiting: WaitingPart[] = plan.verdicts.filter((v) => !v.lands).map((v) => ({ discipline: v.part.discipline, words: v.words ?? "Waiting" }));
+  // Only the author can choose to land a subset of approved parts.
+  if (delegated && waiting.length) return { ok: false, message: MERGE_WORDS.waitingForReview };
   if (plan.landingGroups.length === 0) return { ok: true, landed: [], waiting: waiting.length > 0 ? waiting : [{ discipline: "", words: MERGE_WORDS.nothingToLand }], allLanded: false };
 
   const landed: LandedPart[] = [];
