@@ -33,8 +33,10 @@ describe("@permitzip/bim-pack-thermal epJSON 26.1 compiler (#306)", () => {
     delete elements[asElementId(SITE_ID)];
     const { warnings } = compileModelToEpJson({ ...model, elements });
     // Hashed design-day receipts include these warnings in order.
-    expect(warnings[0]).toContain("Non-convex space(s)");
-    expect(warnings[1]).toContain("39.7392, -104.9903");
+    expect(warnings[0]).toContain("Loads are incomplete");
+    const nonConvex = warnings.findIndex((warning) => warning.includes("Non-convex space(s)"));
+    expect(nonConvex).toBeGreaterThan(0);
+    expect(warnings[nonConvex + 1]).toContain("39.7392, -104.9903");
   });
 
   it("compiles Showcase deterministically (byte-for-byte identical) and passes structural epJSON validation", () => {

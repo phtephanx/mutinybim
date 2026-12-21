@@ -817,10 +817,12 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     );
   }
 
-  // Annual weather may replace the default location below. Keep this warning's place for hashed receipts.
-  const locationWarningAt = warnings.length;
   const lat = site.location?.latitudeDeg ?? 39.7392;
   const lon = site.location?.longitudeDeg ?? -104.9903;
+  // Keep the original order for hashed design-day receipts. Later interzone
+  // warnings can move to the front, so a saved array offset would go stale.
+  const defaultLocationWarning = `Site has no authored geographic location; using default Site:Location coordinates (${lat}, ${lon}).`;
+  if (!site.location) warnings.push(defaultLocationWarning);
   const tz = site.location?.timeZoneOffsetHours ?? Math.max(-12, Math.min(14, Math.round(lon / 15)));
   const elevM = roundN((site.location?.elevationMm ?? 0) / 1000, 3);
   const locName = sanitizeEpName(site.location?.label?.trim() || "Default Site");
@@ -1603,11 +1605,13 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   let epJson: Record<string, unknown>;
   let jsonText: string;
   let digest: string;
-  let annualLocationApplied = false;
   let annualRunPeriod: (AnnualRunPeriodResult["runPeriod"] & { readonly epwDigest?: string }) | undefined;
   if (opts.annual) {
     const appliedAnnual = applyAnnualRunPeriodToEpJson(docWithHvac, opts.annual);
-    annualLocationApplied = appliedAnnual.locationApplied;
+    if (!site.location && appliedAnnual.locationApplied) {
+      const index = warnings.indexOf(defaultLocationWarning);
+      if (index >= 0) warnings.splice(index, 1);
+    }
     epJson = appliedAnnual.epJson;
     jsonText = appliedAnnual.jsonText;
     // Same "sha256:<hex>" form as the design-day path; it covers the annual RunPeriod and the weather's Site:Location.
@@ -1620,9 +1624,6 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     epJson = canonicalizeEpJson(docWithHvac);
     jsonText = `${JSON.stringify(epJson, null, 2)}\n`;
     digest = payloadDigest(utf8Bytes(jsonText));
-  }
-  if (!site.location && !annualLocationApplied) {
-    warnings.splice(locationWarningAt, 0, `Site has no authored geographic location; using default Site:Location coordinates (${lat}, ${lon}).`);
   }
   // A split room is no zone (extractModelAnalyticalBoundaries reads leaf spaces); say which zones hold it.
   const leavesOf = leafSpaceIndex(model.elements);
