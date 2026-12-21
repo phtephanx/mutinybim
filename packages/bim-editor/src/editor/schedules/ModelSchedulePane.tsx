@@ -34,7 +34,7 @@ export class ScheduleErrorBoundary extends Component<
   { readonly onRetry: () => void; readonly resetKey: string; readonly children: ReactNode },
   { readonly message: string | null; readonly key: string }
 > {
-  state = { message: null as string | null, key: this.props.resetKey }
+  override state = { message: null as string | null, key: this.props.resetKey }
 
   static getDerivedStateFromError(err: unknown): { message: string } {
     return { message: err instanceof Error ? err.message : String(err) }
@@ -44,11 +44,11 @@ export class ScheduleErrorBoundary extends Component<
     return props.resetKey === state.key ? null : { message: null, key: props.resetKey }
   }
 
-  componentDidCatch(err: unknown) {
+  override componentDidCatch(err: unknown) {
     console.error('[ModelSchedulePane] the schedule could not be drawn', err)
   }
 
-  render() {
+  override render() {
     if (this.state.message === null) return this.props.children
     return (
       <Alert variant="destructive" className="my-2 w-auto" data-testid="model-schedule-error">

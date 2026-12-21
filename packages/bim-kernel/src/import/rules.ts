@@ -466,11 +466,18 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
 function squareBox(points: readonly ImportPoint[], along: (q: ImportPoint) => number, across: (q: ImportPoint) => number): { min: [number, number, number]; max: [number, number, number] } | null {
   if (points.length < 8) return null;
   const qs = points.map((q) => [along(q), across(q), q.z] as const);
-  const min = [0, 1, 2].map((i) => Math.min(...qs.map((q) => q[i]!))) as [number, number, number];
-  const max = [0, 1, 2].map((i) => Math.max(...qs.map((q) => q[i]!))) as [number, number, number];
+  const axes = [0, 1, 2] as const;
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const q of qs) {
+    for (const axis of axes) {
+      min[axis] = Math.min(min[axis], q[axis]);
+      max[axis] = Math.max(max[axis], q[axis]);
+    }
+  }
   const corners = new Set<string>();
   for (const q of qs) {
-    const code = [0, 1, 2].map((i) => (Math.abs(q[i]! - min[i]!) <= CUT_MATCH_MM ? "0" : Math.abs(q[i]! - max[i]!) <= CUT_MATCH_MM ? "1" : "x")).join("");
+    const code = axes.map((i) => (Math.abs(q[i] - min[i]) <= CUT_MATCH_MM ? "0" : Math.abs(q[i] - max[i]) <= CUT_MATCH_MM ? "1" : "x")).join("");
     if (code.includes("x")) return null;
     corners.add(code);
   }
@@ -710,15 +717,17 @@ function slabOpeningHoles(p: ImportProduct, prism: HoledPrism | null): Vec2[][] 
     const [solid] = f.extrusions ?? [];
     if (!solid || f.extrusions?.length !== 1) return SLAB_OPENING_NOT_PRISM;
     if (solid.circle) return SLAB_OPENING_ROUND;
+    const first = solid.base[0], last = solid.base.at(-1);
+    if (!first || !last || solid.base.length < 3) return SLAB_OPENING_NOT_PRISM;
     const up = solid.along;
     const rise = Math.abs(up.z);
     // Upright: straight up or down, its corners all on one level; within 1 mm over its height, as a wall is read.
-    if (solid.outerBound || solid.holes?.length || !(rise > 0) || Math.hypot(up.x, up.y) > CUT_MATCH_MM || solid.base.some((q) => Math.abs(q.z - (solid.base[0] as ImportPoint).z) > CUT_MATCH_MM)) return SLAB_OPENING_NOT_PRISM;
+    if (solid.outerBound || solid.holes?.length || !(rise > 0) || Math.hypot(up.x, up.y) > CUT_MATCH_MM || solid.base.some((q) => Math.abs(q.z - first.z) > CUT_MATCH_MM)) return SLAB_OPENING_NOT_PRISM;
     if (prism) {
-      const z0 = Math.min(solid.base[0]!.z, solid.base[0]!.z + up.z), z1 = Math.max(solid.base[0]!.z, solid.base[0]!.z + up.z);
+      const z0 = Math.min(first.z, first.z + up.z), z1 = Math.max(first.z, first.z + up.z);
       if (z0 > prism.bottom + CUT_MATCH_MM || z1 < prism.top - CUT_MATCH_MM) return SLAB_OPENING_PART_WAY;
     }
-    const ring = solid.base.length > 1 && Math.hypot(solid.base[0]!.x - solid.base[solid.base.length - 1]!.x, solid.base[0]!.y - solid.base[solid.base.length - 1]!.y) < 1e-6 ? solid.base.slice(0, -1) : solid.base;
+    const ring = Math.hypot(first.x - last.x, first.y - last.y) < 1e-6 ? solid.base.slice(0, -1) : solid.base;
     // Under 1 mm across, as a wall's hole is too small to bring in; a slab has no allowance to leave it out by.
     const xs = ring.map((q) => q.x), ys = ring.map((q) => q.y);
     if (Math.max(...xs) - Math.min(...xs) < 1 || Math.max(...ys) - Math.min(...ys) < 1) return SLAB_OPENING_TINY;

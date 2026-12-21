@@ -4,7 +4,8 @@ import { scriptParameterSchema } from "@permitzip/bim-library";
 import { COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
-import { KIT_EXAMPLE_SOURCES, OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
+import { kitExampleSource } from "./example-source";
+import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
 import { namespacePage, type KitNamespaceQueryResult, type NamespacePageOptions } from "./namespace-page";
 import { stepRefusal } from "./output";
 import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_NAMESPACE_SEARCH_PREFIXES, KIT_RECIPES, type KitEntry, type KitRecipe } from "./reference-entries";
@@ -49,7 +50,7 @@ const EXTRA_STRUCTURAL_ENTRIES: readonly KitEntry[] = [
     summary: "After an explicit user/agent request, read one saved level criterion and a supported horizontal model beam, convert psf to plf using the required explicit tributary width, require an explicit simply-supported assertion, and call the existing `struct.simple_beam` calc. Optional E and I must be supplied together; absent stiffness yields statics only. No load combination, self-weight, other criterion, automatic assignment or model mutation is performed. Refuses unset/mismatched criteria, unsupported geometry, equipment allowances and incomplete stiffness. The read scope must include levels, beam, service_catalog and determination.",
     topics: ["structural", "simple beam", "load criteria", "ASCE 7", "tributary width", "statics", "beam span", "E", "I", "explicit calculation", "read only", "no load combinations"],
     signature: "simpleBeamFromCriteria(ctx: ScriptContext, input: { readonly beamId: string; readonly criterion: StructuralLoadCriterionKey; readonly tributaryWidth: Measure; readonly supportCondition: \"simply_supported\"; readonly elasticModulus?: Measure; readonly momentOfInertia?: Measure }): StructuralSimpleBeamFromCriteriaResult",
-    example: KIT_EXAMPLE_SOURCES["structural-load-criteria-simple-beam"]!,
+    example: kitExampleSource("structural-load-criteria-simple-beam"),
   },
 ];
 
@@ -3084,6 +3085,7 @@ export interface RouteSelectionReview {
 }
 export interface RouteSpec {
   level: string; domain: Extract<EditCommand, { type: "route_run" }>["domain"]; size: RunSize; system: Extract<EditCommand, { type: "route_run" }>["system"];
+  insulation?: Extract<EditCommand, { type: "route_run" }>["insulation"] | null;
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
   riseStyle?: "vertical" | "45" | "60" | "22.5"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; /** Per slot { family, params? }, or the family id alone as shorthand for { family }. */ fittings?: { [slot in keyof NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>]?: NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>[slot] | string }; slope?: Slope; flow?: "with_points" | "against_points"; pumped?: boolean; id?: string;
 }
@@ -3252,6 +3254,7 @@ export interface WallOpeningSpec extends OpeningSpec { diameter?: Measure }
 export interface GlazingDividers { readonly horizontal?: readonly number[]; readonly vertical?: readonly number[] }
 export interface BeamBlockout { readonly along: Measure; readonly side: "left" | "right"; readonly length: Measure; readonly depth: Measure }
 export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string; glazedLeaf?: boolean; glazingDividers?: GlazingDividers }
+export interface SectionalDoorSpec extends OpeningSpec { newTypeId?: string; trackRadiusIn: 12 | 15; liftType: "standard" | "high_lift"; highLift?: Measure; sections?: number; operator?: "trolley" | "jackshaft"; operatorSide?: "left" | "right" }
 export interface WindowSpec extends OpeningSpec { partitioning?: WindowPartitioning }
 export type PassageSection = { readonly kind: "space_section"; readonly space: string; readonly from: PlanPoint; readonly to: PlanPoint } | { readonly kind: "door_opening"; readonly opening: string };
 export interface PassageBottleneckSpec { readonly level: string; readonly sections: readonly PassageSection[] }

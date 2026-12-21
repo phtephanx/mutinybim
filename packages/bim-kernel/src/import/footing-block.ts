@@ -85,9 +85,12 @@ export function statedOutlineBlock(p: ImportProduct, stated: unknown, upright: (
   if (turn === null || !p.placement) return { reason: "it is not upright in a placement the importer can read" };
   const depthMm = Math.abs(x.along.z);
   if (!(depthMm >= FLAT_MM)) return { reason: "it has no depth in the file, so it has no body to draw" };
-  const base = x.base.length > 1 && Math.hypot(x.base[0]!.x - x.base[x.base.length - 1]!.x, x.base[0]!.y - x.base[x.base.length - 1]!.y) < 1e-6 ? x.base.slice(0, -1) : x.base;
+  const first = x.base[0];
+  const last = x.base[x.base.length - 1];
+  if (!first || !last) return { reason: "its drawn outline has no corners" };
+  const base = x.base.length > 1 && Math.hypot(first.x - last.x, first.y - last.y) < 1e-6 ? x.base.slice(0, -1) : x.base;
   if (base.length !== want.length) return { reason: `its drawn outline has ${base.length} corners and the outline it states has ${want.length}` };
-  const baseZ = base[0]!.z;
+  const baseZ = first.z;
   if (base.some((b) => Math.abs(b.z - baseZ) > 0.01)) return { reason: "its outline is not flat, and a footing here is level" };
   const o = p.placement.origin;
   const r = (turn * Math.PI) / 180;

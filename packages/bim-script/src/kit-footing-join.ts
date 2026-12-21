@@ -92,7 +92,7 @@ export function joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFo
   };
   const ids = [...new Set(spec.footings)];
   if (ids.length < 2) fail("name two or more different footings to join.");
-  const survivorId = spec.survivor ?? ids[0]!;
+  const survivorId = spec.survivor ?? ids[0] ?? fail("name the surviving footing.");
   if (!ids.includes(survivorId)) fail(`the survivor ${survivorId} is not one of the footings to join.`);
   const units = onWorkingIfAny(ctx, unitSystemOf);
   const length = (mm: number) => fineLengthText(mm, units);
@@ -111,7 +111,7 @@ export function joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFo
     if (el.classId === "struct.pile_cap") return fail(`${label(el)} is a pile cap. Pile caps stand on piles and are not joined here.`);
     return el;
   });
-  const survivor = footings.find((f) => f.id === survivorId)!;
+  const survivor = footings.find((f) => f.id === survivorId) ?? fail("the survivor is missing.");
 
   // Do not replace a live cut with a full footprint or orphan another strip's pad.
   const joining = new Set(ids);
@@ -132,6 +132,7 @@ export function joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFo
     world.set(f.id, outline);
   }
 
+  const outlineFor = (id: string) => world.get(id) ?? fail(`missing the outline for ${id}.`);
   // Use the same thickness and top elevation as the drawn body.
   const elements: Record<string, BimElement> = {};
   for (const f of footings) {
@@ -150,20 +151,20 @@ export function joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFo
     const thickness = drawnFootingThicknessMm(elements, f);
     const steps = readFootingSteps(f.values);
     if (steps.kind === "invalid") return fail(`${label(f)}'s stepped bottom can't be used (${steps.reason}). Fix it first.`);
-    if (steps.kind === "none" && thickness === null) return fail(`${label(f)} states no thickness, so its bottom elevation is unknown. Set struct.footing_thickness_mm on it or its type.`);
+    const missingThickness = () => fail(`${label(f)} states no thickness, so its bottom elevation is unknown. Set struct.footing_thickness_mm on it or its type.`);
     const top = level.elevationMm + p.offsetMm;
     // What is how deep, in the world: one layer for a plain footing, a layer per step for a stepped one.
-    const layers: Layer[] = steps.kind === "ok" ? steps.steps.map((st) => ({ depth: st.thicknessMm, polys: st.outlines.map((o) => o.map((q) => toWorld(q, f.position, f.rotationDeg))) })) : [{ depth: thickness!, polys: [world.get(f.id)!] }];
-    return { f, top, thickness: layers[layers.length - 1]!.depth, layers, stepped: steps.kind === "ok" };
+    const layers: Layer[] = steps.kind === "ok" ? steps.steps.map((st) => ({ depth: st.thicknessMm, polys: st.outlines.map((o) => o.map((q) => toWorld(q, f.position, f.rotationDeg))) })) : [{ depth: thickness ?? missingThickness(), polys: [outlineFor(f.id)] }];
+    return { f, top, thickness: layers[layers.length - 1]?.depth ?? missingThickness(), layers, stepped: steps.kind === "ok" };
   });
-  const ref = facts.find((x) => x.f.id === survivorId)!;
+  const ref = facts.find((x) => x.f.id === survivorId) ?? fail("missing the survivor elevation.");
   for (const x of facts) {
     if (Math.abs(x.top - ref.top) > tolMm) fail(`${label(x.f)}'s top is at ${length(x.top)} and ${label(ref.f)}'s at ${length(ref.top)}, more than the ${length(tolMm)} tolerance apart. Footings at different elevations aren't joined; a step between them is a different detail.`);
   }
   // Depths within the tolerance of each other are one depth: the shallowest of the cluster.
   const allDepths = [...new Set(facts.flatMap((x) => x.layers.map((l) => l.depth)))].sort((p, q) => p - q);
   const depthOf = new Map<number, number>();
-  let clusterStart = allDepths[0]!;
+  let clusterStart = allDepths[0] ?? fail("the footings have no depths.");
   for (const d of allDepths) {
     if (d - clusterStart > tolMm) clusterStart = d;
     depthOf.set(d, clusterStart);
@@ -214,7 +215,7 @@ export function joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFo
     if (item.dim && refs) {
       const changed = refs.map((ref) => {
         if (!ref || !gone.has(ref.elementId)) return ref;
-        const f = goneById.get(ref.elementId)!;
+        const f = goneById.get(ref.elementId) ?? fail("missing the referenced footing.");
         if (samePoint(f)) {
           moved.push({ id: item.id, kind: "dimension", from: ref.elementId, to: survivor.id });
           return { ...ref, elementId: survivor.id };
@@ -243,14 +244,14 @@ export function joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFo
   const detached = policy === "detach" ? stuck.map((x) => x.id) : [];
 
   // The exact union, folding in each footing that meets what is built so far.
-  let outline = world.get(survivorId)!;
+  let outline = outlineFor(survivorId);
   const pending = absorbed.map((f) => f.id);
   const used: string[] = [];
   while (pending.length > 0) {
     let progressed = false;
     let lastMessage = "";
     for (const id of [...pending]) {
-      const r = unionPlanOutlines(outline, world.get(id)!);
+      const r = unionPlanOutlines(outline, outlineFor(id));
       if (r.ok) {
         outline = r.points;
         pending.splice(pending.indexOf(id), 1);
@@ -279,7 +280,7 @@ export function joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFo
       const polys: { x: number; y: number }[][] = [];
       for (const x of facts) {
         // The shallowest of this footing's layers that is at least this deep is the widest area it has that deep.
-        const layer = x.layers.find((l) => depthOf.get(l.depth)! >= depth);
+        const layer = x.layers.find((l) => (depthOf.get(l.depth) ?? fail("missing the depth of a footing layer.")) >= depth);
         if (layer) for (const poly of layer.polys) polys.push([...poly]);
       }
       const region = unionPlanRegion(polys);
@@ -300,7 +301,7 @@ export function joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFo
   const joinedText = [...prior, ...marks].join(", ").slice(0, 400);
 
   const edits: Command[] = [
-    { type: "set_element_values", elementIds: [survivor.id], values: { [FOOTING_OUTLINE_KEY]: text, [FOOTING_JOINED_KEY]: joinedText, ...(steps ? { [FOOTING_STEPS_KEY]: stepsStored, "struct.footing_thickness_mm": depths[depths.length - 1]! } : {}) } } as Command,
+    { type: "set_element_values", elementIds: [survivor.id], values: { [FOOTING_OUTLINE_KEY]: text, [FOOTING_JOINED_KEY]: joinedText, ...(steps ? { [FOOTING_STEPS_KEY]: stepsStored, "struct.footing_thickness_mm": depths[depths.length - 1] ?? fail("the joined footing has no bottom.") } : {}) } } as Command,
   ];
   edits.push(...retargetEdits);
   if (marked.length > 0) edits.push({ type: "delete_elements", ids: marked, policy: "disconnect" } as Command);

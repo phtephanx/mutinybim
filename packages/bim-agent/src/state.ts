@@ -3,6 +3,7 @@
 // What one agent run knows that its approval gate needs: the scripts it previewed (by the id bim_run_script gave
 // back), the script of the apply being decided, the decisions taken, and the receipts of every LLM call.
 
+import { isObject } from "./record";
 import type { Receipt } from "@permitzip/bim-ai";
 import type { AgentDecision, AgentScript } from "./approval";
 import { agentRunFrom, type AgentRun } from "./provenance";
@@ -24,8 +25,6 @@ export interface AgentRunState {
   readonly decisions: readonly { readonly mode: string; readonly decision: AgentDecision }[];
   recordDecision(mode: string, decision: AgentDecision): void;
 }
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function defaultRunId(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;

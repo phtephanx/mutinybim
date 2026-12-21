@@ -53,11 +53,14 @@ export function moveParkedModeledPart(m: ModelState, part: PartInstance, def: Pa
       const loop=op.loops[0];
       // Reject a collapsed or crossed legacy rectangle even if it managed to
       // resolve. The mesh backend cannot turn it into the authored extrusion.
-      const turns=loop.map(([ax,ay],i)=>{
-        const [bx,by]=loop[(i+1)%4]!, [cx,cy]=loop[(i+2)%4]!;
-        return (bx-ax)*(cy-by)-(by-ay)*(cx-bx);
-      });
-      if(!turns.every(v=>Number.isFinite(v) && Math.abs(v)>1e-6 && Math.sign(v)===Math.sign(turns[0]!))) return null;
+      let winding = 0;
+      for (const [i, a] of loop.entries()) {
+        const b = loop[(i+1)%4], c = loop[(i+2)%4];
+        if (!a || !b || !c) return null;
+        const turn = (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0]);
+        if (!Number.isFinite(turn) || Math.abs(turn)<=1e-6 || (winding && Math.sign(turn)!==winding)) return null;
+        winding = Math.sign(turn);
+      }
       for(const p of loop) include(p);
       covered.add(step.id);
     }
@@ -73,10 +76,11 @@ export function moveParkedModeledPart(m: ModelState, part: PartInstance, def: Pa
   const boundsIds=new Set<string>();
   const boxes:ResolvedPrimitive[]=[];
   for(const b of pose.featureBounds){
-    if(!covered.has(b.id) || boundsIds.has(b.id) || !b.min.every((v,i)=>b.max[i]! - v > 1e-6)) return null;
+    if(!covered.has(b.id) || boundsIds.has(b.id)) return null;
     boundsIds.add(b.id);
     const [x,y,z]=b.min;
     const dx=b.max[0]-x,dy=b.max[1]-y,dz=b.max[2]-z;
+    if (!(dx>1e-6 && dy>1e-6 && dz>1e-6)) return null;
     const center:Vec3=[x+dx/2,y+dy/2,z+dz/2];
     const size:Vec3=[dx+2*pad,dy+2*pad,dz+2*pad];
     if(!center.every(Number.isFinite) || !size.every(Number.isFinite)) return null;

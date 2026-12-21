@@ -9,6 +9,14 @@ export const SNAP_MM = 0.01;
 /** Area under this, mm², is no area at all. */
 export const MIN_AREA_MM2 = 1;
 
+/** Indexed neighbors must exist in the validated ring. A sparse or
+ * incomplete outline must never produce a partial union. */
+function corner(points: readonly Pt[], index: number): Pt {
+  const point = points[index];
+  if (!point) throw new RangeError(`Missing outline corner ${index + 1}.`);
+  return point;
+}
+
 const polygonArea = (p: readonly Pt[]): number => Math.abs(signedArea(p));
 
 const same = (a: Pt, b: Pt) => Math.abs(a.x - b.x) <= SNAP_MM && Math.abs(a.y - b.y) <= SNAP_MM;
@@ -29,21 +37,21 @@ export function outlineProblem(points: readonly Pt[]): string | null {
   if (points.length > OUTLINE_MAX_VERTICES) return `an outline takes at most ${OUTLINE_MAX_VERTICES} corners, and this has ${points.length}`;
   if (points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return "a corner has a coordinate that is not a number";
   const n = points.length;
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (same(points[i]!, points[j]!)) return `corners ${i + 1} and ${j + 1} are the same point`;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (same(corner(points, i), corner(points, j))) return `corners ${i + 1} and ${j + 1} are the same point`;
   for (let i = 0; i < n; i++) {
-    const a = points[i]!;
-    const b = points[(i + 1) % n]!;
+    const a = corner(points, i);
+    const b = corner(points, (i + 1) % n);
     for (let j = i + 1; j < n; j++) {
       if (j === i + 1 || (i === 0 && j === n - 1)) {
         // Neighbouring edges meet only at their shared corner: a fold back along the edge is a crossing.
-        const shared = j === i + 1 ? points[j]! : a;
-        const other = j === i + 1 ? points[(j + 1) % n]! : points[j]!;
+        const shared = j === i + 1 ? corner(points, j) : a;
+        const other = j === i + 1 ? corner(points, (j + 1) % n) : corner(points, j);
         const far = j === i + 1 ? a : b;
         if (Math.abs(cross(shared, far, other)) < SNAP_MM * Math.hypot(far.x - shared.x, far.y - shared.y) && (far.x - shared.x) * (other.x - shared.x) + (far.y - shared.y) * (other.y - shared.y) > 0) return `edges ${i + 1} and ${j + 1} fold back on each other`;
         continue;
       }
-      const c = points[j]!;
-      const d = points[(j + 1) % n]!;
+      const c = corner(points, j);
+      const d = corner(points, (j + 1) % n);
       const d1 = cross(a, b, c);
       const d2 = cross(a, b, d);
       const d3 = cross(c, d, a);
@@ -67,8 +75,8 @@ export function samePlanBoundary(a: readonly Pt[], b: readonly Pt[], toleranceMm
   if (n < 3 || b.length !== n || !Number.isFinite(toleranceMm) || toleranceMm < 0) return false;
   const close = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) <= toleranceMm;
   return b.some((first, start) =>
-    close(a[0]!, first) && (a.every((p, i) => close(p, b[(start + i) % n]!)) ||
-      a.every((p, i) => close(p, b[(start - i + n) % n]!))));
+    close(corner(a, 0), first) && (a.every((p, i) => close(p, corner(b, (start + i) % n))) ||
+      a.every((p, i) => close(p, corner(b, (start - i + n) % n)))));
 }
 
 /* ---------- union ---------- */
@@ -84,15 +92,15 @@ interface Seg {
 function split(poly: readonly Pt[], other: readonly Pt[]): Seg[] {
   const out: Seg[] = [];
   for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
+    const a = corner(poly, i);
+    const b = corner(poly, (i + 1) % poly.length);
     const ts: number[] = [0, 1];
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const len2 = dx * dx + dy * dy;
     for (let j = 0; j < other.length; j++) {
-      const c = other[j]!;
-      const d = other[(j + 1) % other.length]!;
+      const c = corner(other, j);
+      const d = corner(other, (j + 1) % other.length);
       const ex = d.x - c.x;
       const ey = d.y - c.y;
       const den = dx * ey - dy * ex;
@@ -117,7 +125,7 @@ function split(poly: readonly Pt[], other: readonly Pt[]): Seg[] {
 
 type Where = "inside" | "outside" | "on";
 function locate(poly: readonly Pt[], p: Pt): Where {
-  for (let i = 0; i < poly.length; i++) if (onSegment(p, poly[i]!, poly[(i + 1) % poly.length]!)) return "on";
+  for (let i = 0; i < poly.length; i++) if (onSegment(p, corner(poly, i), corner(poly, (i + 1) % poly.length))) return "on";
   return containsPoint(poly, p) ? "inside" : "outside";
 }
 
@@ -144,7 +152,7 @@ export function unionPolygons(first: readonly Pt[], second: readonly Pt[]): Unio
       else if (w === "on") {
         // Same direction along the other's edge: shared boundary, keep the first polygon's copy only.
         const sameWay = other.some((c, i) => {
-          const d = other[(i + 1) % other.length]!;
+          const d = corner(other, (i + 1) % other.length);
           return onSegment(mid, c, d) && (d.x - c.x) * (s.b.x - s.a.x) + (d.y - c.y) * (s.b.y - s.a.y) > 0;
         });
         if (sameWay && isFirst) kept.push(s);
@@ -194,10 +202,11 @@ export function unionPolygons(first: readonly Pt[], second: readonly Pt[]): Unio
       : { ok: false, reason: "disjoint", message: "The outlines don't join into a single piece, so they can't be joined into one footprint." };
   }
   // Drop corners that sit on a straight line between their neighbours.
-  const raw = loops[0]!;
+  const raw = loops[0];
+  if (!raw) throw new Error("Missing union boundary.");
   const points = raw.filter((p, i) => {
-    const prev = raw[(i + raw.length - 1) % raw.length]!;
-    const next = raw[(i + 1) % raw.length]!;
+    const prev = corner(raw, (i + raw.length - 1) % raw.length);
+    const next = corner(raw, (i + 1) % raw.length);
     return Math.abs(cross(prev, p, next)) > SNAP_MM * Math.hypot(next.x - prev.x, next.y - prev.y);
   });
   const problem = outlineProblem(points);
@@ -223,7 +232,9 @@ export function unionRegion(polys: readonly (readonly Pt[])[]): RegionResult {
     merged = false;
     outer: for (let i = 0; i < pieces.length; i++) {
       for (let j = i + 1; j < pieces.length; j++) {
-        const r = unionPolygons(pieces[i]!, pieces[j]!);
+        const first = pieces[i], second = pieces[j];
+        if (!first || !second) throw new Error("Missing region outline.");
+        const r = unionPolygons(first, second);
         if (r.ok) {
           pieces = [...pieces.filter((_, k) => k !== i && k !== j), [...r.points]];
           merged = true;

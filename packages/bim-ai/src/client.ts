@@ -250,7 +250,7 @@ export function createAiClient(options: AiClientOptions): AiClient {
             if (!res.ok) throw httpError(res.status, (await res.text().catch(() => "")).slice(0, 4000), p.endpoint.id, res.headers);
             if (!res.body) throw new LlmError("network", `${PLAIN_WORDS.network} (${p.endpoint.id}: an empty reply)`, { endpoint: p.endpoint.id });
             const parts: Part[] = [];
-            const usage: Record<string, unknown> = { ...EMPTY_USAGE };
+            const usage = { ...EMPTY_USAGE };
             let llmModel: string | null = null;
             let finish: FinishReason = "other";
             const buffered: LlmEvent[] = [];
@@ -275,7 +275,7 @@ export function createAiClient(options: AiClientOptions): AiClient {
             attempts.push({ endpointId: p.endpoint.id, upstreamId: p.upstreamId, status, errorKind: null, ms: now() - t0 });
             const message: LlmMessage = { role: "assistant", parts };
             const r = receipt(p, target, request, startedAt, {
-              outcome: "ok", errorKind: null, finish, usage: usage as unknown as Usage, llmModel, attempts, requestId,
+              outcome: "ok", errorKind: null, finish, usage, llmModel, attempts, requestId,
             });
             emit(r);
             yield { type: "finish", reason: finish, usage: r.usage, message, receipt: r };

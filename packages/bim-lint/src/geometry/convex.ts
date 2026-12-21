@@ -203,12 +203,12 @@ export function boxConvex(b: Aabb): Convex {
   if (x > 0 && y > 0 && z > 0 && Number.isFinite(x * y + x * z + y * z)) {
     const ring = (h: number) => [
       p3(min.x, min.y, h), p3(max.x, min.y, h), p3(max.x, max.y, h), p3(min.x, max.y, h),
-    ];
-    const points = [...ring(min.z), ...ring(max.z)];
-    const dx = sub(points[1]!, points[0]!);
-    const dy = sub(points[2]!, points[1]!);
-    const dz = sub(points[4]!, points[0]!);
-    const cap = unit(cross(dx, sub(points[2]!, points[0]!)));
+    ] as const;
+    const points = [...ring(min.z), ...ring(max.z)] as const;
+    const dx = sub(points[1], points[0]);
+    const dy = sub(points[2], points[1]);
+    const dz = sub(points[4], points[0]);
+    const cap = unit(cross(dx, sub(points[2], points[0])));
     const front = unit(cross(dx, dz));
     const side = unit(cross(dy, dz));
     const ex = unit(dx), ez = unit(dz), ey = unit(dy);
@@ -380,11 +380,15 @@ function axisOverlap(ap: readonly P3[], bp: readonly P3[], x: number, y: number,
 // GJK distance (Ericson, Real-Time Collision Detection §9.5, closest point on
 // the simplex by its Voronoi regions).
 
+function missingVertex(): never {
+  throw new Error("A convex piece has a missing vertex.");
+}
+
 function support(c: Convex, d: P3): P3 {
-  let best = c.points[0] as P3;
+  let best = c.points[0] ?? missingVertex();
   let bestDot = dot(best, d);
   for (let i = 1; i < c.points.length; i++) {
-    const p = c.points[i]!;
+    const p = c.points[i] ?? missingVertex();
     const v = dot(p, d);
     if (v > bestDot) {
       bestDot = v;
@@ -396,7 +400,7 @@ function support(c: Convex, d: P3): P3 {
 
 interface Closest {
   readonly point: P3;
-  readonly keep: readonly P3[];
+  readonly keep: readonly [P3] | readonly [P3, P3] | readonly [P3, P3, P3];
 }
 
 function closestOnSegment(a: P3, b: P3): Closest {
@@ -473,7 +477,7 @@ function closestOnTetra(a: P3, b: P3, c: P3, d: P3): Closest | null {
 export function distance(a: Convex, b: Convex): number {
   const minkowski = (d: P3): P3 => sub(support(a, d), support(b, scale(d, -1)));
   let v = minkowski(p3(1, 0, 0));
-  let simplex: readonly P3[] = [v];
+  let simplex: Closest["keep"] = [v];
   for (let iter = 0; iter < 64; iter++) {
     const vv = dot(v, v);
     if (vv < 1e-12) return 0;
@@ -482,9 +486,9 @@ export function distance(a: Convex, b: Convex): number {
     // The retained vertices come first. Pass the new support point last
     // without copying the simplex to append it and again to reduce it.
     let cl: Closest | null;
-    if (simplex.length === 1) cl = closestOnSegment(simplex[0]!, w);
-    else if (simplex.length === 2) cl = closestOnTriangle(simplex[0]!, simplex[1]!, w);
-    else cl = closestOnTetra(simplex[0]!, simplex[1]!, simplex[2]!, w);
+    if (simplex.length === 1) cl = closestOnSegment(simplex[0], w);
+    else if (simplex.length === 2) cl = closestOnTriangle(simplex[0], simplex[1], w);
+    else cl = closestOnTetra(simplex[0], simplex[1], simplex[2], w);
     if (!cl) return 0;
     const next = cl.point;
     if (dot(next, next) >= vv - 1e-12) return Math.sqrt(Math.min(vv, dot(next, next)));

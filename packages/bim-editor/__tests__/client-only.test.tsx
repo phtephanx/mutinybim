@@ -6,9 +6,9 @@ import { clientOnly } from '../src/client-only'
 import { setReloadPageHandlerForTest } from '../src/editor/contributions/chunk-error'
 
 class EditorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
+  override state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? 'Editor stopped' : this.props.children }
+  override render() { return this.state.failed ? 'Editor stopped' : this.props.children }
 }
 
 afterEach(() => {

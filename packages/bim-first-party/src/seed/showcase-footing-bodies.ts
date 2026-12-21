@@ -148,7 +148,7 @@ export function showcaseFootingBodies(): readonly Command[] {
     values: { mark, "material.id": "architecture.concrete_slab", "struct.pedestal_height_mm": Math.round(24 * IN), ...(round ? { "struct.pedestal_shape": "round" } : {}) },
   });
   // Corners in the footing's own frame, from the middle of its 12 × 10 ft box: an L with a 4 ft leg.
-  const corners = [[-6, -5], [6, -5], [6, -1], [-2, -1], [-2, 5], [-6, 5]].map(([x, y]) => ({ x: x! * FT, y: y! * FT }));
+  const corners = ([[-6, -5], [6, -5], [6, -1], [-2, -1], [-2, 5], [-6, 5]] as const).map(([x, y]) => ({ x: x * FT, y: y * FT }));
   const lShape = footing("s505-lshape", "FB-L1", "struct.footing", 76, 0, 12, 10, 18, -8, 0, { [FOOTING_OUTLINE_KEY]: outlineText(corners), [FOOTING_JOINED_KEY]: "FB-L1B" });
   // Joined from a 6 × 4 ft footing 18 in. thick and a 6 × 4 ft one 24 in. thick that overlap by 2 ft: 10 × 4 ft in all, the
   // deeper one on the east. Corners in its own frame, from the middle of its 10 × 4 ft box.

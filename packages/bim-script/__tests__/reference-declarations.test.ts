@@ -6,11 +6,18 @@
  */
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { kitExampleSource } from "../src/example-source";
 import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 
 const { KIT_ENTRIES, KIT_RECIPES, kitDeclarations, lintScript } = kit;
+
+it("requires a runnable source for each named reference example", () => {
+  const name = "aav-trap-arm";
+  expect(kitExampleSource(name)).toBe(kit.KIT_EXAMPLE_SOURCES[name]);
+  expect(() => kitExampleSource("missing-test-recipe")).toThrow("Missing BIMScript example: missing-test-recipe");
+});
 
 const NEEDS_MODEL_CONTENT = new Set([
   "routes.atConnector",

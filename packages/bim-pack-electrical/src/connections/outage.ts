@@ -149,8 +149,8 @@ function walk(elements: Elements, first: readonly ServiceLink[], known: Readonly
     };
   };
 
-  while (queue.length > 0) {
-    const link = queue.shift()!;
+  // Array iteration visits links appended during the walk in FIFO order.
+  for (const link of queue) {
     linksDown.push({ id: link.id, name: serviceLinkName(elements, link) });
     for (const m of link.members) {
       if (seenParts.has(m.elementId)) continue;
@@ -166,7 +166,7 @@ function walk(elements: Elements, first: readonly ServiceLink[], known: Readonly
       const other = electricalConnectorIds(elements, part)
         .filter((c) => c !== m.connector)
         .map((c) => linkServing(elements, part.id, c))
-        .find((l): l is ServiceLink => Boolean(l) && !down.has(l!.id) && !known.has(l!.id));
+        .find((l): l is ServiceLink => l != null && !down.has(l.id) && !known.has(l.id));
       const heldBy = other ? `still served by ${serviceLinkName(elements, other)}` : textValue(elements, part, "electrical.emergency_mode") === "battery_pack" ? "on its battery pack (electrical.emergency_mode)" : null;
       const downstream = linksFedFrom(elements, part.id).filter(isElectrical);
       if (heldBy) {

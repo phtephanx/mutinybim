@@ -4,6 +4,7 @@
 // changeset: it travels with each bim_apply_output call in the MCP request's `_meta` (the slot every host decision
 // already receives as `extra`), and in the run's own result. Nothing in the stored model format changes.
 
+import { isObject } from "./record";
 import type { Receipt } from "@permitzip/bim-ai";
 
 /** The `_meta` key a bim_apply_output call carries its AgentRun under. */
@@ -89,7 +90,21 @@ export function agentRunFrom(receipts: readonly Receipt[], who: { readonly runId
   };
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isCount = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** External clients can send partial metadata. Check nested fields before
+ * exposing a receipt to the approval gate or displaying its costs. */
+function isAgentRun(run: unknown): run is AgentRun {
+  if (!isObject(run) || typeof run.runId !== "string" || typeof run.agentName !== "string") return false;
+  const { profile, tokens, cost } = run;
+  return [run.endpointId, run.llmModel, run.upstreamId, run.aiVendor].every(v => v === null || typeof v === "string")
+    && (profile === null || (isObject(profile) && typeof profile.id === "string" && typeof profile.version === "string"))
+    && isCount(run.calls) && typeof run.verified === "boolean"
+    && isObject(tokens) && [tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite, tokens.reasoning, tokens.total].every(isCount)
+    && isObject(cost) && isCount(cost.unpricedCalls)
+    && (cost.usd === null || (typeof cost.usd === "number" && Number.isFinite(cost.usd) && cost.usd >= 0))
+    && (cost.source === "endpoint" || cost.source === "price-table" || cost.source === "mixed" || cost.source === "unknown");
+}
 
 /**
  * The AgentRun a tool call carries in its request `_meta`, for a host's approval gate or ledger. `trusted` is the
@@ -99,6 +114,6 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export function agentRunOf(extra: unknown, options: { readonly trusted: boolean }): AgentRun | null {
   const meta = isObject(extra) && isObject(extra._meta) ? extra._meta : undefined;
   const run = meta?.[AGENT_RUN_META_KEY];
-  if (!isObject(run) || typeof run.runId !== "string" || typeof run.agentName !== "string") return null;
-  return { ...(run as unknown as AgentRun), verified: options.trusted && run.verified === true };
+  if (!isAgentRun(run)) return null;
+  return { ...run, verified: options.trusted && run.verified === true };
 }

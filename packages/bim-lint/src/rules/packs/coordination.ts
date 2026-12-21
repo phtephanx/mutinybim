@@ -250,8 +250,8 @@ function fitsWallRecess(ctx: RuleContext, pieces: readonly Convex[], wall: Extra
   if (linkedWall) {
     if (linkedWall.box.min.z > z0 || linkedWall.box.max.z < z1) return false;
     const bounds = linkedWall.pieces();
-    if (bounds.length !== 1) return false;
-    const points = bounds[0]!.points;
+    if (bounds.length !== 1 || !bounds[0]) return false;
+    const points = bounds[0].points;
     const normal = points.map(across);
     const stations = points.map(along);
     if (Math.abs(Math.min(...normal) + half) > SERVICE_OVERLAP_EPS_MM ||
@@ -340,7 +340,8 @@ function clipToHeight(poly: readonly { x: number; y: number }[], lo: number, hi:
   const cut = (pts: readonly { x: number; y: number }[], keep: (y: number) => number) => {
     const out: { x: number; y: number }[] = [];
     for (const [i, a] of pts.entries()) {
-      const b = pts[(i + 1) % pts.length]!;
+      const b = pts[(i + 1) % pts.length];
+      if (!b) return []; // An incomplete outline cannot establish a fit.
       const da = keep(a.y), db = keep(b.y);
       if (da >= 0) out.push(a);
       if ((da >= 0) !== (db >= 0)) {

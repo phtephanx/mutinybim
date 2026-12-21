@@ -46,3 +46,12 @@ describe.each([0, 10_000_000])("convex distance at offset %i mm", (origin) => {
     expect(measurePair([a], [b], Infinity)).toEqual({ kind: "overlap", depthMm: 2 });
   });
 });
+
+test("distance refuses an empty piece or a missing vertex instead of measuring partial geometry", () => {
+  const box = boxConvex({ min: p3(0, 0, 0), max: p3(10, 10, 10) });
+  const sparse = box.points.slice();
+  delete sparse[1];
+  for (const points of [[], sparse]) {
+    expect(() => distance({ ...box, points }, box)).toThrow("missing vertex");
+  }
+});

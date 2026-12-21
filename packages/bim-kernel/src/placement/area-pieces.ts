@@ -245,9 +245,9 @@ export function subtractPlanPrisms(host: PlanPrism, cutters: readonly PlanPrism[
   }
   const levels = [...breaks].sort((a, b) => a - b);
   const out: PlanPrism[] = [];
-  for (let i = 1; i < levels.length; i++) {
-    const fromMm = levels[i - 1]!;
-    const toMm = levels[i]!;
+  for (const [i, toMm] of levels.entries()) {
+    const fromMm = levels[i - 1];
+    if (fromMm === undefined) continue;
     const holes = spans.filter((c) => c.fromMm < toMm && c.toMm > fromMm).map((c) => c.outline);
     for (const outline of areaConvexPieces(host.outline, holes)) out.push({ outline, fromMm, toMm });
   }

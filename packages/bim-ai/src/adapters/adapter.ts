@@ -51,4 +51,14 @@ export function parseToolInput(text: string): unknown {
 
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Ignore malformed and non-object SSE data before interpreting any vendor event names. */
+export function parseStreamObject(data: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(data);
+    return isObject(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);

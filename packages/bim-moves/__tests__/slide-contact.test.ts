@@ -20,3 +20,11 @@ test("only a complete inventory can attest that a link is empty", () => {
   expect(linkedMoveBounds([link], true)).toEqual([{ id: "arch/$unloaded", revision: "v7" }]);
   expect(linkedMoveBounds([{ ...link, verifiedEmpty: true }], true)).toEqual([{ id: "arch", revision: "v7", emptySource: true }]);
 });
+
+test("a missing convex point set cannot be read as a clear slide", () => {
+  const block = boxConvex({ min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } });
+  const empty = { ...block, points: [] };
+  const axis = { x: 1, y: 0, z: 0 };
+  expect(() => slideContactInterval(empty, block, axis, 100)).toThrow(RangeError);
+  expect(() => slideContactInterval(block, empty, axis, 100)).toThrow(RangeError);
+});

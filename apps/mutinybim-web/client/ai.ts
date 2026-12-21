@@ -251,7 +251,7 @@ export interface AskInput {
   readonly fetch?: AiFetch;
 }
 
-const browserFetch: AiFetch = (url, init) => globalThis.fetch(url, { ...init, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" }) as unknown as ReturnType<AiFetch>;
+const browserFetch: AiFetch = (url, init) => globalThis.fetch(url, { ...init, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
 
 /**
  * One question, one streamed answer, straight from the browser to the person's AI vendor. Resolves to the whole

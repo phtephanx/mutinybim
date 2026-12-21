@@ -55,7 +55,7 @@ export const STRUCTURAL_FRAME_PARTS_IDS = {
   ducts: { "SA-HIGH": "s604-sa-high-s1", "SA-LOW": "s604-sa-low-s1" },
 } as const;
 /** The two trial ducts' systems: runs with no equipment, kept off the building's air schematics. */
-export const STRUCTURAL_FRAME_PARTS_SYSTEMS: readonly string[] = ["sys-s604-sa-high", "sys-s604-sa-low"];
+export const STRUCTURAL_FRAME_PARTS_SYSTEMS = ["sys-s604-sa-high", "sys-s604-sa-low"] as const;
 /** What the coordination check reports on the bay, by mark: the duct through the rod and the unclassed column in its wall. */
 export const STRUCTURAL_FRAME_PARTS_CLASHES: readonly (readonly [string, string])[] = [["BR-1", "SA-HIGH"], ["FC-5", "W-1"]];
 
@@ -94,7 +94,7 @@ export function showcaseStructuralFrameParts(): readonly Command[] {
   const duct = (mark: keyof typeof ids.ducts, elevationMm: number): Command => ({
     type: "route_run", idPrefix: ids.ducts[mark].replace(/-s1$/, ""), levelId: "L1", domain: "duct",
     size: { shape: "rect", width: Math.round(16 * IN), height: Math.round(12 * IN) }, elevationMm,
-    system: { id: STRUCTURAL_FRAME_PARTS_SYSTEMS[mark === "SA-HIGH" ? 0 : 1]!, kind: "supply_air", name: mark }, insulation: null,
+    system: { id: STRUCTURAL_FRAME_PARTS_SYSTEMS[mark === "SA-HIGH" ? 0 : 1], kind: "supply_air", name: mark }, insulation: null,
     points: [at(2, 4), at(8, 4)],
   });
   const planId = "view-s604-plan";

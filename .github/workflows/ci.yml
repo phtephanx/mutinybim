@@ -55,13 +55,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # A merge group can contain several commits above its base.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
-      - name: ESLint (open-source boundary, layer rules) and package license check
+      - name: Check that ESLint suppressions only decrease
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          # Main can advance after the PR event. Compare to the base actually merged.
+          BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+        run: $REPORT --kind lines --name "ESLint suppressions" -- node eslint/check-suppressions.mjs "$BASE_SHA"
+      - name: ESLint (types, hooks, boundaries and layers) and package license check
         run: $REPORT --kind eslint --name "ESLint and package license check" -- npm run lint
       # Fast tier about 2 s, mutation tests about 1 min. Any non-zero exit fails, including 2: a known gap now passes, so update answers.json in this PR.
       - name: Station 9 benchmark, fast tier
@@ -103,7 +111,7 @@ jobs:
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
       - name: Typecheck the web app
-        run: $REPORT --kind tsc --name "Web typecheck" -- node --max-old-space-size=6144 node_modules/typescript/bin/tsc -p apps/mutinybim-web/tsconfig.json
+        run: $REPORT --kind tsc --name "Web typecheck" -- npm run typecheck:web
       - name: Typecheck the packages
         run: $REPORT --kind tsc --name "Typecheck the packages" -- npm run typecheck
       - name: Upload the full log

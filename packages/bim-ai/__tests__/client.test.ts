@@ -230,6 +230,20 @@ describe("router", () => {
 });
 
 describe("receipts", () => {
+  it("ignores non-object chat events and keeps counters across partial usage reports, including zero", async () => {
+    const t = client([{ status: 200, body: chatSse([
+      { usage: { prompt_tokens: 12, completion_tokens: 3, cost: 0 } },
+      null, [], "ping",
+      ...chatText("ok", { prompt_tokens: null, completion_tokens: 0 }),
+    ]) }]);
+    const r = await t.c.complete(ASK);
+    expect(r.text).toBe("ok");
+    expect(r.receipt.usage).toEqual({
+      inputTokens: 12, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, reportedCostUsd: 0,
+    });
+    expect(t.sent).toHaveLength(1);
+  });
+
   it("records usage, the endpoint's own cost, shaping notes and the request id, never the key", async () => {
     const or = endpoint({ id: "openrouter-me", stack: "openrouter", aiVendor: "gateway:openrouter", baseUrl: "https://openrouter.ai/api/v1",
       costSource: "endpoint", models: { sonnet: { upstreamId: "anthropic/claude-sonnet-5" } }, extensions: { provider: { require_parameters: true } } });

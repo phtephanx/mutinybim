@@ -141,13 +141,12 @@ export function compareRegisters(spec: CompareRegistersSpec): RegisterComparison
   const differ: string[] = [];
   const differences: RegisterDifference[] = [];
   const onlyA: string[] = [];
-  for (const k of [...a.byKey.keys()].sort()) {
+  for (const [k, rowA] of [...a.byKey].sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0)) {
     const rowB = b.byKey.get(k);
     if (rowB === undefined) {
       if (!b.duplicates.has(k)) onlyA.push(k);
       continue;
     }
-    const rowA = a.byKey.get(k)!;
     let differs = false;
     if (fields.length === 0 || !fields.some((f) => Object.hasOwn(rowA, f) || Object.hasOwn(rowB, f))) {
       throw new TypeError("No comparable cells for " + k + ". Supply a non-key column from the registers.");

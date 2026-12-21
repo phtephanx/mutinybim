@@ -31,7 +31,14 @@ export type OutlineRead = { readonly kind: "none" } | { readonly kind: "ok"; rea
 
 export const signedArea = signedPolygonArea;
 export const polygonArea = (p: readonly Pt[]): number => Math.abs(signedArea(p));
-export const perimeter = (p: readonly Pt[]): number => p.reduce((s, q, i) => s + Math.hypot(p[(i + 1) % p.length]!.x - q.x, p[(i + 1) % p.length]!.y - q.y), 0);
+export function perimeter(p: readonly Pt[]): number {
+  const first = p[0];
+  if (!first) return 0;
+  return p.reduce((sum, q, i) => {
+    const next = p[i + 1] ?? first;
+    return sum + Math.hypot(next.x - q.x, next.y - q.y);
+  }, 0);
+}
 export const boundsOf = (p: readonly Pt[]) => {
   const xs = p.map((q) => q.x);
   const ys = p.map((q) => q.y);
@@ -110,7 +117,8 @@ export function stepsProblem(steps: readonly FootingStep[]): string | null {
   let corners = 0;
   for (const [i, step] of steps.entries()) {
     if (!Number.isFinite(step.thicknessMm) || !(step.thicknessMm > 0)) return `depth ${i + 1} is not a positive thickness`;
-    if (i > 0 && !(step.thicknessMm - steps[i - 1]!.thicknessMm >= STEP_MIN_DELTA_MM)) return `depth ${i + 1} is not deeper than depth ${i}`;
+    const prior = steps[i - 1];
+    if (prior && !(step.thicknessMm - prior.thicknessMm >= STEP_MIN_DELTA_MM)) return `depth ${i + 1} is not deeper than depth ${i}`;
     if (step.outlines.length === 0) return `depth ${i + 1} has no footprint`;
     if (i === 0 && step.outlines.length !== 1) return "the shallowest depth is the whole footprint, which is one polygon";
     for (const [j, o] of step.outlines.entries()) {
@@ -118,15 +126,16 @@ export function stepsProblem(steps: readonly FootingStep[]): string | null {
       const why = outlineProblem(o);
       if (why) return `depth ${i + 1}, piece ${j + 1}: ${why}`;
     }
-    for (let a = 0; a < step.outlines.length; a++) {
-      for (let b = a + 1; b < step.outlines.length; b++) {
-        const r = unionPolygons(step.outlines[a]!, step.outlines[b]!);
+    for (const [a, first] of step.outlines.entries()) {
+      for (const [b, second] of step.outlines.entries()) {
+        if (b <= a) continue;
+        const r = unionPolygons(first, second);
         if (r.ok) return `depth ${i + 1}: pieces ${a + 1} and ${b + 1} overlap or share an edge, so they are one piece`;
         if (r.reason === "invalid" || r.reason === "hole") return `depth ${i + 1}: pieces ${a + 1} and ${b + 1} can't sit together (${r.message})`;
       }
     }
-    if (i > 0) {
-      const above = steps[i - 1]!.outlines;
+    if (prior) {
+      const above = prior.outlines;
       // Corners alone can miss a bridge across a notch or between two disconnected pieces.
       for (const o of step.outlines) {
         const outside = areaConvexPieces(o, above).reduce((sum, piece) => sum + polygonArea(piece), 0);
@@ -177,4 +186,8 @@ export function stepsVolumeMm3(steps: readonly FootingStep[]): number {
 }
 
 /** The deepest bottom of a stepped footing, mm below its top. */
-export const stepsDeepestMm = (steps: readonly FootingStep[]): number => steps[steps.length - 1]!.thicknessMm;
+export function stepsDeepestMm(steps: readonly FootingStep[]): number {
+  const deepest = steps[steps.length - 1];
+  if (!deepest) throw new Error("A stepped footing has no depths.");
+  return deepest.thicknessMm;
+}

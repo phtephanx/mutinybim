@@ -103,7 +103,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(seen()).toEqual({ cls: null, service: null, rule: null });
     expect(addedBy(CLASS_POINT, (c) => c.id)).toEqual([...STRUCTURAL_CLASSES, ...STRUCT_CLASSES].map((c) => c.id));
     expect(addedBy(SERVICE_POINT, (r) => r.id)).toEqual(["struct.gravity_load"]);
-    expect(PackSet.create([]).packItems(DERIVED_ZONE_RULE_POINT).map((r) => r.id)).toEqual(["dedicated"]);
+    expect(PackSet.create([]).packItems(DERIVED_ZONE_RULE_POINT).map((r) => r.id)).toEqual(["dedicated", "opening.keep_out"]);
     expect(addedBy(DERIVED_ZONE_RULE_POINT, (r) => r.id)).toEqual(["struct.tributary"]);
     expect(addedBy(ZONE_PURPOSE_POINT, (r) => r.id)).toEqual(["struct.tributary"]);
     expect(addedBy(SPACE_USE_RATE_POINT, (r) => r.key)).toEqual(["struct.live_load"]);

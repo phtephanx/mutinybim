@@ -1,4 +1,5 @@
 import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
+import { kitExampleSource } from "./example-source";
 
 export { KIT_EXAMPLE_SOURCES };
 
@@ -265,6 +266,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "saved-straight-slider", title: "Saved straight slider and travel",
     builds: "A synthetic shuttle saves its named Rail and Shoe alignment, Home and Transfer poses, and checks a post that blocks only mid-travel.",
     topics: ["workcells", "parts", "slider", "datum", "travel", "clearance"] },
+  { name: "sectional-door", title: "High-lift sectional door clearance", builds: "A synthetic 15 in high-lift door with six panels, fixed clearance zones and a duct that clears the modeled track by 70 mm while entering headroom by 200 mm.", topics: ["sectional door", "overhead door", "clearance", "headroom", "duct", "coordination"] },
   { name: "technical-room-fit", title: "Technical room fit",
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
@@ -1520,7 +1522,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
 ];
 
-export const KIT_EXAMPLES: readonly KitExample[] = ABOUT.map((a) => ({ ...a, source: KIT_EXAMPLE_SOURCES[a.name] ?? "" }));
+export const KIT_EXAMPLES: readonly KitExample[] = ABOUT.map((a) => ({ ...a, source: kitExampleSource(a.name) }));
 
 export function kitExample(name: string): KitExample | undefined {
   const key = name.trim().toLowerCase().replace(/\.ts$/, "");

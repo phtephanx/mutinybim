@@ -1709,6 +1709,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const solidFace = row?.solid;
       const line = row?.shape?.polyline3d;
       const placement = solidFace || line ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 })) : p ? geo.placement(frame, geo.turned({ x: p.x, y: p.y, z: p.z + offsetZ }, rotation)) : null;
+      const pileLengthMm = el.kind === "component" ? pileLengths.get(el.id) : undefined;
       let body: StepRef | null = null;
       let dimensions: Readonly<Record<string, number>> | undefined;
       if (solidFace || line) {
@@ -1783,9 +1784,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const { x: length, y: diameter } = el.size;
         body = geo.sweep({ x: -length / 2, y: 0, z: 0 }, { x: length / 2, y: 0, z: 0 }, { diameter });
         dimensions = { NominalDiameter: diameter, BarLength: length };
-      } else if (el.kind === "component" && pileLengths.has(el.id)) {
-        const lengthMm = pileLengths.get(el.id)!;
-        body = geo.sweep({ x: 0, y: 0, z: -lengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
+      } else if (el.kind === "component" && pileLengthMm !== undefined) {
+        body = geo.sweep({ x: 0, y: 0, z: -pileLengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
       } else if (el.kind === "component" && keepsOwnHeight(el.category) && el.size.x > 0 && el.size.y > 0) {
         // Furniture and casework: the box the 3D view draws, so another tool shows it and a re-import keeps its height.
         const height = componentHeightMm(el);

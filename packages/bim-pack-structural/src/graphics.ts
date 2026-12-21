@@ -552,7 +552,7 @@ function deckPlanGraphics(el: BimElement, ctx: PlanGraphicsContext, kindLabel: s
     // coordinates so the same placement applies to a rotated deck.
     const center = centroid(el.outline);
     const along = (q: Vec2, axis: Vec2) => Math.abs((q.x - center.x) * axis.x + (q.y - center.y) * axis.y);
-    const first = el.outline[0]!;
+    const first = el.outline[0] ?? center;
     const halfSpan = along(first, u);
     const halfWidth = along(first, n);
     const compact = el.outline.length === 4 && !(el.placement?.kind === "area" && el.placement.holes?.length)

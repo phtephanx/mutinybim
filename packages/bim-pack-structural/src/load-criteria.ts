@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { catalogElementId } from "@permitzip/bim-kernel";
-import type { BimElement, ElementId, ModelState } from "@permitzip/bim-kernel";
+import type { BimElement, ModelState } from "@permitzip/bim-kernel";
 import { modelLevels } from "@permitzip/bim-kernel";
 
 /** The Structural add-on's one project-wide gravity-criteria record. */
@@ -71,20 +71,20 @@ export function structuralLoadClassificationEvidence(model: Pick<ModelState, "el
   };
 
   for (const element of Object.values(model.elements)) {
-    const extended = element as unknown as { readonly id: ElementId; readonly kind: string; readonly classId?: unknown; readonly placement?: unknown; readonly levelId?: unknown };
-    const classId = typeof extended.classId === "string" ? extended.classId : undefined;
-    const placement = typeof extended.placement === "object" && extended.placement !== null
-      ? extended.placement as { readonly levelId?: unknown }
-      : undefined;
-    const rawLevel = extended.kind === "architecture.roof" && typeof extended.levelId === "string"
-      ? extended.levelId
-      : placement?.levelId;
+    const classId = "classId" in element ? element.classId : undefined;
+    const placement = "placement" in element ? element.placement : undefined;
+    // A model can contain elements from an optional pack outside the kernel union.
+    const kind: string = element.kind;
+    const isRoof = kind === "architecture.roof";
+    const rawLevel = isRoof && "levelId" in element && typeof element.levelId === "string"
+      ? element.levelId
+      : placement && typeof placement === "object" && "levelId" in placement ? placement.levelId : undefined;
     if (typeof rawLevel !== "string") continue;
     // Evidence is associated only by a stable model level ID, never by a matching display name.
     if (!levelIds.has(rawLevel)) continue;
     if (classId === "struct.floor_deck") add(floorDecks, rawLevel, element.id);
     if (classId === "struct.roof_deck") add(roofDecks, rawLevel, element.id);
-    if (extended.kind === "architecture.roof") add(roofs, rawLevel, element.id);
+    if (isRoof) add(roofs, rawLevel, element.id);
   }
 
   const result = new Map<string, StructuralLevelClassificationEvidence>();

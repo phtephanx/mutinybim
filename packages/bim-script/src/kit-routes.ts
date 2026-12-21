@@ -72,6 +72,8 @@ export interface RouteSpec {
   readonly size: RunSize;
   /** The run's system; created with this kind and name when the model doesn't have it. */
   readonly system: RouteRun["system"];
+  /** Explicit outside wrap or inside liner. Pass null to model bare duct/pipe with no system-default insulation. */
+  readonly insulation?: RouteRun["insulation"] | null;
   /** Centreline height above the level. Absent: the height of what the route starts or ends on. */
   readonly height?: Measure;
   /** For a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan. */
@@ -185,6 +187,7 @@ function command(ctx: ScriptContext, spec: RouteSpec, overrides: Partial<RouteRu
     domain: spec.domain,
     size: spec.size,
     system: spec.system,
+    ...(spec.insulation !== undefined ? { insulation: spec.insulation } : {}),
     points: spec.points.map((p, i) => ({ x: mm(p.x, `Point ${i + 1} x`), y: mm(p.y, `Point ${i + 1} y`), ...(p.height ? { elevationMm: mm(p.height, `Point ${i + 1} height`) } : {}) })),
     ...(spec.height ? { elevationMm: mm(spec.height, "Height") } : {}),
     ...(spec.from ? { from: spec.from } : {}),
@@ -320,7 +323,7 @@ function levelHeightMm(ctx: ScriptContext, levelId: string): number {
 }
 
 const ROUTE_OPTIONS = knownOptionKeys<RouteSpec>({
-  level: true, domain: true, size: true, system: true, height: true, points: true,
+  level: true, domain: true, size: true, system: true, insulation: true, height: true, points: true,
   from: true, to: true, riseStyle: true, capEnd: true, zone: true, fittings: true,
   slope: true, flow: true, pumped: true, turnAtStart: true, id: true,
 });

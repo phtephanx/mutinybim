@@ -300,10 +300,9 @@ function checkTravel(model: ModelState, spec: StraightMove, links: readonly Move
         if (span) spans.push(span);
       }
     }
-    if(!spans.length) continue;
-    spans.sort((a,b)=>a[0]-b[0]);
+    const span=spans.sort((a,b)=>a[0]-b[0])[0];
+    if(!span) continue;
     if(o.grade!=="exact" || moving.grade!=="exact"){
-      const span=spans[0]!;
       unresolved.push(id);
       unresolvedEvidence.push({obstacleId:id,reason:o.grade!=="exact"?o.reason:"moving-body-is-outer",
         earliestPossibleMm:span[0],possibleSpanMm:span});

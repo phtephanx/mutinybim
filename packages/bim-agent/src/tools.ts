@@ -4,6 +4,7 @@
 // host's BimToolHost and linked with an in-memory transport, so every call goes through the same tool code, approval
 // gate and model server an outside assistant would reach. This package adds no tool.
 
+import { isObject } from "./record";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ToolSpec } from "@permitzip/bim-ai";
@@ -37,9 +38,12 @@ function answerOf(result: unknown): ToolAnswer {
   const r = result as { content?: { type?: string; text?: string }[]; isError?: boolean; structuredContent?: unknown };
   const text = (r.content ?? []).map((c) => (c.type === "text" || c.text !== undefined ? c.text ?? "" : "")).join("\n");
   let body: Record<string, unknown> = { message: text };
-  if (r.structuredContent && typeof r.structuredContent === "object") body = r.structuredContent as Record<string, unknown>;
+  if (isObject(r.structuredContent)) body = r.structuredContent;
   else if (text.trimStart().startsWith("{")) {
-    try { body = JSON.parse(text) as Record<string, unknown>; } catch { /* words, not JSON */ }
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isObject(parsed)) body = parsed;
+    } catch { /* words, not JSON */ }
   }
   return { body, text, isError: r.isError === true };
 }
