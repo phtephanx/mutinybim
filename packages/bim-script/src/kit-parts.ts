@@ -7,6 +7,8 @@ import {
   activeServiceRegistry,
   builtinPartTypes,
   clearancePurposeTable,
+  connectorDomainSchema,
+  type ServiceConnector,
   PART_CATEGORIES,
   evaluateFormula,
   parseFormula,
@@ -380,7 +382,7 @@ export interface ConnectorOnFace {
   readonly id: string;
   readonly label: string;
   /** A connector domain the registry knows (duct, pipe, electrical, …). */
-  readonly domain: PartConnector["domain"];
+  readonly domain: Exclude<ServiceConnector, "none">;
   /** A system kind the registry knows. */
   readonly systemKind: PartConnector["systemKind"];
   /** `rect` takes width and height, `round` a diameter, `none` neither (a power point). */
@@ -1686,7 +1688,7 @@ export class PartBuilder {
     this.connectors.push({
       id: c.id,
       label: c.label,
-      domain: c.domain,
+      domain: connectorDomainSchema.parse(c.domain),
       systemKind: c.systemKind,
       position,
       direction: [...normal],

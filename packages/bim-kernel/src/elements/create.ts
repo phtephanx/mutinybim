@@ -196,7 +196,7 @@ type CreateElements = z.infer<(typeof createCommandSchemas)[1]>;
 type CreateHosted = z.infer<(typeof createCommandSchemas)[2]>;
 export type CreateCommand = CreateElement | CreateElements | CreateHosted;
 
-export const CREATE_COMMAND_TYPES: readonly string[] = ["create_element", "create_elements", "create_hosted"];
+export const CREATE_COMMAND_TYPES: readonly string[] = createCommandSchemas.map(schema => schema.shape.type.value);
 
 type DrawPlacement = CreateElement["placement"];
 type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm" | "sectionOutline">;

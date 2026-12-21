@@ -1,4 +1,6 @@
 import {
+  BOX_EDGE_ANCHORS,
+  PLACEMENT_ANCHORS_FEATURE,
   anchorInView,
   dimensionPoints,
   defaultTagStyleFor,
@@ -72,16 +74,28 @@ function paperBodyHit(poly: readonly Vec2[], p: Vec2): { inside: boolean; dist: 
   return { inside: insidePaper(poly, p), dist: best, closest }
 }
 
-function anchorsFor(kind: string): readonly AnchorName[] {
+/** A point-placed element's anchors: its insertion point, and in plan the middles of its plan box's four sides when the model server stores them. */
+function anchorsFor(kind: string, sides: boolean): readonly AnchorName[] {
   if (kind === 'run_segment' || kind === 'duct_segment' || kind === 'wall') return ['start', 'end', 'mid', 'edge_left', 'edge_right']
   if (kind === 'grid') return ['start', 'end', 'mid']
+  if (sides && (kind === 'component' || kind === 'column')) return ['insertion', ...BOX_EDGE_ANCHORS]
   return ['insertion']
 }
 
-const ANCHOR_WORDS: Record<AnchorName, string> = { start: 'end', end: 'end', mid: 'middle', center: 'centre', insertion: 'insertion point', edge_left: 'edge', edge_right: 'edge' }
+/**
+ * Whether a dimension in this view may snap to the sides of footings, columns and other point-placed parts. Only in plan:
+ * a section or elevation sees a side square to its cut at the part's centre. And only on a model server that stores such
+ * a dimension (`placement:anchors`); an older one refuses it, so the snap isn't offered there.
+ */
+export function sideSnapsIn(view: ViewElement, serverFeatures: readonly string[] | undefined): boolean {
+  if (view.viewType !== 'floor_plan' && view.viewType !== 'ceiling_plan') return false
+  return Boolean(serverFeatures?.includes(PLACEMENT_ANCHORS_FEATURE))
+}
+
+const ANCHOR_WORDS: Record<AnchorName, string> = { start: 'end', end: 'end', mid: 'middle', center: 'centre', insertion: 'insertion point', edge_left: 'edge', edge_right: 'edge', edge_minx: 'side', edge_maxx: 'side', edge_miny: 'side', edge_maxy: 'side' }
 
 /** Every point a dimension can follow in this drawing. */
-export function snapPoints(model: ModelState, view: ViewElement, items: readonly DrawingItem[], toPaper: (p: Vec2) => Vec2): SnapPoint[] {
+export function snapPoints(model: ModelState, view: ViewElement, items: readonly DrawingItem[], toPaper: (p: Vec2) => Vec2, options: { readonly serverFeatures?: readonly string[] } = {}): SnapPoint[] {
   const out: SnapPoint[] = []
   if (view.viewType === 'detail') {
     for (const item of items) {
@@ -94,9 +108,10 @@ export function snapPoints(model: ModelState, view: ViewElement, items: readonly
     }
     return out
   }
+  const sides = sideSnapsIn(view, options.serverFeatures)
   for (const el of viewLevelElements(model, view)) {
     if ('deleted' in el && el.deleted) continue
-    for (const anchor of anchorsFor(el.kind)) {
+    for (const anchor of anchorsFor(el.kind, sides)) {
       if (anchor === 'insertion' && !TAGGABLE.has(el.kind) && el.kind !== 'column') continue
       const at = anchorInView(model, view, { elementId: el.id, anchor })
       if (at) out.push({ ref: { elementId: el.id, anchor }, at: toPaper(at), label: `${el.kind.replace(/_/g, ' ')} ${ANCHOR_WORDS[anchor]}` })

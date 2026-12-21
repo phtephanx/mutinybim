@@ -194,3 +194,33 @@ export function areaConvexPieces(outline: readonly PlanPoint[], holes: ReadonlyA
   for (const o of open.values()) close(o, y);
   return pieces;
 }
+
+/** A simple outline extruded over an increasing interval along a common vertical axis. */
+export interface PlanPrism {
+  readonly outline: readonly PlanPoint[];
+  readonly fromMm: number;
+  readonly toMm: number;
+}
+
+/**
+ * Keep the portions of a prism outside the union of all cutters. Split only at
+ * actual changes of depth, then subtract all active outlines in the same pass
+ * so an intersection is removed once, independent of cutter order.
+ */
+export function subtractPlanPrisms(host: PlanPrism, cutters: readonly PlanPrism[]): PlanPrism[] {
+  const spans = cutters.filter((c) => c.fromMm < c.toMm && c.fromMm < host.toMm && c.toMm > host.fromMm);
+  const breaks = new Set([host.fromMm, host.toMm]);
+  for (const c of spans) {
+    breaks.add(Math.max(host.fromMm, c.fromMm));
+    breaks.add(Math.min(host.toMm, c.toMm));
+  }
+  const levels = [...breaks].sort((a, b) => a - b);
+  const out: PlanPrism[] = [];
+  for (let i = 1; i < levels.length; i++) {
+    const fromMm = levels[i - 1]!;
+    const toMm = levels[i]!;
+    const holes = spans.filter((c) => c.fromMm < toMm && c.toMm > fromMm).map((c) => c.outline);
+    for (const outline of areaConvexPieces(host.outline, holes)) out.push({ outline, fromMm, toMm });
+  }
+  return out;
+}

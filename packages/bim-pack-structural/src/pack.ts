@@ -37,6 +37,9 @@ import { anchorGeometryRule, anchorReviewRule } from "./anchorage-lint";
 import { STRUCTURAL_BODIES, pileLengthMm } from "./bodies";
 import { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_SYMBOLS } from "./detail-components";
 import { SIMPLE_BEAM_CALC } from "./calc";
+import { readFootingOutline, readFootingSteps } from "./footing-outline";
+import { readFootingButts } from "./footing-butt";
+import { footingButt } from "./bodies";
 import { FOOTING_BLOCK_DEPENDENCY, SPREAD_FOOTING_SHEET } from "./footing-sheet";
 import { RC_COLUMN_CALC } from "./rc-column";
 import { SPREAD_FOOTING_CALC } from "./spread-footing";
@@ -87,6 +90,60 @@ const PILE_LENGTH_RULE: RuleDef = {
       at: { level: ctx.levelNameOf(el), x_ft: el.position.x / 304.8, y_ft: el.position.y / 304.8, z_ft: 0 },
       message: "Set a positive length on this pile or its type. The pile is excluded from takeoff and blocks IFC export.",
     });
+  },
+};
+
+const FOOTING_OUTLINE_RULE: RuleDef = {
+  id: "struct.footing_outline_invalid",
+  version: 1,
+  pack: STRUCT_PACK_ID,
+  severity: "error",
+  title: "Footing with an outline that can't be used",
+  scope: "element",
+  kinds: ["component"],
+  reads: [],
+  run(ctx, el) {
+    if (el.kind !== "component" || (el.category !== "footing" && !el.classId?.startsWith("struct.footing") && el.classId !== "struct.pile_cap")) return;
+    const stated = readFootingOutline(el.values);
+    const steps = readFootingSteps(el.values);
+    const problem = stated.kind === "invalid" ? stated.reason : steps.kind === "invalid" ? steps.reason : null;
+    if (problem === null) return;
+    ctx.emit({
+      rule: "struct.footing_outline_invalid",
+      severity: "error",
+      elementIds: [el.id],
+      at: { level: ctx.levelNameOf(el), x_ft: el.position.x / 304.8, y_ft: el.position.y / 304.8, z_ft: 0 },
+      message: `The footing outline or steps can't be used: ${problem}. The footing has no body, area or volume until it is fixed.`.slice(0, 220),
+    });
+  },
+};
+
+/** A strip footing's link to a pad (`struct.footing_butts_to`) that is no longer usable: the pad is left out of the strip's geometry and the strip is drawn and counted without it. */
+const FOOTING_BUTT_INACTIVE_RULE: RuleDef = {
+  id: "struct.footing_butt_inactive",
+  version: 1,
+  pack: STRUCT_PACK_ID,
+  severity: "warning",
+  title: "Strip footing whose link to a pad no longer applies",
+  scope: "element",
+  kinds: ["component"],
+  // A pad deleted, lifted, stepped or reshaped changes the answer for a strip nowhere near the edit.
+  reads: ["component", "level"],
+  run(ctx, el) {
+    if (el.kind !== "component" || el.category !== "footing") return;
+    const stated = readFootingButts(el.values);
+    if (stated.kind === "none") return;
+    const at = { level: ctx.levelNameOf(el), x_ft: el.position.x / 304.8, y_ft: el.position.y / 304.8, z_ft: 0 };
+    if (stated.kind === "invalid") {
+      ctx.emit({ rule: "struct.footing_butt_inactive", severity: "warning", elementIds: [el.id], at, message: `The strip's butt-to list can't be used: ${stated.reason}. It is drawn and counted whole.`.slice(0, 220) });
+      return;
+    }
+    const butt = footingButt(ctx.model.elements as never, el);
+    const label = (id: string) => { const e = ctx.model.elements[id as keyof typeof ctx.model.elements]; const m = e && "values" in e ? (e.values as Record<string, unknown> | undefined)?.mark : undefined; return typeof m === "string" && m ? m : id; };
+    const reasons = butt ? butt.inactive.map((i) => `${label(i.id)}: ${i.reason}`) : [`it can't be worked out (no outline, thickness or level for the strip)`];
+    if (butt && butt.active.length === 0 && reasons.length === 0) reasons.push("the pads no longer overlap the strip");
+    if (reasons.length === 0) return;
+    ctx.emit({ rule: "struct.footing_butt_inactive", severity: "warning", elementIds: [el.id, ...stated.butts.pads.filter((id) => ctx.model.elements[id as keyof typeof ctx.model.elements])], at, message: `Left out of the strip's concrete — ${reasons.join("; ")}.`.slice(0, 220) });
   },
 };
 
@@ -163,7 +220,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(ELEMENT_KIND_POINT, [COLUMN_HEAD_CONTACT_ROW]),
   contribute(COMMAND_POINT, [COLUMN_HEAD_CONTACT_COMMAND]),
   contribute(SECTION_PARAMETER_POINT, [STRUCT_SECTION_PARAMETER]),
-  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE]),
+  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE, FOOTING_OUTLINE_RULE, FOOTING_BUTT_INACTIVE_RULE]),
   contribute(CALC_POINT, [SIMPLE_BEAM_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC]),
   contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET]),
   contribute(BLOCK_DEPENDENCY_POINT, [FOOTING_BLOCK_DEPENDENCY]),

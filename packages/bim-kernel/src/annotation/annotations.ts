@@ -54,7 +54,13 @@ import { AXES_3D, anchor3dInView, anchor3dPointSchema, anchor3dSchema, dimension
 
 // ── Specs (stored on drawing items) ──────────────────────────────────────────
 
-export const ANCHORS = ["start", "end", "mid", "center", "insertion", "edge_left", "edge_right"] as const;
+/**
+ * `edge_minx`, `edge_maxx`, `edge_miny`, `edge_maxy`: the middle of one side of a point-placed element's plan box
+ * (a footing, a pedestal, a column), in the element's own turned axes. A dimension to one follows the footing when it
+ * moves, resizes or turns. Elements with no plan box (and lines) have none and read as orphaned.
+ */
+export const BOX_EDGE_ANCHORS = ["edge_minx", "edge_maxx", "edge_miny", "edge_maxy"] as const;
+export const ANCHORS = ["start", "end", "mid", "center", "insertion", "edge_left", "edge_right", ...BOX_EDGE_ANCHORS] as const;
 export type AnchorName = (typeof ANCHORS)[number];
 
 /** A point on an element (or on another drawing item in the same view), resolved at draw time. */
@@ -477,10 +483,24 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
   }
 }
 
+/** The middle of one side of a point-placed element's plan box, or null when it has none. */
+function boxEdgeAnchor(model: Pick<ModelState, "elements">, el: BimElement, anchor: AnchorName): Point3 | null {
+  if (el.kind !== "component" && el.kind !== "column") return null;
+  const centre = pointOf(model, el);
+  if (!centre) return null;
+  const turn = ((el.kind === "component" ? el.rotationDeg : el.placement?.kind === "point" ? el.placement.rotationDeg : 0) * Math.PI) / 180;
+  const half = anchor === "edge_minx" || anchor === "edge_maxx" ? el.size.x / 2 : el.size.y / 2;
+  const local = anchor === "edge_minx" ? { x: -half, y: 0 } : anchor === "edge_maxx" ? { x: half, y: 0 } : anchor === "edge_miny" ? { x: 0, y: -half } : { x: 0, y: half };
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  return { x: centre.x + local.x * c - local.y * s, y: centre.y + local.x * s + local.y * c, z: centre.z };
+}
+
 /** A 3D anchor on a model element, or null when the element is gone or has no such point. */
 export function modelAnchor(model: Pick<ModelState, "elements">, ref: AnchorRef): Point3 | null {
   const el = model.elements[ref.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
+  if ((BOX_EDGE_ANCHORS as readonly string[]).includes(ref.anchor)) return boxEdgeAnchor(model, el, ref.anchor);
   const line = lineOf(model, el);
   if (line) {
     const [a, b] = line;

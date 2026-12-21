@@ -2,6 +2,7 @@
 import { straightBarMat } from "@permitzip/bim-pack-structural";
 import { measure } from "@permitzip/bim-units";
 import type { Command, ModelState, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { FOOTING_BUTTS_KEY, FOOTING_JOINED_KEY, FOOTING_OUTLINE_KEY, FOOTING_STEPS_KEY, buttsText, outlineText, stepsText } from "@permitzip/bim-pack-structural";
 
 /**
  * S-505: footings of every kind drawn at their thickness, read from the takeoff.
@@ -16,6 +17,23 @@ import type { Command, ModelState, ScheduleDefinitionV2 } from "@permitzip/bim-k
  * - FB-S1: a 32 ft strip footing, 2 ft wide, 12 in. thick (`struct.footing`).
  * - FB-T1: a 12 × 4 ft footing turned 30°, 18 in. thick, its top 2 ft lower
  *   (`struct.footing`): the turn and the step down carry into the section.
+ *
+ * - FB-L1: an L-shaped footing, 12 × 10 ft overall, 18 in. thick (`struct.footing`),
+ *   the footprint two overlapping rectangles join into (`building.joinFootings`).
+ *   Its outline is stored on the footing (`struct.footing_outline`), so its plan,
+ *   3D body, section cut and takeoff follow the L: 72 sq ft, not the 120 sq ft of
+ *   its bounding rectangle.
+ *
+ * - FB-J1: a 10 × 4 ft footing joined from an 18 in. footing and a 24 in. one at the
+ *   same top: its bottom steps down (`struct.footing_steps`). The 24 in. stretch is
+ *   24 sq ft and the other 16 sq ft are 18 in., so its concrete is 40 sq ft × 18 in. plus
+ *   24 sq ft × 6 in. (no single thickness), and its section shows the step.
+ *
+ * - FB-P2 and FB-S2: a 6 × 6 ft pad, 24 in. thick, and a 20 × 2 ft strip, 12 in. thick, that
+ *   runs into it from the east, linked with `building.buttFooting` (`struct.footing_butts_to`).
+ *   They stay two footings with their own marks and rows; the strip's body and concrete leave
+ *   out its 4 sq ft (2 × 2 ft) under the pad, so the pair is 36 sq ft × 24 in. plus 36 sq ft × 12 in. and
+ *   nothing is counted twice. Move or re-thicken the pad and the strip's end follows.
  *
  * A footing of the general class with no thickness has no body, as before
  * (the `footing-concrete-volume` example shows its blank volume).
@@ -39,7 +57,7 @@ export const FOOTING_BODIES_PLAN_VIEW = "view-s505-plan";
 export const FOOTING_BODIES_SECTION_VIEW = "view-s505-section";
 export const FOOTING_BODIES_CROSS_SECTION_VIEW = "view-s505-cross-section";
 export const FOOTING_BODIES_SCHEDULE_VIEW = "view-s505-footing-concrete";
-export const FOOTING_BODY_IDS: readonly string[] = ["s505-pad", "s505-strip", "s505-turned"];
+export const FOOTING_BODY_IDS: readonly string[] = ["s505-pad", "s505-strip", "s505-turned", "s505-lshape", "s505-stepped", "s505-butt-pad", "s505-butt-strip"];
 
 // Synthetic geometry in FB-P1 for inspecting individual bar solids and their plan outlines.
 const mm = (n: number) => measure("length", n, "mm");
@@ -70,7 +88,7 @@ export const FOOTING_CONCRETE_SCHEDULE: ScheduleDefinitionV2 = {
 
 /** The three footings below Level 1, their tops 8 in. below it (FB-T1's 2 ft lower still). */
 export function showcaseFootingBodies(): readonly Command[] {
-  const footing = (id: string, mark: string, classId: string, x: number, y: number, w: number, d: number, thicknessIn: number, topIn = -8, rotationDeg = 0): Command => ({
+  const footing = (id: string, mark: string, classId: string, x: number, y: number, w: number, d: number, thicknessIn: number, topIn = -8, rotationDeg = 0, extra: Record<string, string> = {}): Command => ({
     type: "create_element",
     elementId: id,
     levelId: "L1",
@@ -80,13 +98,31 @@ export function showcaseFootingBodies(): readonly Command[] {
     placement: { kind: "point", position: at(x, y), ...(rotationDeg ? { rotationDeg } : {}) },
     baseOffsetMm: Math.round(topIn * IN),
     size: { widthMm: Math.round(w * FT), depthMm: Math.round(d * FT) },
-    values: { mark, "material.id": "architecture.concrete_slab", "struct.footing_thickness_mm": Math.round(thicknessIn * IN) },
+    values: { mark, "material.id": "architecture.concrete_slab", "struct.footing_thickness_mm": Math.round(thicknessIn * IN), ...extra },
   });
+  // Corners in the footing's own frame, from the middle of its 12 × 10 ft box: an L with a 4 ft leg.
+  const corners = [[-6, -5], [6, -5], [6, -1], [-2, -1], [-2, 5], [-6, 5]].map(([x, y]) => ({ x: x! * FT, y: y! * FT }));
+  const lShape = footing("s505-lshape", "FB-L1", "struct.footing", 76, 0, 12, 10, 18, -8, 0, { [FOOTING_OUTLINE_KEY]: outlineText(corners), [FOOTING_JOINED_KEY]: "FB-L1B" });
+  // Joined from a 6 × 4 ft footing 18 in. thick and a 6 × 4 ft one 24 in. thick that overlap by 2 ft: 10 × 4 ft in all, the
+  // deeper one on the east. Corners in its own frame, from the middle of its 10 × 4 ft box.
+  const slab = (x0: number, x1: number) => [{ x: x0 * FT, y: -2 * FT }, { x: x1 * FT, y: -2 * FT }, { x: x1 * FT, y: 2 * FT }, { x: x0 * FT, y: 2 * FT }];
+  const stepped = footing("s505-stepped", "FB-J1", "struct.footing", 100, 0, 10, 4, 24, -8, 0, {
+    [FOOTING_OUTLINE_KEY]: outlineText(slab(-5, 5)),
+    [FOOTING_JOINED_KEY]: "FB-J1B",
+    [FOOTING_STEPS_KEY]: stepsText([{ thicknessMm: Math.round(18 * IN), outlines: [slab(-5, 5)] }, { thicknessMm: Math.round(24 * IN), outlines: [slab(-1, 5)] }]),
+  });
+  // A pad and a strip that runs into it, linked: the strip is x = 131..151 ft, the pad x = 127..133 ft.
+  const buttPad = footing("s505-butt-pad", "FB-P2", "struct.footing", 130, 0, 6, 6, 24);
+  const buttStrip = footing("s505-butt-strip", "FB-S2", "struct.footing", 141, 0, 20, 2, 12, -8, 0, { [FOOTING_BUTTS_KEY]: buttsText({ pads: ["s505-butt-pad"], tolMm: 1 }) });
   return [
     ...padBars,
     footing("s505-pad", "FB-P1", "struct.footing_pad", 0, 0, 6, 6, 24),
     footing("s505-strip", "FB-S1", "struct.footing", 26, 0, 32, 2, 12),
     footing("s505-turned", "FB-T1", "struct.footing", 52, 0, 12, 4, 18, -32, 30),
+    lShape,
+    stepped,
+    buttPad,
+    buttStrip,
   ];
 }
 
@@ -102,7 +138,7 @@ export function showcaseFootingBodiesSheet(model: ModelState): readonly Command[
       viewId: FOOTING_BODIES_PLAN_VIEW,
       name: "Footing bodies plan",
       viewType: "floor_plan",
-      crop: { min: at(-8, -10), max: at(64, 10) },
+      crop: { min: at(-8, -10), max: at(156, 10) },
       props: { level: "Level 1", scale: 96, discipline: "structure", groupDisplay: show },
     },
     {
@@ -110,13 +146,13 @@ export function showcaseFootingBodiesSheet(model: ModelState): readonly Command[
       viewId: FOOTING_BODIES_SECTION_VIEW,
       name: "Section through the footings",
       viewType: "section",
-      crop: { min: { x: 0, y: -5 * FT }, max: { x: 72 * FT, y: 2 * FT } },
+      crop: { min: { x: 0, y: -5 * FT }, max: { x: 162 * FT, y: 2 * FT } },
       props: {
         scale: 96,
         discipline: "structure",
         groupDisplay: show,
         // West to east along the footings' centreline, looking north.
-        section: { start: at(-6, 0), end: at(64, 0), depthMm: 3 * FT, direction: 1, referencingViewId: FOOTING_BODIES_PLAN_VIEW, showInDisciplines: ["structure"] },
+        section: { start: at(-6, 0), end: at(152, 0), depthMm: 3 * FT, direction: 1, referencingViewId: FOOTING_BODIES_PLAN_VIEW, showInDisciplines: ["structure"] },
       },
     },
     {
@@ -135,10 +171,10 @@ export function showcaseFootingBodiesSheet(model: ModelState): readonly Command[
     },
     { type: "create_view", viewId: FOOTING_BODIES_SCHEDULE_VIEW, name: "Footing Concrete Takeoff", viewType: "schedule", props: { discipline: "structure", scheduleV2: FOOTING_CONCRETE_SCHEDULE } },
     { type: "create_sheet", sheetId: FOOTING_BODIES_SHEET, number: "S-505", name: "FOOTING BODIES AND CONCRETE TAKEOFF", discipline: "structure", group: "Structural", sortOrder: 361 },
-    { type: "place_viewport", viewportId: "vp-s505-plan", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_PLAN_VIEW, center: { x: 220, y: 300 } },
-    { type: "place_viewport", viewportId: "vp-s505-section", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_SECTION_VIEW, center: { x: 220, y: 120 } },
-    { type: "place_viewport", viewportId: "vp-s505-cross-section", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_CROSS_SECTION_VIEW, center: { x: 580, y: 120 } },
-    { type: "place_viewport", viewportId: "vp-s505-schedule", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_SCHEDULE_VIEW, center: { x: 580, y: 300 } },
+    { type: "place_viewport", viewportId: "vp-s505-plan", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_PLAN_VIEW, center: { x: 305, y: 300 } },
+    { type: "place_viewport", viewportId: "vp-s505-section", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_SECTION_VIEW, center: { x: 305, y: 120 } },
+    { type: "place_viewport", viewportId: "vp-s505-cross-section", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_CROSS_SECTION_VIEW, center: { x: 679, y: 120 } },
+    { type: "place_viewport", viewportId: "vp-s505-schedule", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_SCHEDULE_VIEW, center: { x: 679, y: 300 } },
     {
       type: "create_text_note",
       itemId: "note-s505-basis",
@@ -151,7 +187,10 @@ export function showcaseFootingBodiesSheet(model: ModelState): readonly Command[
         { runs: [{ text: "1. EVERY FOOTING IS DRAWN AND MEASURED AS ITS PLAN SIZE × ITS THICKNESS BELOW ITS TOP OF FOOTING, FROM ITS OWN THICKNESS OR ITS TYPE'S." }] },
         { runs: [{ text: "2. A PAD FOOTING WITH NO THICKNESS IS DRAWN AT 18 IN. ANY OTHER FOOTING WITH NONE HAS NO BODY AND NO VOLUME: ITS CELL STAYS BLANK." }] },
         { runs: [{ text: "3. A FOOTING BROUGHT IN FROM ANOTHER TOOL'S IFC FILE COMES IN AS ITS FILE'S LEVEL BLOCK, WITH THE FILE'S DEPTH AS ITS THICKNESS. A STEPPED, SLOPED OR NOTCHED ONE STAYS LINKED." }] },
-        { runs: [{ text: "4. SYNTHETIC DEMONSTRATION FOOTINGS, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: "4. FB-L1 IS AN L-SHAPED FOOTING: ITS AREA AND VOLUME ARE THE L'S, NOT ITS BOUNDING RECTANGLE'S. TWO OVERLAPPING FOOTINGS JOIN INTO ONE ONLY BY AN EXPLICIT JOIN." }] },
+        { runs: [{ text: "5. FB-J1 JOINS AN 18 IN. FOOTING TO A 24 IN. ONE AT THE SAME TOP: ITS BOTTOM STEPS. EACH DEPTH KEEPS ITS OWN AREA, THE OVERLAP IS COUNTED ONCE AT THE DEEPER DEPTH, AND NO SINGLE THICKNESS IS INVENTED." }] },
+        { runs: [{ text: "6. FB-S2 IS A STRIP LINKED TO THE PAD FB-P2: THEY STAY TWO FOOTINGS WITH THEIR OWN MARKS AND ROWS, THE STRIP'S CONCRETE LEAVES OUT THE PART UNDER THE PAD, AND THE LINK STATES NOTHING ABOUT LOAD TRANSFER." }] },
+        { runs: [{ text: "7. SYNTHETIC DEMONSTRATION FOOTINGS, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

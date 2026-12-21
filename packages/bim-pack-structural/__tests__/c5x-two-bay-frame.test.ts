@@ -111,7 +111,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(addedBy(SPACE_USE_RATE_VALUE_POINT, (r) => r.useId)).toEqual(["office_space", "corridor", "retail_sales", "storage"]);
     expect(addedBy(NETWORK_ADAPTER_POINT, (r) => r.id)).toEqual(["struct.load_path"]);
     expect(addedBy(PARAMETER_SET_POINT, (r) => r.id)).toEqual(["struct.framing"]);
-    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_on_beam", "struct.column_head_contact", "struct.pile_length_required", "struct.anchor_assembly_geometry", "struct.anchor_assembly_review"]);
+    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_on_beam", "struct.column_head_contact", "struct.pile_length_required", "struct.anchor_assembly_geometry", "struct.anchor_assembly_review", "struct.footing_outline_invalid", "struct.footing_butt_inactive"]);
     expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam", "struct.prestressed_member", "struct.spread_footing", "struct.wall_footing", "struct.rc_column"]);
     expect(addedBy(CALC_SHEET_POINT, (r) => r.id)).toEqual(["struct.prestressed_member", "struct.spread_footing"]);
     // The beam class is the pack's own since round 14 (first-party, so built-in in a host that installs it); the electrical adapter is still there.

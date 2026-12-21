@@ -124,6 +124,10 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
     case "endAttachments.start":
     case "endAttachments.end":
       return el.kind === "wall" ? canonicalJson(el.endAttachments?.[field === "endAttachments.start" ? "start" : "end"] ?? null) : undefined;
+    case "anchor":
+      return el.kind === "component" ? canonicalJson(el.anchor ?? null) : undefined;
+    case "supports":
+      return el.kind === "component" ? canonicalJson(el.supports ?? []) : undefined;
     case "coefficientOverride.c":
       return el.kind === "run_fitting" ? el.coefficientOverride?.c ?? "none" : undefined;
     case "design":

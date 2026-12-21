@@ -1,3 +1,4 @@
+import { readFootingOutline } from "./footing-outline";
 import { elementsOfKind, kindsWrittenSince, paramValue } from "@permitzip/bim-kernel";
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
 import type { BimElement, ElementId, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
@@ -83,6 +84,8 @@ export interface FrameFooting {
   readonly rotationDeg: number;
   /** Top of footing, mm. */
   readonly topZMm: number;
+  /** A stated polygon footprint (`struct.footing_outline`), in the footing's own frame; absent for a plain rectangle. */
+  readonly outline?: readonly Vec2[];
 }
 
 export interface FrameDeck {
@@ -219,7 +222,8 @@ function readFooting(placementOf: PlacementOf, k: ComponentElement): FrameFootin
   const at = placementOf(k);
   const p = at?.p;
   if (!at || p?.kind !== "point") return null;
-  return { id: k.id, label: nameOf(k, k.typeName || k.id), levelId: p.levelId, position: k.position, size: k.size, rotationDeg: k.rotationDeg, topZMm: at.z0 + p.offsetMm };
+  const stated = readFootingOutline(k.values);
+  return { id: k.id, label: nameOf(k, k.typeName || k.id), levelId: p.levelId, position: k.position, size: k.size, rotationDeg: k.rotationDeg, topZMm: at.z0 + p.offsetMm, ...(stated.kind === "ok" ? { outline: stated.points } : {}) };
 }
 
 function read(elements: Elements): Frame {

@@ -11,8 +11,8 @@ import { BATCH_5C, type Row } from "./c6x-batch-5c-rules";
 /** Built-in rules added after batch 5c, in their own group (round 9 J9, rank 1250): they run after the typicals and change no 5c rule. */
 const ADDED_AFTER_5C = ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch", "drain-over-drainage-units", "sewer-walk"];
 
-/** Add-on rules added in round 14: Mechanical's two route checks (run in its systems group, after its makeup air check) and Structural's footing check (Structural became first-party, so it runs in every model, last). */
-const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct.footing_unsupported", "struct.column_head_contact", "struct.pile_length_required"];
+/** Add-on rules added in round 14: Mechanical's two route checks (run in its systems group, after its makeup air check) and Structural's footing checks (Structural became first-party, so it runs in every model, last). */
+const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct.footing_unsupported", "struct.column_head_contact", "struct.pile_length_required", "struct.footing_outline_invalid", "struct.footing_butt_inactive"];
 /** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs). */
 const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs", "duct-tap-overhang"];
 
@@ -215,7 +215,7 @@ describe("c6x-lint-order", () => {
     const ids = activeLintRules().map((r) => r.id);
     const tempering = ids.indexOf("makeup-air-tempering-unknown");
     expect(ids.slice(tempering + 1, tempering + 3)).toEqual(["duct-rated-crossing", "duct-ceiling-clearance"]);
-    expect(ids.slice(-(3 + ADDED_STRUCTURE_1226.length + ADDED_ANCHOR_ASSEMBLY.length + ADDED_CIVIL.length))).toEqual(["struct.footing_unsupported", ...ADDED_STRUCTURE_1226, "struct.column_head_contact", "struct.pile_length_required", ...ADDED_ANCHOR_ASSEMBLY, ...ADDED_CIVIL]);
+    expect(ids.slice(-(5 + ADDED_STRUCTURE_1226.length + ADDED_ANCHOR_ASSEMBLY.length + ADDED_CIVIL.length))).toEqual(["struct.footing_unsupported", ...ADDED_STRUCTURE_1226, "struct.column_head_contact", "struct.pile_length_required", ...ADDED_ANCHOR_ASSEMBLY, "struct.footing_outline_invalid", "struct.footing_butt_inactive", ...ADDED_CIVIL]);
   });
 
   it("runs the junction rules together after the envelope group", () => {

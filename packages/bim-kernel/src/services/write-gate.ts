@@ -4,7 +4,7 @@ import { legacyLinkShape, type ServiceLink } from "../connections/types";
 import { LEGACY_PART_CONNECTOR_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, storedFormulas, type PartConnector } from "../parts";
 import type { BimElement, ElementId, PartTypeElement } from "../types";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "../part-model/formula";
-import { activeServiceRegistry, connectorDomainIds, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
+import { activeServiceRegistry, connectorDomainIds, isBearingPort, isMemberPort, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
 import { peerReads } from "../elements/feature";
 import { CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, LINKS_DESIGN_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
 import { BUILTIN_CONNECTOR_IDS, BUILTIN_SERVICES, BUILTIN_SYSTEM_KIND_IDS } from "./builtin";
@@ -67,6 +67,7 @@ function servicesOf(el: BimElement | undefined, out: Map<string, View>): void {
     case "part_type": {
       const reg = el.definition.source.kind === "builtin" ? registryInForce() : null;
       for (const c of el.definition.connectors) {
+        if (isBearingPort(c, registryInForce())) continue;
         if (reg && !reg.rows.some((r) => r.asSystem && r.connector === c.domain)) continue;
         out.set(c.systemKind, "system");
       }
@@ -176,6 +177,20 @@ export function downgradeShippedBuiltinEndTypes(typeId: string, def: Extract<Bim
   };
 }
 
+/** Validate member service identity on both new connectors and new joins of stored connectors.
+ * A routed member service from another pack must match its own domain too. */
+export function memberPortRefusal(
+  port: { readonly domain: string; readonly systemKind?: string; readonly shape?: string },
+  registry?: ServiceRegistry,
+): string | null {
+  if (!isMemberPort(port)) return null;
+  const services = registry ?? registryInForce();
+  if (isBearingPort(port, services)) return null;
+  const row = port.systemKind ? services.byId.get(port.systemKind) : undefined;
+  if (row?.connector === "member" && row.asSystem) return null;
+  return `A member connector can't use "${port.systemKind ?? ""}". Enable the add-on for its bearing service and use a face with shape "none".`;
+}
+
 /** A part type's connectors this command added or changed: their domain must be drawable, and new `values` / `endType` / `role` / `openAsDesigned` need the peer to read them. Shipped starter/showcase types downgrade cleanly for older peers, matching `linkForPeer`. */
 function checkConnectors(working: Record<string, BimElement>, next: Extract<BimElement, { kind: "part_type" }>, prior: BimElement | undefined): void {
   const before = new Map<string, PartConnector>(prior?.kind === "part_type" ? prior.definition.connectors.map((c) => [c.id, c]) : []);
@@ -185,7 +200,15 @@ function checkConnectors(working: Record<string, BimElement>, next: Extract<BimE
   const downgraded = prior === undefined ? downgradeShippedBuiltinEndTypes(next.id, next.definition) : next.definition;
   for (const c of downgraded.connectors) {
     const was = before.get(c.id);
-    if (was?.domain !== c.domain && !domains.includes(c.domain)) {
+    const bearing = isBearingPort(c, registryInForce());
+    const changed = !was || was.domain !== c.domain || (isMemberPort(c) && !sameJson(was, c));
+    const memberProblem = changed && memberPortRefusal(c);
+    if (memberProblem) refuse("invalid_value", `${name} (${c.label}). ${memberProblem}`, [next.id]);
+    if (changed && bearing) {
+      const feature = serviceWriteFeature(c.systemKind, "system", registryInForce());
+      if (feature && !peerReadsServiceFeature(feature)) refuse("invalid_value", `${name}'s ${c.label} needs a newer model server`, [next.id]);
+    }
+    if (changed && !bearing && !domains.includes(c.domain)) {
       refuse("invalid_value", `${name}'s ${c.label} connects to "${c.domain}", which this version of the model can't draw. Use a duct, pipe or electrical connection`, [next.id]);
     }
     if (c.values !== undefined && !sameJson(c.values, was?.values) && !peerReadsServiceFeature(PARTS_CONNECTOR_VALUES_FEATURE)) {
@@ -319,7 +342,7 @@ export function partConnectorServiceProblems(
   def: {
     readonly familyName: string;
     readonly typeName: string;
-    readonly connectors: readonly { readonly id: string; readonly label: string; readonly domain: string; readonly systemKind: string }[];
+    readonly connectors: readonly { readonly id: string; readonly label: string; readonly domain: string; readonly systemKind: string; readonly shape?: string }[];
     readonly source?: { readonly kind?: string };
   },
   registry: ServiceRegistry = registryInForce(),
@@ -332,6 +355,12 @@ export function partConnectorServiceProblems(
   const isBuiltin = def.source?.kind === "builtin";
   for (const c of def.connectors) {
     const field = `connectors.${c.id}`;
+    const memberProblem = memberPortRefusal(c, registry);
+    if (memberProblem) {
+      issues.push({ field, message: memberProblem });
+      continue;
+    }
+    if (isBearingPort(c, registry)) continue;
     if (!domains.includes(c.domain)) {
       issues.push({
         field,

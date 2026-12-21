@@ -1737,8 +1737,20 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         // supplies a default depth. A fabricated depth becomes real concrete on re-import.
         const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
         const shape = parts?.length === 1 ? parts[0]?.shape : null;
-        if (shape?.form === "prism" && shape.z1 > shape.z0) {
-          body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: shape.z0 - offsetZ }, { x: el.size.x / 2, y: el.size.y / 2, z: shape.z1 - offsetZ });
+        const stepSlabs = parts && parts.length > 1 ? parts.map((x) => x.shape) : null;
+        if (stepSlabs && stepSlabs.every((sh) => sh.form === "prism" && sh.z1 > sh.z0)) {
+          // A footing drawn as several slabs (a stepped bottom, or a strip that butts to pads) is written as those slabs, in the footing's own frame.
+          const turn = (-el.rotationDeg * Math.PI) / 180;
+          const local = (q: { x: number; y: number }) => ({ x: (q.x - el.position.x) * Math.cos(turn) - (q.y - el.position.y) * Math.sin(turn), y: (q.x - el.position.x) * Math.sin(turn) + (q.y - el.position.y) * Math.cos(turn) });
+          body = geo.solids(stepSlabs.flatMap((sh) => (sh.form === "prism" ? [{ kind: "extrusion" as const, profile: sh.outline.map(local), z: sh.z0 - offsetZ, height: sh.z1 - sh.z0 }] : [])));
+        } else if (shape?.form === "prism" && shape.z1 > shape.z0) {
+          // A footing with a stated polygon footprint (`struct.footing_outline`), or a strip trimmed where it butts to pads
+          // (`struct.footing_butts_to`), is written as its drawn outline extruded, in the footing's own frame, never as its size box.
+          const polygonal = (typeof el.values?.["struct.footing_outline"] === "string" || typeof el.values?.["struct.footing_butts_to"] === "string") && shape.outline.length >= 3;
+          const turn = (-el.rotationDeg * Math.PI) / 180;
+          body = polygonal
+            ? geo.prism(shape.outline.map((p) => ({ x: (p.x - el.position.x) * Math.cos(turn) - (p.y - el.position.y) * Math.sin(turn), y: (p.x - el.position.x) * Math.sin(turn) + (p.y - el.position.y) * Math.cos(turn) })), shape.z0 - offsetZ, shape.z1 - shape.z0)
+            : geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: shape.z0 - offsetZ }, { x: el.size.x / 2, y: el.size.y / 2, z: shape.z1 - offsetZ });
         } else {
           warn(`${el.id}: this footing has no block to export. Check its thickness and class. The file keeps the footing without a body.`);
         }

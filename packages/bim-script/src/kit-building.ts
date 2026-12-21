@@ -4,6 +4,8 @@ export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from 
 import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
 import { componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
+import { buttFooting as buttFootingImpl, unbuttFooting as unbuttFootingImpl, type ButtFootingResult, type ButtFootingSpec, type UnbuttFootingResult, type UnbuttFootingSpec } from "./kit-footing-butt";
+import { joinFootings as joinFootingsImpl, type JoinFootingsResult, type JoinFootingsSpec } from "./kit-footing-join";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -141,7 +143,7 @@ import {
   DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
-import { straightBarMat, type RebarMatSpec, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
+import { straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly } from "@permitzip/bim-pack-thermal";
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
@@ -161,6 +163,7 @@ import { readCampusFootprints, scaffoldCampus } from "./kit-campus";
 export type { CampusFootprint, CampusFootprintReview, CampusScaffold, CampusFootprintReviewResult, CampusScaffoldResult } from "./kit-campus";
 import { existingLevel, levelOf } from "./levels";
 import { passageBottleneckEvidence } from "./passage-evidence";
+import { foundationAnchors } from "./kit-foundation-anchors";
 import { materialFlow } from "./kit-material-flow";
 import { pathOfTravel } from "./kit-path-of-travel";
 import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
@@ -2565,8 +2568,11 @@ export const building = {
     spec: {
       readonly level: string;
       readonly at: PlanPoint;
-      readonly width: Measure;
+      /** The rectangle's width; with `outline` it is not needed (the footing's size is the outline's bounding box). */
+      readonly width?: Measure;
       readonly depth?: Measure;
+      /** A simple polygon footprint (concave allowed) as corners relative to `at`, in the footing's frame, before `rotationDeg`. */
+      readonly outline?: readonly PlanPoint[];
       readonly thickness?: Measure;
       readonly rotationDeg?: number;
       readonly baseOffset?: Measure;
@@ -2579,11 +2585,24 @@ export const building = {
       readonly id?: string;
     },
   ): string {
-    const size = sizeMm({ width: spec.width, depth: spec.depth ?? spec.width });
+    let outlineValue: string | undefined;
+    let outlineSize: { widthMm: number; depthMm: number } | undefined;
+    if (spec.outline) {
+      if (spec.width !== undefined || spec.depth !== undefined) throw new Error("A footing with an outline takes its size from the outline. Leave width and depth out.");
+      const corners = spec.outline.map((p, i) => ({ x: mm(p.x, `Footing outline corner ${i + 1} x`), y: mm(p.y, `Footing outline corner ${i + 1} y`) }));
+      const problem = outlineProblem(corners);
+      if (problem) throw new Error(`This footing outline can't be used: ${problem}. Give 3 or more corners of a simple polygon (no crossing edges, no repeated corners, some area).`);
+      outlineValue = outlineText(corners);
+      const xs = corners.map((c) => c.x);
+      const ys = corners.map((c) => c.y);
+      outlineSize = { widthMm: Math.max(...xs) - Math.min(...xs), depthMm: Math.max(...ys) - Math.min(...ys) };
+    } else if (spec.width === undefined) throw new Error("A footing needs a width, or an outline of corners.");
+    const size = outlineSize ?? sizeMm({ width: spec.width!, depth: spec.depth ?? spec.width! });
     const mergedValues =
-      spec.material || spec.values || spec.thickness || spec.mark
+      spec.material || spec.values || spec.thickness || spec.mark || outlineValue
         ? {
             ...(spec.values ?? {}),
+            ...(outlineValue ? { [FOOTING_OUTLINE_KEY]: outlineValue } : {}),
             ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
             ...(spec.thickness ? { "struct.footing_thickness_mm": mm(spec.thickness, "Footing thickness") } : {}),
             ...(spec.mark ? { mark: spec.mark } : {}),
@@ -2609,6 +2628,32 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /**
+   * Join two or more footings into one whose footprint is the exact union of theirs (concave and L shapes kept, never a bounding
+   * rectangle). An explicit operation: nothing is merged because footings overlap. Tops, bottoms and thickness must match within
+   * `tolerance` (default 1 mm); a class, type or material difference refuses unless `onConflict: "keepSurvivor"`; tags or
+   * dimensions on a footing that goes away refuse unless `annotations: "drop"`. The survivor (the first, or `survivor`) keeps its
+   * id, mark, tags and the columns that bear on it; the others are deleted and their marks recorded in `struct.footing_joined_from`.
+   * Returns the survivor's id, the absorbed ids, the exact area and the concrete volume counted once.
+   */
+  joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFootingsResult {
+    return joinFootingsImpl(ctx, spec);
+  },
+  /**
+   * Link a strip footing to the pad footings it runs into (`struct.footing_butts_to`): an explicit, reversible
+   * association, not a merge. Each footing keeps its own id, type, mark, tags and schedule row; the strip's body and
+   * concrete leave out the part under each pad (counted once, in the pad) and keep any part deeper than the pad's
+   * bottom. Editing a pad moves the strip's end. Tops must match within `tolerance` (default 1 mm, at most 50 mm);
+   * outlines must be convex and not stepped; no chains. States nothing about structural continuity. Returns the strip,
+   * every pad it now butts to, and its own area and concrete after the pads are taken out.
+   */
+  buttFooting(ctx: ScriptContext, spec: ButtFootingSpec): ButtFootingResult {
+    return buttFootingImpl(ctx, spec);
+  },
+  /** Release a strip footing from some or all of the pads it butts to; it is drawn and counted whole again. */
+  unbuttFooting(ctx: ScriptContext, spec: UnbuttFootingSpec): UnbuttFootingResult {
+    return unbuttFootingImpl(ctx, spec);
   },
   /** A round pile (`struct.pile`) of `diameter`, its top at `level` (plus optional `baseOffset`), running down by `length`; returns its id. */
   pile(
@@ -3875,6 +3920,8 @@ export const building = {
   deleteLoadTemplate(ctx: ScriptContext, key: string): void {
     ctx.edit({ type: "delete_catalog_entry", entryType: "load_template", name: key } as Command);
   },
+  /** Associative placement for footings: `anchor`, `unanchor`, `supports` and their reads (`supportedBy`, `foundationsOf`, `anchoredTo`, `anchorStatus`, `gridIntersection`). */
+  ...foundationAnchors,
 };
 
 export interface LoadTemplateItemSpec {

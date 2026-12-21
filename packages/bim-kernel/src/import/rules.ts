@@ -42,7 +42,7 @@ import { drawnWidth } from "../routing/pipe/geometry";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
-import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
+import { DEPTH_FIELD_OPTION, OUTLINE_PROPERTY_OPTION, footingBlock, statedOutlineBlock } from "./footing-block";
 import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT } from "./host-from-shape";
 import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
@@ -2803,6 +2803,38 @@ const component: ImportRuleDef = {
  * field its class names (`depthField`), where its body, quantity and export read it.
  */
 function footingRecord(p: ImportProduct, ctx: ImportRuleContext, level: Level, b: { readonly min: ImportPoint; readonly max: ImportPoint }): ImportRuleResult {
+  const upright = (q: ImportProduct) => (q.placement && q.placement.zAxis.z >= UPRIGHT_COS ? (Math.atan2(q.placement.xAxis.y, q.placement.xAxis.x) * 180) / Math.PI : null);
+  // A footing that states its own polygon outline and whose body is exactly that outline: native and editable. One that
+  // states none is judged as a block below, however its shape looks; a statement the body doesn't match is refused.
+  const outlineOption = ctx.options[OUTLINE_PROPERTY_OPTION];
+  if (typeof outlineOption === "string" && outlineOption.includes(".")) {
+    const dot = outlineOption.indexOf(".");
+    const stated = p.properties?.[outlineOption.slice(0, dot)]?.[outlineOption.slice(dot + 1)];
+    if (stated !== undefined && stated !== null && stated !== "") {
+      const drawn = statedOutlineBlock(p, stated, upright);
+      if ("reason" in drawn) return fail(drawn.reason);
+      const { origin: o, outline, depthMm, bottomZ, rotationDeg: turned } = drawn.block;
+      const xs = outline.map((c) => c.x);
+      const ys = outline.map((c) => c.y);
+      const position = roundPlan(o);
+      const rotation = Math.round(turned * 1000) / 1000;
+      const field = ctx.options[DEPTH_FIELD_OPTION];
+      const record = memberBase(ctx, p, level);
+      const polygonal: Component = {
+        ...record,
+        ...(typeof field === "string" ? { values: { ...record.values, [field]: steady(depthMm) } } : {}),
+        kind: "component",
+        category: "footing",
+        typeName: typeNameOf(p, nameOf(p)),
+        position,
+        // A footing with an outline keeps its outline's bounding box as its size, as the one that wrote it does.
+        size: { x: steady(Math.max(...xs) - Math.min(...xs)), y: steady(Math.max(...ys) - Math.min(...ys)) },
+        rotationDeg: rotation,
+        placement: { kind: "point", levelId: level.id, position, offsetMm: round(bottomZ + depthMm - level.elevationMm), rotationDeg: rotation },
+      };
+      return { ok: true, records: [polygonal] };
+    }
+  }
   const found = footingBlock(p, b.max.z - b.min.z, (q) => (q.placement && q.placement.zAxis.z >= UPRIGHT_COS ? (Math.atan2(q.placement.xAxis.y, q.placement.xAxis.x) * 180) / Math.PI : null));
   if ("reason" in found) return fail(found.reason);
   const { origin, size } = found.block;

@@ -5,7 +5,7 @@
  * mesh file. Two planters share one file; the sheet's table is read from the mesh file records; the objects keep
  * clear of the rest of the Showcase.
  */
-import { MESH_FILE_KIND, buildViewScene, encodeMeshFile, meshFileBodies, meshFileBodyOf, meshFileInfoOf, partMesh, validateModel, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { MESH_FILE_KIND, buildSheetSceneFor, buildViewScene, encodeMeshFile, meshFileBodies, meshFileBodyOf, meshFileInfoOf, partMesh, validateModel, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { IFC_MESH_PART_IDS, IFC_MESH_SHOWCASE_SHEET, IFC_MESH_X0, IFC_MESH_Y0 } from "../src/seed/showcase-ifc-mesh";
 
@@ -60,6 +60,22 @@ it("puts G-921 in the sheet list with the table of the meshes on it", () => {
   const rows = Reflect.get(Reflect.get(Reflect.get(Reflect.get(table ?? {}, "props") ?? {}, "scheduleV2") ?? {}, "source") ?? {}, "rows") as Record<string, string>[];
   expect(rows.map((r) => [r.mark, r.triangles])).toEqual([["PL-1", "12"], ["PL-2", "12"], ["BL-1", "8"]]);
   expect(rows[0]?.volume).toBe("0.399 m³");
+});
+
+it("leaves the mesh schedule clear of the section reference bubble", () => {
+  const { primitives } = buildSheetSceneFor(model, IFC_MESH_SHOWCASE_SHEET, { projectName: "Showcase" });
+  const heading = primitives.find(p => p.kind === "text" && p.text === "IMPORTED MESHES" && p.anchor === "middle");
+  if (heading?.kind !== "text") throw new Error("Missing mesh schedule title");
+  const table = primitives.filter(p => p.kind === "rect")
+    .filter(p => p.at.x < heading.at.x && p.at.x + p.size.x > heading.at.x && p.at.y < heading.at.y && p.at.y + p.size.y > heading.at.y)
+    .sort((a, b) => a.size.x - b.size.x)[0];
+  if (!table) throw new Error("Missing mesh schedule border");
+  const above = primitives.filter(p => p.kind === "circle")
+    .filter(p => p.at.y < heading.at.y && p.at.x + p.r > table.at.x && p.at.x - p.r < table.at.x + table.size.x);
+  expect(above).toHaveLength(1);
+  const [reference] = above;
+  if (!reference) throw new Error("Missing section reference");
+  expect(reference.at.y + reference.r).toBeLessThan(table.at.y);
 });
 
 it("keeps clear of the rest of the Showcase", () => {

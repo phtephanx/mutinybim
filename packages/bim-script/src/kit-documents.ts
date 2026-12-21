@@ -764,6 +764,8 @@ export interface DimensionInViewSpec {
   /** How far the dimension line sits from the measured points (on paper). */
   readonly offset?: Measure;
   readonly kind?: "linear" | "aligned";
+  /** Linear only: measure along the page's horizontal or vertical, whichever the line runs (a grid line to a footing's centre or edge, across the grid). Default: horizontal. */
+  readonly direction?: "horizontal" | "vertical";
   readonly id?: string;
 }
 
@@ -4767,7 +4769,7 @@ export const documents = {
         { x: mm(flat.from.x, "Dimension start x"), y: mm(flat.from.y, "Dimension start y") },
         { x: mm(flat.to.x, "Dimension end x"), y: mm(flat.to.y, "Dimension end y") },
       ],
-      dim: { kind: flat.kind ?? "aligned", offsetMm: flat.offset ? mm(flat.offset, "Dimension offset") : -8, ...(flat.refs ? { refs: flat.refs } : {}) },
+      dim: { kind: flat.kind ?? "aligned", offsetMm: flat.offset ? mm(flat.offset, "Dimension offset") : -8, ...(flat.direction ? { direction: flat.direction } : {}), ...(flat.refs ? { refs: flat.refs } : {}) },
     });
     return itemId;
   },

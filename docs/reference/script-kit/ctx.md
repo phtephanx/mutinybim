@@ -594,7 +594,7 @@ Shows a value the script read or worked out to the agent: it comes back as `repo
 report(label: string, value: unknown): void
 ```
 
-Topics: report, see values, debug, print, inspect, what is in the model, level ids, return data
+Topics: report, AI summary, ai-summary-check, see values, debug, print, inspect, what is in the model, level ids, return data
 
 <details><summary>Example script</summary>
 
