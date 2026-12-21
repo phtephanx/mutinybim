@@ -1,7 +1,8 @@
 'use client'
 
 import { STUDIO_PRESETS, ThemeToggle, useStudioAppearance, type StudioPreset } from '@permitzip/bim-ui'
-import { Check, Palette } from 'lucide-react'
+import Check from 'lucide-react/icons/check'
+import Palette from 'lucide-react/icons/palette'
 import { Button } from '../../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
 

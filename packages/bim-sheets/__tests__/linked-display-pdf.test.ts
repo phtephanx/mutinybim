@@ -6,7 +6,7 @@
  * set to normal, gone when hidden. Our ductwork always prints in ink.
  */
 import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from "pdf-lib";
-import { TONE_GREY, buildSheetSceneFor, commandSchema, planCommit, referencePresetDisplay, type ModelState, type ReferenceDisplay, type ReferencePlan } from "@permitzip/bim-kernel";
+import { TEXT_TONE_GREY, TONE_GREY, buildSheetSceneFor, commandSchema, planCommit, referencePresetDisplay, sceneToSvg, type ModelState, type ReferenceDisplay, type ReferencePlan, type SheetScene } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { nodeNoteFonts } from "../src/pdf";
 import { renderSheetPdfWith } from "../src/pdf-core";
@@ -71,6 +71,14 @@ describe("printed PDF follows the view's linked model display", () => {
     const content = await print(sheet(referencePresetDisplay("underlay")));
     expect(content).toContain(stroke(TONE_GREY.screened));
     expect(content).not.toContain(stroke(TONE_GREY.halftone));
+  });
+
+  it("prints halftone text darker than halftone lines, the same on screen and on paper", async () => {
+    const scene: SheetScene = { ...buildSheetSceneFor(sheet(), "s-1", { projectName: "Linked display" }), primitives: [{ kind: "text", at: { x: 50, y: 50 }, text: "ROOM", size: 2, anchor: "start", tone: "halftone" }] };
+    const pdf = await renderSheetPdfWith(scene, { title: "M-101", modelRevision: scene.revision, snapshotSha256: "test", renderer: "test" }, null, nodeNoteFonts());
+    const grey = TEXT_TONE_GREY.halftone;
+    expect(await pageContent(pdf.bytes)).toContain(`${grey} ${grey} ${grey} rg`);
+    expect(sceneToSvg(scene)).toContain(`fill="#${Math.round(grey * 255).toString(16).repeat(3)}"`);
   });
 
   it("normal prints it in ink; hidden leaves it off the sheet", async () => {

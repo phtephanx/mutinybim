@@ -4,6 +4,7 @@ import type { Command } from "../../commands";
 import { asElementId, type ModelState } from "../../types";
 import { Chain } from "../command-chain";
 import { runLabel } from "../validate";
+import { ELEMENT_ID_MAX_LENGTH } from "../../ids";
 
 /**
  * `set_pipe_sizes` applies a set of pipe sizes to one system as a single
@@ -15,7 +16,7 @@ import { runLabel } from "../validate";
  * refuses the whole edit with the reason.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const pipeSizeCommandSchemas = [
   z.object({

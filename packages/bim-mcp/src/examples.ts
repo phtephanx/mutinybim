@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, elementValues, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import type { ScriptReport } from "@permitzip/bim-script";
@@ -31,7 +32,34 @@ export interface ExampleRun {
   readonly kinds: Readonly<Record<string, number>>;
   /** Results reported by the example during preview. */
   readonly report?: readonly ScriptReport[];
+  /** Files the approved apply exported (`ctx.export`): the local host writes each one and names its path. */
+  readonly exported?: readonly ExampleExportedFile[];
 }
+
+/** One file an example's apply exported, as `exported_files` reports it. */
+export interface ExampleExportedFile {
+  readonly label: string;
+  readonly target: string;
+  readonly fileName: string;
+  readonly mime: string;
+  readonly sizeBytes: number;
+  readonly filePath?: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+const exportedFiles = z.array(z.object({
+  label: z.string(),
+  target: z.string(),
+  file_name: z.string(),
+  mime: z.string(),
+  size_bytes: z.number(),
+  file_path: z.string().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+})).transform((files) => files.map((f): ExampleExportedFile => ({
+  label: f.label, target: f.target, fileName: f.file_name, mime: f.mime, sizeBytes: f.size_bytes,
+  ...(f.file_path ? { filePath: f.file_path } : {}),
+  ...(f.metadata ? { metadata: f.metadata } : {}),
+})));
 
 export class ExampleRunError extends Error {
   constructor(stage: string, body: unknown) {
@@ -44,11 +72,43 @@ type Body = Record<string, unknown>;
 
 const body = z.record(z.string(), z.unknown());
 
-export async function callCore(client: Client, name: string, args: Body): Promise<Body> {
-  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 180000 });
+const CORE_TIMEOUT_MS = 180_000;
+
+export async function callCore(client: Client, name: string, args: Body, timeout = CORE_TIMEOUT_MS): Promise<Body> {
+  const result = await client.callTool({ name, arguments: args }, undefined, { timeout });
   const first = Array.isArray(result.content) ? result.content[0] : null;
   if (result.isError || first?.type !== "text") return { status: "refused", message: `${name} refused. Check your model, options and access.` };
   return first.text.trimStart().startsWith("{") ? body.parse(JSON.parse(first.text)) : { status: "refused", message: first.text };
+}
+
+/** A pending apply is still running on this connection. Follow only its exact receipt, within one RPC budget. */
+async function applyAndWait(client: Client, args: Body): Promise<Body> {
+  const deadline = performance.now() + CORE_TIMEOUT_MS;
+  let id: string | undefined;
+  const unconfirmed = (): Body => ({
+    status: "pending", ...(id ? { apply_id: id } : {}),
+    message: "The save could not be confirmed. Check the model and approvals before trying again.",
+  });
+  for (;;) {
+    // Limit the request rate even if a host immediately returns pending.
+    if (id) await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, deadline - performance.now()))));
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) return unconfirmed();
+    let result: Body;
+    try {
+      result = await callCore(client, "bim_apply_output", args, remaining);
+    } catch (error) {
+      if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) return unconfirmed();
+      throw error;
+    }
+    if (result.status !== "pending" && result.status !== "saved") return result;
+    if (id && result.apply_id !== id) return unconfirmed();
+    if (result.model_id !== undefined && result.model_id !== args.model_id) return unconfirmed();
+    if (result.landed_on !== undefined && body.safeParse(result.landed_on).data?.model_id !== args.model_id) return unconfirmed();
+    if (result.status === "saved") return result;
+    if (typeof result.apply_id !== "string" || !result.apply_id.trim()) return unconfirmed();
+    id = result.apply_id;
+  }
 }
 
 /** The reads a script declares in its defineScript call (the runner runs a script only with its own reads). */
@@ -72,7 +132,7 @@ export async function runExample(source: string, options: { readonly repoRoot: s
 )): Promise<ExampleRun> {
   const modelId = options.modelId ?? "example";
   const start = typeof options.start === "object" ? options.start : options.start === "showcase"
-    ? createShowcaseDemoModel(modelId)
+    ? copyOfShowcase(modelId)
     : options.start === "starter"
       ? starterModel(modelId)
       : { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -90,6 +150,7 @@ export async function runExample(source: string, options: { readonly repoRoot: s
   const savedPartIds = run.stage === "bim_save_part_type"
     ? z.array(z.object({ type_id: z.string() })).min(1).parse(run.applied?.parts).map(part => part.type_id)
     : undefined;
+  const exported = run.applied?.exported_files === undefined ? [] : exportedFiles.parse(run.applied.exported_files);
   return {
     ...(savedPartIds ? { savedPartIds } : {}),
     label: String(run.preview?.label ?? (savedPartIds ? "Saved to temporary example library" : "")),
@@ -97,6 +158,7 @@ export async function runExample(source: string, options: { readonly repoRoot: s
     model,
     kinds,
     ...(previewReport && (reported || previewReport.length > 0) ? { report: previewReport } : {}),
+    ...(exported.length ? { exported } : {}),
   };
 }
 
@@ -117,6 +179,8 @@ interface ScriptOptions {
   apply: boolean;
   values?: Readonly<Record<string, string | number | boolean>>;
   acceptReports?: boolean;
+  /** bim_run_script's `clashes` option, as an agent sends it (e.g. `{ scope: "touched", types: ["hard"] }`). */
+  clashes?: boolean | Readonly<Record<string, unknown>>;
   beforeApply?: () => void;
   /** Never infer permission to save a firm library script from a model apply. */
   partSaveAs?: { key: string; name: string; version: string };
@@ -126,6 +190,8 @@ interface ScriptOptions {
    * bundled once and every script still runs in a fresh capped process, as on a local tool server.
    */
   runner?: LocalHostOptions["runner"];
+  /** A rehearsal on a copy: apply only the exact output it previewed, and nothing that writes files or starts jobs. */
+  rehearsalOutputHash?: string;
 }
 
 export async function runConnectedScript(client: Client, model: { model_id: string; project_id?: string }, source: string, options: ScriptOptions): Promise<Omit<CoreToolRun, "model">> {
@@ -134,7 +200,7 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
   if (checked.status === "refused" || (Array.isArray(checked.findings) && checked.findings.length)) {
     return { ok: false, stage: "bim_check_output", checked, preview: null, applied: null };
   }
-  const preview = await callCore(client, "bim_run_script", { ...input, values: options.values });
+  const preview = await callCore(client, "bim_run_script", { ...input, values: options.values, ...(options.clashes !== undefined ? { clashes: options.clashes } : {}) });
   const ok = preview.status === "previewed" || (options.acceptReports === true && preview.status === "reported");
   if (!options.apply || preview.status !== "previewed") return { ok, stage: "bim_run_script", checked, preview, applied: null };
   const args = z.object({ args: body }).safeParse(preview.apply_with).data?.args;
@@ -143,6 +209,11 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
   const pinnedMain = args?.branch === "main" && preview.branch === null && !parseBranchModelId(model.model_id);
   if (!args || args.model_id !== model.model_id || (args.branch !== undefined && !pinnedMain)) {
     return { ok: false, stage: "bim_run_script", checked, preview: { status: "refused", message: "Preview target changed." }, applied: null };
+  }
+  // A rehearsal may only save the exact model change on its copy. Files and external jobs outlive the copy.
+  if (options.rehearsalOutputHash !== undefined &&
+      (args.output_hash !== options.rehearsalOutputHash || preview.export_manifest || preview.analysis_manifest)) {
+    return { ok: false, stage: "bim_run_script", checked, preview, applied: null };
   }
   if (preview.kind === "part_types") {
     const save = z.object({ tool: z.literal("bim_save_part_type") }).safeParse(preview.apply_with);
@@ -154,7 +225,7 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
     return { ok: applied.status === "saved", stage: "bim_save_part_type", checked, preview, applied };
   }
   options.beforeApply?.();
-  const applied = await callCore(client, "bim_apply_output", args);
+  const applied = await applyAndWait(client, args);
   return { ok: applied.status === "saved", stage: "bim_apply_output", checked, preview, applied };
 }
 

@@ -19,7 +19,7 @@ export function partViewCategory(model: Pick<ModelState, "elements">, el: BimEle
 
 /** The view switched this part's category off (Categories shown, or Visibility/Graphics). */
 export function partHiddenInView(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement): boolean {
-  if (el.kind !== "part" || partViewCategory(model, el) === null) return false;
+  if (el.kind !== "part") return false;
   return !elementLook(model, view, el).visible;
 }
 

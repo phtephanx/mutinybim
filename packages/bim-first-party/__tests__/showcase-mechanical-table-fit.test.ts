@@ -1,9 +1,27 @@
 /** @jest-environment node */
-import { buildSheetSceneFor } from "@permitzip/bim-kernel";
+import { blockHashInput, buildSheetSceneFor, executeCommand, renderFieldBlock } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 
 describe("Showcase mechanical schedules fit on the printed sheets", () => {
   const showcase = createShowcaseDemoModel("showcase-mechanical-table-fit");
+
+  it("tracks the second RTU-1 zone that the Level 1 block names and reprints its new name", () => {
+    const item = showcase.elements["blk-m301-zone-air"];
+    if (item?.kind !== "drawing_item" || !item.block) throw new Error("Missing M-301 air balance");
+    const before = renderFieldBlock(showcase, item.block);
+    expect(before.text).toContain("RTU-1 Level 2 Thermal & Vent Zone");
+    expect(before.dependsOn).toContain("zone-vent-rtu1");
+    expect(before.dependsOn).not.toContain("zone-thermal-dc-hall1");
+    const renamed = executeCommand(showcase, { type: "edit_zone", zoneId: "zone-vent-rtu1", name: "Upper Studio" });
+    if (!renamed.ok) throw new Error(renamed.error.message);
+    const after = renderFieldBlock(renamed.model, item.block);
+    expect(after.text).toContain("Upper Studio");
+    expect(after.text).not.toContain("RTU-1 Level 2 Thermal & Vent Zone");
+    expect(blockHashInput(after)).not.toBe(blockHashInput(before));
+    const scene = buildSheetSceneFor(renamed.model, "sheet-m301", { projectName: "Showcase" });
+    const printed = scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []).join(" ");
+    expect(printed).toContain("Upper Studio");
+  });
 
   for (const units of ["imperial", "metric"] as const) {
     const model = showcaseInUnits(showcase, units);
@@ -19,7 +37,14 @@ describe("Showcase mechanical schedules fit on the printed sheets", () => {
       const loads = scene.itemBounds?.["blk-m301-loads"];
       const coil = scene.itemBounds?.["blk-m301-psych"];
       const vent = scene.itemBounds?.["blk-m301-vent"];
-      if (!loads || !coil || !vent) throw new Error("Missing M-301 schedule bounds");
+      const balance = scene.itemBounds?.["blk-m301-zone-air"];
+      if (!loads || !coil || !vent || !balance) throw new Error("Missing M-301 schedule bounds");
+      expect(vent.y + vent.h).toBeLessThan(balance.y);
+      expect(balance.y + balance.h).toBeLessThan(scene.paper.y);
+      expect(coil.x + coil.w).toBeLessThan(balance.x);
+      const text = scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []).join(" ");
+      expect(text).toContain("ZONE AIR BALANCE");
+      expect(text).toContain(units === "metric" ? "+189" : "+400");
       expect(loads.y + loads.h).toBeLessThan(coil.y);
       expect(loads.x + loads.w).toBeLessThan(vent.x);
       expect(coil.x + coil.w).toBeLessThan(vent.x);

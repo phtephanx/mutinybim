@@ -84,17 +84,24 @@ function lowered(d: Dim): Dim {
 }
 
 const CABINET_V2_NOTE = "Mounting height is the bottom of the enclosure above the level; the top is that plus the height. Working space (NEC 110.26(A)) is in front of the door; the dedicated space (110.26(E)(1)(a)) is above the enclosure.";
+const CABINET_V3_NOTE = "Mounting height is the bottom of the enclosure above the level; the top is that plus the height. Working space (NEC 110.26(A)) is in front of the door. Dedicated space (110.26(E)(1)(a)) extends from the floor to 6 ft above the enclosure or to the structure if lower.";
 
-/** Version 2 of a version-1 cabinet type: the enclosure from its insertion height up, and the NEC 110.26(E) dedicated space above it. */
-function cabinetV2(v1: LibraryEntry): LibraryEntry {
+// The kernel pins a definition under its versioned id. Keep the shipped
+// overhead-only rule byte-for-byte stable for scripts reopening old models.
+const CABINET_V2_SPACE: ClearanceZone = {
+  id: "dedicated_space", name: "Dedicated space above", purpose: "dedicated_space", face: "top",
+  depth: 72 * IN, excludes: "foreign_systems", toStructure: true, endsAtSuspendedCeiling: true, cite: "NEC 110.26(E)(1)(a)",
+};
+
+function mountedCabinet(v1: LibraryEntry, revision: 2 | 3): LibraryEntry {
   const def = v1.definition;
   return {
-    id: v1.id.replace(/@1$/, "@2"),
+    id: v1.id.replace(/@1$/, `@${revision}`),
     definition: {
       ...def,
-      description: CABINET_V2_NOTE,
+      description: revision === 2 ? CABINET_V2_NOTE : CABINET_V3_NOTE,
       geometry: def.geometry.map((g) => ("center" in g ? { ...g, center: [g.center[0], g.center[1], lowered(g.center[2])] } : g)) as PartPrimitive[],
-      clearances: [...(def.clearances ?? []), dedicatedSpaceZone(null)],
+      clearances: [...(def.clearances ?? []), revision === 2 ? { ...CABINET_V2_SPACE } : dedicatedSpaceZone(null)],
     },
   };
 }
@@ -316,7 +323,7 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
     },
   };
 
-  return [SWITCH, SWITCH_3WAY, SWITCH_4WAY, SWITCH_DIMMER, OCC_SENSOR, DAYLIGHT_SENSOR, equipmentConnection(1, 120, 1000), equipmentConnection(2, 208, 3000), equipmentConnection(3, 208, 5000), cabinetV2(PANEL_480), cabinetV2(SWITCHBOARD), TRANSFORMER, makeupAirUnit(version), ...distributionTypes(version).map((t) => (CABINET_V1_IDS.has(t.id) ? cabinetV2(t) : t)), ...deviceTypes(version)];
+  return [SWITCH, SWITCH_3WAY, SWITCH_4WAY, SWITCH_DIMMER, OCC_SENSOR, DAYLIGHT_SENSOR, equipmentConnection(1, 120, 1000), equipmentConnection(2, 208, 3000), equipmentConnection(3, 208, 5000), mountedCabinet(PANEL_480, 3), mountedCabinet(SWITCHBOARD, 3), TRANSFORMER, makeupAirUnit(version), ...distributionTypes(version).map((t) => (CABINET_V1_IDS.has(t.id) ? mountedCabinet(t, 3) : t)), ...deviceTypes(version)];
 }
 
 /** The 480 V panelboard and the 800 A switchboard at version 1 (the wall cabinet 300 mm above its insertion height). */
@@ -360,7 +367,7 @@ function v1StarterCabinets(version: string): [LibraryEntry, LibraryEntry] {
   return [PANEL_480, SWITCHBOARD];
 }
 
-/** The version-1 wall cabinets version 2 replaces (see `cabinetV2`). */
+/** Original wall cabinets shared by all three revisions. */
 const CABINET_V1_IDS: ReadonlySet<string> = new Set([
   "builtin:panelboard-225-480@1",
   "builtin:switchboard-800-480@1",
@@ -416,7 +423,8 @@ function makeupAirUnit(version: string): LibraryEntry {
 
 /** Earlier versions a model may have placed (see SUPERSEDED_BUILTIN_PART_TYPES). */
 export function supersededElectricalStarterTypes(version: string): LibraryEntry[] {
-  return [makeupAirUnitV1(version), ...cabinetV1Types(version)];
+  const original = cabinetV1Types(version);
+  return [makeupAirUnitV1(version), ...original, ...original.map((t) => mountedCabinet(t, 2))];
 }
 
 const choice = (name: string, label: string, choices: string[]): ParamDef => ({ name, label, kind: "choice", choices });

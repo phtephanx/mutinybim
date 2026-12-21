@@ -44,6 +44,7 @@ export default defineScript({
       const office = building.walls(ctx, { level, points: [at(24, 15), at(40, 15)], thickness: units.in(5), height: ft(11) });
 
       // Doors are placed along a wall, from its start. The entry is on the ground floor only.
+      // A misspelt option such as widht stops the script and suggests width.
       if (floor.name === "Level 1") building.door(ctx, { wall: outside.element(1), along: ft(10), width: units.in(36), mark: "101A" });
       building.door(ctx, { wall: split.element(1), along: ft(22), width: units.in(36) });
       building.door(ctx, { wall: office.element(1), along: ft(4), width: units.in(36) });

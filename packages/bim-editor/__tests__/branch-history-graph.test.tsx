@@ -652,3 +652,152 @@ describe('Nested branch history', () => {
     expect(inspect()).toHaveTextContent('Merged from Detail Rev 9')
   })
 })
+
+describe('Tracing a merge across branch filters', () => {
+  const ref = (id: string, state: BranchRef['state']): BranchRef => ({
+    branchId: id, name: id, modelId: MODEL_ID + '~' + id, baseModelId: MODEL_ID,
+    baseRevision: 5, createdBy: 'Pat', createdAt: now(), state,
+  })
+  const edit = (lineageId: string, revision: number) => ({
+    lineageId, revision, actorName: 'Pat', actorKind: 'human' as const, committedAt: now(),
+    commandType: 'set_parameters', summary: 'Edit ' + revision, elementCount: 1, changedIds: ['wall'], rebased: false,
+  })
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  const search = (value: string) => fireEvent.change(screen.getByLabelText('Search branches'), { target: { value } })
+
+  it('reveals the precise source on demand, jumps in both directions and restores the filtered page', async () => {
+    const requests: string[][] = []
+    const channel: BranchChannel = {
+      branchesAvailable: () => false, branch: () => null,
+      request: async msg => {
+        if (msg.type !== 'history_log') throw new Error(msg.type)
+        const ids = (msg.lanes ?? []).map(l => l.branchId)
+        requests.push(ids)
+        return {
+          type: 'history_log_result', requestId: 'r', mainHead: 5, mainCommits: [], hasOlder: false,
+          branchCommits: {
+            ...(ids.includes('Assembly') ? { Assembly: [{
+              ...edit('Assembly', 6), commandType: 'merge_branch_part', mergedFromBranchId: 'Detail', mergedFromRevision: 11,
+            }] } : {}),
+            ...(ids.includes('Detail') ? { Detail: [edit('Detail', 11), edit('Detail', 12)] } : {}),
+          },
+        }
+      },
+    }
+    const { container } = render(<BranchHistoryGraph model={initialModel()} connected channel={channel}
+      branches={[ref('Assembly', 'open'), ref('Detail', 'merged'), ref('Old', 'closed')]}
+      currentBranch={null} versions={[]} canEdit={false} onShowInModel={jest.fn()} />)
+    search('assembly')
+    fireEvent.click(await screen.findByTestId('graph-node-Assembly@6'))
+    expect(container.querySelector('[data-edge-kind="merge"]')).toBeNull()
+    expect(screen.getByTestId('graph-node-inspector')).toHaveTextContent('Merged from Detail Rev 11')
+    click('Merges only')
+    expect(screen.getByTestId('graph-node-main@5')).toBeVisible()
+    expect(container.querySelector('[data-edge-kind="fork"][data-edge-from="main@5"][data-edge-to="Assembly@6"]')).toBeInTheDocument()
+    click('Show connection')
+    await screen.findByText('Back to results')
+    expect(requests).toEqual([['Assembly'], ['Detail']])
+    expect(screen.queryByTestId('graph-node-Detail@12')).toBeNull()
+    expect(screen.getByTestId('graph-node-main@5')).toBeVisible()
+    expect(container.querySelector('[data-edge-kind="fork"][data-edge-from="main@5"][data-edge-to="Assembly@6"]')).toBeInTheDocument()
+    const edge = container.querySelector('[data-edge-kind="merge"]')
+    expect(edge).toHaveAttribute('data-edge-from', 'Detail@11')
+    expect(edge).toHaveAttribute('data-edge-to', 'Assembly@6')
+    click('Go to source · r11')
+    expect(screen.getByTestId('graph-node-Detail@11')).toHaveAttribute('aria-pressed', 'true')
+    click('Merged into Assembly · r6')
+    click('Back to results')
+    expect(screen.getByLabelText('Search branches')).toHaveValue('assembly')
+    expect(screen.getByTestId('graph-node-Assembly@6')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('graph-lane-Detail')).toBeNull()
+    click('Merges only')
+    search('detail')
+    expect(screen.getByRole('status')).toHaveTextContent('No matching')
+    click('Search all branches')
+    expect(await screen.findByTestId('graph-node-Detail@12')).toHaveAttribute('aria-pressed', 'true')
+    search('')
+    click('Closed')
+    expect(screen.getByTestId('graph-lane-Old')).toBeVisible()
+    expect(screen.queryByTestId('graph-lane-Detail')).toBeNull()
+    click('Merged')
+    expect(screen.getByTestId('graph-lane-Detail')).toBeVisible()
+    expect(screen.queryByTestId('graph-lane-Old')).toBeNull()
+    await waitFor(() => expect(requests.at(-1)).toEqual(['Detail']))
+  })
+
+  it('selects the matching merge while keeping an unrelated Main tip visible for context', async () => {
+    const channel: BranchChannel = {
+      branchesAvailable: () => false, branch: () => null,
+      request: async msg => {
+        if (msg.type !== 'history_log') throw new Error(msg.type)
+        return {
+          type: 'history_log_result', requestId: 'r', mainHead: 7, hasOlder: false,
+          mainCommits: [
+            { ...edit('main', 6), commandType: 'merge_branch_part', mergedFromBranchId: 'Detail', mergedFromRevision: 6 },
+            { ...edit('main', 7), commandType: 'merge_branch_part', mergedFromBranchId: 'Other', mergedFromRevision: 6 },
+          ],
+          branchCommits: { Detail: [edit('Detail', 6)] },
+        }
+      },
+    }
+    render(<BranchHistoryGraph model={initialModel()} connected channel={channel}
+      branches={[ref('Detail', 'merged'), ref('Other', 'merged')]} currentBranch={null}
+      versions={[]} canEdit={false} onShowInModel={jest.fn()} />)
+    search('detail')
+    click('Merged')
+    await screen.findByTestId('graph-node-Detail@6')
+    click('Merges only')
+    expect(screen.getByTestId('graph-node-main@7')).toBeVisible()
+    expect(screen.getByTestId('graph-node-main@6')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('graph-node-inspector')).toHaveTextContent('Merged from Detail Rev 6')
+  })
+
+  it('uses a fresh branch list after access is removed, even with stale parent props', async () => {
+    const channel: BranchChannel = {
+      branchesAvailable: () => true, branch: () => null,
+      request: async msg => {
+        if (msg.type === 'branch_list') return { type: 'branches', requestId: 'r', branches: [] }
+        if (msg.type !== 'history_log') throw new Error(msg.type)
+        return {
+          type: 'history_log_result', requestId: 'r', mainHead: 6, hasOlder: false, branchCommits: {},
+          mainCommits: [{ ...edit('main', 6), commandType: 'merge_branch_part', mergedFromBranchId: 'Private', mergedFromRevision: 81 }],
+        }
+      },
+    }
+    render(<BranchHistoryGraph model={initialModel()} connected channel={channel}
+      branches={[ref('Private', 'merged')]} currentBranch={null} versions={[]} canEdit={false} onShowInModel={jest.fn()} />)
+    fireEvent.click(await screen.findByTestId('graph-node-main@6'))
+    expect(screen.getByTestId('graph-node-inspector')).not.toHaveTextContent(/Private|Rev 81/)
+    expect(screen.queryByText('Show connection')).toBeNull()
+    click('Merged')
+    expect(screen.queryByTestId('graph-lane-Private')).toBeNull()
+  })
+
+  it('keeps a missing source disconnected until the exact revision is loaded', async () => {
+    const channel: BranchChannel = {
+      branchesAvailable: () => false, branch: () => null,
+      request: async msg => {
+        if (msg.type !== 'history_log') throw new Error(msg.type)
+        const before = msg.lanes?.[0]?.before
+        return {
+          type: 'history_log_result', requestId: 'r', mainHead: 6, hasOlder: before === undefined,
+          mainCommits: before ? [] : [{
+            ...edit('main', 6), commandType: 'merge_branch_part', mergedFromBranchId: 'Detail', mergedFromRevision: 8,
+          }],
+          branchCommits: { Detail: [edit('Detail', before ? 8 : 9)] },
+        }
+      },
+    }
+    const { container } = render(<BranchHistoryGraph model={initialModel()} connected channel={channel}
+      branches={[ref('Detail', 'open')]} currentBranch={null} versions={[]} canEdit={false} onShowInModel={jest.fn()} />)
+    await screen.findByText('Source unavailable')
+    expect(container.querySelector('[data-edge-kind="merge"]')).toBeNull()
+    click('Merges only')
+    click('Load older edits')
+    await screen.findByText('Go to source · r8')
+    expect(container.querySelector('[data-edge-kind="merge"]')).toHaveAttribute('data-edge-from', 'Detail@8')
+    expect(screen.queryByTestId('graph-node-Detail@9')).toBeNull()
+    expect(screen.queryByText('Source unavailable')).toBeNull()
+    expect(container.querySelector('line[data-lineage="main"]')).toBeInTheDocument()
+  })
+})

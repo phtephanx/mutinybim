@@ -106,6 +106,17 @@ IDs to `reads.calc`. If the slice is missing what a calculation needs,
 returns it or `undefined`. Elements the script's own edits made are always
 readable.
 
+### Read the Structural Code of Record
+
+The model's active `code_of_record.*` determinations hold each adopted code
+edition. Structural keeps IBC, ASCE 7, AISC 360 and ACI 318 in separate slots.
+Declare `reads: { kinds: ["determination"] }`, then inspect the relevant
+`code_of_record.structural...` key and its `source_reference` input. Do not
+fill an unresolved slot with a default. See
+[Structural Code of Record](STRUCTURAL-CODE-OF-RECORD.md) and the runnable
+[`structural-code-of-record.ts`](../packages/bim-script/examples/structural-code-of-record.ts)
+example.
+
 ## Helpers
 
 - **`parts`**: a builder for part types. Profiles (`rect`, `circle`,

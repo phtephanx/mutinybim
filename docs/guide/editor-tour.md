@@ -255,6 +255,18 @@ The **Sheets** tab has:
 
 **Print set…** and **Issue set…** are also under **Sheets** in the sidebar.
 
+## Download a linked IFC
+
+When your host offers the original IFC, open **Linked models**, choose
+**…** beside the reference and select **Download source IFC**. Check the
+version number in the menu before downloading. The file keeps its original
+coordinates, so record any placement adjustments separately.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/linked-source-dark.png">
+  <img alt="The Entry model options include Download source IFC for version 3" src="images/linked-source-light.png" width="420">
+</picture>
+
 ## Branches and versions
 
 Main is the model everyone shares. A branch is a copy you can try changes in

@@ -11,7 +11,7 @@ const { mm } = units;
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, ids: ["roof-west-shed", "gutter-west", "gutter-east"] },
+  reads: { levels: true, ids: ["roof-west-shed", "type-roof-standing-seam", "gutter-west", "gutter-east"] },
   parameters: {},
   run(ctx) {
     const spec = {

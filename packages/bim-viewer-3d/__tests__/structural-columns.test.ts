@@ -88,11 +88,11 @@ describe("bim-viewer-3d structural columns and beams", () => {
     expect(colSolids[0]?.yaw).toBeCloseTo((30 * Math.PI) / 180, 5);
   });
 
-  function beam(vertical: "top" | "center" | "bottom", startOffsetMm: number, endOffsetMm: number): Solid {
+  function beam(vertical: "top" | "center" | "bottom", startOffsetMm: number, endOffsetMm: number, rollDeg = 0): Solid {
     const line = { kind: "line", start: { x: 0, y: 0 }, end: { x: 600, y: 800 } } as const;
     const m = withUpgradePolicy(() => true, () => run(model, [
       { type: "create_element", elementId: "b", kind: "beam", levelId: "L2", placement: line, size: { widthMm: 80, depthMm: 160 } },
-      { type: "set_element_placement", elementId: "b", placement: { ...line, levelId: "L2", vertical, lateral: "center", startOffsetMm, endOffsetMm } },
+      { type: "set_element_placement", elementId: "b", placement: { ...line, levelId: "L2", vertical, lateral: "center", startOffsetMm, endOffsetMm, rollDeg } },
     ]));
     const solids = elementSolids(m.elements.b!, DEFAULT_ELEVATIONS, m);
     expect(solids).toHaveLength(1);
@@ -119,6 +119,27 @@ describe("bim-viewer-3d structural columns and beams", () => {
       [-32, 24, bottomA], [-32, 24, bottomA + 160], [32, -24, bottomA], [32, -24, bottomA + 160],
       [568, 824, bottomB], [568, 824, bottomB + 160], [632, 776, bottomB], [632, 776, bottomB + 160],
     ].map((point) => point.join(","))));
+  });
+
+  it("rolls around the bottom line and picks the wider footprint", () => {
+    const s = beam("bottom", 1000, 1000, 90);
+    // The up vector turns to the right (+0.8, -0.6) around (0.6, 0.8).
+    expect(s.center[0] / MM).toBeCloseTo(364);
+    expect(-s.center[2] / MM).toBeCloseTo(352);
+    expect(s.center[1] / MM).toBeCloseTo(Math.round(12 * FT) + 1000);
+    expect(s.size[1] / MM).toBeCloseTo(80);
+    expect(s.planFootprint?.halfWidth).toBeCloseTo(0.08);
+  });
+
+  it("picks the longitudinal overhang of a rising beam about its rolled top", () => {
+    const s = beam("top", 1000, 1750, 90);
+    // With a 3:4 slope, width projects 0.60 and depth 0.48 along the plan axis.
+    // The centroid moves 80 mm opposite the rolled up vector (0.928, -0.096, 0.36).
+    expect(s.center[0] / MM).toBeCloseTo(225.76);
+    expect(-s.center[2] / MM).toBeCloseTo(407.68);
+    expect(s.center[1] / MM).toBeCloseTo(Math.round(12 * FT) + 1346.2);
+    expect(s.planFootprint?.halfLength).toBeCloseTo((1000 + 80 * 0.6 + 160 * 0.48) * MM / 2, 6);
+    expect(s.planFootprint?.halfWidth).toBeCloseTo(0.064, 6);
   });
 
   it("keeps a level beam as an instanced box", () => {

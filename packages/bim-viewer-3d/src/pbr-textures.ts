@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { MaterialDef, MaterialPattern, MaterialTextureMaps } from "@permitzip/bim-kernel";
 import { getDeviceBudgets } from "./device-profile";
-import { proceduralMaterialMaps } from "./procedural-textures";
+import { BARREL_TILE_ID, proceduralMaterialMaps } from "./procedural-textures";
 import { buildWaterMaterial, clearWaterTextureCache } from "./water-surface";
 
 /**
@@ -327,6 +327,7 @@ type PatternVariant =
   | "board"
   | "ceramic"
   | "acoustic"
+  | "barrel"
   | "leather"
   | "boucle"
   | "turf"
@@ -349,6 +350,7 @@ function resolvePatternVariant(pattern: MaterialPattern, materialId?: string): P
       if (/board/i.test(id)) return "board";
       return "default";
     case "tile":
+      if (BARREL_TILE_ID.test(id)) return "barrel";
       if (/(ceramic|porcelain|subway|floor|bath|quarry|mosaic)/i.test(id)) return "ceramic";
       return "acoustic";
     case "fabric":
@@ -830,6 +832,47 @@ function synthesizePatternBuffers(
     }
 
     case "tile": {
+      if (variant === "barrel") {
+        // Half-round clay tiles: six barrels across a tile and four courses down it (250 mm cover, 375 mm exposure at
+        // the box-mapped 1.5 m tile). Each barrel is a raised half round over a dark pan; each course's butt overlaps
+        // the one below it with a thick edge and a shadow line under it.
+        sobelStrength = 2.4;
+        normalScale = 1.35;
+        const cols = 6;
+        const rows = 4;
+        for (let y = 0; y < size; y++) {
+          const v = y / size;
+          const rowF = v * rows;
+          const row = Math.floor(rowF);
+          const lv = rowF - row;
+          // Each course thickens toward its butt (lv → 1) and drops into the shadow of the next course's lap.
+          const lap = smoothstep(0.0, 0.08, lv);
+          const butt = 0.82 + 0.18 * lv;
+          for (let x = 0; x < size; x++) {
+            const u = x / size;
+            const colF = u * cols + (row & 1) * 0.06;
+            const col = Math.floor(colF);
+            const lu = colF - col;
+            const across = 2 * lu - 1;
+            const crown = Math.sqrt(Math.max(0, 1 - across * across));
+            const pan = smoothstep(0.86, 1.0, Math.abs(across));
+            const wrapCol = ((col % cols) + cols) % cols;
+            const kiln = (hash2(wrapCol + 3, row + 41, 811) - 0.5) * 34;
+            const warm = (hash2(wrapCol + 7, row + 59, 823) - 0.5) * 16;
+            const grain = (periodicFbm(u, v, 24, 24, 3, 829) - 0.5) * 14 + (hash2(x, y, 831) - 0.5) * 7;
+            const lit = crown * 0.75 + 0.25;
+            const shade = lerp(1, 0.42, pan) * lerp(0.55, 1, lap);
+            const r = (br + kiln + warm + grain) * lerp(0.82, 1.06, lit) * shade;
+            const g = (bg + kiln * 0.8 + grain * 0.9) * lerp(0.82, 1.06, lit) * shade;
+            const b = (bb + kiln * 0.6 - warm * 0.4 + grain * 0.8) * lerp(0.82, 1.06, lit) * shade;
+            const h = 40 + 200 * crown * butt * lap + grain * 0.5;
+            const rough = 214 + (hash2(wrapCol, row, 839) - 0.5) * 24 + pan * 30;
+            const occ = 255 * lerp(0.45, 1, crown) * lerp(0.5, 1, lap);
+            setPixel(y * size + x, r, g, b, h, rough, occ);
+          }
+        }
+        break;
+      }
       const isCeramic = variant === "ceramic";
       sobelStrength = isCeramic ? 1.85 : 1.55;
       normalScale = isCeramic ? 0.9 : 0.85;

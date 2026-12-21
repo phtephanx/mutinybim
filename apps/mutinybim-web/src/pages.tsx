@@ -4,6 +4,7 @@
  * MutinyBIM primitives (packages/bim-ui). Every list has an empty state;
  * every form says what went wrong in words.
  */
+import { EarlyAccessInvite, type EarlyAccessProvider } from "./early-access";
 import type { HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
@@ -121,7 +122,7 @@ export function landingPage(config: WebConfig): string {
   const points: readonly [string, string][] = [
     ["Your models, saved.", "Open them from any computer, with branches and saved versions kept."],
     ["Work together.", "Share a model with a colleague to view or edit, and see each other's changes live."],
-    ["Your AI, your bill.", "Paste your own Claude, ChatGPT or Grok key, or connect your assistant app. This app pays for no AI and never sees your key."],
+    ["Your AI, your bill.", "Paste your own Claude, ChatGPT, Grok or OpenRouter key, or connect your assistant app. This app pays for no AI and never sees your key."],
     ["Open source.", "The same engine runs on your own computer with npm run demo."],
   ];
   return page(
@@ -704,12 +705,13 @@ function ModelStarterPreview({ starter }: { readonly starter: StarterPreview }) 
   );
 }
 
-export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = [], usage?: Usage): string {
+export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = [], usage?: Usage, offer?: EarlyAccessProvider["offer"]): string {
   const atLimit = models.length + pending.length >= config.modelLimit;
   const starters = atLimit ? [] : previewsOfStarters();
   return page(
     <>
       <PageTitle>My models</PageTitle>
+      {offer && <EarlyAccessInvite user={user} offer={offer} />}
       {invitations.map((invite) => (
         <Card key={invite.id} data-testid="invitation">
           <CardHeader>
@@ -1325,6 +1327,7 @@ export function settingsPage(
   options: {
     flash?: Flash;
     usage?: Usage;
+    earlyAccess?: string;
     passwordFree?: boolean;
     mail?: boolean;
     linkedModels?: readonly { readonly provider: LinkedProvider; readonly state: LinkedSwitch }[];
@@ -1340,6 +1343,7 @@ export function settingsPage(
       <Card>
         <CardHeader>
           <CardTitle>Your account</CardTitle>
+          {options.earlyAccess && <a className="text-sm" href="/early-access">{options.earlyAccess} early access</a>}
           <CardDescription className="flex flex-wrap items-center gap-2">
             <span>Email: {user.email}</span>
             {user.email_confirmed_at ? <Badge data-testid="email-confirmed">Confirmed</Badge> : <Badge variant="secondary" data-testid="email-unconfirmed">Not confirmed</Badge>}
@@ -1498,19 +1502,26 @@ export function settingsPage(
               <option value="anthropic">Anthropic (Claude)</option>
               <option value="openai">OpenAI (ChatGPT models)</option>
               <option value="xai">xAI (Grok)</option>
+              <option value="openrouter">OpenRouter (many vendors, one key)</option>
               <option value="compatible">Another provider with an OpenAI-style address</option>
             </NativeSelect>
           </Field>
           <Field className="hidden group-data-[provider=compatible]:flex">
             <Label htmlFor="ai-base">Address</Label>
             <Input id="ai-base" name="baseUrl" type="url" placeholder="https://api.example.com/v1" />
-            <FieldHint>Ends in /v1.</FieldHint>
+            <FieldHint>Starts with https:// and ends in /v1.</FieldHint>
           </Field>
-          <Field>
-            <Label htmlFor="ai-model">Model</Label>
-            <Input id="ai-model" name="model" />
-            <FieldHint>Leave blank for the provider's usual one.</FieldHint>
+          <Field className="group-data-[provider=compatible]:hidden">
+            <Label htmlFor="ai-model-choice">Model</Label>
+            <NativeSelect id="ai-model-choice" name="modelChoice" />
+            <FieldHint>The models MutinyBIM knows for this provider. Pick “Another model” to type a name.</FieldHint>
           </Field>
+          <Field className="hidden group-data-[model=other]:flex">
+            <Label htmlFor="ai-model">Model name</Label>
+            <Input id="ai-model" name="model" spellCheck={false} autoComplete="off" />
+            <FieldHint>Type the name exactly as your provider writes it.</FieldHint>
+          </Field>
+          <FieldHint className="model-hint -mt-1" aria-live="polite" />
           <Field>
             <Label htmlFor="ai-key">API key</Label>
             <Input id="ai-key" name="key" type="password" autoComplete="off" spellCheck={false} placeholder="Paste your key" />

@@ -15,6 +15,8 @@ export { PACK_CONTRACT_VERSION, RESERVED_PACK_NAMESPACES, PackDefinitionError, c
 export { COMMAND_POINT, type PackCommand, type PackCommandDef, type KernelCommand, OUTDOOR_AIR_READER_POINT, type VentilationReader, PRESSURE_TARGET_POINT, type PressureTargetRow, type PressureTargetSource, DRAWN_SOURCE_POINT, type DrawnSourceRow, type DrawnSourceCheck, NETWORK_COUPLING_POINT, type NetworkCouplingDef, type CouplingCarry, FIELD_PROVIDER_POINT, FIELD_PROVIDER_DEFAULT_RANK, type FieldProviderRow, type FieldProvider, DIAGRAM_GRAPH_POINT, type DiagramGraphDef, type DiagramGraph, type DiagramNode, BLOCK_HOP_POINT, BLOCK_DEPENDENCY_POINT, type BlockHopDef, type BlockDependencyDef, FORM_SCHEDULE_POINT, type FormScheduleDef, type FormScheduleViewName, FIELD_RESOLVER_POINT, type FieldResolverDef, type FieldPathInfo, type ResolvedField, type FieldOptions, TAG_STYLE_PRESET_POINT, type TagStylePresetRow, type TagStylePreset, TAG_FIELD_ALIAS_POINT, type TagFieldAliasRow, POSITION_POLICY_POINT, type PositionPolicyDef, BLOCK_TABLE_POINT, type BlockTableDef, type BlockTableModel, tableUnits, type EvaluatedForm, type FormScheduleDefinition, type ExecuteResult, type CommandContext } from "@permitzip/bim-kernel";
 export { PART_TYPE_POINT, type BuiltinPartTypeRow, type LibraryEntry, type PackCommandTypes, type TypedPackCommand } from "@permitzip/bim-kernel";
 export { PREVIEW_CALC_POINT, SOURCE_SUPPLY_POINT, type SourceSupply, type SourceSupplyRow } from "@permitzip/bim-calc";
+// Shared calc methods a proof pack may reuse instead of keeping its own copy.
+export { harmonPeakingFactor, HARMON_PEAKING_MAX, HARMON_PEAKING_MIN } from "@permitzip/bim-calc";
 
 // Kernel points and the types their items need.
 export {
@@ -134,8 +136,8 @@ export { type QuestionForward, questionForwards, questionAddresseePeople, QUESTI
 export { LINT_RULE_POINT, type RuleContext, type RuleDef, type RuleScope, type Finding, type Severity } from "@permitzip/bim-lint";
 // A rule's parameters in force (declared defaults, then the settings over them), for a rule that reads a sibling rule's settings (`RuleDef.limits`).
 export { effectiveRuleParams } from "@permitzip/bim-lint";
-// Lint geometry an add-on rule measures with: a body's convex pieces, the separating-axis overlap, and a member's oriented box.
-export { penetration, distance, growAabb, memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, type Aabb, type Convex, type P3, type BodyRecord, type MemberFrame, type MemberRanges, type MemberAxis } from "@permitzip/bim-lint";
+// Lint geometry an add-on rule measures with: a body's convex pieces, the separating-axis overlap, a member's oriented box, and whether a solid passes a wall through an opening nothing fills.
+export { penetration, distance, growAabb, memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, solidInWallOpening, type MissedWallOpening, type WallOpeningMatch, type Aabb, type Convex, type P3, type BodyRecord, type MemberFrame, type MemberRanges, type MemberAxis } from "@permitzip/bim-lint";
 
 // Calcs and code editions.
 export { CALC_POINT, CODE_EDITION_POINT, defineCalc, isCalcUnit, type CalcUnit, type CalcValue, type RunRequest, type RunResult, type CalcContext, type CalcOutput, type CalcPlugin, type CodeEdition, type CodeFamilyDef, type CodeRequest, type CodeResolution, type RegisteredCalc } from "@permitzip/bim-calc";
@@ -179,6 +181,7 @@ export { CONNECTION_FIELD_POINT, type ConnectionFieldRow, type ConnectionFieldVa
 export { GRAVITY_OUTFALL_POINT, type GravityOutfallRow, type GravityOutfall, outfallOf, walkToOutfall } from "@permitzip/bim-kernel";
 export { modelIdsOf, diagramEntriesOf } from "@permitzip/bim-kernel";
 export { CLASS_PLAN_GRAPHICS_POINT, type ClassPlanGraphicsRow } from "@permitzip/bim-kernel";
+export { SECTION_PARAMETER_POINT, type SectionParameterInput, type SectionParameterResult, type SectionParameterRow } from "@permitzip/bim-kernel";
 export { LINKED_PLAN_DISPLAY_POINT, linkedPlanDisplay, linkedPlanPlacement, type LinkedPlanDisplayRow, type LinkedPlanDisplay, type LinkedPlanRule, type LinkedPlanRange, type LinkedPlanPlacement } from "@permitzip/bim-kernel";
 export { LINKED_REFERENCE_POINT, linkedReferenceRules, type LinkedReferenceRow, type LinkedReferenceRule, type LinkedReferenceRules, type LinkedEnvelopeRole } from "@permitzip/bim-kernel";
 export { CLASS_SOLIDS_POINT, SOLID_LOOKS, type ClassSolidsRow, type ClassSolidPart, type ClassSolidsFace, type SolidLook } from "@permitzip/bim-kernel";

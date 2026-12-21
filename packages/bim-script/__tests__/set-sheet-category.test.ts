@@ -4,7 +4,7 @@
  * documents.setSheet updates one sheet field at a time and clears
  * discipline, browser group, and sort order with null.
  */
-import { DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { ALIGNMENT_GUIDES_FEATURE, DEFAULT_SETTINGS, planCommit, snapSheetDelta, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { defineScript, documents, runScript, sliceModel } from "../src";
 
 const peerReads = () => true;
@@ -62,4 +62,36 @@ describe("documents.setSheet category fields", () => {
     expect(sheet.props?.group).toBeUndefined();
     expect(sheet.props?.sortOrder).toBeUndefined();
   });
+});
+
+it("reads header positions on the working sheet and stops snapping when guides are hidden", async () => {
+  const model: ModelState = { modelId: "m-guides", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const script = defineScript({
+    kind: "layout",
+    reads: { kinds: ["sheet"] },
+    parameters: {},
+    run(ctx) {
+      const titleBlockRow = documents.titleBlockDefinition({
+        alignmentGuides: { columns: 4, rows: 3, centerlines: false, headerOffsetMm: 12 },
+        slots: [{ kind: "revisions" }, { kind: "sheet_id", heightMm: 30, titleCapMm: 3, numberCapMm: 9 }],
+      });
+      const id = documents.sheet(ctx, { number: "D-100", name: "Details", titleBlockRow, showAlignmentGuides: true });
+      const grid = documents.alignmentGuides(ctx, id);
+      if (!grid) throw new Error("Expected visible guides");
+      expect(grid.columnCenters).toEqual([]);
+      expect(grid.headerRows).toEqual(grid.rows.slice(0, -1).map(y => y + 12));
+      const [header] = grid.headerRows;
+      if (header === undefined) throw new Error("Missing header");
+      const point = { x: 50, y: header - 1 };
+      expect(snapSheetDelta(grid, { min: point, max: point }, { x: 0, y: 0 }, 2).y).toBeCloseTo(1);
+      documents.setSheet(ctx, id, { showAlignmentGuides: false });
+      expect(documents.alignmentGuides(ctx, id)).toBeNull();
+    },
+  });
+  const run = (features: readonly string[]) => runScript(script, {
+    slice: sliceModel(model, script.manifest.reads, [], features), values: {}, scriptHash: "sha256:guides",
+  });
+  await expect(run([])).rejects.toThrow("Update the model server");
+  const out = await run([ALIGNMENT_GUIDES_FEATURE]);
+  expect(out.kind).toBe("edits");
 });

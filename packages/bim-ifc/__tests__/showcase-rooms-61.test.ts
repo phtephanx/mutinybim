@@ -6,7 +6,7 @@
  * storey above, so it gets 9 ft for display only and the one fallback warning. Both come back through importIfc.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, asRevision, landImport, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, landImport, roomBody, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readStep } from "../src";
 import { num, ofType, ref, refs, text } from "./a13a-ifc-support";
 
@@ -52,7 +52,8 @@ describe("#61: the Showcase's architect's rooms round-trip through IFC", () => {
     expect(roof).toMatchObject({ name: "Roof Mechanical", source: "Assumed 9 ft, display only" });
     expect(roof!.depth).toBeCloseTo(9 * FT, 1);
     const sources = new Set(spaces.map((s) => s.source));
-    expect(sources).toEqual(new Set(["Stated ceiling height", "Level to level", "Assumed 9 ft, display only"]));
+    // G-916's rooms came in from an IFC file and keep their own height.
+    expect(sources).toEqual(new Set(["Stated ceiling height", "Level to level", "Assumed 9 ft, display only", "Room height"]));
   });
 
   it("names only Roof Mechanical in the one 9 ft fallback warning", () => {
@@ -64,11 +65,24 @@ describe("#61: the Showcase's architect's rooms round-trip through IFC", () => {
   it("brings both rooms back with their numbers, names and net areas (the duct shaft stays open)", () => {
     const back = importIfc(out.text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["architecture"] });
     const landed = rooms(landImport(emptyModel(), back.records).model);
-    const shape = (rs: readonly Room[]) => rs.map((r) => ({ number: r.number, name: r.name, area: Math.round(r.areaSqM * 10) / 10 })).sort((a, b) => a.number.localeCompare(b.number));
+    const architects = (rs: readonly Room[]) => rs.filter((r) => !r.number.startsWith("R-IFC-"));
+    const shape = (rs: readonly Room[]) => architects(rs).map((r) => ({ number: r.number, name: r.name, area: Math.round(r.areaSqM * 10) / 10 })).sort((a, b) => a.number.localeCompare(b.number));
     expect(shape(rooms(model))).toEqual([
       { number: "R1", name: "Roof Mechanical", area: Math.round((76 * FT * FT) / 1e5) / 10 },
       { number: "S1", name: "Stair 1", area: expect.any(Number) },
     ]);
     expect(shape(landed)).toEqual(shape(rooms(model)));
+  });
+
+  it("brings G-916's imported rooms back with the same height, floor offset and outline", () => {
+    const back = importIfc(out.text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["architecture"] });
+    const landed = rooms(landImport(emptyModel(), back.records).model);
+    const imported = (rs: readonly Room[]) => rs.filter((r) => r.number.startsWith("R-IFC-")).map((r) => ({ number: r.number, body: roomBody(r), outline: r.outline, areaSqM: r.areaSqM })).sort((a, b) => a.number.localeCompare(b.number));
+    expect(imported(rooms(model)).map((r) => [r.number, r.body])).toEqual([
+      ["R-IFC-1", { floorOffsetMm: 450, heightMm: 2700 }],
+      ["R-IFC-2", { floorOffsetMm: -400, heightMm: 3200 }],
+      ["R-IFC-3", { floorOffsetMm: 0, heightMm: 3000 }],
+    ]);
+    expect(imported(landed)).toEqual(imported(rooms(model)));
   });
 });

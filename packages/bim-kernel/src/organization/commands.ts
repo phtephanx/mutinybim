@@ -55,7 +55,8 @@ import {
 } from "./model";
 import { MAX_TYPICAL_COPIES, arrayCopies } from "./typicals";
 import { ORG_FIELDS, organizationFieldValue } from "./fields";
-import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TYPICALS_MIRROR_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
+import { keepFallbackLine, unresolvableTagStyleFields } from "../annotation/tag-types";
+import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TAG_STYLE_CATEGORIES_STRUCTURAL, TYPICALS_MIRROR_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
 import { ORGANIZATION_SETUP_FEATURE, addonSetupId, disciplineSetupId, modelSetupHostPacks, setupProblems, setupWithFirm, setupWithSwitch } from "./setup";
 import { peerReads } from "../elements/feature";
 import { lockOf } from "../elements/read";
@@ -85,6 +86,7 @@ import {
   publicationDraftSchema,
   publicationRegistryKey,
 } from "../project-publication";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Commands that edit groups, phases and phase filters, set the active group
@@ -94,7 +96,7 @@ import {
  * `deleted` flag so undo brings it back with its id.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const name = z.string().trim().min(1).max(80);
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colours are #rrggbb");
 const MAX_ORGANIZATION_IDS = 50000;
@@ -121,7 +123,7 @@ const tagStyleExtras = {
   /** Opaque paper-white background mask behind the tag head. */
   mask: z.boolean().optional(),
   /** Model Text Type id; "" clears on update. */
-  textStyleId: z.string().max(200).optional(),
+  textStyleId: z.string().max(ELEMENT_ID_MAX_LENGTH).optional(),
   /** Side-by-side compartment templates (e.g. `["{mark}", "{value}"]`); [] clears on update. */
   columns: z.array(z.string().trim().min(1).max(120)).max(6).readonly().optional(),
 };
@@ -152,6 +154,28 @@ const firmDisciplineSchema = z
 function tagStyleKindsStored(kinds: readonly TagStyleCategory[]): void {
   if (kinds.some((k) => TAG_STYLE_CATEGORIES_B16.includes(k)) && !peerReads(TAGS_MASK_LEADER_FEATURE)) {
     refuse("invalid_value", "Room and space tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+}
+
+/** Beam, column and footing tag styles are stored only by peers that read them; say so before an older one refuses the shape. */
+function tagStyleStructuralKindsStored(kinds: readonly TagStyleCategory[]): void {
+  if (kinds.some((k) => TAG_STYLE_CATEGORIES_STRUCTURAL.includes(k)) && !peerReads(TAGS_STRUCTURAL_STYLES_FEATURE)) {
+    refuse("invalid_value", "Beam, column and footing tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+}
+
+/** A line may not name a dotted field no add-on in force answers: it would print nothing, or its fallback, whatever the element. */
+function tagStyleFieldsKnown(lines: readonly string[] | undefined, columns: readonly string[] | undefined): void {
+  const unknown = unresolvableTagStyleFields([...(lines ?? []), ...(columns ?? [])]);
+  if (unknown.length > 0) {
+    refuse("invalid_value", `No add-on in this model answers the field ${unknown.map((f) => `{${f}}`).join(", ")}. Check the spelling, or switch on the add-on that provides it`, []);
+  }
+}
+
+/** A line that keeps a fallback-only line (`!{field|text}`) is stored only by peers that read it. */
+function tagStyleKeepLinesStored(lines: readonly string[] | undefined, columns: readonly string[] | undefined): void {
+  if ([...(lines ?? []), ...(columns ?? [])].some((l) => keepFallbackLine(l).keep) && !peerReads(TAGS_STRUCTURAL_STYLES_FEATURE)) {
+    refuse("invalid_value", "A line that keeps its fallback text can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
   }
 }
 
@@ -789,6 +813,9 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "create_tag_style": {
         tagStyleKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleStructuralKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleFieldsKnown(command.lines, command.columns);
+        tagStyleKeepLinesStored(command.lines, command.columns);
         tagStyleArrowStored(command.arrow);
         if ((command.mask !== undefined || (command.textStyleId !== undefined && command.textStyleId !== "")) && !peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
           refuse("invalid_value", "Tag style text types and masks can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
@@ -817,6 +844,9 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "update_tag_style": {
         tagStyleKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleStructuralKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleFieldsKnown(command.lines, command.columns);
+        tagStyleKeepLinesStored(command.lines, command.columns);
         tagStyleArrowStored(command.arrow);
         if ((command.mask !== undefined || (command.textStyleId !== undefined && command.textStyleId !== "")) && !peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
           refuse("invalid_value", "Tag style text types and masks can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);

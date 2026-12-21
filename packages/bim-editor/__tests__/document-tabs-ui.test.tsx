@@ -20,6 +20,28 @@ function modelWithViewAndSheet(): ModelState {
 }
 
 describe('document tab bar', () => {
+  beforeAll(() => {
+    // Focusing the displayed document opens its Radix tooltip in jsdom.
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  })
+
+  test.each([true, false])('closing a document from the keyboard keeps focus on the displayed document (active=%s)', (active) => {
+    const first = { item: { kind: 'sheet' as const, id: 's-m101' }, kindLabel: 'Sheet', label: 'M1.01', title: 'M1.01 First floor HVAC' }
+    const second = { item: { kind: 'view' as const, id: 'v-l1' }, kindLabel: 'View', label: 'Level 1', title: 'Level 1' }
+    const actions = { onActivate: jest.fn(), onClose: jest.fn() }
+    const { rerender } = render(<DocumentTabBar tabs={[first, second]} active={active ? first.item : second.item} {...actions} />)
+    const close = screen.getByRole('button', { name: 'Close M1.01 First floor HVAC' })
+    close.focus()
+    fireEvent.click(close, { detail: 0 })
+    expect(actions.onClose).toHaveBeenCalledWith(first.item)
+    rerender(<DocumentTabBar tabs={[second]} active={second.item} {...actions} />)
+    expect(screen.getByRole('button', { name: /^View.*Level 1/ })).toHaveFocus()
+  })
+
   test('clicking a tab shows it, and closing it shows the one beside it', () => {
     const onActivate = jest.fn()
     const onClose = jest.fn()
@@ -28,8 +50,10 @@ describe('document tab bar', () => {
       { item: { kind: 'view' as const, id: 'v-l1' }, kindLabel: 'View', label: 'Level 1', title: 'Level 1' },
     ]
     const { rerender } = render(<DocumentTabBar tabs={tabs} active={tabs[0]!.item} onActivate={onActivate} onClose={onClose} />)
-    fireEvent.click(screen.getByRole('tab', { name: /Level 1/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^View.*Level 1/ }))
     expect(onActivate).toHaveBeenCalledWith(tabs[1]!.item)
+    expect(screen.getByRole('button', { name: /^Sheet/ })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Switch document: M1.01, 2 open' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Close 3D model' })).not.toBeInTheDocument()
 
     rerender(<DocumentTabBar tabs={[tabs[0]!]} active={tabs[0]!.item} onActivate={onActivate} onClose={onClose} />)

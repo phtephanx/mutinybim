@@ -23,8 +23,10 @@ import { useEditorHost } from '@permitzip/bim-editor/host'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { fetchModelSignoffsFrom } from '../../contracts/bim/code-change/client'
 import { tellSignersOfCodeChangeFrom } from '../../contracts/bim/code-change/notify'
+import { disciplineWords } from '../../contracts/bim/code-change/words'
 import type { SubmitCommand } from '../views-sheets/types'
 import { CodesOfRecordForm } from './CodesOfRecordForm'
+import { structuralCodeRecordStates, type StructuralCodeConfirmation } from './structural-code-records'
 
 /** The model-wide determination in force for a key, so a new code supersedes it instead of standing beside it. */
 function inForceId(model: ModelState, key: string): string | null {
@@ -41,9 +43,11 @@ function newId(prefix: string): string {
 }
 
 /** One decision as a record or a supersede of the one in force (one undo step either way). */
-function decisionCommand(model: ModelState, key: string, decision: { readonly value: string; readonly edition?: string; readonly inputs: ReadonlyArray<{ readonly key: string; readonly value: string }>; readonly reasoning: string; readonly decidedBy: string }): Command {
-  const current = inForceId(model, key)
+function decisionCommand(model: ModelState, key: string, decision: { readonly value: string; readonly edition?: string; readonly inputs: ReadonlyArray<{ readonly key: string; readonly value: string }>; readonly reasoning: string; readonly decidedBy: string; readonly status?: 'draft' | 'recorded' }): Command {
+  const status = decision.status ?? 'recorded'
+  const current = status === 'recorded' ? inForceId(model, key) : null
   const body = { value: decision.value, inputs: [...decision.inputs], reasoning: decision.reasoning, decidedBy: decision.decidedBy, decidedAt: new Date().toISOString(), confidence: 'high' as const, ...(decision.edition ? { edition: decision.edition } : {}) }
+  if (status === 'draft') return { type: 'record_determination', determinationId: newId('det'), subject: { kind: 'model' }, key, ...body, status }
   return current
     ? { type: 'supersede_determination', determinationId: current, newDeterminationId: newId('det'), ...body }
     : { type: 'record_determination', determinationId: newId('det'), subject: { kind: 'model' }, key, ...body }
@@ -104,14 +108,23 @@ export function CodesOfRecordDialog({
   const codeChange = useEditorHost().data.codeChange
   const baseModelId = parseBranchModelId(modelId)?.baseModelId ?? modelId
   const codes = codesOfRecord(model.elements)
+  const structuralCodes = structuralCodeRecordStates(model.elements)
 
-  const saveCode = async (code: CodeOfRecord): Promise<string> => {
+  const saveCode = async (code: CodeOfRecord, details?: { readonly confirmation: StructuralCodeConfirmation; readonly sourceReference: string }): Promise<string> => {
     const decision = codeOfRecordDecision(code)
+    const confirmation = details?.confirmation ?? 'confirmed'
+    const disciplineName = details ? disciplineWords(code.discipline) : code.discipline.replace(/_/g, ' ')
+    const inputs = [
+      ...decision.inputs,
+      ...(details?.sourceReference ? [{ key: 'source_reference', value: details.sourceReference }] : []),
+    ]
+    const status = confirmation === 'unconfirmed' ? 'draft' as const : 'recorded' as const
     const refusal = submit(
-      decisionCommand(model, decision.key, { ...decision, reasoning: `The project's ${code.discipline.replace(/_/g, ' ')} code of record is ${codeLabel(code)}.`, decidedBy: actorName }),
-      `set the ${code.discipline.replace(/_/g, ' ')} code to ${codeLabel(code)}`,
+      decisionCommand(model, decision.key, { ...decision, inputs, status, reasoning: `The project's ${disciplineName} code of record is ${codeLabel(code)}.${details?.sourceReference ? ` Source: ${details.sourceReference}.` : ''}`, decidedBy: actorName }),
+      `${confirmation === 'unconfirmed' ? 'save a draft' : 'set'} the ${disciplineName} code to ${codeLabel(code)}`,
     )
     if (refusal) throw new Error(refusal)
+    if (confirmation === 'unconfirmed') return 'Saved as an unconfirmed draft. The current code of record is unchanged; approvers were not notified.'
     // The code is saved now. Telling the signers is a second step: it never turns the save into a failure.
     const after = [...codes.filter((c) => c.discipline !== code.discipline), code]
     return tellSignersAfterCodeSaved(codeChange, { projectId, modelId: baseModelId, before: codes, after, current: { ...currentCodesFor(model), codesOfRecord: after } })
@@ -130,9 +143,9 @@ export function CodesOfRecordDialog({
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl" data-testid="codes-of-record-dialog">
         <DialogHeader>
           <DialogTitle>Codes</DialogTitle>
-          <DialogDescription>The code the project is checked against, per discipline, and where the project is. Approvals record the code they were checked against; changing it here tells their signers once.</DialogDescription>
+          <DialogDescription>The code the project is checked against, per discipline, and where the project is. Recording a confirmed code tells signers once; saving a draft does not change the current code.</DialogDescription>
         </DialogHeader>
-        <CodesOfRecordForm codes={codes} jurisdiction={projectJurisdiction(model.elements)} canEdit={canEdit} onSaveCode={saveCode} onSaveJurisdiction={saveJurisdiction} />
+        <CodesOfRecordForm codes={codes} structuralCodes={structuralCodes} jurisdiction={projectJurisdiction(model.elements)} canEdit={canEdit} onSaveCode={saveCode} onSaveJurisdiction={saveJurisdiction} />
       </DialogContent>
     </Dialog>
   )

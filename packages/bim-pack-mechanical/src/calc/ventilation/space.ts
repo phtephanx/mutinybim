@@ -33,6 +33,8 @@ export interface VentilationUseRow {
   readonly occupantsPer1000Ft2?: { readonly value: number; readonly cite: UseRowCite };
   readonly rates: readonly UseRowRate[];
   readonly note?: string;
+  /** The most of a shared supply airstream that may be air from this use (0: none), with its clause. */
+  readonly recirculation?: { readonly maxSupplyFraction: number; readonly why: string; readonly cite: UseRowCite };
 }
 
 /** A space-use library (bim-library `SpaceUseCatalog` fits). */
@@ -86,7 +88,8 @@ export function rateFor(row: VentilationUseRow, key: string, s: VentilationStand
   return null;
 }
 
-const toCite = (c: UseRowCite): VentilationCite => ventilationCite(c.code, c.edition, c.clause, c.verified);
+export const useRowCite = (c: UseRowCite): VentilationCite => ventilationCite(c.code, c.edition, c.clause, c.verified);
+const toCite = useRowCite;
 
 /** A rate in the unit the arithmetic prints in, or the reason its unit can't be read. */
 function rateIn(rate: UseRowRate, target: "cfm/occ" | "cfm/ft2"): number | string {
@@ -138,7 +141,10 @@ export function ventilateUnderStandard(standard: VentilationStandardId, inputs: 
   const exhaustRate = rateFor(row, EXHAUST_AREA, s);
   let exhaust: Quantity<"flow_air"> | null = null;
   let exhaustReason: string | null = null;
-  if (!exhaustRate) exhaustReason = `${s.label} gives no area exhaust rate for ${useName}${row.note ? ` (${row.note})` : ""}`;
+  // A rate this standard doesn't print is said to be someone else's, never "this standard has none".
+  const otherExhaust = exhaustRate ? undefined : row.rates.find((r) => r.key === EXHAUST_AREA);
+  if (otherExhaust) exhaustReason = `The exhaust rate for ${useName} is cited to ${toCite(otherExhaust.cite).text}; the library has none cited to ${s.label}`;
+  else if (!exhaustRate) exhaustReason = `${s.label} gives no area exhaust rate for ${useName}${row.note ? ` (${row.note})` : ""}`;
   else {
     const v = rateIn(exhaustRate.rate, "cfm/ft2");
     if (typeof v === "string") exhaustReason = `Exhaust: ${v}`;

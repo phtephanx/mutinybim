@@ -43,6 +43,15 @@ export const RAILING_HEIGHT_KEY = "architecture.railing_height_mm";
 export const RAILING_POST_SPACING_KEY = "architecture.post_spacing_mm";
 export const RAILING_BALUSTER_SPACING_KEY = "architecture.baluster_spacing_mm";
 export const RAILING_HANDRAIL_KEY = "architecture.rail_handrail";
+/**
+ * The plan path as text, `"x,y;x,y;…"` mm (`encodeRailingPath`), beside a `line` placement: read when the railing is
+ * made. Kept for older peers and saved commands; it is a value, so it holds at most 400 characters (about eight to
+ * twenty points, fewer the further the railing is from the origin). A longer path is drawn with a `polyline`
+ * placement (`elements:create_polyline`), which carries up to `RAILING_PATH_MAX_POINTS` points as plan geometry.
+ */
+export const RAILING_PATH_KEY = "architecture.railing_path";
+/** Most points a railing's path may have: a guard round a curved balcony or a fountain drawn as a ring of many sides. */
+export const RAILING_PATH_MAX_POINTS = 512;
 
 /** IBC 1015.3 commercial guardrail minimum height: 42" (1067 mm). */
 export const IBC_COMMERCIAL_GUARD_MM = 1067;
@@ -160,7 +169,7 @@ export function railingPath(r: RailingRecord): readonly Vec2[] {
     const valid = r.points.filter(isPoint);
     if (valid.length >= 2) return valid;
   }
-  const fromPath = parseRailingPath(r.values?.["architecture.railing_path"]);
+  const fromPath = parseRailingPath(r.values?.[RAILING_PATH_KEY]);
   if (fromPath) return fromPath;
   return [r.start, r.end];
 }
@@ -429,6 +438,19 @@ function loopRefusal(points: readonly Vec2[]): { readonly refused: string } | nu
 }
 
 /**
+ * Why a drawn path can't be a railing, or null. An open run's ends must be 100 mm apart (they are its placement, which
+ * a move reads). A closed loop has no ends: its first corner and its last different one are neighbours, as close as
+ * any two (a rail round a fountain's curb of many short sides), so its whole length is the run that must reach 100 mm.
+ */
+function pathRefusal(points: readonly Vec2[]): { readonly refused: string } | null {
+  if (!railingPathClosed(points)) return runRefusal(points[0]!, railingPlacementEnd(points));
+  const loop = loopRefusal(points);
+  if (loop) return loop;
+  const lengthMm = points.slice(1).reduce((sum, p, i) => sum + segmentLength(points[i]!, p), 0);
+  return lengthMm < 100 ? { refused: "A railing run must be at least 100 mm long" } : null;
+}
+
+/**
  * A railing's path carried to new ends (`set_element_placement` moving it): it moves and turns as a whole so its ends
  * land on them. Its shape never stretches, so ends a different distance apart are refused.
  */
@@ -479,12 +501,18 @@ export const RAILING_KIND_ROW: ElementKindItem = {
   },
   validateValues: (el, incoming) => creationOnlyValueRefusal(el, incoming, "railing"),
   create: {
-    placements: ["line"],
+    placements: ["line", "polyline"],
     make(input, elements) {
-      if (input.placement.kind !== "line") return { refused: "A railing is drawn along a line: click its start, then its end" };
-      const { start, end } = input.placement;
-      const points = parseRailingPath(input.values?.["architecture.railing_path"]) ?? undefined;
-      const refusal = runRefusal(start, end) ?? (points && (loopRefusal(points) ?? runRefusal(points[0]!, railingPlacementEnd(points))));
+      const placement = input.placement;
+      if (placement.kind !== "line" && placement.kind !== "polyline") return { refused: "A railing is drawn along a path: click its start, then each corner" };
+      if (placement.kind === "polyline" && input.values?.[RAILING_PATH_KEY] !== undefined) return { refused: `Give the railing's path once: as the polyline's points, without ${RAILING_PATH_KEY}` };
+      // A polyline carries the path as geometry (a loop repeats its first point last when stored); a line, as text in a value.
+      const points = placement.kind === "polyline"
+        ? (placement.closed ? [...placement.points, placement.points[0]!] : placement.points)
+        : (parseRailingPath(input.values?.[RAILING_PATH_KEY]) ?? undefined);
+      if (points && railingCorners(points).length > RAILING_PATH_MAX_POINTS) return { refused: `The railing's path has ${railingCorners(points).length} points; give at most ${RAILING_PATH_MAX_POINTS}` };
+      const { start, end } = placement.kind === "line" ? placement : { start: points![0]!, end: railingPlacementEnd(points!) };
+      const refusal = points ? (placement.kind === "line" && !railingPathClosed(points) ? runRefusal(start, end) : null) ?? pathRefusal(points) : runRefusal(start, end);
       if (refusal) return refusal;
       const heightMm = num(input.values?.[RAILING_HEIGHT_KEY]) ?? input.size?.heightMm ?? IBC_COMMERCIAL_GUARD_MM;
       const style = parseStyle(input.values?.[RAILING_STYLE_KEY]) ?? "picket";
@@ -525,16 +553,17 @@ export const RAILING_KIND_ROW: ElementKindItem = {
       const r = asRailing(saved);
       if (!r) return { refused: "This railing's record is missing its level or ends, so it can't be moved; draw it again" };
       const { start, end } = placement;
-      const refusal = runRefusal(start, end);
+      const drawn = (Array.isArray(r.points) && r.points.filter(isPoint).length >= 2) || parseRailingPath(r.values?.[RAILING_PATH_KEY]) !== null;
+      // A closed loop's ends are two neighbouring corners, which may be closer than a run's 100 mm; its path is checked below.
+      const refusal = drawn && railingPathClosed(railingPath(r)) ? null : runRefusal(start, end);
       if (refusal) return refusal;
-      const drawn = (Array.isArray(r.points) && r.points.filter(isPoint).length >= 2) || parseRailingPath(r.values?.["architecture.railing_path"]) !== null;
       if (!drawn) return { ...saved, start, end } as unknown as BimElement;
       const carried = carriedPath(railingPath(r), start, end);
       if ("refused" in carried) return carried;
       const points = carried.points;
-      const storedRefusal = loopRefusal(points) ?? runRefusal(points[0]!, railingPlacementEnd(points));
+      const storedRefusal = pathRefusal(points);
       if (storedRefusal) return storedRefusal;
-      const values = r.values?.["architecture.railing_path"] !== undefined ? { ...r.values, "architecture.railing_path": encodeRailingPath(points) } : r.values;
+      const values = r.values?.[RAILING_PATH_KEY] !== undefined ? { ...r.values, [RAILING_PATH_KEY]: encodeRailingPath(points) } : r.values;
       return { ...saved, start: points[0]!, end: railingPlacementEnd(points), ...(Array.isArray(r.points) ? { points } : {}), ...(values ? { values } : {}) } as unknown as BimElement;
     },
   },

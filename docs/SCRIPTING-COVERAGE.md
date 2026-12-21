@@ -164,7 +164,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_set_sheet_properties` | `documents.setSheet`; ctx.edit: `set_sheet_properties` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_delete_sheet` | ctx.edit: `delete_sheet` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_place_viewport` | `documents.place`; ctx.edit: `place_viewport` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_edit_viewport` | `documents.setViewportTitle` (`title`: `with_line`, `no_scale`, `no_line`, `number_only`, `none`), `documents.moveViewport` (or ctx.edit: `move_viewport`); ctx.edit: `resize_viewport`, `set_viewport_scale`, `set_viewport_north_arrow`, `set_viewport_title`, `remove_viewport` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_edit_viewport` | `documents.setViewportTitle` (`title`: `with_line`, `no_scale`, `no_line`, `number_only`, `none`), `documents.moveViewport` (or ctx.edit: `move_viewport`), `documents.removeViewport` (or ctx.edit: `remove_viewport`); ctx.edit: `resize_viewport`, `set_viewport_scale`, `set_viewport_north_arrow`, `set_viewport_title` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_preview_sheet_layout` | `documents.packSheet` in `bim_run_script` (the run is the preview) | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_auto_layout_sheet` | `documents.packSheet(ctx, sheet, { mode, fitScales })` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_issue_status` | none | host step | issue status is recorded by the host's issuing |
@@ -213,7 +213,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_set_phase_filter` | ctx.edit: `create_phase_filter`, `update_phase_filter` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_delete_phase` | ctx.edit: `delete_phase` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_delete_phase_filter` | ctx.edit: `delete_phase_filter` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_set_element` | ctx.edit: `set_element_class`, `set_element_type` (`building.setType`), `set_element_values` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_set_element` | ctx.edit: `set_element_class` (`equipment.setClass` for parts), `set_element_type` (`building.setType`), `set_element_values` | covered | script covers it → retirement candidate (maintainer's call) |
 
 ## parts
 

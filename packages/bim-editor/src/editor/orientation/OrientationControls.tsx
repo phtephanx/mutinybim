@@ -186,7 +186,7 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
               variant="ghost"
               size="sm"
               className="h-7 px-1.5 text-[11px] font-medium"
-              aria-label={`${PROJECTION_LABEL[projection]} projection. Switch to ${PROJECTION_LABEL[otherProjection(projection)].toLowerCase()}`}
+              aria-label={`${projection === 'orthographic' ? 'Ortho' : 'Persp'}: ${PROJECTION_LABEL[projection].toLowerCase()} projection. Switch to ${PROJECTION_LABEL[otherProjection(projection)].toLowerCase()}`}
               data-testid="orientation-projection-toggle"
               onClick={() => onProjectionChange(otherProjection(projection))}
             >

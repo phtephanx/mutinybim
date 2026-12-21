@@ -9,6 +9,8 @@
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { buildSheetSceneFor, partConnector, sceneToSvg, validateModel, withUpgradePolicy, type PartInstance, type PartTypeElement, type RunSegment } from "@permitzip/bim-kernel";
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
+import { reviewIndirectWaste } from "@permitzip/bim-pack-plumbing";
 import { CONNECTOR_FRAME_PLAN, CONNECTOR_FRAME_SHEET, CONNECTOR_FRAME_UNITS } from "../src/seed/showcase-connector-frame";
 
 const heading = (s: RunSegment) => (((Math.atan2(s.end.y - s.start.y, s.end.x - s.start.x) * 180) / Math.PI) + 360) % 360;
@@ -44,6 +46,8 @@ describe("Showcase M-210: pipe square to a turned unit", () => {
     const stub = segs.find(s => s.start.x === s.end.x && s.start.y === s.end.y);
     expect(stub?.start.z).toBeCloseTo(c!.position.z - 13 * 6.35, 3);
     expect(stub?.end.z).toBe(150);
+    expect(reviewIndirectWaste(m, { segment: stub?.id, end: "end" }, WHOLE_MODEL_READ_SCOPE))
+      .toMatchObject({ status: "unverified", receptor: null, reason: expect.stringContaining("receptor") });
   });
 
   it("the model holds no issue on the demo's elements", () => {
@@ -59,7 +63,11 @@ describe("Showcase M-210: pipe square to a turned unit", () => {
     expect(m.elements[CONNECTOR_FRAME_PLAN]?.kind).toBe("view");
     const scene = buildSheetSceneFor(m, CONNECTOR_FRAME_SHEET, { projectName: "Showcase" });
     const svg = sceneToSvg(scene);
+    expect(m.elements["m210-fs-a"]).toMatchObject({ kind: "part", mark: "FS-A" });
+    // (250 mm clear opening − 27 mm supplied OD) / 2
+    expect(svg.replace(/\s+/g, " ")).toContain("150 mm gap and 111.5 mm edge margin");
     expect(svg).toContain("PIPE SQUARE TO A TURNED UNIT");
+    expect(svg).toMatch(/nominal\s+pipe\s+diameter/);
     expect(svg.length).toBeGreaterThan(2000);
   });
 });

@@ -47,7 +47,7 @@ export default defineScript({
     building.beam(ctx, { level, from: at(-1, 7), to: at(15, 7), section: "W16X26", mark: "B2" });
 
     // The panel on the north wall: its working space is in front of it, inside the room.
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(4, 9.5), onWall: "nearest", height: units.in(48), mark: "LP-2" });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@3", at: at(4, 9.5), onWall: "nearest", height: units.in(48), mark: "LP-2" });
 
     // Power plan: tag the panel. The tag keeps off the working space's name, on a leader.
     const power = documents.planView(ctx, { level, name: "Level 2 - Power", scale: 96, discipline: "electrical", crop });

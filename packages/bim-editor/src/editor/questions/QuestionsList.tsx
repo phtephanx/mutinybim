@@ -290,8 +290,8 @@ export function QuestionsList({ model, error, onRetry, projectName, canEdit, blo
         </div>
       )}
 
-      <AskQuestionDialog open={asking} elementIds={selection} aboutLabel={selectionLabel} submit={submit} onClose={() => setAsking(false)} />
-      <AskQuestionDialog open={askingAnew !== null} elementIds={askingAnew?.elementIds ?? []} aboutLabel={askingAnew?.words ?? ''} submit={submit} onClose={() => setAskingAnew(null)} askedBefore={askingAnew ? { id: askingAnew.id, words: askingAnew.words } : null} />
+      <AskQuestionDialog open={asking} elementIds={selection} aboutLabel={selectionLabel} submit={submit} onClose={() => setAsking(false)} model={model} />
+      <AskQuestionDialog open={askingAnew !== null} elementIds={askingAnew?.elementIds ?? []} aboutLabel={askingAnew?.words ?? ''} submit={submit} onClose={() => setAskingAnew(null)} askedBefore={askingAnew ? { id: askingAnew.id, words: askingAnew.words } : null} model={model} />
       <AnswerQuestionDialog row={answering} submit={submit} onClose={() => setAnswering(null)} onSaved={(choice, text) => answering && answered(answering, choice, text)} revise={revise} />
       <QuestionEmailDialog open={emailing} model={model} projectName={projectName} onClose={() => setEmailing(false)} />
       <AlertDialog open={deleting !== null} onOpenChange={(next) => !next && setDeleting(null)}>

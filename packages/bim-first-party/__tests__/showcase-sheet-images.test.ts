@@ -24,7 +24,8 @@ describe("Showcase G-075: pictures and solid fills on a sheet", () => {
 
   it("carries the logo by its top-left corner and the title block mark cut to its panel, each with its own bytes", () => {
     const images = scene.images ?? [];
-    expect(images).toHaveLength(2);
+    expect(images.filter(im => !im.pdf)).toHaveLength(2);
+    expect(images.find(im => im.pdf)).toMatchObject({ itemId: "pdf-g075-detail", size: { x: 90, y: 36 } });
     const logo = images.find((im) => im.itemId === SHEET_IMAGES_LOGO);
     expect(logo).toMatchObject({ uri: SHOWCASE_SAMPLE_LOGO_PNG, mime: "image/png", at: { x: 30, y: 48 }, size: { x: 90, y: 30 } });
     const mark = images.find((im) => im.itemId.startsWith("title-block:"));

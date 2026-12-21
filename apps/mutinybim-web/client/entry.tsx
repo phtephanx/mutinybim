@@ -23,9 +23,10 @@ import { mutinyToShadcnVars } from '../../../packages/bim-editor/demo/theme'
 import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-addons'
 
 registerOptInAddOns()
-import { AiError, ask, providerName, readAiSettings } from './ai'
+import { AiError, providerName, readAiSettings } from './ai'
+import { askAboutModel } from './ask-model'
 import { ApprovalNotices } from './ApprovalNotices'
-import { hostedResponsibilities } from './merges'
+import { hostedPullRequests, hostedResponsibilities } from './merges'
 import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
 
 interface PageData {
@@ -87,15 +88,26 @@ const editor = createLocalEditorHost({
 })
 const filesBase = `/api/models/${encodeURIComponent(data.modelId)}/uploads/`
 const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
+  ...(data.ifc ? { viewBackgrounds: {
+    cut: ({ request }) => (request && typeof request === 'object' && 'kind' in request && request.kind === 'plan') ? fetch(filesBase + 'ifc?plan', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request), cache: 'no-store',
+    }) : Promise.resolve(Response.json({ backgrounds: [], skipped: [] })),
+  } } : {}),
   saveRender: data.access === 'view' ? undefined : async (file, signal) => {
     await uploadFile(data.modelId, file, signal)
   },
   drawingFiles: {
     async list(_project, signal) {
-      const reply = await fetch(filesBase.slice(0, -1), { signal })
-      if (!reply.ok) throw new Error('Unable to list model drawings.')
-      const { files } = await reply.json() as { files: { id: string; name: string; category: string; sizeBytes: number }[] }
-      return files.filter(f => f.category === 'drawing' && f.sizeBytes <= 150 * 1024 ** 2)
+      // An older upload is still a valid sheet source after the first 100 files.
+      const drawings = new Map<string, { id: string; name: string }>()
+      for (let page = 0; ; page++) {
+        const reply = await fetch(filesBase.slice(0, -1) + '?page=' + page, { signal })
+        if (!reply.ok) throw new Error('Unable to list model drawings.')
+        const { files, more } = await reply.json() as { more: boolean; files: { id: string; name: string; category: string; sizeBytes: number }[] }
+        for (const file of files) if (file.category === 'drawing' && file.sizeBytes <= 150 * 1024 ** 2) drawings.set(file.id, file)
+        if (!more) return [...drawings.values()]
+      }
     },
     async read(_project, id) {
       if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Invalid file.')
@@ -126,7 +138,11 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
 const localHost = { ...editor, data: { ...editor.data, ...uploadPorts } }
 const host = {
   ...localHost,
-  data: { ...localHost.data, responsibilities: hostedResponsibilities(data.modelId, data.userId) },
+  data: {
+    ...localHost.data,
+    responsibilities: hostedResponsibilities(data.modelId, data.userId),
+    ...(data.access === 'view' ? {} : { pullRequests: hostedPullRequests(data.modelId, data.userId) }),
+  },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
   capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM' },
 }
@@ -141,24 +157,16 @@ const schemeAdapter: ColorSchemeAdapter = {
   },
 }
 
-interface Summary {
-  readonly revision: number
-  readonly elements: number
-  readonly byKind: Readonly<Record<string, number>>
-  readonly levels: readonly string[]
-  readonly connections: number
-}
-
-async function fetchSummary(signal: AbortSignal): Promise<Summary> {
-  const response = await fetch(`/api/hosted/models/${encodeURIComponent(data.modelId)}/summary`, { signal, credentials: 'same-origin' })
-  if (!response.ok) throw new AiError(response.status === 401 ? 'You are signed out. Log in again, then ask.' : 'The model summary could not be read from the server. Try again.')
-  return (await response.json()) as Summary
-}
+type AskState =
+  | { kind: 'idle' }
+  | { kind: 'asking'; text: string }
+  | { kind: 'answer'; text: string; stopped: boolean }
+  | { kind: 'error'; text: string; partial: string }
 
 function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
   const [settings] = useState(() => readAiSettings())
   const [question, setQuestion] = useState('')
-  const [state, setState] = useState<{ kind: 'idle' } | { kind: 'asking' } | { kind: 'answer'; text: string } | { kind: 'error'; text: string }>({ kind: 'idle' })
+  const [state, setState] = useState<AskState>({ kind: 'idle' })
   const abort = useRef<AbortController | null>(null)
   const input = useRef<HTMLTextAreaElement | null>(null)
 
@@ -179,22 +187,32 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
     abort.current?.abort()
     const controller = new AbortController()
     abort.current = controller
-    setState({ kind: 'asking' })
+    let soFar = ''
+    setState({ kind: 'asking', text: '' })
     try {
-      const summary = await fetchSummary(controller.signal)
-      const kinds = Object.entries(summary.byKind).map(([k, n]) => `${k}: ${n}`).join(', ')
-      const system = `You help a person working in MutinyBIM, a browser building model for every AEC trade. Their model "${data.modelName}" is at revision ${summary.revision} with ${summary.elements} elements (${kinds || 'none'}), levels ${summary.levels.join(', ') || 'none'}, and ${summary.connections} connections. You can see only this summary, not the drawing. Answer plainly and briefly. To let an assistant change the model, they connect it with "Connect an assistant".`
-      const text = await ask(settings, { system, question: question.trim(), signal: controller.signal })
-      setState({ kind: 'answer', text })
+      const text = await askAboutModel(settings, {
+        modelId: data.modelId,
+        modelName: data.modelName,
+        question: question.trim(),
+        signal: controller.signal,
+        onText: (_delta, all) => {
+          soFar = all
+          if (abort.current === controller) setState({ kind: 'asking', text: all })
+        },
+      })
+      if (abort.current === controller) setState({ kind: 'answer', text, stopped: false })
     } catch (err) {
+      if (abort.current !== controller && controller.signal.aborted) return
       if (err instanceof DOMException && err.name === 'AbortError') {
-        setState({ kind: 'idle' })
+        setState(soFar ? { kind: 'answer', text: soFar, stopped: true } : { kind: 'idle' })
         return
       }
       if (!(err instanceof AiError)) console.error('[mutinybim-web] Ask AI failed', err)
-      setState({ kind: 'error', text: err instanceof AiError ? err.message : 'Asking failed for a reason this page can\'t name. Try again.' })
+      setState({ kind: 'error', text: err instanceof AiError ? err.message : 'Asking failed for a reason this page can\'t name. Try again.', partial: soFar })
     }
   }, [question, settings])
+
+  const shown = state.kind === 'asking' || state.kind === 'answer' ? state.text : state.kind === 'error' ? state.partial : ''
 
   return (
     <Card role="dialog" aria-label="Ask AI" data-testid="ask-ai-panel" className="fixed top-13 right-3 z-[2147483000] max-h-[calc(100dvh-70px)] w-[min(420px,calc(100vw-24px))] gap-3 overflow-auto shadow-xl">
@@ -206,11 +224,11 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
       </div>
       {!settings ? (
         <CardDescription>
-          No AI key in this browser yet. This app pays for no AI: add your own Claude, ChatGPT or Grok key in <a className="underline" href="/settings#ai">Settings → Your AI</a> (it stays in this browser), or <a className="underline" href="/connect">connect your assistant app</a>.
+          No AI key in this browser yet. This app pays for no AI: add your own Claude, ChatGPT, Grok or OpenRouter key in <a className="underline" href="/settings#ai">Settings → Your AI</a> (it stays in this browser), or <a className="underline" href="/connect">connect your assistant app</a>.
         </CardDescription>
       ) : (
         <>
-          <CardDescription>Uses your {providerName(settings)} key, from this browser straight to {providerName(settings)}. It sees a summary of this model, not the drawing.</CardDescription>
+          <CardDescription>This browser sends your key, question and a summary of Main directly to {providerName(settings)}, even when a copy is open.</CardDescription>
           <Textarea
             ref={input}
             value={question}
@@ -225,7 +243,7 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
           <div className="flex items-center gap-2">
             <Button type="button" disabled={state.kind === 'asking' || !question.trim()} onClick={() => void submit()}>
               {state.kind === 'asking' ? <Spinner /> : null}
-              {state.kind === 'asking' ? 'Asking…' : 'Ask'}
+              {state.kind === 'asking' ? 'Answering…' : 'Ask'}
             </Button>
             {state.kind === 'asking' ? (
               <Button type="button" variant="outline" onClick={() => abort.current?.abort()}>
@@ -234,10 +252,11 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
             ) : null}
             {!question.trim() && state.kind !== 'asking' ? <span className="text-sm text-(--mutiny-muted)">Type a question first.</span> : null}
           </div>
-          <div role="status" aria-live="polite" className="text-sm">
-            {state.kind === 'asking' ? <p className="text-(--mutiny-muted)">Waiting for {providerName(settings)}…</p> : null}
-            {state.kind === 'error' ? <p className="text-(--mutiny-danger)">{state.text}</p> : null}
-            {state.kind === 'answer' ? <div className="rounded-(--mutiny-radius) bg-(--mutiny-subtle) p-2.5 whitespace-pre-wrap">{state.text}</div> : null}
+          <div role="status" aria-live="polite" aria-busy={state.kind === 'asking'} className="text-sm">
+            {state.kind === 'asking' && !state.text ? <p className="text-(--mutiny-muted)">Waiting for {providerName(settings)}…</p> : null}
+            {shown ? <div data-testid="ask-ai-answer" className="rounded-(--mutiny-radius) bg-(--mutiny-subtle) p-2.5 whitespace-pre-wrap">{shown}</div> : null}
+            {state.kind === 'answer' && state.stopped ? <p className="mt-1 text-(--mutiny-muted)">Stopped. The answer above is cut short.</p> : null}
+            {state.kind === 'error' ? <p className="mt-1 text-(--mutiny-danger)">{state.text}</p> : null}
           </div>
         </>
       )}

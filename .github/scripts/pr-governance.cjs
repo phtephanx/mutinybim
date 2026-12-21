@@ -233,6 +233,12 @@ function isGrandfatheredDraft(pr, limits) {
   return Number.isFinite(cutoffMs) && Number.isFinite(createdMs) && createdMs < cutoffMs;
 }
 
+// The Founding Contributors roster is independent of reviewer and maintainer permissions.
+function isFoundingContributor(author, config) {
+  const login = normalizeLogin(author);
+  return config.limits.extended?.logins.some((name) => normalizeLogin(name) === login) ?? false;
+}
+
 /**
  * Evaluate per-contributor open PR WIP caps (ready, draft, and total).
  * `openPrsByAuthor` may or may not already contain `currentPrNumber`; we normalize cleanly.
@@ -247,12 +253,7 @@ function evaluateWipLimits({
   openPrsByAuthor = [],
   config,
 }) {
-  // Queue capacity is independent of reviewer and maintainer privileges.
-  const { extended } = config.limits;
-  const login = normalizeLogin(author);
-  const limits = extended?.logins.some((name) => normalizeLogin(name) === login)
-    ? extended
-    : config.limits;
+  const limits = isFoundingContributor(author, config) ? config.limits.extended : config.limits;
   if (isMaintainer(author, config) || isBot(author, config)) {
     return {
       exempt: true,
@@ -605,13 +606,14 @@ function classifyOpenPrsForDigest({ prs = [], config, nowMs = Date.now() }) {
     } else if (changesReq || entry.ciState === "failure" || hasWipLimit) {
       waitingOnAuthor.push(entry);
     } else {
-      needsReview.push(entry);
+      needsReview.push({ ...entry, priorityReview: isFoundingContributor(login, config) });
     }
   }
 
   const byNumberAsc = (a, b) => a.number - b.number;
   readyToMerge.sort(byNumberAsc);
-  needsReview.sort(byNumberAsc);
+  // Order only the review queue, before the Discord digest takes its first ten.
+  needsReview.sort((a, b) => Number(b.priorityReview) - Number(a.priorityReview) || byNumberAsc(a, b));
   waitingOnAuthor.sort(byNumberAsc);
 
   const draftsByAuthor = [...draftGroups.values()].sort(
@@ -632,6 +634,12 @@ function classifyOpenPrsForDigest({ prs = [], config, nowMs = Date.now() }) {
     },
     maintainers: config.maintainers,
   };
+}
+
+function reviewTags(pr) {
+  const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
+  const priority = pr.priorityReview ? " **Priority review**" : "";
+  return priority + (areas.length ? ` [${areas.join(", ")}]` : "");
 }
 
 function formatDigestMarkdown(digest, { repo = "permitzip/mutinybim", dateIso } = {}) {
@@ -659,10 +667,8 @@ function formatDigestMarkdown(digest, { repo = "permitzip/mutinybim", dateIso } 
     lines.push("_None right now._");
   } else {
     for (const pr of digest.needsReview) {
-      const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
-      const tag = areas.length ? ` [${areas.join(", ")}]` : "";
       const ciNote = pr.ciState === "pending" ? " (CI running)" : "";
-      lines.push(`- [#${pr.number}](${pr.url}) ${pr.title} (@${pr.author}, ${pr.ageDays}d)${tag}${ciNote}`);
+      lines.push(`- [#${pr.number}](${pr.url}) ${pr.title} (@${pr.author}, ${pr.ageDays}d)${reviewTags(pr)}${ciNote}`);
     }
   }
 
@@ -733,76 +739,60 @@ function formatDigestDiscord(
   const rtmPing = readyToMergeMentions.map(formatDiscordMentionToken).filter(Boolean).join(" ");
   const nrPing = needsReviewMentions.map(formatDiscordMentionToken).filter(Boolean).join(" ");
 
-  const lines = [
-    `**MutinyBIM PR Digest (${dateLabel})** — ${digest.readyCount} ready · ${digest.drafts.total} drafts · ${digest.staleCount} stale`,
-    "",
-    `**1. Ready to merge (${digest.readyToMerge.length})**${digest.readyToMerge.length && rtmPing ? ` ${rtmPing}` : ""}`,
-  ];
+  const header = `**MutinyBIM PR Digest (${dateLabel})** — ${digest.readyCount} ready · ${digest.drafts.total} drafts · ${digest.staleCount} stale`;
+  const row = (pr) => `• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})`;
+  const review = (pr) => row(pr) + reviewTags(pr);
+  const waiting = (pr) => {
+    const reasons = [];
+    if (pr.ciState === "failure") reasons.push("CI red");
+    if (pr.reviewState === "CHANGES_REQUESTED" || pr.labels.includes("changes-requested")) {
+      reasons.push("changes requested");
+    }
+    if (pr.labels.includes("wip-limit")) reasons.push("over WIP limit");
+    return row(pr) + (reasons.length ? ` — ${reasons.join(", ")}` : "");
+  };
+  const sections = [
+    { name: "1. Ready to merge", prs: digest.readyToMerge, ping: rtmPing, limit: 10, format: review },
+    { name: "2. Needs review", prs: digest.needsReview, ping: nrPing, limit: 10, format: review },
+    { name: "3. Waiting on author", prs: digest.waitingOnAuthor, ping: "", limit: 5, format: waiting },
+  ].map((section) => ({ ...section, rows: [] }));
 
-  if (!digest.readyToMerge.length) {
-    lines.push("• None");
-  } else {
-    for (const pr of digest.readyToMerge.slice(0, 10)) {
-      const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
-      const tag = areas.length ? ` [${areas.join(", ")}]` : "";
-      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${tag}`);
-    }
-    if (digest.readyToMerge.length > 10) {
-      lines.push(`• …and ${digest.readyToMerge.length - 10} more`);
-    }
-  }
+  const top = digest.drafts.byAuthor.slice(0, 5).map((g) => `\`${g.login}\`: ${g.count}`).join(", ");
+  const extraAuthors = digest.drafts.byAuthor.length - 5;
+  const more = extraAuthors > 0 ? `, ${extraAuthors} more author${extraAuthors === 1 ? "" : "s"}` : "";
+  const drafts = top ? `**4. Drafts (${digest.drafts.total}):** ${top}${more}` : "**4. Drafts:** 0";
+  const links = `[Open ready PRs](<https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse>) · [Ready to merge](<https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+label%3Aready-to-merge>)`;
 
-  lines.push(
-    "",
-    `**2. Needs review (${digest.needsReview.length})**${digest.needsReview.length && nrPing ? ` ${nrPing}` : ""}`,
-  );
-  if (!digest.needsReview.length) {
-    lines.push("• None");
-  } else {
-    for (const pr of digest.needsReview.slice(0, 10)) {
-      const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
-      const tag = areas.length ? ` [${areas.join(", ")}]` : "";
-      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${tag}`);
-    }
-    if (digest.needsReview.length > 10) {
-      lines.push(`• …and ${digest.needsReview.length - 10} more`);
-    }
-  }
-
-  lines.push("", `**3. Waiting on author (${digest.waitingOnAuthor.length})**`);
-  if (!digest.waitingOnAuthor.length) {
-    lines.push("• None");
-  } else {
-    for (const pr of digest.waitingOnAuthor.slice(0, 5)) {
-      const reasons = [];
-      if (pr.ciState === "failure") reasons.push("CI red");
-      if (pr.reviewState === "CHANGES_REQUESTED" || pr.labels.includes("changes-requested")) {
-        reasons.push("changes requested");
+  // Reserve every heading, count and footer link before filling each queue
+  // in order. A long row must never let a later PR jump ahead of it.
+  function render() {
+    const lines = [header];
+    for (const { name, prs, ping, rows } of sections) {
+      lines.push("", `**${name} (${prs.length})**${prs.length && ping ? ` ${ping}` : ""}`, ...rows);
+      if (!prs.length) lines.push("• None");
+      if (rows.length < prs.length) {
+        const rest = rows.length ? `${prs.length - rows.length} more` : `${prs.length} PR${prs.length === 1 ? "" : "s"}`;
+        lines.push(`• ${rest} in the GitHub summary`);
       }
-      if (pr.labels.includes("wip-limit")) reasons.push("over WIP limit");
-      const why = reasons.length ? ` — ${reasons.join(", ")}` : "";
-      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${why}`);
     }
-    if (digest.waitingOnAuthor.length > 5) {
-      lines.push(`• …and ${digest.waitingOnAuthor.length - 5} more`);
-    }
+    return [...lines, "", drafts, links].join("\n");
   }
 
-  if (digest.drafts.byAuthor.length) {
-    const top = digest.drafts.byAuthor
-      .slice(0, 5)
-      .map((g) => `\`${g.login}\`: ${g.count}`)
-      .join(", ");
-    lines.push("", `**4. Drafts (${digest.drafts.total}):** ${top}`);
-  } else {
-    lines.push("", "**4. Drafts:** 0");
+  const limit = 1950;
+  // Even an unusually long configured mention list must not break the message.
+  if (render().length > limit) {
+    for (const section of sections) section.ping = "";
   }
-
-  lines.push(`[Open ready PRs](<https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse>) · [Ready to merge](<https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+label%3Aready-to-merge>)`);
-
-  const joined = lines.join("\n");
-  if (joined.length <= 1950) return joined;
-  return joined.slice(0, 1920) + "\n…(truncated; see GitHub summary)";
+  for (const section of sections) {
+    for (const pr of section.prs.slice(0, section.limit)) {
+      section.rows.push(section.format(pr));
+      if (render().length > limit) {
+        section.rows.pop();
+        break;
+      }
+    }
+  }
+  return render();
 }
 
 module.exports = {

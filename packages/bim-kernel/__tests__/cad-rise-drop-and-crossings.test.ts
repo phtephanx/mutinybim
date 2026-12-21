@@ -283,3 +283,41 @@ describe("symmetric 2D plan crossing breaks", () => {
     expect(cw.b.x).toBeCloseTo(102.69, 2);
   });
 });
+
+describe("flex plan linework", () => {
+  const seg: RunSegment = {
+    id: asElementId("flex"), kind: "run_segment", domain: "duct",
+    systemId: asElementId("supply"), levelId: asElementId("level"),
+    size: { shape: "round", diameter: 200 }, flow: 0, branches: [], links: {}, version: 1, authoredRev: {},
+    start: { x: 0, y: 0, z: 3000 }, end: { x: 1600, y: 0, z: 2600 },
+    flex: { path: [{ x: 0, y: 0, z: 2600 }, { x: 800, y: 500, z: 2600 }] },
+    insulation: { kind: "wrap", thicknessMm: 25 },
+  };
+  const model = emptyModel({ [seg.id]: seg });
+
+  it("draws wrap and liner edges around a bend even after a vertical start", () => {
+    for (const kind of ["wrap", "liner"] as const) {
+      const cap = capture();
+      drawRunSegment(model, { ...seg, insulation: { kind, thicknessMm: 25 } }, cap.line, null, 48, { detail: "fine" });
+      const sides = cap.lines.filter(l => l.dash?.length);
+      const radius = kind === "wrap" ? 125 : 75;
+      expect(sides).toHaveLength(4);
+      expect(sides.map(l => l.b)).toEqual(expect.arrayContaining([{ x: 800, y: 500 + radius }, { x: 800, y: 500 - radius }]));
+    }
+    const hidden = capture();
+    drawRunSegment(model, seg, hidden.line, null, 48, { detail: "fine", showInsulation: false });
+    expect(hidden.lines.some(l => l.dash?.length)).toBe(false);
+  });
+
+  it("includes both ends of the single-line curve without insulation or zero-length spans", () => {
+    const cap = capture();
+    drawRunSegment(model, seg, cap.line, null, 48, { detail: "coarse" });
+    const direct = capture();
+    drawRunSegment(model, { ...seg, flex: { path: [] } }, direct.line, null, 48, { detail: "coarse" });
+    expect(direct.lines.map(l => [l.a, l.b])).toEqual([[{ x: 0, y: 0 }, { x: 1600, y: 0 }]]);
+    expect(cap.lines.map(l => [l.a, l.b])).toEqual([
+      [{ x: 0, y: 0 }, { x: 800, y: 500 }],
+      [{ x: 800, y: 500 }, { x: 1600, y: 0 }],
+    ]);
+  });
+});

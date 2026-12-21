@@ -343,7 +343,7 @@ describe('SiteContextImportDialog', () => {
     expect(within(preview).getByTestId('site-context-preview-buildings')).toHaveTextContent(
       '8 buildings',
     )
-    expect(within(preview).getByTestId('site-context-preview-dem')).toHaveTextContent('DEM 13×13')
+    expect(within(preview).getByTestId('site-context-preview-dem')).toHaveTextContent('No DEM')
     expect(within(preview).getByTestId('site-context-preview-imagery')).toHaveTextContent(
       'Imagery ready',
     )
@@ -620,5 +620,36 @@ describe('SiteContextImportDialog', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('site-context-dialog')).toBeNull()
     })
+  })
+})
+
+
+it('shows terrain-only coverage without fabricating a DEM or enabling import', async () => {
+  const siteContextPort: EditorSiteContextPort = {
+    fetchContext: jest.fn(async () => makeJsonAnswer({
+      provider: 'open-elevation', demCoverage: { status: 'partial' }, attribution: '23/49 valid. Terrain withheld.',
+    })),
+  }
+  render(<SiteContextImportDialog siteContextPort={siteContextPort} onApply={jest.fn()} />)
+  openSiteContextDialog()
+  fireEvent.click(screen.getByTestId('site-context-fetch-btn'))
+  const preview = await screen.findByTestId('site-context-preview')
+  expect(preview).toHaveTextContent('23/49 valid')
+  expect(preview).toHaveTextContent('No DEM')
+  expect(screen.queryByTestId('site-context-fetch-error')).toBeNull()
+  expect(screen.getByTestId('site-context-apply')).toBeDisabled()
+})
+
+it('preserves all 441 live samples and the source in the native editor command', () => {
+  const demGrid = {
+    ...MOCK_DEM_GRID, cols: 21, rows: 21, elevationsM: Array.from({ length: 441 }, (_, i) => i),
+    demSource: { kind: 'live', provider: 'Copernicus GLO-30', resolutionM: 30, spacingM: 30, notice: 'Fixture credit' },
+  } as const
+  const edit = siteContextImportCommand(modelOf([]), {
+    latitudeDeg: 40.7128, longitudeDeg: -74.006, trueNorthDeg: 0, visualContextPatch: {}, demGrid,
+  })
+  expect(edit.commands.at(-1)).toMatchObject({
+    type: 'civil.build_grading_surface', name: expect.stringContaining('Live DEM · Copernicus GLO-30 ≈30 m'), sourceNotice: 'Fixture credit',
+    spotPoints: expect.arrayContaining([expect.objectContaining({ id: 'dem-r20-c20', elevationMm: 440000 })]),
   })
 })

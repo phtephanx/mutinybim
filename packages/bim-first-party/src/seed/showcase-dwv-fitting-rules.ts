@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { compareDrainFall } from "@permitzip/bim-calc";
 import type { Command, ModelState } from "@permitzip/bim-kernel";
 
 const pt = (x: number, y: number) => ({ x, y });
@@ -43,6 +44,12 @@ export function showcaseDwvFittingRuleSheet(model: ModelState): readonly Command
   const ids = Object.values(model.elements)
     .filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting") && /^p001-dwv-/.test(el.id))
     .map((el) => el.id);
+  const drain = model.elements[`${DWV_RULES_TRUNK}-s1`];
+  if (drain?.kind !== "run_segment" || drain.domain !== "pipe") throw new Error("Missing P-001 demonstration drain");
+  const design = { ratio: 1 / 36, source: "Synthetic detail A" };
+  const minimum = { ratio: 1 / 72, source: "Exercise criterion B" };
+  const fall = compareDrainFall(drain.start, drain.end, design, minimum);
+  if (!fall) throw new Error("P-001 demonstration drain has invalid coordinates");
   return [
     { type: "create_group", groupId: DWV_RULES_GROUP, name: "P-001 Sanitary Fitting Rules", description: "The wye, the short stub and the resized drain, shown only on P-001.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId: DWV_RULES_GROUP },
@@ -50,6 +57,15 @@ export function showcaseDwvFittingRuleSheet(model: ModelState): readonly Command
     { type: "place_run_accessory", accessoryId: "p001-dwv-co-trunk", segmentId: `${DWV_RULES_TRUNK}-s2`, atMm: 760, family: "dwv.cleanout_wye" },
     { type: "place_run_accessory", accessoryId: "p001-dwv-co-branch", segmentId: `${DWV_RULES_BRANCH}-s2`, atMm: 500, family: "dwv.cleanout_wye" },
     { type: "assign_elements_to_group", ids: ["p001-dwv-co-trunk", "p001-dwv-co-branch"], groupId: DWV_RULES_GROUP },
+    {
+      type: "create_text_note", itemId: "note-p001-signed-fall", ownerId: "sheet-p001",
+      at: { x: 45, y: 204 }, width: 340,
+      paragraphs: [
+        { runs: [{ text: "DRAIN FALL EXERCISE / SANITARY FITTING RULES", bold: true }] },
+        { runs: [{ text: `Drain ${drain.id}, start to end. Drop ${fall.modelledDropMm} mm over ${fall.planMm} mm horizontal. Model against design — ${fall.modelAgainstDesign}.` }] },
+        { runs: [{ text: `${design.source} (1 in ${1 / design.ratio}) against ${minimum.source} (1 in ${1 / minimum.ratio}) — ${fall.designAgainstMinimum}. See signed-drain-fall. Verify project criteria separately.` }] },
+      ],
+    },
     {
       type: "create_text_note",
       itemId: "note-p001-dwv-rules",

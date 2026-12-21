@@ -6,6 +6,8 @@ import { distributionOf, hotConductors, PHASE_NAMES, type DistributionInfo } fro
 import { feederTypeField } from "../fields/electrical-resolver";
 import { feederTypeRows } from "../fields/feeder-types";
 import { hasIncompleteLoad } from "../connections/engine";
+import { notTheRecordedCode } from "@permitzip/bim-calc";
+import { modelCodeOutsideNec } from "../connections/recorded-code";
 import { electricalEngineForNode, electricalNodeDisplayReport } from "../fields/rules-registry";
 import { CONNECTION_TYPES_TEMPLATE, EQUIPMENT_CONNECTIONS_TEMPLATE, FEEDER_TEMPLATE, LIGHTING_CONTROLS_TEMPLATE, PANEL_TEMPLATE, SWITCHBOARD_TEMPLATE } from "./distribution-templates";
 import { PHOTOMETRIC_FORM_ROWS } from "../photometrics/schedules";
@@ -135,8 +137,14 @@ function summaryOf(model: Pick<ModelState, "elements">, def: FormScheduleDefinit
     totals.push({ label: "SPARES / SPACES", value: `${spareCount} / ${spaceCount}` });
   }
   // A saved profile that can't be used keeps its own words (what is wrong with it), not the general no-edition line.
-  const footer = hold ? `${hold.message} ${report.rules.label}` : !report.rules.placeholder ? `Demand: ${report.rules.label}` : refused ? report.rules.label : "Connected loads only: no code edition chosen for demand factors";
-  const choice = override ? `${footer}${/[.!?]$/.test(footer) ? "" : "."} ${override.says}` : footer;
+  // A project recorded under a code MutinyBIM has no tables for: connected loads say so in the rules' own words, and NEC figures somebody asked for say they aren't that code's.
+  const outsideNec = modelCodeOutsideNec(model);
+  const footer = hold ? `${hold.message} ${report.rules.label}` : !report.rules.placeholder ? `Demand: ${report.rules.label}` : refused || outsideNec ? report.rules.label : "Connected loads only: no code edition chosen for demand factors";
+  const sentence = (text: string, next: string) => `${text}${/[.!?]$/.test(text) ? "" : "."} ${next}`;
+  const chosen = override ? sentence(footer, override.says) : footer;
+  const choice = outsideNec && !report.rules.placeholder
+    ? sentence(override?.used ? `Advisory comparison. ${chosen}` : chosen, notTheRecordedCode(outsideNec))
+    : chosen;
   const warning = incomplete ? "INCOMPLETE LOADS. Verify circuits and feeders before sizing. " : "";
   const area = report.demand.areaBasis;
   return { summary, totals, footer: warning + (area ? `${choice} · ${area.review}` : choice) };

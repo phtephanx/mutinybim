@@ -1,4 +1,4 @@
-import { lengthText, type UnitSystem } from "@permitzip/bim-kernel";
+import { counterClockwise, lengthText, sectionProperties, type SectionPoint, type UnitSystem } from "@permitzip/bim-kernel";
 import { qty, to, type Quantity } from "@permitzip/bim-units";
 
 /**
@@ -34,11 +34,8 @@ import { qty, to, type Quantity } from "@permitzip/bim-units";
 export const PRECAST_FAMILIES = ["double_tee", "inverted_tee", "l_beam", "rectangular_beam", "spandrel", "column"] as const;
 export type PrecastFamily = (typeof PRECAST_FAMILIES)[number];
 
-/** A point of a cross-section outline, mm: `x` across the member (+ to its left, looking along it), `y` up from its top (so `y <= 0`). */
-export interface ProfilePoint {
-  readonly x: number;
-  readonly y: number;
-}
+/** A point of a cross-section outline, mm: `x` across the member (+ to its left, looking along it), `y` up from its top (so `y <= 0`). The kernel's `SectionPoint`. */
+export type ProfilePoint = SectionPoint;
 
 export interface PrecastSection {
   /** Catalogue key, as precast drawings write it ("12DT30", "IT32/20"). */
@@ -90,34 +87,9 @@ interface Props {
   readonly ixMm4: number;
 }
 
-/** Area, centroid height and centroidal second moment about a horizontal axis of a simple polygon (shoelace sums). */
-export function profileProperties(profile: readonly ProfilePoint[]): Props {
-  let a2 = 0;
-  let cy6 = 0;
-  let ix12 = 0;
-  for (let i = 0; i < profile.length; i++) {
-    const p = profile[i]!;
-    const q = profile[(i + 1) % profile.length]!;
-    const c = p.x * q.y - q.x * p.y;
-    a2 += c;
-    cy6 += (p.y + q.y) * c;
-    ix12 += (p.y * p.y + p.y * q.y + q.y * q.y) * c;
-  }
-  const area = a2 / 2;
-  const cy = cy6 / (3 * a2);
-  const ixOrigin = ix12 / 12;
-  return { areaMm2: Math.abs(area), cyMm: cy, ixMm4: Math.abs(ixOrigin - area * cy * cy) };
-}
-
-function ccw(points: readonly ProfilePoint[]): readonly ProfilePoint[] {
-  let a2 = 0;
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
-    const q = points[(i + 1) % points.length]!;
-    a2 += p.x * q.y - q.x * p.y;
-  }
-  return Object.freeze((a2 < 0 ? [...points].reverse() : [...points]).map((p) => Object.freeze({ x: p.x, y: p.y })));
-}
+/** Area, centroid height and centroidal second moment about a horizontal axis of a simple polygon (the kernel's, shared with every member outline). */
+export const profileProperties: (profile: readonly ProfilePoint[]) => Props = sectionProperties;
+const ccw = counterClockwise;
 
 const inches = (pts: readonly (readonly [number, number])[]): ProfilePoint[] => pts.map(([x, y]) => ({ x: x * IN, y: y * IN }));
 

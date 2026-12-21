@@ -121,6 +121,8 @@ export interface LinkedElement {
   readonly box: readonly [number, number, number, number, number, number];
   /** Plan convex hull, world mm, flat [x0, y0, x1, y1, …], at most 12 points. Absent: the box's footprint. */
   readonly hull?: readonly number[];
+  /** All faces of this occurrence in the host frame, nine coordinates per triangle. Missing means bounds only. */
+  readonly trianglesMm?: readonly number[];
 }
 
 export interface LinkedStorey {
@@ -176,6 +178,7 @@ export function linkedIndexesFromSources(sources: readonly LinkedSurfaceSource[]
         kind: normalizeLinkedKind(el.kind),
         storey: el.storey ?? null,
         box: el.box,
+        ...(el.trianglesMm ? { trianglesMm: el.trianglesMm } : {}),
         ...(el.hull !== undefined ? { hull: el.hull } : {}),
       })),
     };

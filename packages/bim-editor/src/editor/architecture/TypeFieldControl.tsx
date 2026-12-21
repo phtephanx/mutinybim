@@ -21,18 +21,21 @@ export function TypeFieldControl({ idPrefix, field, value, disabled, onChange }:
       </Field>
     )
   }
-  if (field.control === 'choice') {
+  if (field.control === 'choice' || field.control === 'optional-boolean') {
+    const optionalBoolean = field.control === 'optional-boolean'
+    const choices = optionalBoolean ? ['Yes', 'No'] : field.choices ?? []
+    const selected = typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value
     return (
       <Field>
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
-        <Select value={typeof value === 'string' && value !== '' ? value : NONE} disabled={disabled} onValueChange={(v) => onChange(v === NONE ? '' : v)}>
+        <Select value={selected || NONE} disabled={disabled} onValueChange={(v) => onChange(v === NONE ? '' : optionalBoolean ? v === 'Yes' : v)}>
           <SelectTrigger id={id} aria-label={label}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
               <SelectItem value={NONE}>Not set</SelectItem>
-              {(field.choices ?? []).map((c) => (
+              {choices.map((c) => (
                 <SelectItem key={c} value={c}>
                   {c}
                 </SelectItem>

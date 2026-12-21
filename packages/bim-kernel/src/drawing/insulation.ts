@@ -1,4 +1,5 @@
 import { fittingBody, segmentRings, type Ring, type Tube } from "../routing/fittings/geometry";
+import { flexPlanLines, flexRings } from "../routing/flex";
 import { len3, p3, scale3 } from "../routing/geometry";
 import type { BimElement, ModelState, RunFitting, RunSegment, Vec2 } from "../types";
 import { projectSolid, type Projector } from "./projection";
@@ -23,10 +24,16 @@ function isInsulated(el: BimElement): el is RunPiece {
   return (el.kind === "run_segment" || el.kind === "run_fitting") && (el.domain === "duct" || el.domain === "pipe") && el.insulation !== undefined;
 }
 
-function grow(r: Ring, by: number): Ring {
+type Insulation = NonNullable<RunPiece["insulation"]>;
+
+function insulationRadius(radius: number, layer: Insulation): number {
+  return Math.max(1, radius + (layer.kind === "wrap" ? layer.thicknessMm : -layer.thicknessMm));
+}
+
+function grow(r: Ring, layer: Insulation): Ring {
   const k = (v: Ring["a"]) => {
     const l = len3(v);
-    return l > 0 ? scale3(v, Math.max(1, l + by) / l) : v;
+    return l > 0 ? scale3(v, insulationRadius(l, layer) / l) : v;
   };
   return { ...r, a: k(r.a), b: k(r.b) };
 }
@@ -34,19 +41,30 @@ function grow(r: Ring, by: number): Ring {
 /** The insulation face as tubes in model millimetres (z above the level floor); none for bare duct or pipe, or fittings without a body. */
 export function insulationEnvelope(model: Pick<ModelState, "elements">, el: BimElement): Tube[] {
   if (!isInsulated(el) || !el.insulation) return [];
-  const by = el.insulation.kind === "wrap" ? el.insulation.thicknessMm : -el.insulation.thicknessMm;
+  const layer = el.insulation;
   if (el.kind === "run_segment") {
+    if (el.flex) return [{ rings: flexRings(el).map(r => grow(r, layer)), faceted: false }];
     const rings = segmentRings(model.elements, el);
-    return rings.lengthMm > 0 ? [{ rings: [grow(rings.start, by), grow(rings.end, by)], faceted: true }] : [];
+    return rings.lengthMm > 0 ? [{ rings: [grow(rings.start, layer), grow(rings.end, layer)], faceted: true }] : [];
   }
   if (el.family === undefined) return [];
-  return fittingBody(model.elements, el).tubes.map((t) => ({ ...t, rings: t.rings.map((r) => grow(r, by)) }));
+  return fittingBody(model.elements, el).tubes.map((t) => ({ ...t, rings: t.rings.map((r) => grow(r, layer)) }));
 }
 
 const plan = (p: { x: number; y: number }): Vec2 => ({ x: p.x, y: p.y });
 
 /** Plan linework: both sides of each insulated tube, or the ring outline of a riser seen from above. */
 export function drawInsulationPlan(model: Pick<ModelState, "elements">, el: BimElement, line: LineFn): void {
+  // Project the full curve just like the metal. A vertical first span
+  // does not imply that the rest of the run is a riser.
+  if (el.kind === "run_segment" && el.flex && el.size.shape === "round" && el.insulation) {
+    const diameter = 2 * insulationRadius(el.size.diameter / 2, el.insulation);
+    const lines = flexPlanLines({ ...el, size: { shape: "round", diameter } });
+    if (lines.length) {
+      for (const [a, b, kind] of lines) if (kind === "edge") line(a, b, "thin", INSULATION_DASH);
+      return;
+    }
+  }
   for (const tube of insulationEnvelope(model, el)) {
     const first = tube.rings[0];
     if (!first) continue;

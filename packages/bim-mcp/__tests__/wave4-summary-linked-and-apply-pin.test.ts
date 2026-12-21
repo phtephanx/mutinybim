@@ -49,6 +49,11 @@ const SAMPLE_LINKED_SOURCES: readonly LinkedSurfaceSource[] = [
       { globalId: "g-wall-1", name: "North Wall", ifcClass: "IfcWallStandardCase", kind: "wall", box: [0, 0, 0, 10000, 200, 3600] },
       { globalId: "g-wall-2", name: "South Wall", ifcClass: "IfcWall", kind: "wall", box: [0, 7800, 0, 10000, 8000, 3600] },
       { globalId: "g-door-1", name: "Entry Door", ifcClass: "IfcDoor", kind: "door", box: [4500, 0, 0, 5400, 200, 2100] },
+      // Older indexes can report only the IFC class, without a normalized kind.
+      { globalId: "g-wall-3", name: "Partition", ifcClass: "IfcWallElementedCase", kind: "other", box: [0, 200, 0, 200, 7800, 3600] },
+      { globalId: "g-door-2", name: "Service Door", ifcClass: "IfcDoorStandardCase", kind: "other", box: [0, 400, 0, 200, 1300, 2100] },
+      { globalId: "g-window", name: "Window", ifcClass: "IfcWindowStandardCase", kind: "other", box: [0, 2000, 900, 200, 3000, 2200] },
+      { globalId: "g-void", name: "Vent", ifcClass: "IfcOpeningStandardCase", kind: "other", box: [0, 3300, 2100, 200, 3600, 2400] },
       { globalId: "g-space-1", name: "Lobby 101", ifcClass: "IfcSpace", kind: "space", box: [200, 200, 0, 9800, 7800, 3000] },
     ],
   },
@@ -81,7 +86,9 @@ describe("Wave 4 (B) & (C): bim_model_summary linked_models, ctx.model.linkedMod
         status: "completed",
         writebackCommands: [{ type: "update_level", levelId: "level-1", name: `Analyzed-${dryRun ? 1 : ++analysisRuns}` }],
       }],
-      linkedSurfaces: async () => ({ sources: SAMPLE_LINKED_SOURCES, note: null }),
+      linkedSurfaces: async (_extra, _project, modelId) => ({
+        sources: modelId === "demo" ? SAMPLE_LINKED_SOURCES : [], note: "Viewer bounds only.",
+      }),
     });
     disposeHost = () => host.dispose();
     const server = createBimToolServer({ host: {
@@ -109,6 +116,7 @@ describe("Wave 4 (B) & (C): bim_model_summary linked_models, ctx.model.linkedMod
     expect(listed.tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
 
     const summary = await call("bim_model_summary", { model_id: "demo" });
+    expect(summary.linked_note).toBe("Viewer bounds only.");
     expect(summary.linked_models).toEqual([
       {
         id: "ifc-arch-01",
@@ -116,10 +124,10 @@ describe("Wave 4 (B) & (C): bim_model_summary linked_models, ctx.model.linkedMod
         format: "ifc",
         source: "host",
         revision: "rev-2026-12-01",
-        element_count: 6,
+        element_count: 10,
         level_count: 2,
-        wall_count: 2,
-        opening_count: 1,
+        wall_count: 3,
+        opening_count: 4,
         space_count: 1,
       },
     ]);
@@ -154,10 +162,10 @@ describe("Wave 4 (B) & (C): bim_model_summary linked_models, ctx.model.linkedMod
       format: "ifc",
       source: "host",
       revision: "rev-2026-12-01",
-      elementCount: 6,
+      elementCount: 10,
       levelCount: 2,
-      wallCount: 2,
-      openingCount: 1,
+      wallCount: 3,
+      openingCount: 4,
       spaceCount: 1,
     });
   }, 120_000);

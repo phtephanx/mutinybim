@@ -37,6 +37,7 @@ import {
   type RuleElement,
   type RuleRecord,
 } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Graph edits (contract 1.4.0): record a determination, supersede one with a
@@ -51,7 +52,7 @@ import {
  * host's permission check before it sends the command.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const words = (max: number) => z.string().trim().min(1).max(max);
 const scalar = z.union([z.number().finite(), z.string().trim().max(400), z.boolean()]);
 

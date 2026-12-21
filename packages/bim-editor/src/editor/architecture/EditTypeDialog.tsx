@@ -33,6 +33,12 @@ interface Props {
   /** New type… / Duplicate type…. */
   readonly create?: NewTypeRequest
   readonly submit: SubmitCommand
+  /** Restrict the existing type editor to a caller's fields, preserving its save and user-impact warning behavior. */
+  readonly allowedKeys?: readonly string[]
+  /** Offer an explicit unset state where unknown and false have different meanings. */
+  readonly allowUnsetBooleans?: boolean
+  /** Optional caller-owned validation for an intentionally limited type-edit surface. */
+  readonly validateValues?: (values: Readonly<Record<string, ParamValue | null>>) => string | null
   /** Null when editing is allowed; otherwise why not, in the operator's words. */
   readonly editBlocked: string | null
   readonly onClose: () => void
@@ -55,10 +61,14 @@ function newTypeValues(from: ElementTypeElement | null, changes: Readonly<Record
  * use the same fields to make a type in this model, named, and give it to the
  * selected element. Save writes one undo step; Cancel or Esc writes nothing.
  */
-export function EditTypeDialog({ model, type, create, submit, editBlocked, onClose }: Props): ReactNode {
+export function EditTypeDialog({ model, type, create, submit, editBlocked, allowedKeys, allowUnsetBooleans, validateValues, onClose }: Props): ReactNode {
   const from = create?.from ?? null
   const base = type ?? from
-  const fields: TypeField[] = useMemo(() => (type ? typeFields(model, type) : create ? newTypeFields(model, create.kind, create.from) : []), [model, type, create])
+  const fields: TypeField[] = useMemo(() => {
+    const all = type ? typeFields(model, type) : create ? newTypeFields(model, create.kind, create.from) : []
+    const visible = allowedKeys ? all.filter((field) => allowedKeys.includes(field.key)) : all
+    return allowUnsetBooleans ? visible.map((field): TypeField => field.control === 'boolean' ? { ...field, control: 'optional-boolean' } : field) : visible
+  }, [model, type, create, allowedKeys, allowUnsetBooleans])
   const users = useMemo(() => (type ? typeUsers(model, type) : []), [model, type])
   const [draft, setDraft] = useState<Readonly<Record<string, DraftValue>>>(() => Object.fromEntries(fields.map((f) => [f.key, draftOf(base ?? {}, f)])))
   const [name, setName] = useState(() => (from ? `${from.name} copy` : ''))
@@ -68,7 +78,8 @@ export function EditTypeDialog({ model, type, create, submit, editBlocked, onClo
   const trimmed = name.trim()
   const taken = create ? elementsOfKind(model.elements, 'element_type').some((t) => t.name.trim().toLowerCase() === trimmed.toLowerCase() && (!t.forKinds || t.forKinds.includes(create.kind))) : false
   const nameWhy = !create ? null : trimmed === '' ? `Name the ${create.noun} type.` : taken ? `A ${create.noun} type named ${trimmed} is already in this model; pick another name.` : null
-  const why = editBlocked ?? ('refusal' in change ? change.refusal : nameWhy ?? (!create && changes === 0 ? 'Nothing has changed yet.' : null))
+  const changeRefusal = 'refusal' in change ? change.refusal : validateValues?.(change.values) ?? null
+  const why = editBlocked ?? (changeRefusal ?? nameWhy ?? (!create && changes === 0 ? 'Nothing has changed yet.' : null))
   const groups = [...new Set(fields.map((f) => f.group))]
 
   const save = (e: FormEvent) => {

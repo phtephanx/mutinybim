@@ -123,6 +123,12 @@ export function sampleHeatmapColor(
   return palette === "thermal" ? lerpStops(THERMAL_STOPS, t) : lerpStops(VIRIDIS_STOPS, t);
 }
 
+/** `sampleHeatmapColor` as a CSS colour, for keys and plan overlays. */
+export function heatmapCssColor(...args: Parameters<typeof sampleHeatmapColor>): string {
+  const [r, g, b] = sampleHeatmapColor(...args);
+  return `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
+}
+
 /** Build a Three.js Group containing the vertex-colored scalar heatmap and optional fail outlines. */
 export function buildScalarHeatmapGroup(overlay: ScalarHeatmapOverlay): THREE.Group {
   const group = new THREE.Group();

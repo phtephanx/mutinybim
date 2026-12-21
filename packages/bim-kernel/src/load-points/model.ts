@@ -178,10 +178,15 @@ export function primaryQuantity(kind: SystemKind | null): QuantityKey | null {
   }
 }
 
+/** Distinguish an explicitly zero service quantity from a missing demand. */
+export function declaredLoadPointDemand(elements: Elements, lp: LoadRecord): number | null {
+  const q = primaryQuantity(loadPointSystemKind(elements, lp));
+  return q ? loadPointQuantities(elements, lp)[q] ?? null : null;
+}
+
 /** What this point adds to the run it sits on (0 when lost). */
 export function loadPointLoad(elements: Elements, lp: LoadRecord): number {
-  const q = primaryQuantity(loadPointSystemKind(elements, lp));
-  return q ? loadPointTotals(elements, lp)[q] : 0;
+  return declaredLoadPointDemand(elements, lp) ?? 0;
 }
 
 /** Which fixture a point belongs to, for pairing its cold and hot sides: the attached part, else its mark. */

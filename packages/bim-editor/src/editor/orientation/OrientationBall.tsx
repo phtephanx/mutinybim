@@ -14,6 +14,8 @@ const RADIUS = 26
 /** Dot diameter, px, at the far pole and the near pole. */
 const DOT_FAR_PX = 13
 const DOT_NEAR_PX = 18
+/** What a click or tap can hit around a dot, px (WCAG 2.2 target size). */
+const DOT_TARGET_PX = 24
 /** Stacking: far dots under the ball, near dots over it. */
 const BALL_Z = 10
 /** Pixels of pointer travel before a press becomes an orbit drag. */
@@ -41,9 +43,9 @@ export const BALL_DOTS: readonly Dot[] = [
 
 export const lookFromLabel = (side: Side) => (side === 'top' ? 'Look from the top' : side === 'bottom' ? 'Look from below' : `Look from the ${side}`)
 
-const DOT_CLASS = 'border-(--mutiny-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) hover:text-(--mutiny-text) dark:hover:bg-(--mutiny-subtle)'
+const DOT_CLASS = 'border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) group-hover/dot:bg-(--mutiny-subtle)'
 const NORTH_DOT_CLASS =
-  'border-(--mutiny-accent) bg-(--mutiny-accent) text-(--mutiny-accent-foreground) hover:bg-(--mutiny-accent) hover:text-(--mutiny-accent-foreground) hover:brightness-95 dark:hover:bg-(--mutiny-accent)'
+  'border-(--mutiny-accent) bg-(--mutiny-accent) text-(--mutiny-accent-foreground) group-hover/dot:brightness-95'
 
 interface Props {
   readonly viewer: Pick<ModelViewer3D, 'orientation' | 'onCameraChange' | 'orientTo' | 'orbitBy'>
@@ -81,9 +83,12 @@ export function OrientationBall({ viewer }: Props) {
       const px = DOT_FAR_PX + ((DOT_NEAR_PX - DOT_FAR_PX) * (depth + 1)) / 2
       button.style.left = `${CENTRE + dot.sign * p.x * RADIUS}px`
       button.style.top = `${CENTRE + dot.sign * p.y * RADIUS}px`
-      button.style.width = `${px.toFixed(2)}px`
-      button.style.height = `${px.toFixed(2)}px`
-      button.style.fontSize = `${(px * 0.46).toFixed(2)}px`
+      const face = button.firstElementChild
+      if (face instanceof HTMLElement) {
+        face.style.width = `${px.toFixed(2)}px`
+        face.style.height = `${px.toFixed(2)}px`
+        face.style.fontSize = `${(px * 0.46).toFixed(2)}px`
+      }
       button.style.opacity = near ? '1' : (1 + depth * 0.4).toFixed(2)
       button.style.zIndex = String(near ? BALL_Z + 10 + Math.round(depth * 10) : 1 + Math.round((depth + 1) * 8))
       button.dataset.depth = near ? 'near' : 'far'
@@ -211,20 +216,25 @@ export function OrientationBall({ viewer }: Props) {
               }}
               type="button"
               variant="ghost"
-              aria-label={lookFromLabel(dot.side)}
+              aria-label={dot.axis === 'z' ? `${dot.label}: ${lookFromLabel(dot.side)}` : lookFromLabel(dot.side)}
               data-testid={`orientation-ball-${dot.side}`}
               onClick={(e) => {
                 // A drag that ends over a dot is an orbit, not a pick. Keyboard clicks (detail 0) always pick.
                 if (e.detail !== 0 && dragged.current) return
                 lookFrom(dot.side)
               }}
-              style={{ left: CENTRE, top: CENTRE, width: DOT_NEAR_PX, height: DOT_NEAR_PX }}
-              className={cn(
-                'absolute min-w-0 -translate-x-1/2 -translate-y-1/2 rounded-full p-0 font-semibold leading-none shadow-sm transition-[background-color,color,filter] active:not-aria-[haspopup]:-translate-y-1/2',
-                dot.side === 'north' ? NORTH_DOT_CLASS : DOT_CLASS,
-              )}
+              style={{ left: CENTRE, top: CENTRE, width: DOT_TARGET_PX, height: DOT_TARGET_PX }}
+              className="group/dot absolute min-w-0 -translate-x-1/2 -translate-y-1/2 rounded-full p-0 leading-none hover:bg-transparent active:not-aria-[haspopup]:-translate-y-1/2 dark:hover:bg-transparent"
             >
-              {dot.label}
+              <span
+                style={{ width: DOT_NEAR_PX, height: DOT_NEAR_PX }}
+                className={cn(
+                  'flex items-center justify-center rounded-full border font-semibold shadow-sm transition-[background-color,color,filter]',
+                  dot.side === 'north' ? NORTH_DOT_CLASS : DOT_CLASS,
+                )}
+              >
+                {dot.label}
+              </span>
             </Button>
           </TooltipTrigger>
           <TooltipContent>{`${lookFromLabel(dot.side)} (${SIDE_LABEL[dot.side]})`}</TooltipContent>

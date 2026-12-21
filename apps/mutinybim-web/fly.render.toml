@@ -1,0 +1,70 @@
+# The render machine of the hosted MutinyBIM app: presentation renders (rendering.renderStill and
+# renderFlythrough) on dedicated processors, so a large render never takes the shared processor time the
+# editor and other people's scripts need on mutinybim-web (README "Render machine"). Same image as the
+# app, a different command: deploy both from the same commit. From the repository root:
+#   fly deploy . --config apps/mutinybim-web/fly.render.toml --dockerfile apps/mutinybim-web/Dockerfile \
+#     --ha=false --no-public-ips --build-arg MUTINYBIM_BUILD="$(git rev-parse HEAD)"
+#
+# Private only: it has no public address and no [http_service]. The app reaches it at
+# http://mutinybim-render.flycast over Fly's private network (fly ips allocate-v6 --private), and every
+# request is signed with MUTINYBIM_RENDER_SECRET, a Fly secret on this app (the same value as
+# MUTINYBIM_WEB_RENDER_SECRET on mutinybim-web). Nothing below is secret. It keeps nothing: no volume.
+app = "mutinybim-render"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = "10s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  MUTINYBIM_RENDER_HOST = "0.0.0.0"
+  MUTINYBIM_RENDER_PORT = "3200"
+  # Two renders at once, as MUTINYBIM_WEB_SCRIPT_RUNS lets two scripts run at once on the app, four
+  # threads each (the render job's own default), and two more waiting; any more are refused in words.
+  MUTINYBIM_RENDER_JOBS = "2"
+  MUTINYBIM_RENDER_QUEUE = "2"
+  MUTINYBIM_RENDER_THREADS = "4"
+  # Two renders' models and scenes in JavaScript memory; their triangles and threads use the rest.
+  NODE_OPTIONS = "--max-old-space-size=6144"
+
+[processes]
+  render = "node --import tsx apps/mutinybim-web/src/render-server.ts"
+
+# Reached only through Fly's proxy on the private (flycast) address. It stops the machine when no
+# request is open, and starts it on the next one: renders are occasional, and a stopped machine costs
+# only its disk. A render's status reads stay open while it runs, so the proxy never stops it mid-render.
+[[services]]
+  processes = ["render"]
+  protocol = "tcp"
+  internal_port = 3200
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+
+  [services.concurrency]
+    type = "requests"
+    soft_limit = 8
+    hard_limit = 16
+
+  [[services.http_checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "get"
+    path = "/healthz"
+    timeout = "5s"
+
+[deploy]
+  strategy = "immediate"
+
+# 8 dedicated processors: two renders at once with four threads each. 16 GB: the size's own memory.
+# Billed by the second while it runs (about $0.34 an hour at Fly's list price when this was written;
+# check current pricing); stopped, only its root disk.
+[[vm]]
+  size = "performance-8x"
+  memory = "16gb"
+  processes = ["render"]

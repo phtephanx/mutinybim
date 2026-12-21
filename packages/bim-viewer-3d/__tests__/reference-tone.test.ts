@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { referencePresetDisplay, resolveReferenceDisplay } from "@permitzip/bim-kernel";
 import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, referenceMayWinPick, referenceTone, sameReferenceTone, setReferencePlanFaces, toneMaterial } from "../src/reference-tone";
 import { ModelViewer3D } from "../src/viewer";
+import { ViewerPalette } from "../src/viewer-colors";
 
 const tone3d = (preset: Parameters<typeof referencePresetDisplay>[0], discipline: "architecture" | "mep" = "architecture") => referenceTone(resolveReferenceDisplay(referencePresetDisplay(preset), "3d", discipline));
 
@@ -157,6 +158,8 @@ function fakeModel(categoryIds: Record<string, number[]> = {}) {
     resetHighlight: async (ids?: number[]) => void calls.push(["resetHighlight", ids]),
     highlight: async (ids: number[] | undefined, m: { opacity: number; color: THREE.Color; customId?: string }) => void calls.push(["highlight", ids, { opacity: m.opacity, color: m.color.getHex(), customId: m.customId }]),
     setOpacity: async (ids: number[] | undefined, o: number) => void calls.push(["setOpacity", ids, o]),
+    getItemsGeometry: async () => [[{ transform: new THREE.Matrix4(), positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), indices: new Uint16Array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]) }]],
+    getVisible: async () => [true],
     setVisible: async (ids: number[] | undefined, v: boolean) => void calls.push(["setVisible", ids, v]),
     resetVisible: async () => void calls.push(["resetVisible"]),
     getItemsOfCategories: async (res: RegExp[]) => {
@@ -170,6 +173,9 @@ function fakeModel(categoryIds: Record<string, number[]> = {}) {
 }
 
 interface ViewerInternals {
+  setReferencePlacement: ModelViewer3D["setReferencePlacement"];
+  setReferenceVisible: ModelViewer3D["setReferenceVisible"];
+  referencePickRoot: THREE.Group;
   addReference: ModelViewer3D["addReference"];
   setReferenceTone: ModelViewer3D["setReferenceTone"];
   select: ModelViewer3D["select"];
@@ -179,9 +185,10 @@ interface ViewerInternals {
 /** The real viewer methods over fake Fragments models (the WebGL renderer is not needed for tone, selection or pick order). */
 function viewerWith(entries: Record<string, ReturnType<typeof fakeModel>["model"]>): ViewerInternals {
   const viewer: object = Object.create(ModelViewer3D.prototype);
-  const references = new Map(Object.entries(entries).map(([id, model]) => [id, { model, info: { id, label: id, discipline: "architecture", loadMs: 0, levels: [] }, hiddenIds: [], toneHiddenIds: [], categoryIds: new Map() }]));
+  const references = new Map(Object.entries(entries).map(([id, model]) => [id, { model, info: { id, label: id, discipline: "architecture", loadMs: 0, levels: [] }, toIfc: new THREE.Matrix4(), hiddenIds: [], toneHiddenIds: [], categoryIds: new Map() }]));
   Object.assign(viewer, {
     references,
+    invalidateShadows: jest.fn(),
     referenceTones: new Map(),
     sessionHiddenReferences: new Set(),
     markers: new Map(),
@@ -192,7 +199,8 @@ function viewerWith(entries: Record<string, ReturnType<typeof fakeModel>["model"
     mode: "3d",
     referencesBoxCache: null,
     fragments: { update: async () => undefined },
-    palette: { pickHighlight: new THREE.Color(0xff0000) },
+    palette: new ViewerPalette(),
+    referencePickRoot: new THREE.Group(),
     refreshOrbitFallback: async () => undefined,
     camera: () => new THREE.PerspectiveCamera(),
     renderer: { domElement: {} },
@@ -240,14 +248,72 @@ describe("the viewer applies the tone to the linked model", () => {
     expect({ hex: base.color.getHex(), opacity: base.opacity, transparent: base.transparent }).toEqual({ hex: 0x8b2500, opacity: 1, transparent: false });
   });
 
-  it("selecting a linked element highlights it opaque on top, and the rest stays halftone", async () => {
+  it("selecting a linked element outlines it at full strength in its own colors, and the rest stays halftone", async () => {
     const { model, calls, base } = fakeModel();
     const viewer = viewerWith({ arch: model });
     await viewer.setReferenceTone("arch", tone3d("halftone"));
     calls.length = 0;
     await viewer.select({ source: "reference", referenceId: "arch", localId: 7, point: new THREE.Vector3() });
-    expect(calls).toEqual([["resetHighlight", undefined], ["highlight", [7], { opacity: 1, color: 0xff0000, customId: PICK_HIGHLIGHT_ID }]]);
+    expect(calls).toEqual([["resetHighlight", undefined], ["setOpacity", [7], 1]]);
+    const picked = (viewer as unknown as { referencePickRoot: THREE.Group }).referencePickRoot;
+    expect(picked.children).toHaveLength(1);
+    await viewer.select(null);
+    expect(picked.children).toHaveLength(0);
     expect(base.opacity).toBeCloseTo(0.7);
+  });
+
+  it("keeps the selected outline with its link when hidden, moved and shown", async () => {
+    const { model } = fakeModel();
+    const viewer = viewerWith({ arch: model });
+    await viewer.select({ source: "reference", referenceId: "arch", localId: 7, point: new THREE.Vector3() });
+    const root = viewer.referencePickRoot;
+    expect(root.visible).toBe(true);
+    viewer.setReferenceVisible("arch", false);
+    expect(root.visible).toBe(false);
+    await viewer.setReferencePlacement("arch", [[1, 0, 0, 3], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]);
+    viewer.setReferenceVisible("arch", true);
+    expect(root.visible).toBe(true);
+    expect(root.children[0]!.getWorldPosition(new THREE.Vector3()).x).toBeCloseTo(3);
+    model.getVisible = async () => [false];
+    await viewer.setReferenceTone("arch", tone3d("halftone"));
+    expect(root.visible).toBe(false);
+  });
+
+  it("ignores delayed geometry from a different link with the same local id", async () => {
+    const a = fakeModel().model;
+    const b = fakeModel().model;
+    const viewer = viewerWith({ first: a, second: b });
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    const load = a.getItemsGeometry;
+    let started!: () => void;
+    const loading = new Promise<void>((resolve) => { started = resolve; });
+    a.getItemsGeometry = async () => { started(); await delayed; return load(); };
+    const first = viewer.select({ source: "reference", referenceId: "first", localId: 7, point: new THREE.Vector3() });
+    await loading;
+    await viewer.select({ source: "reference", referenceId: "second", localId: 7, point: new THREE.Vector3() });
+    const current = viewer.referencePickRoot.children[0]!;
+    expect(current).toBeDefined();
+    release();
+    await first;
+    expect(viewer.referencePickRoot.children[0]).toBe(current);
+  });
+
+  it("distinguishes a single identifier containing commas from two identifiers", () => {
+    expect(sameReferenceTone({ ...NORMAL_REFERENCE_TONE, hiddenGlobalIds: ["a,b"] }, { ...NORMAL_REFERENCE_TONE, hiddenGlobalIds: ["a", "b"] })).toBe(false);
+  });
+
+  it("ignores a delayed GlobalId lookup after restoring a link", async () => {
+    const { model, calls } = fakeModel();
+    let release: (ids: number[]) => void = () => {};
+    const delayed = new Promise<number[]>(resolve => { release = resolve; });
+    Object.assign(model, { getLocalIdsByGuids: () => delayed });
+    const viewer = viewerWith({ arch: model });
+    const pending = viewer.setReferenceTone("arch", { ...NORMAL_REFERENCE_TONE, hiddenGlobalIds: ["old"] });
+    await viewer.setReferenceTone("arch", NORMAL_REFERENCE_TONE);
+    release([7]);
+    await pending;
+    expect(calls).not.toContainEqual(["setVisible", [7], false]);
   });
 
   it("a hidden category is switched off and stays off", async () => {
@@ -255,6 +321,19 @@ describe("the viewer applies the tone to the linked model", () => {
     const viewer = viewerWith({ arch: model });
     await viewer.setReferenceTone("arch", referenceTone(resolveReferenceDisplay({ visible: true, halftone: true, categories: { IFCDOOR: { visible: false } } }, "3d", "architecture")));
     expect(calls).toContainEqual(["setVisible", [3, 4], false]);
+  });
+
+  it("an element hidden by GlobalId is switched off; the rest of its category stays", async () => {
+    const { model, calls } = fakeModel({ IFCBUILDINGELEMENTPROXY: [3, 4] });
+    const guids: Record<string, number> = { "1Rtu0old0Proxy00000001": 3, "1Rtu0old0Proxy00000002": 4 };
+    Object.assign(model, { getLocalIdsByGuids: async (ids: string[]) => ids.map((g) => guids[g] ?? null) });
+    const viewer = viewerWith({ arch: model });
+    const tone = referenceTone(resolveReferenceDisplay({ visible: true, halftone: true, hiddenElements: ["1Rtu0old0Proxy00000001", "missing0000000000000000"] }, "3d", "architecture"));
+    expect(tone.hiddenGlobalIds).toEqual(["1Rtu0old0Proxy00000001", "missing0000000000000000"]);
+    expect(sameReferenceTone(tone, tone3d("halftone"))).toBe(false);
+    await viewer.setReferenceTone("arch", tone);
+    expect(calls).toContainEqual(["setVisible", [3], false]);
+    expect(calls.some((c) => c[0] === "setVisible" && c[2] === false && (c[1] as number[] | undefined)?.includes(4))).toBe(false);
   });
 
   it("hidden hides the model object", async () => {

@@ -1,0 +1,26 @@
+{
+  "circuits.reference.v-default": {
+    "sha256": "f9c1449db9320ca7bdfdbc16b6ce56e4c35c733608fb07195206b7c36245bd37",
+    "length": 53989
+  },
+  "circuits.reference.v-arcs": {
+    "sha256": "f9c1449db9320ca7bdfdbc16b6ce56e4c35c733608fb07195206b7c36245bd37",
+    "length": 53989
+  },
+  "circuits.reference.v-orth": {
+    "sha256": "4902f24ca03f3831f6e779c480b6be43813a496fdf19197a8f27b60e7c14372c",
+    "length": 40116
+  },
+  "circuits.reference.v-numbers": {
+    "sha256": "c20d24ee4023b413eee2bb3775150e4b22e255cc9ee8244be16da73001170189",
+    "length": 50340
+  },
+  "circuits.reference.v-off": {
+    "sha256": "f79022f80a7ef81cfa3c0fc2a3463dcea199e4e3d30f4a466221d419f4d02265",
+    "length": 35221
+  },
+  "plans.synthetic.v-s": {
+    "sha256": "caead87f97e8455f6f24d045eeacb8ad014cecdd50e34fa05558d9940d46aacd",
+    "length": 137729
+  }
+}

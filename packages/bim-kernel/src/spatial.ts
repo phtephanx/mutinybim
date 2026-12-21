@@ -13,6 +13,7 @@ import { pointInOutline } from "./propose/perimeter";
 import { registerRevisionCarry } from "./revision-carry";
 import { elementsOfKind } from "./store";
 import type { BimElement, ElementId, ModelState, PartInstance, Slab, Vec2, Wall } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
 /**
  * Where equipment sits and the space it needs, read from the model: the
@@ -26,7 +27,7 @@ import type { BimElement, ElementId, ModelState, PartInstance, Slab, Vec2, Wall 
  * re-checks that against the current linked index.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const HOST_SURFACES = ["slab", "roof"] as const;
 export type HostSurface = (typeof HOST_SURFACES)[number];

@@ -1,7 +1,21 @@
 'use client'
 
 import { Fragment, memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Box, Boxes, Check, Ellipsis, FileStack, Layers, Maximize2, Minimize2, Move, PanelsTopLeft, PencilRuler, Settings2, SlidersHorizontal, Wrench, type LucideIcon } from 'lucide-react'
+import Box from 'lucide-react/icons/box'
+import Boxes from 'lucide-react/icons/boxes'
+import Check from 'lucide-react/icons/check'
+import Ellipsis from 'lucide-react/icons/ellipsis'
+import FileStack from 'lucide-react/icons/file-stack'
+import Layers from 'lucide-react/icons/layers'
+import Maximize2 from 'lucide-react/icons/maximize-2'
+import Minimize2 from 'lucide-react/icons/minimize-2'
+import Move from 'lucide-react/icons/move'
+import PanelsTopLeft from 'lucide-react/icons/panels-top-left'
+import PencilRuler from 'lucide-react/icons/pencil-ruler'
+import Settings2 from 'lucide-react/icons/settings-2'
+import SlidersHorizontal from 'lucide-react/icons/sliders-horizontal'
+import Wrench from 'lucide-react/icons/wrench'
+import type { LucideIcon } from 'lucide-react'
 import { MutinyIcon, ScrollStrip, useStudioAppearance, useMutinyTheme } from '@permitzip/bim-ui'
 import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
@@ -48,7 +62,7 @@ export function ProjectBar({ children, status, actions }: { children: ReactNode;
   const actionId = useId()
   const [expanded, setExpanded] = useState(false)
   return (
-    <div className={cn(studio?.darkChrome && 'dark', 'flex min-w-0 shrink-0 items-start border-b border-(--mutiny-border) bg-(--mutiny-panel) text-(--mutiny-text)')} style={studio?.headerVars}>
+    <header className={cn(studio?.darkChrome && 'dark', 'flex min-w-0 shrink-0 items-start border-b border-(--mutiny-border) bg-(--mutiny-panel) text-(--mutiny-text)')} style={studio?.headerVars}>
       <div className="flex h-12 w-16 shrink-0 items-center justify-center border-r max-sm:w-12"><Masthead /></div>
       <div className="min-w-0 flex-1">{children}</div>
       <div className="flex h-12 max-w-[36%] items-center gap-1 px-1 max-sm:max-w-none">
@@ -65,7 +79,7 @@ export function ProjectBar({ children, status, actions }: { children: ReactNode;
         </Button>
         <FocusButton />
       </div>
-    </div>
+    </header>
   )
 }
 
@@ -76,7 +90,7 @@ interface Tools {
   quick: readonly RibbonCommand[]
 }
 
-const modeClass = 'h-14 w-full flex-col gap-1.5 rounded-lg px-0.5 text-[10px] font-medium text-(--mutiny-muted) hover:bg-(--mutiny-subtle) hover:text-(--mutiny-text) aria-pressed:bg-(--mutiny-accent) aria-pressed:text-(--mutiny-accent-foreground)'
+const modeClass = 'h-14 w-full flex-col gap-1.5 rounded-lg px-0.5 text-[10px] font-medium text-(--mutiny-muted) hover:bg-(--mutiny-subtle) hover:text-(--mutiny-text) aria-pressed:bg-(--mutiny-accent)! aria-pressed:text-(--mutiny-accent-foreground)!'
 
 /** All jobs are derived from the registered tabs, including transient selections and add-ons. */
 export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, quick, openLibrary, libraryOpen }: Tools & { openLibrary: () => void; libraryOpen?: boolean }) {
@@ -124,7 +138,7 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
         {trades.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className={modeClass} aria-label="Disciplines" aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'}>
+              <Button variant="ghost" className={modeClass} aria-label={trade ? `${trade.label}, trades` : 'Trades'} aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'}>
                 <Layers className="size-5" />
                 <span className="max-w-full truncate max-sm:hidden">{trade?.label ?? 'Trades'}</span>
               </Button>

@@ -22,7 +22,8 @@ const isFlat = (v: unknown): v is Flat => typeof v === 'string' && (FLATS as rea
  * A duct transition's shape: concentric (every side slopes) or eccentric,
  * flat on one side so the top of duct stays level under structure (or the
  * bottom on a hanger line, or one side along a wall), and Mirror to put the
- * flat on the opposite side. Each change is one `swap_fitting`.
+ * flat on the opposite side. Each change is one `swap_fitting`, which also
+ * moves the duct beyond the small end onto the reducer's shifted centreline.
  */
 export function RunTransitionShape({ fitting, canEdit, onCommand }: { fitting: RunFitting; canEdit: boolean; onCommand: (command: Command) => string | null }) {
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null)
@@ -38,7 +39,7 @@ export function RunTransitionShape({ fitting, canEdit, onCommand }: { fitting: R
     const err = onCommand({ type: 'swap_fitting', fittingId: fitting.id, family, ...(params ? { params } : {}) })
     setMessage(err ? { error: true, text: err } : { error: false, text: done })
   }
-  const setFlat = (side: Flat) => send(ECCENTRIC, { flat: side }, `Flat on the ${side} now. Ctrl+Z undoes it.`)
+  const setFlat = (side: Flat) => send(ECCENTRIC, { flat: side }, `Flat on the ${side} now; the duct beyond its small end follows. Ctrl+Z undoes it.`)
 
   return (
     <div className="flex flex-col gap-2" data-testid="run-transition-shape">
@@ -55,7 +56,7 @@ export function RunTransitionShape({ fitting, canEdit, onCommand }: { fitting: R
           disabled={!canEdit}
           onValueChange={(v) => {
             if (v === 'eccentric' && !eccentric) setFlat('top')
-            if (v === 'concentric' && eccentric) send(shapeChange ? RECT_ROUND : CONCENTRIC, undefined, 'Every side slopes now. Ctrl+Z undoes it.')
+            if (v === 'concentric' && eccentric) send(shapeChange ? RECT_ROUND : CONCENTRIC, undefined, 'Every side slopes now; the duct beyond it is back in line. Ctrl+Z undoes it.')
           }}
           aria-label="Transition shape"
         >
@@ -87,7 +88,7 @@ export function RunTransitionShape({ fitting, canEdit, onCommand }: { fitting: R
             {message.text}
           </FieldDescription>
         )}
-        <FieldDescription>Left and right are as seen looking from the end that kept its size into the resized duct.</FieldDescription>
+        <FieldDescription>Left and right are as seen looking from the duct that stays into the duct that moves. The duct beyond the small end moves onto the reducer, with what is joined to it.</FieldDescription>
       </Field>
     </div>
   )

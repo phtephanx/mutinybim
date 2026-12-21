@@ -255,6 +255,11 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
   return { kind, name, system, supply: system, spaces: spaces !== null ? Math.floor(spaces) : null, busA, mainA, kva, input, alternateInput: null, port: "bus", ocpdRole: "branch_ocpd" };
 }
 
+/** A generator's branch connection serves its own accessories, independent of its output. */
+export function isGeneratorAccessory(link: ServiceLink, info: DistributionInfo | null): boolean {
+  return link.role === "branch" && info?.kind === "generator";
+}
+
 /**
  * The distribution equipment a link carries power on to, whose own loads
  * pass up through the link: a feeder's fed node, or a bus link (a cross-bus
@@ -269,7 +274,7 @@ export function fedDistributionOf(elements: Elements, link: ServiceLink): PartIn
   if (link.role === "feeder") return part?.kind === "part" ? part : null;
   if (link.members.length !== 1 || part?.kind !== "part") return null;
   const info = distributionOf(elements, part);
-  return info && info.kind !== "generator" ? part : null;
+  return info && !isGeneratorAccessory(link, info) ? part : null;
 }
 
 /** Whether a link feeds distribution equipment (see `fedDistributionOf`): its load is the fed node's, not its members' own. */

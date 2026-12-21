@@ -11,6 +11,7 @@ import { peerReads } from "../elements/feature";
 import { LINEAGES_REVIEW_FEATURE } from "../lineages/types";
 import { divergencesWritable, isSubmittalRecord, readDivergenceBody, readSubmittalBody, submittalsWritable } from "./records";
 import { DIVERGENCE_KIND, SUBMITTAL_KIND, SUBMITTAL_REVIEW_LABELS, SUBMITTAL_REVIEW_STATES, type DesignBasisRef, type DivergenceBody, type DivergenceElement, type SubmittalBody, type SubmittalElement, type SubmittalReview } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Submittal and divergence writers (round 9, `submittals:records` and
@@ -23,7 +24,7 @@ import { DIVERGENCE_KIND, SUBMITTAL_KIND, SUBMITTAL_REVIEW_LABELS, SUBMITTAL_REV
  * price, no due date.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const text = (max: number) => z.string().trim().max(max);
 const atInput = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/, "Give the time as an ISO 8601 UTC time").optional();
 const externalRefInput = z.object({ provider: text(40).min(1), ref: text(400).min(1) }).strict();

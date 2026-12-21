@@ -72,6 +72,7 @@ import { PRESSURIZATION_CALCS } from "./calc/mechanical/pressurization";
 import { PSYCHROMETRIC_CALCS } from "./calc/psychrometrics/plugin";
 import { THERMAL_DESIGN_DAY_CALCS } from "./calc/thermal-loads-plugin";
 import { MECHANICAL_AIR_TERMINAL_PARAMETER_SET } from "./fields/air-terminal";
+import { MECHANICAL_AIR_PRESSURE_DROP_PARAMETER_SET } from "./fields/air-pressure-drop";
 import { VentilationEngine, ventilationReaderContribution } from "./calc/ventilation/engine";
 import { MULTI_ZONE_VENTILATION_CALCS } from "./calc/ventilation/multi-zone-plugin";
 import { VENTILATION_CALCS } from "./calc/ventilation/plugin";
@@ -166,7 +167,7 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(CLEARANCE_PURPOSE_POINT, MECHANICAL_CLEARANCE_PURPOSES),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(FIELD_PROVIDER_POINT, FIELDS),
-  contribute(PARAMETER_SET_POINT, [MECHANICAL_THERMAL_PARAMETER_SET, MECHANICAL_AIR_TERMINAL_PARAMETER_SET]),
+  contribute(PARAMETER_SET_POINT, [MECHANICAL_THERMAL_PARAMETER_SET, MECHANICAL_AIR_TERMINAL_PARAMETER_SET, MECHANICAL_AIR_PRESSURE_DROP_PARAMETER_SET]),
   contribute(SPACE_USE_RATE_POINT, THERMAL_SPACE_USE_RATE_TARGETS),
   contribute(SPACE_USE_RATE_VALUE_POINT, THERMAL_SPACE_USE_RATE_VALUES),
   contribute(TAG_STYLE_PRESET_POINT, TAG_PRESETS),

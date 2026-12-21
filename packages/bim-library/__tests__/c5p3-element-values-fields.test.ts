@@ -7,7 +7,7 @@
  * parts, so a value stored with `set_element_values` never showed in the field
  * registry or a schedule column, and walls had no quantity at all.
  */
-import { fieldProviderRegistry, withBaseFields, type BimElement, type Registry, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { tagFieldValue, fieldProviderRegistry, withBaseFields, type BimElement, type Registry, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { openSchedule } from "@permitzip/bim-kernel/schedules";
 import { createFullBimModel, FULL_BIM_TIERS } from "@permitzip/bim-first-party/seed";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
@@ -55,6 +55,36 @@ describe("c5p3 Gap W: building fields read the element's values", () => {
     const elements = { ...model.elements, [typed.id]: typed, "et-2hr": type };
     expect(field?.read?.(typed, { elements })).toBe(2);
     expect(field?.read?.({ ...typed, values: { "arch.fire_resistance": 1 } } as BimElement, { elements })).toBe(1);
+  });
+
+  it("keeps the camber unit with the value through inheritance, schedules, edits and tags", () => {
+    const beam = Object.values(model.elements).find((e) => e.kind === "beam");
+    if (!beam) throw new Error("the XS model needs a beam");
+    const field = registry.field("struct.beam", "struct.camber")!;
+    const type = { id: "et-camber", kind: "element_type", name: "Cambered", values: { "struct.camber": 19.05, "struct.camber_unit": "mm" } } as unknown as BimElement;
+    const typed = { ...beam, typeId: type.id, values: {} } as BimElement;
+    const elements = { ...model.elements, [typed.id]: typed, [type.id]: type };
+    expect(field.read!(typed, { elements })).toBeCloseTo(0.75);
+    for (const raw of [0.75, 19.05]) {
+      const old = { ...typed, values: { "struct.camber": raw } } as BimElement;
+      expect(field.read!(old, { elements })).toBeNull();
+      expect(tagFieldValue({ elements: { ...elements, [typed.id]: old } }, old, "struct.camber")).toBe("VERIFY UNITS");
+    }
+    const legacy = { ...beam, values: { camber: 0.75 } } as BimElement;
+    expect(field.read!(legacy, { elements })).toBe(0.75);
+    const session = openSchedule({ elements, connections: [] }, {
+      name: "Camber", source: { kind: "classes", classes: ["struct.beam"], includeSubclasses: true },
+      columns: [{ id: "camber", kind: "field", path: "struct.camber" }],
+      filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+      presentation: { kind: "list" }, display: { textSizeMm: 2.5, emptyText: "" },
+    }, { viewId: "v-camber", revision: 1, registry });
+    const rows = session.rows();
+    const at = rows.elementIds.indexOf(typed.id);
+    const col = rows.values.get("camber");
+    expect(col?.type === "quantity" ? col.values[at] : null).toBeCloseTo(0.01905, 6);
+    const edit = (value: number | null) => session.planEdit({ rowKey: rows.rowKeys[at]!, columnId: "camber", value });
+    expect(edit(0.0127)).toMatchObject({ ok: true, commands: [{ type: "set_element_values", values: { "struct.camber": 0.5, "struct.camber_unit": "in" } }] });
+    expect(edit(null)).toMatchObject({ ok: true, commands: [{ values: { "struct.camber": null, "struct.camber_unit": null } }] });
   });
 
   it("a schedule column shows the room's stored value, converted from the field's unit", () => {

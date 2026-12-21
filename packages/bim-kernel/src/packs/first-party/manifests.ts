@@ -60,7 +60,7 @@ const P: FirstPartyPackId = "plumbing_gas";
 const M: FirstPartyPackId = "mechanical";
 
 const STORED_OWNERS: Readonly<Record<StoredNameKind, ReadonlyMap<string, FirstPartyPackId>>> = {
-  command: new Map([["place_service_layout", E], ["name_stacks", P], ["edit_stack", P], ["delete_stacks", P], ["set_stack_checks", P], ["set_run_insulation", M], ["set_pipe_insulation", M], ["set_terminal_cfm", M]]),
+  command: new Map([["place_service_layout", E], ["copy_wall_face_device_with_branch", E], ["name_stacks", P], ["edit_stack", P], ["delete_stacks", P], ["set_stack_checks", P], ["set_run_insulation", M], ["set_pipe_insulation", M], ["set_terminal_cfm", M]]),
   /** Kernel commands whose case for a kind a first-party add-on owns (`PackCommandDef.claims`): refused naming it when it isn't loaded. */
   claim: new Map([["slide_branch", M], ["resize_run", M], ["move_equipment", M]]),
   diagram: new Map([["one_line", E], ["electrical_riser", E], ["controls_diagram", E], ["plumbing_riser", P], ["plumbing_isometric", P], ["air_schematic", M]]),

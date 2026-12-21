@@ -1,3 +1,4 @@
+import { compareSheetNumbers } from "../drawing/set-order";
 import type { Question } from "../questions/types";
 import { disciplineCovers } from "../disciplines/registry";
 import { elementsOfKind, elementValues } from "../store";
@@ -5,6 +6,7 @@ import { divergencesIn, submittalsIn } from "../submittals/records";
 import type { DivergenceElement, SubmittalElement } from "../submittals/types";
 import type { BimElement, Level, ModelState, Sheet, Vec2, ViewElement } from "../types";
 import { anchorOfRequirementId } from "./engine";
+import { drawingRefsOfRecord } from "./record-bedrock";
 import { isDeterminationRecord, isRequirementStateRecord } from "./records";
 import type { DeterminationBody } from "./types";
 
@@ -292,7 +294,8 @@ export function sheetsShowingElements(model: ModelState, elementIds: readonly st
   // Prefer specific plan/detail sheets first, then sort naturally by sheet number
   const priority = (r: readonly SheetMatchReason[]) =>
     r.includes("direct_anchor") ? 0 : r.includes("linked_detail") ? 1 : r.includes("viewport_plan") ? 2 : r.includes("viewport_section") ? 3 : 4;
-  return matches.sort((a, b) => priority(a.reasons) - priority(b.reasons) || a.sheetNumber.localeCompare(b.sheetNumber));
+  return matches.sort((a, b) => priority(a.reasons) - priority(b.reasons) ||
+    compareSheetNumbers({ number: a.sheetNumber, id: a.sheetId }, { number: b.sheetNumber, id: b.sheetId }));
 }
 
 function questionElementIds(q: Question): string[] {
@@ -405,7 +408,9 @@ export function coordinationRecordsForSheet(model: ModelState, sheetId: string):
   const questions: SheetCoordinationItem[] = [];
   for (const q of elementsOfKind(model.elements, "question") as readonly Question[]) {
     if ((q as { deleted?: boolean }).deleted) continue;
-    const directSheet = q.anchor && "sheetId" in q.anchor && q.anchor.sheetId === sheetId;
+    // An RFI that names this sheet, one of its views, or a detail on either (`anchor.documentRefs`) belongs on it
+    // whether or not any element it is pinned to is drawn there.
+    const directSheet = drawingRefsOfRecord(q).some((ref) => ref.id === sheetId || viewIds.includes(ref.id));
     const ids = questionElementIds(q);
     if (directSheet || anyElementShown(ids)) {
       questions.push(questionToItem(model, q));

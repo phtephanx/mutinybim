@@ -172,14 +172,30 @@ describe("p14 insert part on run", () => {
     m.ok(cmd);
   });
 
+  test("accepts the single possible center when both pipe pieces are exactly the minimum", () => {
+    const m = new Model();
+    const total = 2 * DEFAULT_SETTINGS.minStraightMm + 12 * IN;
+    m.ok({ type: "route_run", idPrefix: "r", levelId: "lvl-1", domain: "pipe", size: ROUND, elevationMm: 9 * FT, system: SYS, points: [{ x: 0, y: 0 }, { x: total, y: 0 }] });
+    const request = { runId: m.seg("r-s1").id, partDefinitionId: "t", partType: INLINE };
+    // Neither 1/16-inch offset can express this single center.
+    for (const offset of [-1, 1]) {
+      const reason = refusal(m, { ...request, atMm: total / 2 + offset });
+      expect(reason).toMatch(/Center .* on the run using finer precision/);
+      expect(reason).not.toMatch(/Move it at least|can.t fit anywhere/);
+    }
+    const [cmd] = plan(m, { ...request, atMm: total / 2 });
+    m.ok(cmd as Command);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
   test("refuses in words", () => {
     const { m, segId } = straight();
     const runId = segId as RunSegment["id"];
     expect(refusal(m, { runId, atMm: 30 * FT, partDefinitionId: "t", partType: INLINE })).toMatch(/isn't on the .*20'-0" long/);
     expect(refusal(m, { runId, atMm: 5 * FT, partDefinitionId: "t", partType: ONE_END })).toMatch(/has no pair of connectors a run passes straight through/);
     expect(refusal(m, { runId, atMm: 5 * FT, partDefinitionId: "t", partType: SMALL })).toMatch(/doesn't take a 4" .*run; pick a 4"/);
-    expect(refusal(m, { runId, atMm: 8 * IN, partDefinitionId: "t", partType: INLINE })).toMatch(/too short there.*Move it at least/);
-    expect(refusal(m, { runId, atMm: 20 * FT - 8 * IN, partDefinitionId: "t", partType: INLINE })).toMatch(/too short there/);
+    expect(refusal(m, { runId, atMm: 8 * IN, partDefinitionId: "t", partType: INLINE })).toMatch(/too short there.*pipe beside it.*Move it at least.*from its start/);
+    expect(refusal(m, { runId, atMm: 20 * FT - 8 * IN, partDefinitionId: "t", partType: INLINE })).toMatch(/too short there.*pipe beside it.*Move it at least.*from its end/);
     expect(refusal(m, { runId: "nope" as RunSegment["id"], atMm: 5 * FT, partDefinitionId: "t", partType: INLINE })).toMatch(/There is no run nope/);
     expect(refusal(m, { runId, atMm: 5 * FT, partDefinitionId: "missing" })).toMatch(/There is no part type missing/);
   });

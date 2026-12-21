@@ -239,7 +239,7 @@ export function showcaseProjectMaterialsSheet(model: ModelState): readonly Comma
         { runs: [{ text: "ASSEMBLIES (EXTERIOR LAYER FIRST). R AND U FROM THE MODEL, ISO 6946 WITH AIR FILMS:", bold: true }] },
         ...rows.map((text) => ({ runs: [{ text }] })),
         { runs: [{ text: "Each wall, the roof and the terrace render with the outer layer of its assembly. The energy model compiles the same layers into EnergyPlus constructions. Compare each figure with the minimums of the energy code the jurisdiction adopted: no code value is built in." }] },
-        { runs: [{ text: "From a script: rendering.defineMaterial, rendering.defineLayerSet, rendering.setLayerSet, building.assemblyThermal. Material panel: Save to my library keeps a copy with its credit and licence." }] },
+        { runs: [{ text: "From a script: rendering.defineMaterial, rendering.defineLayerSet, rendering.setLayerSet, building.assemblyThermal (requireComplete: true refuses an assembly with a layer that has no thermal data). Material panel: Save to my library keeps a copy with its credit and licence." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-a501-project-materials-3d", sheetId: SHEET, viewId: VIEW, center: { x: 268, y: 130 }, scale: 160, title: "none" },

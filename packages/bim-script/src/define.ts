@@ -1,5 +1,5 @@
 import { scriptManifestSchema, valueIssues, type ScriptKind, type ScriptManifest, type ScriptParameter, type ScriptPreset, type ScriptReads, type ScriptValue } from "@permitzip/bim-library";
-import { formatBearingDms, formatSlopeRatio, measure, measureIn, parseMeasure, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, type BearingDmsFormatOptions, type Kind, type Measure, type SlopeRatioFormatOptions, type UnitCode } from "@permitzip/bim-units";
+import { formatBearingDms, formatSlopeRatio, measure, measureIn, parseMeasure, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, readDurationText, type BearingDmsFormatOptions, type DurationReading, type Kind, type Measure, type SlopeRatioFormatOptions, type UnitCode } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { ScriptResult } from "./output";
 import type { WorkNotes } from "./provenance";
@@ -34,6 +34,8 @@ export const units = {
   formatSlopeRatio: (slope: number, opts?: SlopeRatioFormatOptions): string => formatSlopeRatio(slope, opts),
   /** Formats an azimuth in degrees clockwise from north as a quadrant DMS bearing (e.g. `N 88°14'22" E`). */
   formatBearingDms: (azimuthDeg: number, opts?: BearingDmsFormatOptions): string => formatBearingDms(azimuthDeg, opts),
+  /** A written duration ("60 min", "1 h", "1-hour") in minutes, keeping the text; a bare number reads as `no_unit`, never guessed. */
+  duration: (value: unknown): DurationReading => readDurationText(value),
 };
 
 type Bound = Measure | number;

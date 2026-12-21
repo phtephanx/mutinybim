@@ -172,4 +172,30 @@ describe("plans drawn for a discipline", () => {
     expect(rectAnchor.x).toBeCloseTo(3000, 6);
     expect(rectAnchor.y).toBeCloseTo(750, 6);
   });
+
+  it("keeps a displaced label and its pick point out of a narrow notch between the label corners", () => {
+    let m: ModelState = { modelId: "notch", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = ok(m, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    // A run blocks the default centre (3000, 4050). The nearest gap above
+    // crosses the notch even though all four corners of the text box fit.
+    const outline = [
+      { x: 0, y: 0 }, { x: 6000, y: 0 }, { x: 6000, y: 6000 }, { x: 3100, y: 6000 },
+      { x: 3100, y: 4200 }, { x: 2900, y: 4200 }, { x: 2900, y: 6000 }, { x: 0, y: 6000 },
+    ];
+    m = ok(m, { type: "create_space", spaces: [{ spaceId: "hall", levelId: "L1", name: "Hall", number: "101", outline }] });
+    m = ok(m, { type: "route_run", idPrefix: "sa", levelId: "L1", domain: "duct", size: { shape: "rect", width: 400, height: 250 }, elevationMm: 2700, system: { id: "sys-sa", kind: "supply_air", name: "Supply Air 1" }, points: [{ x: 50, y: 3970 }, { x: 5950, y: 3970 }] });
+    m = ok(m, { type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", props: { level: "Level 1", scale: 48 },
+      crop: { min: { x: -500, y: -500 }, max: { x: 6500, y: 6500 } } });
+    const view = m.elements.plan;
+    if (view?.kind !== "view") throw new Error("no plan");
+    const { scene, frame } = buildViewScene(m, view.id);
+    const hit = planAutoPartMarks(m, view, frame).find((mark) => mark.partId === "hall");
+    if (!hit) throw new Error("missing hall hit");
+    const anchor = paperToModel(frame, hit.at);
+    expect(pointInPolygon(anchor, outline)).toBe(true);
+    expect(Math.abs(anchor.y - 3970)).toBeGreaterThan(200);
+    const labels = scene.primitives.flatMap((p) => p.kind === "text" && (p.text === "HALL" || p.text === "101") ? [p.at] : []);
+    expect(labels).toHaveLength(2);
+    for (const at of labels) expect(pointInPolygon(paperToModel(frame, at), outline)).toBe(true);
+  });
 });

@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useMemo, useState, type FormEvent } from 'react'
-import { SCHEDULE_CATEGORIES, SCHEDULE_CATEGORY_LABELS, documentIndex, formScheduleKinds, formTable, libraryRowsOf, scheduleFields, scheduleV2Paper, type Command, type ModelState, type ScheduleCategory, type ScheduleDefinition, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
+import { SCHEDULE_CATEGORIES, SCHEDULE_CATEGORY_LABELS, documentIndex, formScheduleKinds, formTable, libraryRowsOf, scheduleFields, scheduleV2Paper, sheetsByNumber, type Command, type ModelState, type ScheduleCategory, type ScheduleDefinition, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
 import { firstPartyPackName, firstPartyStoredOwner } from '@permitzip/bim-kernel/packs'
 import { scheduleV1ToV2 } from '@permitzip/bim-kernel/schedules'
 import { addonScheduleBlocked, addonScheduleTemplateChoices, type AddonScheduleChoice } from '../../contracts/bim/addon-schedule-templates'
@@ -167,7 +167,7 @@ export function NewScheduleWindow({ model, initialCategory, initialList, initial
   const startColumns = pick.kind === 'builtin' ? builtinColumns : defaultColumns(model, category)
   const [picked, setPicked] = useState<{ pick: string; keys: ReadonlySet<string> }>(() => ({ pick: pickKey, keys: new Set(startColumns) }))
   const keys = picked.pick === pickKey ? picked.keys : new Set(startColumns)
-  const sheets = useMemo(() => [...documentIndex(model).sheets].sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true })), [model])
+  const sheets = useMemo(() => sheetsByNumber(documentIndex(model).sheets), [model])
   const isForm = pick.kind === 'form'
   const defaultSheet = isForm ? (initialSheetId && sheets.some((s) => s.id === initialSheetId) ? initialSheetId : NEW_SHEET) : NO_SHEET
   const [sheetPicked, setSheetPicked] = useState<{ pick: string; value: string } | null>(null)

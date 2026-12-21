@@ -9,6 +9,7 @@ import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, ModelElementBase, ModelState } from "../types";
 import type { Reliance } from "../validity";
 import { CONTENT_DIGEST_RE, documentEvidenceOf, documentEvidenceSchema, type DocumentEvidenceAnchor } from "./document-evidence";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Unified Record Bedrock (cross-trade, multi-firm, lineage-safe):
@@ -402,8 +403,8 @@ export const issuedArtifactBodySchema = z
     licenceRef: z.string().trim().min(1).max(120).optional(),
     sealedAt: z.string().trim().min(4).max(40),
     discipline: z.string().trim().min(1).max(80).optional(),
-    sheetIds: z.array(z.string().trim().min(1).max(200)).max(500).optional(),
-    elementIds: z.array(z.string().trim().min(1).max(200)).max(2000).optional(),
+    sheetIds: z.array(z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH)).max(500).optional(),
+    elementIds: z.array(z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH)).max(2000).optional(),
     publicNote: z.string().trim().min(1).max(1000).optional(),
     privateNotes: z.array(partyPrivateNoteSchema).max(50).optional(),
     links: z.array(recordLinkSchema).max(100).optional(),

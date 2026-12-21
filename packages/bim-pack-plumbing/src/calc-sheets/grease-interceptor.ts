@@ -1,3 +1,4 @@
+import { GREASE_SHEET_PARAMS } from "../plumbing/grease-params";
 import type { ElementId, ModelState } from "@permitzip/bim-kernel";
 import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 
@@ -13,10 +14,8 @@ import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from 
  * (without one, the rated flow line says what to pick).
  */
 
+export { GREASE_SHEET_PARAMS };
 export const GREASE_INTERCEPTOR_TEMPLATE_ID = "grease_interceptor";
-
-/** Parameters the sheet reads, by name (`param.<name>`). */
-export const GREASE_SHEET_PARAMS = { bowlLength: "bowl_length_in", bowlWidth: "bowl_width_in", bowlDepth: "bowl_depth_in", bowlCount: "bowl_count", ratedGpm: "rated_gpm" } as const;
 
 /** Share of a bowl's volume that drains (a full bowl isn't filled to the rim). */
 export const GREASE_FILL_SHARE = 0.75;

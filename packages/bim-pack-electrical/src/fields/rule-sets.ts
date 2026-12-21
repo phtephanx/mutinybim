@@ -18,14 +18,15 @@ export interface RuleTable {
   readonly byId: ReadonlyMap<string, ElectricalRules>;
   /** The ids as catalog names fold (case and spacing), so a record can't be saved or read under another spelling of one. */
   readonly folded: ReadonlySet<string>;
-  readonly engines: Map<string, ElectricalLoadEngine>;
+  /** Key by rule identity so released project labels cannot keep an engine alive. */
+  readonly engines: WeakMap<ElectricalRules, ElectricalLoadEngine>;
 }
 
 export function ruleTable(set: PackSet = activePackSet()): RuleTable {
   return set.memo("kernel.demand_rule_set#table", () => {
     const byId = new Map<string, ElectricalRules>();
     for (const rules of set.items(DEMAND_RULE_SET_POINT)) if (!byId.has(rules.id)) byId.set(rules.id, rules);
-    return { byId, folded: new Set([...byId.keys()].map(catalogKey)), engines: new Map() };
+    return { byId, folded: new Set([...byId.keys()].map(catalogKey)), engines: new WeakMap<ElectricalRules, ElectricalLoadEngine>() };
   });
 }
 

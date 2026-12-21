@@ -6,6 +6,8 @@ import type { SolidRole } from "../drawing/solids";
 import type { Tilt } from "../geometry";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ConnectorRef, ElementId, Vec2 } from "../types";
+import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
+import { PARAM_TEXT_LONG_MAX } from "../text-limits";
 
 /**
  * Three element kind row faces added in contract 1.10.0, on
@@ -152,6 +154,12 @@ export type KindSectionGraphicsFace = (el: BimElement, ctx: SectionGraphicsConte
  * as a shape the kernel builds (world mm, z above project zero). A kind with
  * this face has a body: its plan linework hides under what is above it and
  * fills when a plan is shaded.
+ *
+ * A plan cuts the building at its cut plane and looks one way from it (down
+ * for a floor plan, up for a ceiling plan). Only the portion of a building
+ * body on the visible side of the plane hides linework and contributes fill.
+ * A body wholly beyond the cut hides nothing. A body crossing the plane
+ * includes its section at the cut. Services and equipment stay whole.
  */
 export type KindSolidShape =
   /** A straight run of one cross-section from `a` to `b`. `sizeMm`: its nominal width (single-line cut markers). */
@@ -159,7 +167,7 @@ export type KindSolidShape =
   /** An upright prism over a convex plan outline, from `z0` to `z1`. */
   | { readonly form: "prism"; readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly category: ViewCategory; readonly role: KindSolidRole }
   /** Several upright prisms as one body (a wall left in blocks round its openings, a stepped footing). A tilted bottom or top is a sloped plane through `z0` / `z1` (a pitched roof). */
-  | { readonly form: "prisms"; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
+  | { readonly form: "prisms"; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt; readonly finishRole?: "body" | "accessory" }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
   /**
    * An indexed triangle mesh in world millimetres (`positionsMm`: flat `[x0, y0, z0, ...]`, `indices`: triangle triples, optional `uvs` `[u0, v0, ...]` and `materialId`).
    * `convex` (1.14.0, optional): the same body as convex pieces that fill it once, for clash and clearance checks. A mesh without them
@@ -241,6 +249,13 @@ export interface KindCreateInput {
   readonly placement:
     | { readonly kind: "point"; readonly position: Vec2; readonly rotationDeg: number }
     | { readonly kind: "line"; readonly start: Vec2; readonly end: Vec2 }
+    /**
+     * Contract 1.14.0: a plan path through every point, in order (a cornice round a facade, a run with many corners),
+     * for a kind that lists `"polyline"`. `closed`: the path runs from its last point back to its first, which is not
+     * repeated. Each point is rounded to 0.1 mm and no two neighbours are the same point. Peers advertising
+     * `elements:create_polyline` only.
+     */
+    | { readonly kind: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean }
     | { readonly kind: "area"; readonly outline: readonly Vec2[]; readonly holes: readonly (readonly Vec2[])[] };
   readonly typeId?: string;
   readonly values?: Readonly<Record<string, number | string | boolean>>;
@@ -253,7 +268,17 @@ export interface KindCreateInput {
 export type TrackKindRead = (id: string, span?: Omit<StoryRead, "topId">) => void;
 
 /** Placements a kind can be drawn with. */
-export const KIND_CREATE_PLACEMENTS = ["point", "line", "area"] as const;
+export const KIND_CREATE_PLACEMENTS = ["point", "line", "polyline", "area"] as const;
+
+/**
+ * Contract 1.14.0: a value `create_element` / `create_elements` hands `make` whose text may be longer than the 400
+ * characters (`PARAM_TEXT_DEFAULT_MAX`) every other value holds: a section's outline through many corners, as text.
+ * `maxLength` is the most characters it holds, from 1 to `PARAM_TEXT_LONG_MAX` (the ceiling a part parameter's
+ * `maxLength` has). A value over 400 characters goes only to peers advertising `elements:create_long_values`.
+ */
+export interface KindCreateValueDef {
+  readonly maxLength: number;
+}
 
 /**
  * Contract 1.11.0: how `create_element` / `create_elements` make one record
@@ -264,6 +289,12 @@ export const KIND_CREATE_PLACEMENTS = ["point", "line", "area"] as const;
  */
 export interface KindCreateFace {
   readonly placements: readonly (typeof KIND_CREATE_PLACEMENTS)[number][];
+  /**
+   * Contract 1.14.0, optional: the values `make` reads that may hold more than 400 characters, by key, each with
+   * its own `maxLength`. The kernel checks each value against its own limit before `make` runs; every value not
+   * listed holds 400. Declare only a value that needs it.
+   */
+  readonly values?: Readonly<Record<string, KindCreateValueDef>>;
   make(input: KindCreateInput, elements: Elements, trackRead?: TrackKindRead): BimElement | { readonly refused: string };
   /**
    * Optional: how `set_element_placement` moves a saved record on its own level. It gets the record as stored and
@@ -274,10 +305,19 @@ export interface KindCreateFace {
   relocate?(saved: BimElement, placement: KindCreateInput["placement"], elements: Elements, trackRead?: TrackKindRead): BimElement | { readonly refused: string };
 }
 
+/** A record-level statement for read-only move checks, not drawing or export.
+ * Absent/null is no evidence. A reference is an analysis input, not a body;
+ * an unresolved result supplies a specific refusal without inventing a bound.
+ * A provider must return null or unresolved for future or malformed records. */
+export type KindMoveObstacleFace = (el: BimElement, elements: Elements) =>
+  | { readonly mode: "reference"; readonly reason: string }
+  | { readonly mode: "unresolved"; readonly reason: string }
+  | null;
+
 /** Problems with the faces on one row (pack conformance), in words. */
-export function kindRowFaceProblems(kind: string, row: { readonly symbol?: unknown; readonly tagText?: unknown; readonly pickShape?: unknown; readonly planGraphics?: unknown; readonly sectionGraphics?: unknown; readonly solid?: unknown; readonly surfaceQuery?: unknown; readonly ifcPredefinedType?: unknown; readonly create?: unknown }): string[] {
+export function kindRowFaceProblems(kind: string, row: { readonly symbol?: unknown; readonly tagText?: unknown; readonly pickShape?: unknown; readonly planGraphics?: unknown; readonly sectionGraphics?: unknown; readonly solid?: unknown; readonly displaySupplement?: unknown; readonly moveObstacle?: unknown; readonly surfaceQuery?: unknown; readonly ifcPredefinedType?: unknown; readonly create?: unknown }): string[] {
   const out: string[] = [];
-  for (const face of ["symbol", "tagText", "pickShape", "planGraphics", "sectionGraphics", "solid", "surfaceQuery", "ifcPredefinedType"] as const) {
+  for (const face of ["symbol", "tagText", "pickShape", "planGraphics", "sectionGraphics", "solid", "displaySupplement", "moveObstacle", "surfaceQuery", "ifcPredefinedType"] as const) {
     if (row[face] !== undefined && typeof row[face] !== "function") out.push(`element kind ${kind}: ${face} must be a function`);
   }
   if (row.create !== undefined) out.push(...createFaceProblems(kind, row.create));
@@ -288,10 +328,34 @@ function createFaceProblems(kind: string, face: unknown): string[] {
   if (typeof face !== "object" || face === null) return [`element kind ${kind}: create must say how to draw one (placements and make)`];
   const out: string[] = [];
   const placements: unknown = (face as { placements?: unknown }).placements;
-  if (!Array.isArray(placements) || placements.length === 0) out.push(`element kind ${kind}: create names no placement (point, line or area)`);
-  else for (const p of placements) if (!(KIND_CREATE_PLACEMENTS as readonly unknown[]).includes(p)) out.push(`element kind ${kind}: create placement "${String(p)}" must be point, line or area`);
+  if (!Array.isArray(placements) || placements.length === 0) out.push(`element kind ${kind}: create names no placement (point, line, polyline or area)`);
+  else for (const p of placements) if (!(KIND_CREATE_PLACEMENTS as readonly unknown[]).includes(p)) out.push(`element kind ${kind}: create placement "${String(p)}" must be point, line, polyline or area`);
   if (typeof (face as { make?: unknown }).make !== "function") out.push(`element kind ${kind}: create.make must be a function`);
   const relocate: unknown = (face as { relocate?: unknown }).relocate;
   if (relocate !== undefined && typeof relocate !== "function") out.push(`element kind ${kind}: create.relocate must be a function`);
+  out.push(...createValuesProblems(kind, (face as { values?: unknown }).values));
   return out;
+}
+
+function createValuesProblems(kind: string, values: unknown): string[] {
+  if (values === undefined) return [];
+  if (typeof values !== "object" || values === null || Array.isArray(values)) return [`element kind ${kind}: create.values must map each value's key to { maxLength }`];
+  const out: string[] = [];
+  for (const [key, def] of Object.entries(values)) {
+    if (key.length > REGISTRY_ID_MAX_LENGTH || !REGISTRY_ID_PATTERN.test(key)) {
+      out.push(`element kind ${kind}: create.values key "${key}" must be a value key (zz.section, material.layer_set)`);
+      continue;
+    }
+    const max: unknown = typeof def === "object" && def !== null ? (def as { maxLength?: unknown }).maxLength : undefined;
+    if (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > PARAM_TEXT_LONG_MAX) {
+      out.push(`element kind ${kind}: create.values["${key}"].maxLength must be a whole number of characters from 1 to ${PARAM_TEXT_LONG_MAX}`);
+    }
+  }
+  return out;
+}
+
+/** The most characters `key`'s text may hold when `create_element` makes a record of a kind with this create face: what the face declares, else `fallback`. */
+export function kindCreateValueMax(face: Pick<KindCreateFace, "values"> | undefined, key: string, fallback: number): number {
+  const values = face?.values;
+  return values !== undefined && Object.hasOwn(values, key) ? values[key]!.maxLength : fallback;
 }

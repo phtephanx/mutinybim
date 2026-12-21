@@ -111,7 +111,11 @@ describe("a mapped item with a different scale on each axis", () => {
     const turned = (t: IfcText) => t.rect(300, 300, [0, 0], [Math.SQRT1_2, Math.SQRT1_2]);
     const [rhombus] = mapped("1.,$,2.,1.", true, turned, true).products;
     expect(rhombus?.geometry.extrusions[0]?.rectangle).toBeUndefined();
-    expect(ofKind(mapped("1.,$,2.,1.", true, turned).records, "column")).toHaveLength(0);
+    // Read as what it is: a rhombus, the column's own section outline (#923), never a rectangle.
+    const rhombi = ofKind(mapped("1.,$,2.,1.", true, turned).records, "column");
+    expect(rhombi).toHaveLength(1);
+    expect(rhombi[0]).toMatchObject({ sectionOutline: expect.any(Array) });
+    expect(rhombi[0]?.kind === "column" ? rhombi[0].sectionOutline : []).toHaveLength(4);
     // Unturned, the same map still gives a 300 x 600 rectangle, read from its corners.
     const [c] = ofKind(mapped("1.,$,2.,1.").records, "column");
     expect(c).toMatchObject({ size: { x: 300, y: 600 }, height: 1500 });
@@ -162,7 +166,8 @@ describe("wall features after a top cut", () => {
     t.storey("Level 1", 0);
     const wall = t.product("Level 1", "IFCWALL", "W", [0, 0, 0], t.body([cut(t, 4000, height, 0)], "Body", "Clipping"), ".STANDARD.");
     const p = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([2000, 0, 100]));
-    const hole = t.body([t.extrude(t.rect(300, 400), 300)]);
+    // A niche 190 deep into the 200 wall: one it can't hold as an opening, 2.85% of the shorter wall, 0.71% of the taller.
+    const hole = t.body([t.extrude(t.rect(300, 190, [0, -5]), 300)]);
     const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Void',$,$,#${p},#${hole},$,.OPENING.`);
     t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${o}`);
     const plan = importIfc(t.text(), opts);
@@ -213,15 +218,17 @@ describe("a wall with an opening nothing fills, a recess or a projection", () =>
     feature(t, wall);
     return importIfc(t.text(), opts);
   }
-  const opening = (t: IfcText, wall: number, kind: string) => {
-    const shape = t.body([t.extrude(t.rect(900, 400), 2100)]);
+  const opening = (t: IfcText, wall: number, kind: string, depth = 400, across = 0) => {
+    const shape = t.body([t.extrude(t.rect(900, depth, [0, across]), 2100)]);
     const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Opening',$,$,#${t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([2000, 0, 0]))},#${shape},$,${kind}`);
     t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${o}`);
     return o;
   };
 
   it.each([
-    ["an empty opening", (t: IfcText, w: number) => void opening(t, w, ".OPENING."), /1 opening with nothing in it/],
+    // Right through the wall, an empty box opening comes in as the wall's own (import-empty-openings.test.ts); one
+    // that stops part way can't, and at 6% of the wall it can't be left out either.
+    ["an empty opening part way through", (t: IfcText, w: number) => void opening(t, w, ".OPENING.", 100, 50), /1 opening with nothing in it \(it stops part way through the wall\)/],
     ["a recess", (t: IfcText, w: number) => void opening(t, w, ".RECESS."), /1 recess/],
     ["a projection", (t: IfcText, w: number) => {
       // A 600 x 300 mm pilaster the wall's full height: 9% of the wall's volume.
@@ -236,12 +243,12 @@ describe("a wall with an opening nothing fills, a recess or a projection", () =>
     expect(Object.keys(linked(plan)).join()).toMatch(reason);
   });
 
-  it("a small penetration (under 2% of the wall) leaves the wall to come in, and the report says so", () => {
+  it("a small pocket (under 2% of the wall) leaves the wall to come in, and the report says so", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     const wall = t.wall("Level 1", "W", [0, 0], 5000, 200, 3000);
-    // 150 x 150 mm through the 200 mm wall: about 0.15% of its volume.
-    const shape = t.body([t.extrude(t.rect(150, 200), 150)]);
+    // 150 x 150 mm, 150 into the 200 mm wall: about 0.11% of its volume, and not right through, so not an opening of its own.
+    const shape = t.body([t.extrude(t.rect(150, 150, [0, 25]), 150)]);
     const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Duct hole',$,$,#${t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([2000, 0, 2400]))},#${shape},$,.OPENING.`);
     t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${o}`);
     const plan = importIfc(t.text(), opts);
@@ -471,7 +478,8 @@ describe("trying to break it", () => {
         t.body([t.extrude(t.rect(width, depth, [0, 0], [1, turn]), up)]);
       const wall = t.product("Level 1", "IFCWALL", "W", [0, 0, 0], shape(20000, 200, 3000), ".STANDARD.");
       const p = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([0, 0, 500]));
-      const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Slot',$,$,#${p},#${shape(150, 220, height)},$,.OPENING.`);
+      // 150 deep, inside the 200 wall: not right through it, so not an opening the wall can hold.
+      const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Slot',$,$,#${p},#${shape(150, 150, height)},$,.OPENING.`);
       t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${o}`);
       return importIfc(t.text(), opts);
     };
@@ -485,11 +493,12 @@ describe("trying to break it", () => {
     expect(small.report.notes.some((n) => n.includes("came in without"))).toBe(true);
   });
 
-  it("a 1 m x 1 m hatch in a 20 m wall keeps it linked, though it is under 2% of the wall's volume", () => {
+  it("a 1 m x 1 m niche in a 20 m wall keeps it linked, though it is under 2% of the wall's volume", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     const wall = t.wall("Level 1", "W", [0, 0], 20000, 300, 4000);
-    const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Hatch',$,$,#${t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([10000, 0, 1500]))},#${t.body([t.extrude(t.rect(1000, 400), 1000)])},$,.OPENING.`);
+    // 200 into the 300 wall from one face: not right through, so not an opening of its own.
+    const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Hatch',$,$,#${t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([10000, 0, 1500]))},#${t.body([t.extrude(t.rect(1000, 200, [0, 50]), 1000)])},$,.OPENING.`);
     t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${o}`);
     const plan = importIfc(t.text(), opts);
     expect(ofKind(plan.records, "wall")).toHaveLength(0);

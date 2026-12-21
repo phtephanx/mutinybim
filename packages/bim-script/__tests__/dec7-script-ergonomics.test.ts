@@ -148,6 +148,15 @@ describe("Clearance purposes, airflow alias, 120-char names, and available list 
     expect(def.clearances?.[0]?.purpose).toBe("mechanical.airflow");
   });
 
+  it("keeps the requested depth anchor for an airflow zone extending down to the floor", () => {
+    const def = parts
+      .part("Condenser", { type: "5T", category: "mechanical_equipment" })
+      .box({ length: units.in(36), width: units.in(36), height: units.in(42) })
+      .clearance({ id: "discharge", name: "Clear discharge", purpose: "airflow", face: "top", depth: units.ft(3), fromFloor: true, depthFromFace: true })
+      .build();
+    expect(def.clearances?.[0]).toMatchObject({ purpose: "mechanical.airflow", fromFloor: true, depthFromFace: true });
+  });
+
   it("allows up to 120-character names on clearance zones, overrides, and part positions", () => {
     const name120 = "A".repeat(120);
     const name121 = "A".repeat(121);
@@ -226,7 +235,7 @@ describe("documents.formSchedule element / elementId ergonomics (#654)", () => {
         run(ctx) {
           const panel = equipment.place(ctx, {
             level: "L1",
-            type: "builtin:panelboard-125-208-1ph@2",
+            type: "builtin:panelboard-125-208-1ph@3",
             at: { x: units.ft(4), y: units.ft(6) },
             mark: "LP-1",
           });

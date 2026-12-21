@@ -5,6 +5,7 @@ import { activePackSet } from "../../packs/scope";
 import { isGravity } from "../pipe/design";
 import { pipeDefaultChoice, pipeSlotFor, type PipeFamilyInfo, type PipeSlotContext } from "../pipe/families";
 import { PIPE_JOINT_END_TYPE_PARAM } from "../pipe/specs";
+import { RUN_FACE_PORT, TAP_FITTING } from "../types";
 import type { FittingChoice, FittingSlot, FittingType, MepSystem, RunDomain, RunFitting, RunSize } from "../types";
 import { firstPartyFittingFamilyOwner } from "../../packs/first-party/manifests";
 import { packNotLoadedMessage } from "../../packs/set";
@@ -228,14 +229,21 @@ function resolveAuthored(family: FittingFamily, given: RunFitting["params"]): Re
   return result;
 }
 
+// Capture the intrinsic once. Geometry and validation compare each parameter
+// repeatedly, including in isolated script and test realms. Keep signed zeros distinct.
+const sameValue = Object.is;
+
 // Stored fittings already have normalized values. Callers can also supply a
 // partial or edited record, so identity alone cannot stand in for its values.
 function matchesResolved(family: FittingFamily, given: NonNullable<RunFitting["params"]>, resolved: ResolvedFitting["params"]): boolean {
-  for (const { key } of family.params) if (!Object.is(given[key], resolved[key])) return false;
+  for (const { key } of family.params) if (!sameValue(given[key], resolved[key])) return false;
   return !family.pipe || given[PIPE_JOINT_END_TYPE_PARAM] === resolved[PIPE_JOINT_END_TYPE_PARAM];
 }
 
 export function resolveFitting(system: Pick<MepSystem, "systemKind" | "domain" | "fittingDefaults"> | null, f: Pick<RunFitting, "fittingType" | "family" | "params" | "ports" | "domain" | "angleDeg">): ResolvedFitting | null {
+  // Face connections use the part's collar. Reporting a system default here
+  // would add a phantom fitting body, family and pressure coefficient.
+  if (f.fittingType === TAP_FITTING && f.ports[0]?.id === RUN_FACE_PORT) return null;
   const authored = f.family ? fittingFamily(f.family) : null;
   if (authored) return resolveAuthored(authored, f.params);
   if (!system) return null;

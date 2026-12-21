@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 13 lane E, step 1: the connection type's electrical fields leave the
  * kernel, so its catalog files and the readers that named those fields hold

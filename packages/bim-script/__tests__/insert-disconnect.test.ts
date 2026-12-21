@@ -55,7 +55,7 @@ describe("electrical.insertDisconnect", () => {
       run(ctx) {
         const hp = equipment.place(ctx, {
           level: "Level 1",
-          type: "builtin:panelboard-225-480@2",
+          type: "builtin:panelboard-225-480@3",
           at: { x: units.ft(2), y: units.ft(2) },
           mark: "HP-1",
         });

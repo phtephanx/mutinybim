@@ -127,7 +127,7 @@ export function clickDraft(d: Draft, ctx: DraftContext, p: Vec2, hovered: readon
       const aim = aimOpening(ctx.elements, d.tool.kind as OpeningKind, hostCandidates(ctx, p, hovered), p, ctx.openingSize?.widthMm)
       if (!aim.ok) return keep({ ...d, aim })
       // Its mark comes with it (D1, W1, …), so the live plan tags it at once.
-      return { draft: { ...d, aim }, command: placeOpening(aim, d.tool.kind as OpeningKind, d.side, ctx.newId(d.tool.id), ctx.typeId, nextOpeningMark(ctx.elements, d.tool.kind), ctx.openingSize?.heightMm) }
+      return { draft: { ...d, aim }, command: placeOpening(ctx.elements, aim, d.tool.kind as OpeningKind, d.side, ctx.newId(d.tool.id), ctx.typeId, nextOpeningMark(ctx.elements, d.tool.kind), ctx.openingSize?.heightMm) }
     }
     case 'dialog':
       return keep(d)

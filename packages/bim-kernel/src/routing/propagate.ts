@@ -1,15 +1,23 @@
+import { isFaceConnection } from "./topology";
 import { KernelError, type TrackedReader } from "../model";
 import type { BimElement, ElementId, PartInstance } from "../types";
 import { add3, dot3, len3, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
 import { hostedPortsAt } from "./hosted-double";
-import { straightPiece } from "./fittings/geometry";
+import { straightPiece, transitionSeat, type TransitionFlat } from "./fittings/geometry";
 import { bentFlex } from "./flex";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { partLabelOf, runLabel } from "./validate";
+import { sizeLabel } from "./rules";
 import { lengthText, unitSystemOf } from "../display-units";
 import type { PortRef, RunFitting, RunPoint, RunSegment } from "./types";
 
 const EPS = 1e-6;
+
+/** A transition whose far end still owes its centre shift: which port that is, and the move that seats it. */
+export interface OwedShift {
+  readonly farPort: string;
+  readonly delta: RunPoint;
+}
 
 /** What made a height change while following a slope, for the refusal that names it. */
 interface SlopeCause {
@@ -78,6 +86,8 @@ export function absorbInto(d: RunPoint, u: RunPoint, a: RunPoint): RunPoint | nu
  * - a segment square to `d` moves whole and passes `d` on through its far end and its branches;
  * - a segment along `d` stretches or shrinks: only the entered end moves, branches stay where they are;
  * - an elbow, transition or cap moves and passes `d` through its other ports;
+ * - a transition that still owes its own centre shift (`settleTransitionShifts`), entered from its far
+ *   end, takes that shift out of `d` and passes only the rest on;
  * - a branch entered from its far side slides along its trunk when `d` runs along the trunk;
  * - a part that is not itself being moved refuses: connections are fixed;
  * - anything else (a diagonal push) refuses with the reason.
@@ -91,10 +101,13 @@ export class RunPropagator {
     private readonly touched: Set<ElementId>,
     /** Parts the command moves itself: reaching one is not a refusal. */
     private readonly moving: ReadonlySet<string> = new Set(),
+    /** Transitions the command is seating on their shifted centre and has not reached yet (`settleTransitionShifts`). */
+    private readonly owed: Map<ElementId, OwedShift> = new Map(),
   ) {}
 
   private current(id: ElementId): BimElement {
-    this.reader.get(id);
+    // Recorded as a read when the model has it; a piece the command itself just made is only in the working copy.
+    this.reader.find(id);
     const el = this.working[id];
     if (!el) throw new KernelError("element_not_found", `Element ${id} does not exist`, [id]);
     return el;
@@ -127,13 +140,22 @@ export class RunPropagator {
       throw new KernelError("unsupported_geometry", `${this.label(el)} would have to move two different ways; the runs form a loop`, [el.id]);
     }
     switch (el.kind) {
-      case "part":
+      case "part": {
         if (this.moving.has(el.id)) return;
+        const tap = el.links?.[entering.port];
+        const fitting = tap && this.working[tap.elementId];
+        if (fitting?.kind === "run_fitting" && isFaceConnection(this.working, fitting) &&
+            !el.host && !el.planeId && Object.keys(el.links ?? {}).length === 1) {
+          this.moved.set(el.id, d);
+          this.set({ ...el, position: { x: el.position.x + d.x, y: el.position.y + d.y }, offsetMm: el.offsetMm + d.z });
+          return;
+        }
         throw new KernelError(
           "anchored_would_move",
           `${this.label(el)} is connected and stays where it is; this would drag it along. Move it too, or disconnect it first`,
           [el.id],
         );
+      }
       case "run_segment":
         this.translateSegment(el, entering.port, d);
         return;
@@ -299,6 +321,16 @@ export class RunPropagator {
         const wave = new Map<ElementId, number>([[f.id, fall]]);
         for (const p of f.ports) if (p.link) this.settleInto(p.link, fall, cause, wave);
       }
+      return;
+    }
+    const owed = this.owed.get(f.id);
+    if (owed && port === owed.farPort) {
+      // Its far end goes with the push, which is (part of) the shift it owed; its near side moves only by what is left over.
+      this.owed.delete(f.id);
+      const rest = round3(sub3(d, owed.delta));
+      this.moved.set(f.id, rest);
+      this.set({ ...f, position: round3(add3(f.position, rest)), ports: f.ports.map((p) => ({ ...p, position: round3(add3(p.position, p.id === port ? d : rest)) })) });
+      if (len3(rest) > EPS) for (const p of f.ports) if (p.id !== port && p.link) this.translateInto(p.link, rest);
       return;
     }
     this.moveFittingBody(f, d);
@@ -865,6 +897,89 @@ export function carryConnectedRuns(runs: RunPropagator, part: PartInstance, d: R
       throw err;
     }
   }
+}
+
+/** A transition whose far end was put on its shifted centre, and how far that moved it. */
+export interface SettledShift {
+  readonly fittingId: ElementId;
+  readonly farPort: string;
+  readonly flat: TransitionFlat | null;
+  /** How far the far end, and what is joined beyond it, moved (model mm). */
+  readonly delta: RunPoint;
+}
+
+/** A far end closer than this to its seat is left where it is (coordinates are kept to 0.001 mm). */
+const SEATED_MM = 0.01;
+
+/**
+ * Put each of these transitions' far ends on its shifted centre
+ * (`transitionSeat`): an eccentric transition keeps one side flat, so the run
+ * beyond it sits off the near centreline. The far port moves by what is
+ * missing and that move is pushed into what joins it, the way `offset_run`
+ * without a length moves everything beyond: square runs follow, runs along
+ * the move stretch, flex bends and a fixed part refuses, by name. The near
+ * side stays where it is.
+ *
+ * Call it once per command with every transition the command made or changed
+ * (a type or flat side swapped, an end resized), after the command's own
+ * edits. A piece between two of them (a resized stretch with a transition at
+ * each end) moves once: the second transition takes its shift out of the
+ * push that reaches it. Returns what moved; nothing for a transition already
+ * on its seat, so a concentric one costs a read.
+ */
+export function settleTransitionShifts(reader: TrackedReader, working: Record<string, BimElement>, touched: Set<ElementId>, ids: Iterable<string>): SettledShift[] {
+  const owed = new Map<ElementId, OwedShift & { readonly flat: TransitionFlat | null }>();
+  for (const id of ids) {
+    const f = working[id];
+    if (f?.kind !== "run_fitting") continue;
+    const seat = transitionSeat(working, f);
+    if (!seat || len3(seat.offBy) < SEATED_MM) continue;
+    owed.set(f.id, { farPort: seat.far.id, delta: round3(seat.offBy), flat: seat.flat });
+  }
+  const settled: SettledShift[] = [];
+  for (const [id, shift] of [...owed]) {
+    settled.push({ fittingId: id, farPort: shift.farPort, flat: shift.flat, delta: shift.delta });
+    // Reached from its far end while an earlier one was settled: already seated.
+    if (!owed.delete(id)) continue;
+    const f = working[id];
+    if (f?.kind !== "run_fitting") continue;
+    reader.find(id);
+    working[id] = { ...f, ports: f.ports.map((p) => (p.id === shift.farPort ? { ...p, position: round3(add3(p.position, shift.delta)) } : p)) };
+    touched.add(id);
+    const far = f.ports.find((p) => p.id === shift.farPort);
+    if (!far?.link) continue;
+    const runs = new RunPropagator(reader, working, touched, undefined, owed);
+    runs.markFixed(id);
+    try {
+      runs.translateInto(far.link, shift.delta);
+    } catch (err) {
+      if (!(err instanceof KernelError)) throw err;
+      // Say what set the run moving, then what holds it.
+      const how = shift.flat ? `keeps its ${shift.flat} side flat` : "has both ends on one centreline";
+      const by = `${lengthText(len3(shift.delta), unitSystemOf(reader.model))} ${moveWords(shift.delta)}`;
+      throw new KernelError(err.code, `The ${runLabel(working, f)} ${how}, which puts the ${sizeLabel(far.size)} run beyond it ${by}, and that run can't follow. ${err.message}`, [id, ...err.elementIds]);
+    }
+  }
+  return settled;
+}
+
+/** Which way a move goes, in the words a summary or refusal uses. */
+export function moveWords(d: RunPoint): string {
+  const plan = Math.hypot(d.x, d.y);
+  if (plan < 0.5) return d.z > 0 ? "up" : "down";
+  return Math.abs(d.z) < 0.5 ? "sideways" : `sideways and ${d.z > 0 ? "up" : "down"}`;
+}
+
+/** What `settleTransitionShifts` moved, one sentence per transition. */
+export function settledShiftWords(reader: TrackedReader, working: Readonly<Record<string, BimElement>>, settled: readonly SettledShift[]): string[] {
+  const units = unitSystemOf(reader.model);
+  return settled.flatMap((shift) => {
+    const f = working[shift.fittingId];
+    const far = f?.kind === "run_fitting" ? f.ports.find((p) => p.id === shift.farPort) : undefined;
+    if (f?.kind !== "run_fitting" || !far) return [];
+    const how = shift.flat ? `keeps its ${shift.flat} side flat` : "has both ends on one centreline";
+    return [`The ${runLabel(working, f)} ${how}: its ${sizeLabel(far.size)} end and what is connected beyond it moved ${lengthText(len3(shift.delta), units)} ${moveWords(shift.delta)}`];
+  });
 }
 
 export function linkAt(el: BimElement, port: string): PortRef | undefined {

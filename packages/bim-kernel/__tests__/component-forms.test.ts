@@ -53,8 +53,8 @@ const FORM: ComponentFormDef = {
   },
 };
 
-function acmeSet(): PackSet {
-  const pack = definePack({ id: "acme", name: "Acme", version: "1.0.0", kernel: "^1.0.0" }, [contribute(SYMBOL_POINT, [symbolOfComponent(BOX)]), contribute(COMPONENT_FORM_POINT, [FORM])]);
+function acmeSet(form = FORM): PackSet {
+  const pack = definePack({ id: "acme", name: "Acme", version: "1.0.0", kernel: "^1.0.0" }, [contribute(SYMBOL_POINT, [symbolOfComponent(BOX)]), contribute(COMPONENT_FORM_POINT, [form])]);
   return PackSet.create([pack]);
 }
 
@@ -146,6 +146,24 @@ describe("kernel.component_form: parametric detail components", () => {
       expect(text).toMatchObject({ kind: "text", text: "T-1", size: 2.5, anchor: "start", at: { x: 0, y: -10 + 2.5 } });
       const box = detailItemBounds(g.model.elements.c1 as DrawingItem, (p) => ({ x: p.x / 10, y: p.y / 10 }));
       expect(box?.max.x).toBeCloseTo(40, 6);
+    });
+  });
+
+  it("turns an aligned label with its projected axis, keeping mirrored words upright and on the same side", () => {
+    const aligned: ComponentFormDef = {
+      ...FORM,
+      draw: () => ({ prims: [], labels: [{ at: [0, 1], text: "Tiles", sizeMm: 2.5, anchor: "start", orientation: "along", mask: true }] }),
+    };
+    withPackSet(acmeSet(aligned), () => {
+      const g = run(withView(), place());
+      if (!g.ok) throw new Error(g.message);
+      const item = g.model.elements.c1 as DrawingItem;
+      const label = (rotationDeg: number, mirror = false) => draw({ ...item, component: { symbolId: BOX.id, rotationDeg, mirror } }).find((p) => p.kind === "text");
+      expect(label(90)).toMatchObject({ anchor: "start", rotate: -90, mask: true });
+      expect(label(90, true)).toMatchObject({ anchor: "end", rotate: -90 });
+      expect(label(180)).toMatchObject({ anchor: "end", at: { y: 12.5 } });
+      expect(label(270)).toMatchObject({ anchor: "end", rotate: -90, at: { x: 12.5 } });
+      expect(label(315, true)).toMatchObject({ anchor: "end", rotate: 45 });
     });
   });
 

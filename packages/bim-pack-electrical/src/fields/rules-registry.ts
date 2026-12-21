@@ -1,6 +1,7 @@
 import { ElectricalLoadEngine, hasIncompleteLoad, type ElectricalNodeReport } from "../connections/engine";
 import { distributionOf } from "../connections/systems";
-import { NODE_DEMAND_PROFILE_KEY, NODE_DEMAND_REASON_KEY, CONNECTED_LOAD_ONLY, type ElectricalRules } from "../connections/rules";
+import { NODE_DEMAND_PROFILE_KEY, NODE_DEMAND_REASON_KEY, CONNECTED_LOAD_ONLY, connectedLoadsOnly, type ElectricalRules } from "../connections/rules";
+import { modelCodeOutsideNec } from "../connections/recorded-code";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { DemandProfileError } from "@permitzip/bim-calc";
 import { electricalRulesForProfile, necElectricalRules } from "../calc/aggregation-rules";
@@ -76,12 +77,14 @@ export function registeredElectricalRules(model?: Model): Array<{ readonly id: s
 /**
  * The rules for an id: a registered rule set, else a profile saved in the
  * model under that name; connected loads only when the id is absent or
- * neither has it. A registered id always wins, so a project record can't
+ * neither has it, naming the model's recorded code when MutinyBIM has no
+ * tables for it. A registered id always wins, so a project record can't
  * quietly replace a code method.
  */
 export function electricalRulesById(id: string | null | undefined, model?: Model): ElectricalRules {
-  if (!id) return CONNECTED_LOAD_ONLY;
-  return ruleTable().byId.get(id) ?? (model ? projectRules(model, id)?.rules : undefined) ?? CONNECTED_LOAD_ONLY;
+  const fallback = () => connectedLoadsOnly(model ? modelCodeOutsideNec(model) : null);
+  if (!id) return fallback();
+  return ruleTable().byId.get(id) ?? (model ? projectRules(model, id)?.rules : undefined) ?? fallback();
 }
 
 /**
@@ -97,11 +100,11 @@ export function electricalEngineFor(id: string | null | undefined, model?: Model
     const project = projectRules(model, id);
     if (project) return (project.engine ??= new ElectricalLoadEngine(project.rules));
   }
-  const rules = registered ?? CONNECTED_LOAD_ONLY;
-  const known = table.engines.get(rules.id);
-  if (known && known.rules === rules) return known;
+  const rules = registered ?? connectedLoadsOnly(model ? modelCodeOutsideNec(model) : null);
+  const known = table.engines.get(rules);
+  if (known) return known;
   const engine = new ElectricalLoadEngine(rules);
-  table.engines.set(rules.id, engine);
+  table.engines.set(rules, engine);
   return engine;
 }
 

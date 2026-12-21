@@ -6,7 +6,7 @@ import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { TrackedReader } from "../model";
 import { GLOBAL_PARTITION } from "../partition";
-import { draftElements } from "../store";
+import { draftElements, isLiveElement } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { isQuestion, putQuestion, QUESTION_FIELD, questionFingerprint } from "./element";
 import { EXCHANGE_PACKET_PROVIDER, EXCHANGE_RESPONSE_PROVIDER, questionExchangeReplyInput, reviewQuestionExchangeReply } from "./exchange";
@@ -14,10 +14,11 @@ import { listQuestionOutcomes, questionOutcomeDef } from "./outcomes";
 import { nextQuestionNumber, questionByNumber } from "./question-index";
 import { peerReads } from "../elements/feature";
 import { relianceFor, VALIDITY_RELIANCE_FEATURE } from "../validity";
-import { QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND, questionAnswersWritable, questionCustodyWritable, questionThreadsWritable, readQuestionAnswerBody, type QuestionAnswerBody, type QuestionAnswerElement, type QuestionEvent, type QuestionOutcomeLink, type QuestionReplyBody, type QuestionReplyElement } from "./records";
+import { QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND, questionAnswersWritable, questionCustodyWritable, questionDocumentRefsWritable, questionThreadsWritable, readQuestionAnswerBody, type QuestionAnswerBody, type QuestionAnswerElement, type QuestionEvent, type QuestionOutcomeLink, type QuestionReplyBody, type QuestionReplyElement } from "./records";
 import { mayAskAgain, nextThreadRecordId, ownerOf, samePerson } from "./thread";
 import { questionForwardPersonWritable } from "./forward";
-import { QUESTION_TYPES, type Question, type QuestionAnchor, type QuestionExternalRef, type QuestionParty, type QuestionStatus } from "./types";
+import { QUESTION_TYPES, type Question, type QuestionAnchor, type QuestionDocumentRef, type QuestionExternalRef, type QuestionParty, type QuestionStatus } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Question and assumption edits: the one path the Questions list, the plan
@@ -25,14 +26,19 @@ import { QUESTION_TYPES, type Question, type QuestionAnchor, type QuestionExtern
  * say in plain words what to do instead.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const text = (max: number) => z.string().trim().max(max);
 const vec2 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) }).strict();
+
+/** A drawing the question is about: a sheet, a view, or a detail's mark on one of them. */
+const documentRefInput = z.object({ kind: z.enum(["sheet", "view", "detail"]), id, detail: text(40).min(1).optional() }).strict();
 
 const anchorInput = z
   .object({
     elementIds: z.array(id).max(200).optional(),
     point: z.object({ levelId: id, position: vec2 }).strict().optional(),
+    /** Sheets, views and details it is about ("see detail 4 on S-501"). Not a pin: a question still needs elements or a point. Replaces the list a question had; `[]` clears it. */
+    documentRefs: z.array(documentRefInput).max(20).optional(),
   })
   .strict();
 
@@ -314,7 +320,34 @@ function anchorFrom(e: Edit, input: AnchorInput): QuestionAnchor {
     point = { levelId: lvl.id, position: input.point.position };
   }
   if (elementIds.length === 0 && !point) refuse("invalid_value", "Pin the question to something: pick the elements it is about or a point on a plan");
-  return { elementIds, ...(point ? { point } : {}) };
+  const documentRefs = input.documentRefs === undefined ? undefined : documentRefsFrom(e, input.documentRefs);
+  return { elementIds, ...(point ? { point } : {}), ...(documentRefs && documentRefs.length > 0 ? { documentRefs } : {}), ...(documentRefs ? { [DOCUMENT_REFS_GIVEN]: true } : {}) } as QuestionAnchor;
+}
+
+/** Marks an anchor built from input that stated its drawing references (an empty list clears them), so an edit replaces rather than keeps them. Never stored. */
+const DOCUMENT_REFS_GIVEN = "__documentRefsGiven";
+
+/** The sheets and views a question names, each checked to exist as what it says it is; a detail needs its mark. */
+function documentRefsFrom(e: Edit, raw: readonly z.infer<typeof documentRefInput>[]): QuestionDocumentRef[] {
+  if (raw.length > 0 && !questionDocumentRefsWritable())
+    refuse("invalid_value", "Naming the sheet, view or detail a question is about can't be saved yet: the model server this model is open on is an older version that doesn't store drawing references. Pin it to elements, or say the sheet in the question's words, until the server is updated");
+  const out: QuestionDocumentRef[] = [];
+  const seen = new Set<string>();
+  for (const ref of raw) {
+    const key = asElementId(ref.id);
+    // Drawing IDs are external inputs to this question edit. Track their revision for rebase.
+    const el = e.reader.find(key);
+    if (!isLiveElement(el)) refuse("element_not_found", `There is no ${ref.kind === "sheet" ? "sheet" : "sheet or view"} ${ref.id} to name. Pick it from the sheet list again`, [key]);
+    const ok = ref.kind === "sheet" ? el.kind === "sheet" : ref.kind === "view" ? el.kind === "view" : el.kind === "sheet" || el.kind === "view";
+    if (!ok) refuse("invalid_value", `${ref.id} is a ${el.kind.replace(/_/g, " ")}, not a ${ref.kind === "detail" ? "sheet or view" : ref.kind}. Name the sheet or view the question is about`, [key]);
+    if (ref.kind === "detail" && !ref.detail) refuse("invalid_value", `Name the detail's mark (for example "4") for a detail on ${ref.id}`, [key]);
+    if (ref.kind !== "detail" && ref.detail) refuse("invalid_value", `A ${ref.kind} has no detail mark; use kind "detail" to name detail ${ref.detail} on ${ref.id}`, [key]);
+    const sig = JSON.stringify([ref.kind, ref.id, ref.detail]);
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    out.push({ kind: ref.kind, id: key, ...(ref.detail ? { detail: ref.detail } : {}) });
+  }
+  return out;
 }
 
 /**
@@ -325,6 +358,22 @@ function anchorFrom(e: Edit, input: AnchorInput): QuestionAnchor {
 function reservedAnchorFields(anchor: QuestionAnchor): Omit<QuestionAnchor, "elementIds" | "point"> {
   const { elementIds: _elementIds, point: _point, ...rest } = anchor;
   return rest;
+}
+
+/** An anchor edit restates elements and point, and the drawing references only when the edit gives them; it keeps the rest as it was. */
+function withoutMarker(anchor: QuestionAnchor): QuestionAnchor {
+  const { [DOCUMENT_REFS_GIVEN]: _given, ...clean } = anchor as QuestionAnchor & { [DOCUMENT_REFS_GIVEN]?: boolean };
+  return clean;
+}
+
+function restatedAnchor(old: QuestionAnchor, next: QuestionAnchor): QuestionAnchor {
+  const { [DOCUMENT_REFS_GIVEN]: given, ...clean } = next as QuestionAnchor & { [DOCUMENT_REFS_GIVEN]?: boolean };
+  const kept = reservedAnchorFields(old);
+  if (given) {
+    const { documentRefs: _dropped, ...rest } = kept;
+    return { ...rest, ...clean };
+  }
+  return { ...kept, ...clean };
 }
 
 function requireValueSource(e: Edit, raw: z.infer<typeof answeredByInput>): Question["answeredBy"] {
@@ -366,7 +415,7 @@ function newQuestion(e: Edit, input: QuestionInput, number: string): Question {
     partition: GLOBAL_PARTITION,
     type,
     number,
-    anchor: anchorFrom(e, input.anchor),
+    anchor: withoutMarker(anchorFrom(e, input.anchor)),
     text: input.text,
     askOf: input.askOf,
     status: type === "assumption" ? "assumed" : "open",
@@ -439,7 +488,7 @@ function editQuestion(model: ModelState, command: Extract<QuestionCommand, { typ
     ...(command.number ? { number: command.number } : {}),
     ...(command.text ? { text: command.text } : {}),
     ...(command.askOf ? { askOf: command.askOf } : {}),
-    ...(command.anchor ? { anchor: { ...reservedAnchorFields(q.anchor), ...anchorFrom(e, command.anchor) } } : {}),
+    ...(command.anchor ? { anchor: restatedAnchor(q.anchor, anchorFrom(e, command.anchor)) } : {}),
     ...(blocksIssue !== undefined ? { blocksIssue } : {}),
     ...(closeBy ? { closeBy } : {}),
     ...(answeredBy ? { answeredBy } : {}),

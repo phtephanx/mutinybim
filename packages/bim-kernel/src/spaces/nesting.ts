@@ -40,6 +40,62 @@ export function childrenOf(elements: Elements, parentId: ElementId): NestedRecor
   return same.filter((el) => el.parentId === parentId).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
+/**
+ * The spaces a calculation adds up: every space with no space nested inside
+ * it, in id order. A room split into sub-rooms keeps its own record, but its
+ * volume, walls, windows and loads are counted once, through its sub-rooms
+ * (the `children_only` rows below). Energy models, design-day loads and
+ * envelope totals read the model's spaces through this. One pass over the spaces.
+ */
+export function leafSpaces(elements: Elements): Space[] {
+  const spaces = elementsOfKind(elements, "space");
+  const parents = new Set<string>();
+  for (const s of spaces) {
+    const p = parentOf(elements, s);
+    if (p !== null) parents.add(p.id);
+  }
+  return spaces.filter((s) => !parents.has(s.id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * The leaf spaces that stand for `spaceId` in a calculation: the space itself
+ * when nothing is nested in it, else every leaf space nested under it, in id
+ * order. Empty when it is not a space. A link or zone naming a split room
+ * reaches its sub-rooms through this. For many lookups, build `leafSpaceIndex` once.
+ */
+export function leafSpaceIdsUnder(elements: Elements, spaceId: ElementId): readonly ElementId[] {
+  return leafSpaceIndex(elements)(spaceId);
+}
+
+/** `leafSpaceIdsUnder` for many lookups: one pass over the spaces, then each answer is memoized. */
+export function leafSpaceIndex(elements: Elements): (spaceId: ElementId) => readonly ElementId[] {
+  const kids = new Map<string, ElementId[]>();
+  for (const s of elementsOfKind(elements, "space")) {
+    const p = parentOf(elements, s);
+    if (p !== null) kids.set(p.id, [...(kids.get(p.id) ?? []), s.id]);
+  }
+  const memo = new Map<string, readonly ElementId[]>();
+  return (spaceId) => {
+    const known = memo.get(spaceId);
+    if (known) return known;
+    if (elements[spaceId]?.kind !== "space") return [];
+    const out: ElementId[] = [];
+    const seen = new Set<string>();
+    const stack: ElementId[] = [spaceId];
+    while (stack.length > 0) {
+      const id = stack.pop() as ElementId;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const under = kids.get(id);
+      if (under === undefined) out.push(id);
+      else stack.push(...under);
+    }
+    const sorted = out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    memo.set(spaceId, sorted);
+    return sorted;
+  };
+}
+
 /** The chain from this record up to its top-level ancestor (excluding itself). Stops at a loop. */
 export function ancestorsOf(elements: Elements, child: NestedRecord): NestedRecord[] {
   const out: NestedRecord[] = [];

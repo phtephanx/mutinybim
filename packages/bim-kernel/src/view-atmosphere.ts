@@ -121,3 +121,54 @@ export function mergeViewAtmosphere(
     ...(siteContext ? { siteContext } : {}),
   };
 }
+
+/** Shared scene colours and light levels for a saved preset. Azimuth is
+ * 0° east, 90° south. Emitters and shadow maps belong to the viewer. */
+export const VIEW_LIGHT_ENVIRONMENTS = {
+  morning: {
+    backgroundHex: 0xe7eff8, envIntensity: 0.64, hemiSkyHex: 0xf2f6fd, hemiGroundHex: 0x86909c, hemiIntensity: 0.8,
+    sunAzimuthDeg: 55, sunElevationDeg: 28, sunColorHex: 0xffebd0, sunIntensity: 2.15, exposure: 1.05,
+  },
+  noon: {
+    backgroundHex: 0xeef1f5, envIntensity: 0.65, hemiSkyHex: 0xf6f8fc, hemiGroundHex: 0x7d8794, hemiIntensity: 0.85,
+    sunAzimuthDeg: 135, sunElevationDeg: 62, sunColorHex: 0xfff6ea, sunIntensity: 2.2, exposure: 1.05,
+  },
+  afternoon: {
+    backgroundHex: 0xf0e7dc, envIntensity: 0.58, hemiSkyHex: 0xfbe8d3, hemiGroundHex: 0x7c6d63, hemiIntensity: 0.72,
+    sunAzimuthDeg: 235, sunElevationDeg: 24, sunColorHex: 0xffcfa1, sunIntensity: 2.25, exposure: 1.06,
+  },
+  evening: {
+    backgroundHex: 0x22314a, envIntensity: 0.36, hemiSkyHex: 0x6b86b0, hemiGroundHex: 0x2b3342, hemiIntensity: 0.48,
+    sunAzimuthDeg: 268, sunElevationDeg: 10, sunColorHex: 0xffa86b, sunIntensity: 0.72, exposure: 1.02,
+  },
+  night: {
+    backgroundHex: 0x101929, envIntensity: 0.28, hemiSkyHex: 0x4c6896, hemiGroundHex: 0x2a3342, hemiIntensity: 0.42,
+    sunAzimuthDeg: 210, sunElevationDeg: 48, sunColorHex: 0x9ebae8, sunIntensity: 0.48, exposure: 1.04,
+  },
+  night_blackout: {
+    backgroundHex: 0x070c16, envIntensity: 0.08, hemiSkyHex: 0x1b2840, hemiGroundHex: 0x090d14, hemiIntensity: 0.1,
+    sunAzimuthDeg: 210, sunElevationDeg: 48, sunColorHex: 0x6982ad, sunIntensity: 0.14, exposure: 1.05,
+  },
+} as const;
+
+/** Apply the same saved preset aliases, clock defaults and explicit time
+ * override in both the browser and a headless render of that view. */
+export function resolveViewLighting(atmosphere?: ViewAtmosphere) {
+  const preset = atmosphere?.lightingPreset ?? "noon";
+  return {
+    preset: preset === "dusk" ? "evening" : preset === "overcast" ? "noon" : preset,
+    overcastHdri: preset === "overcast",
+    useSolarTime: atmosphere?.useSolarTime ?? (atmosphere?.localTimeHours !== undefined || atmosphere?.dayOfYear !== undefined),
+    localTimeHours: atmosphere?.localTimeHours ?? 14,
+    dayOfYear: atmosphere?.dayOfYear ?? 172,
+  } as const;
+}
+
+/** Round the whole clock before splitting hours and minutes, including midnight. */
+export function solarClockLabel(localTimeHours: number): string {
+  const wrapped = ((Number.isFinite(localTimeHours) ? localTimeHours : 12) % 24 + 24) % 24;
+  const totalMinutes = Math.round(wrapped * 60) % (24 * 60);
+  const hh = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
+  const mm = String(totalMinutes % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}

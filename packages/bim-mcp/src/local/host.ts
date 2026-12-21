@@ -9,6 +9,7 @@ import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, type Energ
 import { MemoryScriptPreviewStore } from "../scripts/previews";
 import { renderScriptRequests } from "../scripts/render-images";
 import { localScriptFileExporter } from "./export-files";
+import type { PresentationRenderer } from "../render/job";
 import type { LocalModelServer } from "./model-server";
 import { localCaller, localModelAccess, READ_ONLY_REFUSAL, type LocalModelAccessOptions } from "./models";
 import type { ResolveBimCaller } from "../caller";
@@ -46,6 +47,8 @@ export interface LocalHostOptions {
   readonly includePrivateNotes?: boolean;
   /** Optional directory where local script exports (`ctx.export` / `documents.exportModel`) are written. Defaults to `<tmpdir>/mutinybim-exports`. */
   readonly exportsDir?: string;
+  /** Who makes presentation renders (a render machine's client, `--render-url`); absent: a render job on this computer. */
+  readonly renderer?: PresentationRenderer;
   /** Optional hosted branch actions override (default: `sessionBranchActions` backed by an in-memory per-session branch bookmark map). */
   readonly branches?: BranchActions;
   /** Optional custom `ctx.analyze` runner override (defaults to `createDefaultThermalAnalysisRunner` reading `MUTINYBIM_THERMAL_WORKER_URL` / `MUTINYBIM_THERMAL_WORKER_API_KEY`). */
@@ -109,7 +112,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     approvals,
     previews: () => kept,
     renderImages: (_extra, _args, model, requests, context) => renderScriptRequests(model, requests, context?.linkedSources ? { linked3d: context.linkedSources } : {}),
-    exportFiles: localScriptFileExporter(options.exportsDir),
+    exportFiles: localScriptFileExporter(options.exportsDir, undefined, options.renderer),
     runAnalyses:
       options.runAnalyses ??
       createDefaultThermalAnalysisRunner({

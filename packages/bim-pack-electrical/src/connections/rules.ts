@@ -1,4 +1,4 @@
-import { DEMAND_FACT_NAME, type DemandProfileResult } from "@permitzip/bim-calc";
+import { DEMAND_FACT_NAME, noTablesForCode, type DemandProfileResult } from "@permitzip/bim-calc";
 import type { ConductorSet } from "@permitzip/bim-kernel";
 import type { LoadClassId } from "../catalog/load-classes";
 import type { LinkedDemandArea } from "./demand-area";
@@ -121,6 +121,8 @@ export interface ElectricalRules {
   readonly label: string;
   /** True when these are not a code calculation (no code pack chosen). Reports say so on every page. */
   readonly placeholder: boolean;
+  /** Project label when the base calculation has no verified NEC basis. */
+  readonly outsideNec?: string;
   /** A selected profile failed. Ordinary connected-only reports have no refusal. */
   readonly unavailableReason?: string;
   /** A floor-area profile belongs to one served area. Its supply gets its own calculation. */
@@ -169,6 +171,38 @@ export const CONNECTED_LOAD_ONLY: ElectricalRules = {
     return null;
   },
 };
+
+const WITHOUT_TABLES = new Map<string, ElectricalRules>();
+const WITHOUT_TABLES_KEPT = 64;
+
+/**
+ * Connected loads only, for a project recorded under `code`, which MutinyBIM
+ * has no tables for (`recordedCodeOutsideNec`): the same totals, naming that
+ * code instead of saying none was chosen. `CONNECTED_LOAD_ONLY` without one.
+ * The same code gives the same rules, so engines on them are shared.
+ */
+export function connectedLoadsOnly(code: string | null): ElectricalRules {
+  if (code === null) return CONNECTED_LOAD_ONLY;
+  const known = WITHOUT_TABLES.get(code);
+  if (known) return known;
+  const says = noTablesForCode(code);
+  const rules: ElectricalRules = {
+    ...CONNECTED_LOAD_ONLY,
+    outsideNec: code,
+    label: `Connected loads only. ${says}`,
+    demand(input) {
+      const result = CONNECTED_LOAD_ONLY.demand(input);
+      return {
+        ...result,
+        lines: result.lines.map((l) => ({ ...l, basis: `100%: MutinyBIM has no tables for ${code}, so no demand factor applied` })),
+        notes: [`${says} These are connected loads, not a code calculation.`],
+      };
+    },
+  };
+  if (WITHOUT_TABLES.size >= WITHOUT_TABLES_KEPT) WITHOUT_TABLES.clear();
+  WITHOUT_TABLES.set(code, rules);
+  return rules;
+}
 
 /** The value on a panel, switchboard or transformer that names the demand profile it is calculated under. */
 export const NODE_DEMAND_PROFILE_KEY = "electrical.demand_profile";

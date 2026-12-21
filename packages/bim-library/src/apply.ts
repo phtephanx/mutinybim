@@ -1,5 +1,5 @@
 import { paramUnitBinding, RegistryError, type DisciplineDef, type DisplayProfile, type FieldDef, type FieldReader, type FieldWriter, type Registry, type RegistrySource } from "@permitzip/bim-kernel";
-import { elementTypeValue } from "@permitzip/bim-kernel/elements";
+import { elementTypeValue, readElementQuantityValue } from "@permitzip/bim-kernel/elements";
 import { convert } from "@permitzip/bim-units";
 import type { ResolvedItem, ResolvedLibrary } from "./layering";
 import type { LibraryProblem } from "./provider";
@@ -19,7 +19,7 @@ export function sourceOf(item: LibraryItem): RegistrySource {
 export function fieldWriterOf(field: SharedFieldItem): FieldWriter {
   if (!field.editable) return { kind: "none", reason: `${field.label} is set by the library, not typed in.` };
   if (field.storage.kind === "parameter") return { kind: "parameter", scope: field.storage.scope, name: field.storage.name };
-  if (field.storage.kind === "values") return { kind: "command", command: "set_element_values", argument: field.key };
+  if (field.storage.kind === "values") return { kind: "command", command: "set_element_values", argument: field.key, ...(field.storage.explicitUnit && field.unit ? { valueUnit: field.unit } : {}) };
   return { kind: "none", reason: `${field.label} is read from the model.` };
 }
 
@@ -63,6 +63,13 @@ export function parameterRead(field: SharedFieldItem): FieldReader | undefined {
  * stored in the field's own unit, as `set_element_values` writes them.
  */
 function valuesRead(field: SharedFieldItem): FieldReader {
+  if (field.storage.kind === "values" && field.storage.explicitUnit && field.kind && field.unit) {
+    const { key, kind, unit, aliases } = field;
+    return (el, { elements }) => {
+      const value = readElementQuantityValue(elements, el, key, kind, unit, aliases);
+      return value === "unverified" ? null : value;
+    };
+  }
   const keys = [field.key, ...(field.aliases ?? [])];
   return (el, { elements }) => {
     let v: unknown;

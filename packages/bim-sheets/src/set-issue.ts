@@ -18,15 +18,21 @@ export { setOrder };
 export function resolveSetSheets(model: ModelState, wanted: readonly string[] | undefined): { sheets: Sheet[]; missing: string[] } {
   const all = documentIndex(model).sheets;
   if (!wanted || wanted.length === 0) return { sheets: setOrder(all), missing: [] };
-  const sheets: Sheet[] = [];
+  // Callers can pass already resolved IDs. A different sheet's number must never shadow one.
+  const byNumber = new Map<string, Sheet>();
+  for (const sheet of all) {
+    const key = sheet.number.trim().toLowerCase();
+    if (!byNumber.has(key)) byNumber.set(key, sheet);
+  }
+  const sheets = new Set<Sheet>();
   const missing: string[] = [];
   for (const w of wanted) {
-    const key = w.trim().toLowerCase();
-    const found = all.find((s) => s.id === w || s.number.trim().toLowerCase() === key);
-    if (found && !sheets.includes(found)) sheets.push(found);
-    else if (!found) missing.push(w);
+    const direct = model.elements[w];
+    const found = direct?.kind === "sheet" && !direct.deleted ? direct : byNumber.get(w.trim().toLowerCase());
+    if (found) sheets.add(found);
+    else missing.push(w);
   }
-  return { sheets, missing };
+  return { sheets: [...sheets], missing };
 }
 
 export interface SetSheetEntry {

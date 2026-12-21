@@ -11,11 +11,13 @@
 import { buildSheetSceneFor } from "@permitzip/bim-kernel";
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- test-only PDF verification of the Showcase sheet scene
 import { renderSheetPdf } from "@permitzip/bim-sheets";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { withShowcaseFixture } from "../testing/showcase";
 
 describe("Showcase G-025 prints with the default font loaders", () => {
+  const freshShowcase = withShowcaseFixture();
+
   it("embeds the built-in title block faces named under /mutinybim/fonts/", async () => {
-    const model = createShowcaseDemoModel("showcase-g025-default-fonts");
+    const model = freshShowcase("showcase-g025-default-fonts");
     const scene = buildSheetSceneFor(model, "sheet-g025-title", { projectName: model.modelId, projectNumber: "", firmName: "" });
     const files = (scene.fonts ?? []).map((f) => f.file);
     expect(files.some((f) => f.startsWith("/mutinybim/fonts/LiberationSans-"))).toBe(true);

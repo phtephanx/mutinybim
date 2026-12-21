@@ -2,9 +2,10 @@ const path = require("node:path");
 const JestSequencer = require("@jest/test-sequencer").default;
 const DURATIONS = require("./durations.json");
 
-// Seconds a suite missing from durations.json is counted as: about the mean of the
-// suites under 2 s, which the file leaves out. New suites land here until the file is refreshed.
-const UNMEASURED = 0.65;
+// Seconds a suite missing from durations.json is counted as: about the mean CI time of the
+// suites under 5 s, which the file leaves out. New suites land here until the file is refreshed,
+// and since they are placed last, each on the shard with the least time so far, they spread evenly.
+const UNMEASURED = 1.4;
 // Suites at least this long start first on their shard, so none of them starts near the end.
 const LONG = 20;
 
@@ -18,8 +19,9 @@ const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
  * other and pushed it past the job limit on slower runners.
  *
  * Each suite goes, longest first, to the shard with the least time so far
- * (tools/jest/durations.json, from `node tools/jest/durations.cjs`). Every
- * runner computes the same split from the same list, including filtered runs.
+ * (tools/jest/durations.json: CI seconds per suite, refreshed from green runs
+ * on main with `node tools/jest/durations.cjs --from-ci`). Every runner
+ * computes the same split from the same list, including filtered runs.
  */
 module.exports = class TestSequencer extends JestSequencer {
   shard(tests, options) {

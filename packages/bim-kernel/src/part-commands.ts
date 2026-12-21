@@ -1,12 +1,16 @@
 import { z } from "zod";
+import { PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, sliderPlacementAt, straightSliderAttachmentSchema } from "./straight-slider";
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { canonicalJson } from "./canonical";
+import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
+import { MESH_FILE_KIND, meshFileIdsOf } from "./part-model/mesh-file";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
 import { TrackedReader, requireKind } from "./model";
 import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { carryJoinedEndsOfMove } from "./joins/carry";
+import { hasOpeningCut, openingCutOf, openingHoleSpan } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
@@ -36,6 +40,7 @@ import {
   type Level,
   type ModelSettings,
   type ModelState,
+  type Opening,
   type ParamValue,
   type PartInstance,
   type PartTypeElement,
@@ -69,13 +74,28 @@ import { PACK_PARAMETER_KEY, resolveConnectors } from "./parts";
 import { topTieOf } from "./placement/top-tie";
 import { hostedIds } from "./qto/hosted";
 import { partTypeFor, retypeParts } from "./part-retype";
+import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
-const idSchema = z.string().min(1).max(200);
+import { parseContentDigest } from "./authorship/canonical";
+import { copyWallFacePartCommandSchema, planWallFacePartCopy, type WallFacePartCopyPlan } from "./part-model/storey-wall-face-copy";
+import { elementClass } from "./categories/element";
+
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() });
 const PARAM_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 
 /** Commands that work on any part, in any discipline. */
 export const partCommandSchemas = [
+  z.object({
+    type:z.literal("set_straight_slider"),
+    childId:idSchema,
+    attachment:straightSliderAttachmentSchema.nullable().describe("The child's saved named slider or null to detach. Does not reposition it."),
+  }),
+  z.object({
+    type:z.literal("park_straight_slider"),
+    childId:idSchema,
+    at:z.string().min(1).max(48).optional().describe("A named pose; omit to realign the already selected pose."),
+  }),
   z.object({
     type: z.literal("place_part"),
     /** Chosen by the sender so a retried request places the same part, not a second one. */
@@ -129,6 +149,7 @@ export const partCommandSchemas = [
     newIds: z.array(idSchema).min(1).max(200),
     delta: vec2Schema,
   }),
+  copyWallFacePartCommandSchema,
   z.object({
     type: z.literal("delete_elements"),
     ids: z.array(idSchema).min(1).max(500),
@@ -261,6 +282,12 @@ export interface MergeLanding {
   readonly remove: readonly Connection[];
   /** Optional merged model settings landed alongside or instead of element writes (#828). */
   readonly settings?: ModelSettings;
+  /**
+   * Writes the receiving line already stores exactly as written (a rebase carrying a branch's own
+   * unchanged record): the landing starts from them, so a problem they already had stays open
+   * instead of refusing (`landMergePart`).
+   */
+  readonly asStored?: readonly ElementId[];
 }
 
 const NO_INTENTS = (): IntentPredicate[] => [];
@@ -467,12 +494,36 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
   return finish(reader, working, touched, authored, NO_INTENTS, adopted ? { summary: [adopted] } : {});
 }
 
+/**
+ * A moved door or window whose hole reaches past it (`OPENING_CUT_KEYS`), or that moves into such a hole, may not
+ * end up over another opening's hole in its wall: each is clamped to its wall on its own, so moving several together
+ * toward a wall's end, or one into its neighbour, could stack them. Pairs where neither hole reaches past its opening
+ * are left as before.
+ */
+function refuseOverlappingHoles(working: Readonly<Record<string, BimElement>>, moved: readonly ElementId[]): void {
+  const name = (o: Opening) => `${o.openingType.replace(/_/g, " ")}${o.mark ? ` ${o.mark}` : ""}`;
+  for (const id of moved) {
+    const el = working[id];
+    if (el?.kind !== "opening") continue;
+    const hole = openingHoleSpan(el, working);
+    for (const otherId of hostedIds(working, el.hostId)) {
+      const other = working[otherId];
+      if (otherId === id || other?.kind !== "opening" || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
+      const o = openingHoleSpan(other, working);
+      if (hole.a < o.b && o.a < hole.b && hole.lo < o.hi && o.lo < hole.hi) {
+        refuse("invalid_value", `The hole around ${name(el)} would overlap the one around ${name(other)} in this wall; move them less far, or one at a time`, [el.id, other.id]);
+      }
+    }
+  }
+}
+
 function moveElements(model: ModelState, command: Extract<PartCommand, { type: "move_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "move");
   const d = roundVec(command.delta);
   const dz = round(command.dzMm ?? 0);
   const authored: AuthoredWrite[] = [];
+  const movedOpenings: ElementId[] = [];
   const p = new TranslateWorkingCopy(reader, authored);
   const runs = new RunPropagator(reader, p.working, p.touched, new Set(ids));
   // Selected run pieces move whole first, so the parts and runs pushed afterwards find them already moved.
@@ -553,8 +604,13 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         const ny = ux;
         const along = d.x * ux + d.y * uy;
         const across = d.x * nx + d.y * ny;
-        const margin = Math.min(el.width / 2 + 50, len / 2);
-        const nextOffset = round(Math.max(margin, Math.min(len - margin, el.offset + along)));
+        // Its hole can reach past it (`OPENING_CUT_KEYS`): keep that inside the wall too.
+        const cut = openingCutOf(el, p.working);
+        const left = el.width / 2 + cut.start;
+        const right = el.width / 2 + cut.end;
+        // On a short wall centre the whole hole if both 50 mm margins cannot fit.
+        const margin = Math.min(50, (len - left - right) / 2);
+        const nextOffset = round(Math.max(left + margin, Math.min(len - right - margin, el.offset + along)));
         const nextPos = roundVec({ x: host.start.x + ux * nextOffset, y: host.start.y + uy * nextOffset });
         const flipSide = Math.abs(across) > host.thickness * 1.1 && Math.abs(across) > Math.abs(along) * 1.5;
         const currentSide = el.values?.["host.side"] === -1 ? -1 : 1;
@@ -566,6 +622,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
           ...(flipSide ? { values: { ...(el.values ?? {}), "host.side": nextSide } } : {}),
         };
         p.set(nextOpening);
+        movedOpenings.push(id);
         // Mark the host wall touched so its opening void and plan poché re-derive cleanly.
         p.touched.add(asElementId(el.hostId));
         authored.push({ elementId: id, field: "offset", value: nextOffset });
@@ -589,6 +646,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         refuse("wrong_kind", `${label(el)} can't be moved on its own; it moves with what it is connected to or hosted on`, [id]);
     }
   }
+  refuseOverlappingHoles(p.working, movedOpenings);
   // Walls (any joined line) carry the ends joined to them, so corners and tees stay closed.
   if ((d.x !== 0 || d.y !== 0) && command.disjoin !== true) carryJoinedEndsOfMove(model, reader, p.working, p.touched, authored, new Map(ids.map((id) => [id as string, d] as const)));
   // A plumb piece outside the selection that a move up or down shortened must stay at least its shortest straight piece.
@@ -623,6 +681,35 @@ function rotateElements(model: ModelState, command: Extract<PartCommand, { type:
   return finish(reader, working, ids, authored, fieldIntents(authored));
 }
 
+function copyWallFacePart(model: ModelState, command: Extract<PartCommand, { type: "copy_wall_face_part_to_storey" }>): ExecuteResult {
+  if (model.modelId !== command.expected.modelId || model.revision !== command.expected.revision) {
+    return { ok: false, error: { code: "stale_base", message: "The saved model or revision changed. Review the mounted-part copy again.", elementIds: [] } };
+  }
+  const plan = planWallFacePartCopy(model, command.selection, { algorithm: parseContentDigest(command.reviewDigest)?.alg });
+  if (!plan.ok) return plan;
+  if (plan.reviewDigest !== command.reviewDigest) return { ok: false, error: { code: "conflict",
+    message: "The selected part, destination or copy ID no longer matches the reviewed remap.", elementIds: [] } };
+  return placeWallFacePartCopy(model, plan);
+}
+
+/** Place a planned wall-face copy and check it landed as one isolated part. An add-on that copies more with it runs this as its first step. */
+export function placeWallFacePartCopy(model: ModelState, plan: WallFacePartCopyPlan): ExecuteResult {
+  const placed = placePart(model, plan.place);
+  if (!placed.ok) return placed;
+  const { copyId, sourcePartId, sharedTypeId, targetLevelId } = plan.basis.remap;
+  const created = placed.model.elements[copyId], source = model.elements[sourcePartId];
+  if (placed.changedIds.length !== 1 || placed.changedIds[0] !== copyId || placed.removedIds.length ||
+    placed.addedConnections.length || placed.removedConnections.length || created?.kind !== "part" || source?.kind !== "part" ||
+    created.typeId !== sharedTypeId || created.levelId !== targetLevelId || created.mark || Object.keys(created.values).length ||
+    created.groupId || created.phaseCreated || created.phaseDemolished || created.links || created.served || created.feeds ||
+    canonicalJson(created.host) !== canonicalJson(plan.place.host) || canonicalJson(created.position) !== canonicalJson(plan.basis.position) ||
+    created.rotationDeg !== plan.basis.rotationDeg || created.offsetMm !== plan.basis.offsetMm ||
+    elementClass(placed.model.elements, created) !== elementClass(model.elements, source)) {
+    refuse("unsupported_geometry", "The copy would not land as one isolated, exact mounted part. Nothing was copied.");
+  }
+  return placed;
+}
+
 /** A copy is connected to nothing and on no circuit, so it also drops the typed text that stands in for those links. */
 export function unlinkedCopyValues(values: PartInstance["values"]): PartInstance["values"] {
   const { circuit: _circuit, fed_from: _fedFrom, ...rest } = values;
@@ -641,7 +728,7 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
     if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts`, [id]);
     const newId = newIds[i] ?? refuse("invalid_value", "Missing new id");
     if (reader.find(newId) || ids.includes(newId)) refuse("already_exists", `${newId} already exists; choose a new id for the copy`, [newId]);
-    const { links: _connected, served: _served, feeds: _feeds, ...unconnected } = src;
+    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
     working[newId] = {
       ...unconnected,
@@ -763,6 +850,36 @@ function zonesNaming(model: ModelState, removed: ReadonlySet<ElementId>): Zone[]
   );
 }
 
+/**
+ * A shared imported IFC set (`ifc_set`) goes only once no element that stays names it: deleting it would take the
+ * set off every element that does, and out of their IFC export, without a word. Whatever the policy: cascading to
+ * the elements would delete walls for a property set. A set no element names any more may go.
+ */
+function refuseNamedKeptSets(model: ModelState, removed: ReadonlySet<ElementId>): void {
+  const sets = [...removed].filter((id) => String(model.elements[id]?.kind) === IFC_SET_KIND);
+  if (sets.length === 0) return;
+  const going = new Set(sets);
+  const naming = elementValues(model.elements).filter((el) => !removed.has(el.id) && sharedKeptSetIds(el).some((id) => going.has(id)));
+  if (naming.length === 0) return;
+  const names = naming.slice(0, 5).map((el) => label(el));
+  const these = sets.length === 1 ? "this set" : "these sets";
+  refuse("has_dependents", `Nothing deleted: ${plural(naming.length, "imported element")} (${names.join(", ")}${naming.length > 5 ? ", …" : ""}) still ${naming.length === 1 ? "keeps" : "keep"} ${these} from ${naming.length === 1 ? "its" : "their"} IFC file, and would lose ${sets.length === 1 ? "it" : "them"} from ${naming.length === 1 ? "its" : "their"} data and IFC export. Delete those elements first; once none keeps it, a set may go.`, [...naming.map((el) => el.id), ...sets]);
+}
+
+/**
+ * A mesh file (`mesh_file`) goes only once no part type that stays names it: its shape would be gone, and the parts
+ * of that type would draw nothing. Whatever the policy: cascading would delete a type and its parts for a file record.
+ */
+function refuseNamedMeshFiles(model: ModelState, removed: ReadonlySet<ElementId>): void {
+  const files = [...removed].filter((id) => String(model.elements[id]?.kind) === MESH_FILE_KIND);
+  if (files.length === 0) return;
+  const going = new Set<string>(files);
+  const naming = elementValues(model.elements).filter((el) => !removed.has(el.id) && el.kind === "part_type" && meshFileIdsOf(el.definition).some((id) => going.has(id)));
+  if (naming.length === 0) return;
+  const names = naming.slice(0, 5).map((el) => label(el));
+  refuse("has_dependents", `Nothing deleted: ${plural(naming.length, "part type")} (${names.join(", ")}${naming.length > 5 ? ", …" : ""}) still ${naming.length === 1 ? "takes its" : "take their"} shape from ${files.length === 1 ? "this mesh file" : "these mesh files"}. Delete ${naming.length === 1 ? "that type" : "those types"} first; once none names it, a mesh file may go.`, [...naming.map((el) => el.id), ...files]);
+}
+
 function deleteElements(model: ModelState, command: Extract<PartCommand, { type: "delete_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "delete");
@@ -775,6 +892,8 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
       refuse("invalid_value", `${el.name} is the model's only level, and everything is drawn on a level. Add another level first, then delete this one (or rename it)`, [el.id]);
     }
   }
+  refuseNamedKeptSets(model, plan.removed);
+  refuseNamedMeshFiles(model, plan.removed);
   let runPlan = planRunDelete(reader, plan.removed);
   const servicePlan = planServiceDelete(reader, plan.removed);
   const cutsOutside = [
@@ -1381,8 +1500,63 @@ function setPartType(model: ModelState, command: Extract<PartCommand, { type: "s
   return finish(reader, working, touched, [], NO_INTENTS, { summary: [`Changed ${who} to ${type.definition.familyName}, ${type.definition.typeName}`] });
 }
 
+/** Track the placement dependencies used to name/resolve an explicit authored layout operation. */
+function trackSliderOwners(reader: TrackedReader, child: PartInstance, parentId: string): void {
+  const parent = reader.find(asElementId(parentId));
+  reader.find(child.typeId);
+  reader.find(child.levelId);
+  if (parent?.kind === "part") {
+    reader.find(parent.typeId);
+    reader.find(parent.levelId);
+  }
+}
+
+function setStraightSlider(model: ModelState, command: Extract<PartCommand,{type:"set_straight_slider"}>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const child = requireKind(reader.get(asElementId(command.childId)),"part");
+  if (!peerReads(PARTS_SAVED_SLIDER_FEATURE)) refuse("invalid_value","This model version cannot store named slider relations. Update the server and connected peers.",[child.id]);
+  const { straightSlider: prior, ...rest } = child;
+  const working = draftElements(model.elements);
+  const next = command.attachment;
+  if (canonicalJson(prior ?? null) === canonicalJson(next)) return finish(reader,working,[],[],NO_INTENTS);
+  working[child.id] = next ? {...rest,straightSlider:next} : rest;
+  if (next) {
+    trackSliderOwners(reader,child,next.parent.partId);
+    const result = savedSliderStatus({...model,elements:working},child.id);
+    if (result.state === "unresolved") refuse("invalid_value",`Can't save this slider: ${result.problem.reason}`,[child.id,asElementId(next.parent.partId)]);
+  }
+  const authored = [{elementId:child.id,field:"straightSlider",value:canonicalJson(next)}];
+  return finish(reader,working,[child.id],authored,fieldIntents(authored));
+}
+
+function parkStraightSlider(model: ModelState, command: Extract<PartCommand,{type:"park_straight_slider"}>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const child = requireKind(reader.get(asElementId(command.childId)),"part");
+  if (!peerReads(PARTS_SAVED_SLIDER_FEATURE)) refuse("invalid_value","This model version cannot park a saved named slider. Update the server and connected peers.",[child.id]);
+  const status = savedSliderStatus(model,child.id);
+  if (status.state === "absent") refuse("invalid_value","This part has no saved slider.",[child.id]);
+  if (status.state === "unresolved") refuse("invalid_value",`Can't park this slider: ${status.problem.reason}`,[child.id]);
+  trackSliderOwners(reader,child,status.attachment.parent.partId);
+  const at = command.at ?? status.attachment.parked;
+  const pose = sliderPlacementAt(status.resolution,at);
+  if (!pose || Math.abs(pose.offsetMm - child.offsetMm) > 100_000) refuse("invalid_value","Choose an available named pose within the usual layout move limits.",[child.id]);
+  const next = {...status.attachment,parked:at};
+  const changes: [string,AuthoredWrite["value"]][] = [];
+  if (pose.position.x !== child.position.x || pose.position.y !== child.position.y) changes.push(["position",pose.position]);
+  if (pose.offsetMm !== child.offsetMm) changes.push(["offsetMm",pose.offsetMm]);
+  if (pose.rotationDeg !== status.actual.rotationDeg) changes.push(["rotationDeg",pose.rotationDeg]);
+  if (at !== status.attachment.parked) changes.push(["straightSlider",canonicalJson(next)]);
+  const working = draftElements(model.elements);
+  if (changes.length === 0) return finish(reader,working,[],[],NO_INTENTS);
+  working[child.id] = {...child, ...pose, straightSlider:next};
+  const authored = changes.map(([field,value])=>({elementId:child.id,field,value}));
+  return finish(reader,working,[child.id],authored,fieldIntents(authored));
+}
+
 export function executePartCommand(model: ModelState, command: PartCommand, context: CommandContext): ExecuteResult {
   switch (command.type) {
+    case "set_straight_slider": return setStraightSlider(model,command);
+    case "park_straight_slider": return parkStraightSlider(model,command);
     case "place_part":
       return placePart(model, command);
     case "set_part_type":
@@ -1393,6 +1567,8 @@ export function executePartCommand(model: ModelState, command: PartCommand, cont
       return rotateElements(model, command);
     case "copy_elements":
       return copyElements(model, command);
+    case "copy_wall_face_part_to_storey":
+      return copyWallFacePart(model, command);
     case "delete_elements":
       return deleteElements(model, command);
     case "set_parameters":

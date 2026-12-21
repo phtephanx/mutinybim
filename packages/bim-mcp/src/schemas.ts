@@ -21,16 +21,18 @@ export interface CoreSchemas {
 
 const MODEL_ID = z.string().min(1).max(200);
 
+// A refine, not .uuid(): the uuid regex is ~40 schema tokens on every MutinyBIM tool a turn loads.
+const PROJECT_UUID = z.string().refine((v) => UUID.test(v), "project_id must be a project uuid");
+
 /** The target every tool of a host with projects carries. */
 export const PROJECT_TARGET = {
-  // A refine, not .uuid(): the uuid regex is ~40 schema tokens on every MutinyBIM tool a turn loads.
-  project_id: z.string().refine((v) => UUID.test(v), "project_id must be a project uuid").describe("Use the project UUID."),
-  model_id: MODEL_ID.describe("Choose a model in this project."),
+  project_id: PROJECT_UUID.describe("Project UUID."),
+  model_id: MODEL_ID.describe("Model ID in this project."),
 };
 
 export const PROJECT_SCHEMAS: CoreSchemas = {
   reads: PROJECT_TARGET,
-  scripts: { project_id: z.string().uuid() },
+  scripts: { project_id: PROJECT_UUID },
 };
 
 /** The one workspace a local server has. */
@@ -45,8 +47,8 @@ export const LOCAL_SCHEMAS: CoreSchemas = {
 };
 
 export const area = {
-  level: z.string().min(1).max(40).optional().describe("Load one level by name or ID."),
-  zone: z.string().min(1).max(40).optional().describe("Limit the level to this zone."),
+  level: z.string().min(1).max(40).optional().describe("Level name or ID."),
+  zone: z.string().min(1).max(40).optional().describe("Zone within that level."),
 };
 
 export const BASE_REVISION = {

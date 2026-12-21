@@ -4,7 +4,8 @@ import { resolveMergeConflicts, sameMergeContent, threeWayMerge, threeWayMergeSe
 import { mergeReferencedIds } from "./merge-deps";
 import { mergeTargetLocks } from "./merge-locks";
 import { mergeElementName } from "./merge-refs";
-import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
+import { identifyMergeConflicts } from "./merge-conflict-summary";
+import { boundedConflict, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
 import type { Connection } from "../types";
 
 /**
@@ -263,7 +264,7 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     edits,
     deletes,
     autoMergedIds: [...autoMerged, ...(settings && settings.autoMergedKeys.length > 0 ? [MODEL_SETTINGS_MERGE_ID] : [])],
-    conflicts: [...conflicts, ...(settings?.conflict ? [settings.conflict] : [])],
+    conflicts: identifyMergeConflicts([...conflicts, ...(settings?.conflict ? [settings.conflict] : [])].map(boundedConflict), (id) => input.source(id) ?? input.target(id) ?? input.base(id)),
     resolutions: resolutionOutcomes(resolutions, { conflicted, open: new Map(resolved.conflicts.map((c) => [c.elementId, c] as const)), changed, kept, settingsInitial, keepSettings }),
   };
 }

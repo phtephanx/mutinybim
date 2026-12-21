@@ -46,10 +46,11 @@ export const SENDING_SCRIPTS = {
     "Landing by id runs the script with exactly what its preview ran with (model, level or zone, values, selection). To change any of them, preview again.",
     "A replacement whose old text isn't in the script, or is there more than once, changes nothing and says which one (with a numbered excerpt).",
     "After an error change only what the message/excerpt names: inspect with bim_script_reference({ script_id, lines | grep }) if needed, then send one or two replacements — never the whole script again.",
+    'A long apply answers { status: "pending", apply_id, waiting_for, approval_url? } (slow model server, or the person has not approved yet). Send the same apply_with.args again to read its result: it never lands twice. Do not split the script or preview again.',
   ],
 } as const;
 
-const SENDING_WORDS = ["script id", "script_id", "script.id", "apply_with.args", "tool schema", "tools/list", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep"];
+const SENDING_WORDS = ["script id", "script_id", "script.id", "apply_with.args", "tool schema", "tools/list", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep", "apply pending", "pending apply", "apply timed out", "apply timeout", "outcome unknown"];
 
 /** One kit function, recipe or tool topic by its exact name or topic tag (any case), whole; null when there is none. */
 export function kitTopic(key: string) {

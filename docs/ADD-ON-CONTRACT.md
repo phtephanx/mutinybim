@@ -9,7 +9,7 @@ For a runnable, step-by-step example, start with [Your first add-on: a planter](
 The contract lives in `@permitzip/bim-pack`. Its full, versioned reference is
 `packages/bim-pack/PACK-CONTRACT.md`; this page is the short version.
 
-> **Status.** The contract is at version 1.14.0. It is versioned and enforced
+> **Status.** The contract is at version 1.15.0. It is versioned and enforced
 > by tests, and changes within a major version are additive. Until the first
 > tagged public release it may still change; we will say so in the changelog
 > of `PACK-CONTRACT.md` when it does.

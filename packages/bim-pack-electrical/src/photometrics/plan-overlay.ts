@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  PartLabelIndex,
+  estimatedTextBox,
   VIEW_ANALYSIS_OVERLAY_FEATURE,
   peerReads,
   type Primitive,
@@ -9,6 +11,7 @@ import {
   type ViewGraphicsRow,
 } from "@permitzip/bim-kernel";
 import {
+  egressGridUse,
   evaluateEgressPhotometrics,
   evaluateNormalPhotometrics,
   type PhotometricGridPoint,
@@ -74,11 +77,11 @@ const DEFAULT_NORMAL_CONTOURS = [10, 20, 30, 50] as const;
 const DEFAULT_EGRESS_CONTOURS = [0.1, 1.0] as const;
 const DEFAULT_SITE_CONTOURS = [0.5, 1.0, 2.0, 5.0] as const;
 
-const NORMAL_CONTOUR_COLORS: readonly string[] = ["#64748b", "#0284c7", "#0d9488", "#16a34a"];
+const NORMAL_CONTOUR_COLORS: readonly string[] = ["#64748b", "#0369a1", "#0f766e", "#15803d"];
 const EGRESS_CONTOUR_STYLES: readonly { readonly color: string; readonly dash?: readonly number[] }[] = [
   { color: "#dc2626" }, // 0.1 fc minimum threshold (solid crimson)
-  { color: "#0284c7", dash: [1.6, 1.0] }, // 1.0 fc average threshold (dashed cyan-blue)
-  { color: "#0d9488", dash: [0.8, 0.8] },
+  { color: "#0369a1", dash: [1.6, 1.0] }, // 1.0 fc average threshold (dashed blue)
+  { color: "#0f766e", dash: [0.8, 0.8] },
 ];
 
 interface GridZoneInput {
@@ -227,6 +230,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
   const levelFilter = ctx.view.props?.level;
 
   const zones: GridZoneInput[] = [];
+  const previews = new Set<GridZoneInput>();
   let legendTitle = "";
   let legendMetrics = "";
   let overallPass = false;
@@ -263,13 +267,17 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
       workplaneHeightIn: hints.workplaneHeightIn ?? 0,
     });
     // Draw stair zones first so true 3D stair tread readings always take label priority over adjacent room boundaries
-    const checkedPaths = res.paths.filter((path) => path.evidence.status !== "not_checked");
-    for (const p of checkedPaths) if (p.kind === "stair") zones.push(p);
-    for (const p of checkedPaths) if (p.kind !== "stair") zones.push(p);
+    const sampledPaths = res.paths.filter((path) => {
+      const use = egressGridUse(path);
+      if (use === "preview") previews.add(path);
+      return use !== "none";
+    });
+    for (const p of sampledPaths) if (p.kind === "stair") zones.push(p);
+    for (const p of sampledPaths) if (p.kind !== "stair") zones.push(p);
     overallPass = res.pass;
     overallChecked = res.coverage.status !== "not_checked";
-    legendTitle = overallChecked ? `EGRESS LIGHTING (NFPA 101) — ${res.pass ? "PASS" : "FAIL"}` : "MODELED EGRESS LIGHTING - NOT CHECKED";
-    legendMetrics = !overallChecked ? "Incomplete route or emergency fixture evidence" : `INIT ${res.overallAvgFc.toFixed(1)} AVG / ${res.overallMinFc.toFixed(2)} MIN FC | 90-MIN ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} FC`;
+    legendTitle = overallChecked ? `EGRESS LIGHTING (NFPA 101) — ${res.pass ? "PASS PER PATH" : "FAIL"}` : "MODELED EGRESS LIGHTING - NOT CHECKED";
+    legendMetrics = !overallChecked ? "Preview only. Verify routes and emergency fixture ratings." : `INIT ${res.overallAvgFc.toFixed(1)} AVG / ${res.overallMinFc.toFixed(2)} MIN FC | 90-MIN ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} FC`;
   } else {
     const res = evaluateNormalPhotometrics(ctx.model, {
       ...(levelFilter ? { level: levelFilter } : {}),
@@ -287,13 +295,35 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
     }
     for (const s of res.spaces) zones.push(s);
     overallPass = res.pass;
-    legendTitle = `PHOTOMETRICS (NORMAL) — ${res.pass ? "PASS" : "FAIL"}`;
-    legendMetrics = `AVG ${res.overallAvgFc.toFixed(1)} FC | MIN ${res.overallMinFc.toFixed(1)} FC | LPD ${res.overallLpdWPerSqFt.toFixed(2)} W/SF`;
+    overallChecked = res.status !== "not_checked";
+    legendTitle = !overallChecked ? "NORMAL LIGHTING - NOT CHECKED" : `PHOTOMETRICS (NORMAL) — ${res.pass ? "PASS" : "FAIL"}`;
+    legendMetrics = !overallChecked ? "Preview only. Verify photometric profiles and input watts." : `AVG ${res.overallAvgFc.toFixed(1)} FC | MIN ${res.overallMinFc.toFixed(1)} FC | LPD ${res.overallLpdWPerSqFt.toFixed(2)} W/SF`;
   }
 
   if (zones.length === 0 && overallChecked) return;
 
   const prims: Primitive[] = ctx.prims;
+
+  // Use Print Proof's rotated text bounds and the same spatial index as part
+  // marks. The painter works in paper mm, the index in model mm.
+  const taken = new PartLabelIndex(ctx.scale);
+  const paperBox = (x0: number, y0: number, x1: number, y1: number) => ({
+    min: { x: x0 * ctx.scale, y: y0 * ctx.scale },
+    max: { x: x1 * ctx.scale, y: y1 * ctx.scale },
+  });
+  const textBox = (label: Extract<Primitive, { kind: "text" }>) => {
+    const corners = estimatedTextBox(label);
+    const xs = corners.map((p) => p.x);
+    const ys = corners.map((p) => p.y);
+    return paperBox(Math.min(...xs) - 0.3, Math.min(...ys) - 0.3, Math.max(...xs) + 0.3, Math.max(...ys) + 0.3);
+  };
+  for (const item of prims) {
+    if (item.kind === "text") taken.add(textBox(item));
+    if (item.kind === "circle") {
+      const { x, y } = item.at;
+      taken.add(paperBox(x - item.r, y - item.r, x + item.r, y + item.r));
+    }
+  }
 
   // 1. Iso-contour lines (marching squares)
   if (showContours) {
@@ -302,10 +332,11 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
       const level = levels[li]!;
       const style =
         mode === "egress"
-          ? (EGRESS_CONTOUR_STYLES[li % EGRESS_CONTOUR_STYLES.length] ?? { color: "#0284c7" })
-          : { color: NORMAL_CONTOUR_COLORS[li % NORMAL_CONTOUR_COLORS.length] ?? "#0284c7", dash: li % 2 === 1 ? ([1.5, 1.0] as const) : undefined };
+          ? (EGRESS_CONTOUR_STYLES[li % EGRESS_CONTOUR_STYLES.length] ?? { color: "#0369a1" })
+          : { color: NORMAL_CONTOUR_COLORS[li % NORMAL_CONTOUR_COLORS.length] ?? "#0369a1", dash: li % 2 === 1 ? ([1.5, 1.0] as const) : undefined };
 
       for (const zone of zones) {
+        const color = previews.has(zone) ? "#475569" : style.color;
         const segments = extractIsoContours(zone, level);
         let labelPlaced = false;
         for (const seg of segments) {
@@ -318,23 +349,27 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
             a: clipped[0],
             b: clipped[1],
             pen: mode === "egress" && li === 0 ? "medium" : "thin",
-            color: style.color,
+            color,
             ...(style.dash ? { dash: style.dash } : {}),
           });
           // Place one crisp contour value label per zone per contour level
           if (!labelPlaced) {
             const mid = { x: (clipped[0].x + clipped[1].x) * 0.5, y: (clipped[0].y + clipped[1].y) * 0.5 };
             if (insideWindow(mid, ctx.window, 3)) {
-              prims.push({
+              const label = {
                 kind: "text",
                 at: mid,
                 text: `${level} fc`,
                 size: 1.3,
                 anchor: "middle",
                 bold: true,
-                color: style.color,
+                color,
                 mask: true,
-              });
+              } as const;
+              const box = textBox(label);
+              if (taken.overlaps(box)) continue;
+              taken.add(box);
+              prims.push(label);
               labelPlaced = true;
             }
           }
@@ -350,24 +385,15 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
   const minPaperSpacingMm = mode === "site" ? 4.2 : 5.2;
   const labelStride = Math.max(1, Math.ceil(minPaperSpacingMm / Math.max(0.5, paperStepMm)));
   const textCapMm = Math.max(1.05, Math.min(1.55, paperStepMm * 0.23));
-  // Track placed paper text centres with compact label bounding box clearance so dense exterior grids stay legible
-  const placedLabels: Vec2[] = [];
-  const minColDx = mode === "site" ? 4.0 : 5.6;
-  const minColDy = mode === "site" ? 2.2 : 2.8;
-  const labelCollides = (p: Vec2): boolean => {
-    for (let i = 0; i < placedLabels.length; i++) {
-      const q = placedLabels[i]!;
-      if (Math.abs(p.x - q.x) < minColDx && Math.abs(p.y - q.y) < minColDy) return true;
-    }
-    return false;
-  };
-
   for (const zone of zones) {
+    // A mixed plan can contain both unrated projections and checked failures.
+    const checked = !previews.has(zone);
     for (const pt of zone.gridPoints) {
       const p = ctx.toPaper({ x: pt.xMm, y: pt.yMm });
       if (!insideWindow(p, ctx.window, 1.5)) continue;
 
-      if (pt.fail && showFailingHighlights) {
+      const failing = checked && pt.fail;
+      if (failing && showFailingHighlights) {
         // Bold crimson highlight box + subtle tinted fill behind sub-threshold point
         const half = Math.max(1.4, Math.min(2.4, paperStepMm * 0.38));
         prims.push({
@@ -391,21 +417,23 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
       }
 
       if (showGridValues) {
-        // Always print failing points; apply clean adaptive stride + collision guard to passing points
-        const shouldDrawText = pt.fail || (pt.col % labelStride === 0 && pt.row % labelStride === 0 && !labelCollides(p));
-        if (shouldDrawText) {
-          placedLabels.push(p);
-          prims.push({
-            kind: "text",
-            at: { x: p.x, y: p.y + textCapMm * 0.35 },
-            text: formatFcValue(pt.fc, mode),
-            size: textCapMm,
-            anchor: "middle",
-            bold: pt.fail,
-            color: pt.fail ? "#b91c1c" : mode === "egress" ? "#0369a1" : "#334155",
-            mask: !pt.fail,
-          });
-        }
+        // A checked failure always prints at its measured location. Only thin
+        // optional readings, never shift a number to another sample point.
+        if (!failing && (pt.col % labelStride !== 0 || pt.row % labelStride !== 0)) continue;
+        const label = {
+          kind: "text",
+          at: { x: p.x, y: p.y + textCapMm * 0.35 },
+          text: formatFcValue(pt.fc, mode),
+          size: textCapMm,
+          anchor: "middle",
+          bold: failing,
+          color: failing ? "#b91c1c" : mode === "egress" ? "#0369a1" : "#334155",
+          mask: !failing,
+        } as const;
+        const box = textBox(label);
+        if (!failing && taken.overlaps(box)) continue;
+        taken.add(box);
+        prims.push(label);
       }
     }
   }
@@ -459,8 +487,16 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
   const badgeW = Math.min(ctx.window.max.x - ctx.window.min.x - 4, 78);
   const badgeH = 7.8;
   if (badgeW >= 36 && ctx.window.max.y - ctx.window.min.y >= 20) {
-    const bx = ctx.window.max.x - badgeW - 2.0;
+    const right = ctx.window.max.x - badgeW - 2;
+    let bx = right;
     const by = ctx.window.min.y + 1.5;
+    // Find a clear position on the top edge before masking a grid bubble.
+    for (let x = right; x >= ctx.window.min.x + 2; x -= 2) {
+      if (!taken.overlaps(paperBox(x, by, x + badgeW, by + badgeH))) {
+        bx = x;
+        break;
+      }
+    }
     const accent = !overallChecked ? "#334155" : overallPass ? "#0f766e" : "#dc2626";
     prims.push({
       kind: "fill",

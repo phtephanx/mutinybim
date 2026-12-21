@@ -71,6 +71,8 @@ describe("Wave 3 kernel: sheet-impact metadata, diagramHints, schedule units, an
     expect(impacted[0]!.discipline).toBe("plumbing");
     expect(impacted[1]!.number).toBe("P-101");
     expect(impacted[1]!.discipline).toBe("plumbing");
+    expect(findImpactedSheets(m, after, undefined, { sheetId: "sh-1" })).toEqual([impacted[1]]);
+    expect(findImpactedSheets(m, after, undefined, { sheetId: "missing" })).toEqual([]);
   });
 
   it("set_view_properties merges diagramHints in place and refuses non-diagram views", () => {

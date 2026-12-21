@@ -1,0 +1,22 @@
+{
+  "name": "@permitzip/bim-ai",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-ai"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "description": "MutinyBIM LLM layer: vendor-neutral messages and events, model profiles keyed by serving stack, request shaping, OpenAI Chat Completions and Anthropic Messages adapters over fetch, retries, rule-based routing with budgets and data policy, and receipts. No dependencies. Imports no other MutinyBIM package.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "type-check": "tsc -p ../tsconfig.bim.json"
+  }
+}

@@ -197,6 +197,9 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
   const [tool, setTool] = useState<DrawTool>(opening.action ? 'rectangle' : 'select')
   const [partSource, setPartSource] = useState('')
   const [panel, setPanel] = useState<Panel>(requested === 'motion' || requested === 'symbol' ? requested : 'create')
+  const createTabActive = panel === 'create'
+  const connectorsTabActive = panel === 'connectors'
+  const parametersTabActive = panel === 'parameters'
   const [bodyTool,setBodyTool] = useState<BodyTool | undefined>(() => bodyTools.find(b => b.id === requested)?.id)
   const [pose,setPose] = useState<Record<string,number|string|boolean>>({})
   const [generation,resetPanel] = useState(0)
@@ -206,7 +209,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
   const [movingPort, setMovingPort] = useState<string | null>(null)
   const moving = movingPort ? draft.definition.connectors.find(c => c.id === movingPort) : null
   const [portFocus, setPortFocus] = useState<{ id: string } | null>(null)
-  const selectedPort = panel === 'connectors' ? portFocus?.id : null
+  const selectedPort = connectorsTabActive ? portFocus?.id : null
   const [activeSketch, setActiveSketch] = useState<string | null>(opening.id)
   const [selected, setSelected] = useState<string | null>(opening.id)
   const [operation, setOperation] = useState<'join' | 'cut'>(opening.action === 'cut' ? 'cut' : 'join')
@@ -524,11 +527,11 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
             <TabsTrigger value="test">Test sizes</TabsTrigger>
           </TabsList>
             </ScrollStrip>
-            {panel === 'create' && canEdit && !activeSketchRow && !noFeatures && <div className="flex items-center gap-1">
+            {createTabActive && canEdit && !activeSketchRow && !noFeatures && <div className="flex items-center gap-1">
               <Button size="sm" variant="outline" onClick={() => { setOperation('join'); startSketch('base') }} title="Draw a profile on the base, then extrude or revolve it"><Box />Add solid</Button>
               <Button size="sm" variant="outline" onClick={() => { setOperation('cut'); startSketch('base') }} title="Draw a profile on the base to cut material away"><Cylinder />Cut void</Button>
             </div>}
-            {panel === 'create' && (
+            {createTabActive && (
               <Button size="sm" variant="outline" aria-expanded={showTools} onClick={() => setShowTools(!showTools)}>
                 <PenLine /><span className="max-sm:sr-only">Sketch tools</span>
               </Button>
@@ -796,7 +799,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
               {engine.status === 'ready' && !flatOnly && <PartView3D onUnavailable={noWebGL}
                 draft={draft} onResize={canEdit ? edit : undefined} selectedFeatureId={selected} unit={unit} snapMm={snapMm}
                 mesh={geometry.mesh} guides={guides} planes={shownPlanes} selectedPlane={selected} visible={view === '3d'} fitKey={fitKey}
-                portLabels={panel === 'connectors'} ports={ports} onSelectPort={inspectPort} selectedPort={selectedPort}
+                portLabels={connectorsTabActive} ports={ports} onSelectPort={inspectPort} selectedPort={selectedPort}
                 movingPort={!!moving} placing={canEdit && view === '3d' ? moving?.label ?? service?.label ?? null : null}
                 onPlace={hit => {
                   if (!canEdit) return
@@ -813,7 +816,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
               {engine.status === 'ready' && view !== '3d' && (
                 <PartCanvas
                   ports={ports} mesh={geometry.mesh} onSelectPort={inspectPort} selectedPort={selectedPort}
-                  portLabels={panel === 'connectors'} guides={guides} draft={draft} edit={canEdit ? edit : undefined} resolved={resolved} selected={selected} onSelect={inspect} unit={unit} snapMm={snapMm}
+                  portLabels={connectorsTabActive} guides={guides} draft={draft} edit={canEdit ? edit : undefined} resolved={resolved} selected={selected} onSelect={inspect} unit={unit} snapMm={snapMm}
                   view={view}
                   linework={geometry.linework[view] ?? null}
                   planes={viewPlanes}
@@ -833,7 +836,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
                   onAxis={(a, b) => activeSketch && edit((d) => addAxisLine(d, activeSketch, a, b).draft)}
                 />
               )}
-              {engine.status === 'ready' && view === '3d' && noFeatures && panel === 'create' && !activeBody && (
+              {engine.status === 'ready' && view === '3d' && noFeatures && createTabActive && !activeBody && (
                 <section className="absolute inset-0 flex flex-col items-center justify-center gap-4 overflow-auto p-4" data-testid="pe-start-card">
                   <h2 className="text-base font-semibold">Choose a starting shape</h2>
                   <div className="flex max-w-full flex-wrap justify-center gap-2">
@@ -865,7 +868,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
                 </Empty>
               )}
             </div>
-            {activeAction && panel === 'create' && <div className="border-t bg-muted px-3 py-2 text-xs" data-testid="pe-action-hint">
+            {activeAction && createTabActive && <div className="border-t bg-muted px-3 py-2 text-xs" data-testid="pe-action-hint">
               {activeAction === 'revolve'
                 ? !hasProfile ? 'Draw a closed profile on one side of the axis you want to turn around.'
                   : !hasAxis ? 'Choose Axis and drag a line outside the profile, then click Revolve.' : 'Click Revolve to turn the profile around the axis.'
@@ -893,7 +896,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
             {panel === 'assembly' && <AssemblyTools def={definition} canEdit={canEdit} change={applyDefinition} />}
             {panel === 'motion' && canEdit && <MotionTools key={generation} def={program} change={applyDefinition} preview={setPose} />}
             {panel === 'symbol' && canEdit && <AssetTools key={generation} def={program} change={applyDefinition} tool="symbol" />}
-            {panel === 'create' && activeBody && canEdit ? <BodyPanel key={generation+'-'+activeBody+'-'+(bodyTool ? 'new' : selected)}
+            {createTabActive && activeBody && canEdit ? <BodyPanel key={generation+'-'+activeBody+'-'+(bodyTool ? 'new' : selected)}
               def={program} tool={activeBody} unit={unit} index={bodyTool ? undefined : featureIndex} sourceId={currentFeature?.id}
               change={next => {
                 applyDefinition(next)
@@ -904,7 +907,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
                 setView('3d')
                 resetPanel(n => n+1)
               }} close={() => inspect(null)} /> :
-            panel === 'create' && !selectedDim && !selectedObject ? (
+            createTabActive && !selectedDim && !selectedObject ? (
               <QuickModel unit={unit} draft={draft} canEdit={canEdit} edit={edit} service={service} hasBody={!!geometry.mesh}
                 choose={chooseService}
                 onSelectPort={inspectPort} surfacePlacement={!flatOnly} onPortDrag={id => {
@@ -912,21 +915,21 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
                   if (id) { setService(null); setView('3d') }
                 }}
                 onConnectors={() => { setService(null); setPanel('connectors') }} />
-            ) : panel === 'create' && (
+            ) : createTabActive && (
               <Button variant="outline" size="sm" onClick={() => inspect(null)}><ArrowLeft />Size & connections</Button>
             )}
-            {panel === 'create' && !activeBody && selectedDim !== null && (
+            {createTabActive && !activeBody && selectedDim !== null && (
               <DimensionProperties unit={unit} key={`${selectedDim}-${draft.typeName}`} dim={viewDims.find((d) => d.id === selectedDim) ?? null} draft={draft} canEdit={canEdit} edit={edit} onGone={() => setSelected(null)} />
             )}
-            {panel === 'create' && !activeBody && selectedObject && !selectedDim && <FeatureLinks draft={draft} selected={selected} canEdit={canEdit} edit={edit} unit={unit} />}
-            {panel === 'create' && !activeBody && selectedObject && selectedDim === null && <FeatureProperties unit={unit} draft={draft} selected={selected} params={params} canEdit={canEdit} edit={edit} onRemoved={() => setSelected(null)} sketchesWithProfile={sketchesWithProfile.map((s) => s.id)} />}
-            {panel === 'parameters' && <ParametersPanel unit={unit} draft={draft} canEdit={canEdit} edit={edit} setShown={(name) => show({ ...current.current, typeName: name })} />}
-            {panel === 'connectors' && !flatOnly && !!geometry.mesh && <ConnectionShelf canEdit={canEdit} service={service}
+            {createTabActive && !activeBody && selectedObject && !selectedDim && <FeatureLinks draft={draft} selected={selected} canEdit={canEdit} edit={edit} unit={unit} />}
+            {createTabActive && !activeBody && selectedObject && selectedDim === null && <FeatureProperties unit={unit} draft={draft} selected={selected} params={params} canEdit={canEdit} edit={edit} onRemoved={() => setSelected(null)} sketchesWithProfile={sketchesWithProfile.map((s) => s.id)} />}
+            {parametersTabActive && <ParametersPanel unit={unit} draft={draft} canEdit={canEdit} edit={edit} setShown={(name) => show({ ...current.current, typeName: name })} />}
+            {connectorsTabActive && !flatOnly && !!geometry.mesh && <ConnectionShelf canEdit={canEdit} service={service}
               choose={chooseService} />}
-            {panel === 'parameters' && <TypeSettings definition={definition} canEdit={canEdit} unit={unit} change={applyDefinition} />}
-            {panel === 'parameters' && canEdit && <TypeFormula def={definition} change={applyDefinition} />}
-            {panel === 'parameters' && <InstanceTools definition={definition} change={applyDefinition} unit={unit} canEdit={canEdit} />}
-            {panel === 'connectors' && <ConnectorsPanel unit={unit} report={voltage.report} focus={portFocus} draft={draft} params={params} canEdit={canEdit} edit={edit} />}
+            {parametersTabActive && <TypeSettings definition={definition} canEdit={canEdit} unit={unit} change={applyDefinition} />}
+            {parametersTabActive && canEdit && <TypeFormula def={definition} change={applyDefinition} />}
+            {parametersTabActive && <InstanceTools definition={definition} change={applyDefinition} unit={unit} canEdit={canEdit} />}
+            {connectorsTabActive && <ConnectorsPanel unit={unit} report={voltage.report} focus={portFocus} draft={draft} params={params} canEdit={canEdit} edit={edit} />}
             {panel === 'clearances' && <ClearancesPanel def={sized} unit={unit} canEdit={canEdit}
               change={clearances => edit(d => ({ ...d, definition: { ...d.definition, clearances } }))} />}
             {panel === 'test' && <TestPanel unit={unit} draft={draft} engineReady={engine.status === 'ready'} onShow={(name) => show({ ...current.current, typeName: name })} />}

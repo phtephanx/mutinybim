@@ -18,7 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.circle`](#draftingcircle): Draws a 2D detail circle from `center` and `radius`.
 - [`drafting.spline`](#draftingspline): Draws a smooth Catmull-Rom detail spline through three or more points.
 - [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`.
-- [`drafting.component`](#draftingcomponent): Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `break_line`, `flow_arrow`, …).
+- [`drafting.component`](#draftingcomponent): Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a drafting note for a step; models no stepped geometry), `break_line`, `flow_arrow`, …).
 - [`drafting.repeat`](#draftingrepeat): Repeats a 2D detail component evenly along `from -> to` (studs, decking, hangers, masonry courses).
 - [`drafting.batt`](#draftingbatt): Draws a standard CAD batt insulation zig-zag strip of `thickness` between `from` and `to`.
 - [`drafting.breakLine`](#draftingbreakline): Places an architectural/mechanical zig-zag break line along `from -> to`, with an optional masking strip on the cut-off side.
@@ -359,13 +359,15 @@ export default defineScript({
 
 ## drafting.component
 
-Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `break_line`, `flow_arrow`, …). Parametric components take `options` (bar size, stud count, weld side, wall thickness) listed by `drafting.catalog(ctx)`; a length option takes a Measure, and an option the component doesn't take is refused in words.
+Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a drafting note for a step; models no stepped geometry), `break_line`, `flow_arrow`, …). Parametric components take `options` (bar size, stud count, weld side, wall thickness) listed by `drafting.catalog(ctx)`; a length option takes a Measure, and an option the component doesn't take is refused in words.
 
 ```ts
 component(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; symbol: string; at: PlanPoint; width?: Measure; height?: Measure; rotationDeg?: number; mirror?: boolean; options?: Readonly<Record<string, string | number | boolean | Measure>>; id?: string }): string
 ```
 
 Topics: detail component, symbol, louver, diffuser, exhaust fan, damper, roof curb, flow arrow, component options, structural detail, precast connection, rebar, rebar hook, standard hook, prestressing strand, bearing pad, embed plate, headed stud, weld symbol, fillet weld, double tee flange connector, anchor rod, base plate, grout pad, sealant backer rod, hss section
+
+Search phrases: footing step, footing step symbol, structural step
 
 <details><summary>Example script</summary>
 
@@ -376,11 +378,13 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Show structural drafting symbols without changing the model geometry." });
     const detail = drafting.view(ctx, { name: "Ledge Bearing", scale: 8 });
     drafting.component(ctx, { view: detail, symbol: "structural.bearing_pad", at: { x: units.in(0), y: units.in(0) }, width: units.in(4.5), height: units.in(0.5), options: { pad: "random_fiber" } });
     drafting.component(ctx, { view: detail, symbol: "structural.rebar_hook", at: { x: units.in(0), y: units.in(4) }, width: units.in(18), options: { bar: "#5", hook: "180" } });
     drafting.component(ctx, { view: detail, symbol: "structural.weld_symbol", at: { x: units.in(6), y: units.in(8) }, width: units.in(8), height: units.in(4), options: { size: "1/4", length: "3", fieldWeld: true } });
     drafting.component(ctx, { view: detail, symbol: "structural.hss_section", at: { x: units.in(24), y: units.in(0) }, width: units.in(6), height: units.in(6), options: { wall: units.in(0.375) } });
+    drafting.component(ctx, { view: detail, symbol: "structural.step_symbol", at: { x: units.in(48), y: units.in(0) }, rotationDeg: 90, options: { label: "STEP", crossLine: false } });
   },
 });
 ```
@@ -470,13 +474,13 @@ export default defineScript({
 
 ## drafting.note
 
-Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down).
+Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. See the annotated-3d-detail example.
 
 ```ts
 note(ctx: ScriptContext, spec: DraftNoteSpec): string
 ```
 
-Topics: note, sheet note, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation
+Topics: note, sheet note, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader
 
 <details><summary>Example script</summary>
 

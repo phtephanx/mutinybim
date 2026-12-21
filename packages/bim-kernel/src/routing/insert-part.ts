@@ -1,4 +1,4 @@
-import { lengthText, unitSystemOf } from "../display-units";
+import { lengthText, parseLengthText, unitSystemOf } from "../display-units";
 import type { Command, EditBatchCommand } from "../commands";
 import type { PackRefusal } from "../packs/points";
 import { resolveConnectors, type PartTypeDefinition, type ResolvedConnector } from "../parts";
@@ -7,7 +7,7 @@ import { straightPiece } from "./fittings/geometry";
 import { resolveFitting } from "./fittings/library";
 import { add3, connectorAccepts, dot3, len3, p3, round3, scale3, segmentAxis, sub3 } from "./geometry";
 import { hostedHalfLength } from "./pipe/geometry";
-import { sizeLabel } from "./rules";
+import { domainWord, sizeLabel } from "./rules";
 import { runLabel } from "./run-label";
 import { branchClearance } from "./validate";
 import type { RunPoint, RunSegment } from "./types";
@@ -98,17 +98,36 @@ export function insertPartOnRun(model: Pick<ModelState, "elements" | "settings">
   const at = request.atMm;
   if (!(at > 0 && at < total)) return { refused: `${len(at)} isn't on the ${name}, which is ${len(total)} long` };
   const half = placed.lengthMm / 2;
-  const from = at - half;
-  const to = at + half;
   const min = model.settings.minStraightMm;
   // Each piece left keeps the room its far fitting takes (an elbow's body) and the shortest straight piece.
   const piece = straightPiece(model.elements, seg);
   const nearRoom = Math.max(min, piece.cutStart);
   const farRoom = Math.max(min, piece.cutEnd);
-  if (from < nearRoom || total - to < farRoom) {
-    const edge = from < nearRoom ? `${atLeast(nearRoom + half)} from its start` : `${atLeast(farRoom + half)} from its end`;
-    return { refused: `The ${name} is too short there: the ${partName} needs ${atLeast(placed.lengthMm)} and the pipe beside it ${atLeast(from < nearRoom ? nearRoom : farRoom)}. Move it at least ${edge}` };
+  const tooClose = (center: number) => center - half < nearRoom || total - (center + half) < farRoom;
+  if (tooClose(at)) {
+    const required = nearRoom + placed.lengthMm + farRoom;
+    if (total < required) {
+      return { refused: `The ${partName} can't fit anywhere on the ${name}. Reroute to leave at least ${atLeast(required)} for the part and clearance at both ends.` };
+    }
+    // Rounding a minimum up can put the opposite end inside its clearance.
+    // Check what the person would enter, trying the other end if needed.
+    const near = at - half < nearRoom;
+    for (const start of [near, !near]) {
+      const room = start ? nearRoom : farRoom;
+      const distance = atLeast(room + half);
+      const mm = parseLengthText(distance, unitSystemOf(model));
+      if (mm === null || tooClose(start ? mm : total - mm)) continue;
+      const edge = `${distance} from its ${start ? "start" : "end"}`;
+      if (start !== near || total === required) {
+        return { refused: `The ${name} is too short there. Place the center of the ${partName} ${edge} to clear both ends.` };
+      }
+      return { refused: `The ${name} is too short there: the ${partName} needs ${atLeast(placed.lengthMm)} and the ${domainWord(seg.domain)} beside it ${atLeast(room)}. Move it at least ${edge}` };
+    }
+    const where = nearRoom === farRoom ? "on the run" : "between the two end clearances";
+    return { refused: `The ${name} is too short there. A rounded distance would leave too little room at the other end. Center the ${partName} ${where} using finer precision or lengthen the ${domainWord(seg.domain)}.` };
   }
+  const from = at - half;
+  const to = at + half;
   const clear = branchClearance(seg.domain, model.settings).end;
   for (const id of seg.branches) {
     const b = model.elements[id];

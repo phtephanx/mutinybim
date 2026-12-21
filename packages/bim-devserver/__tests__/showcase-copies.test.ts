@@ -1,7 +1,7 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { SHOWCASE_CANOPY_WALL, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_FACADE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_STOREFRONT_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
+import { SHOWCASE_CANOPY_WALL, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_FACADE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_STOREFRONT_WALL, SHOWCASE_STORED_BRANCH, SHOWCASE_STORED_MATERIAL, SHOWCASE_STORED_TYPE, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { SHOWCASE_COPIES, seedShowcaseCopies } from "../src/showcase-copies";
 
 /**
@@ -140,5 +140,34 @@ describe("Showcase working copies", () => {
     expect(after[SHOWCASE_CANOPY_WALL]).toBeDefined();
     expect(after[SHOWCASE_STOREFRONT_WALL]).toMatchObject({ thickness: 150, locked: { state: "existing" } });
     expect((await host.main.sequencer.head()).revision).toBe(before.revision);
+  });
+  test("G-712: rebasing the stored-material branch after an unrelated Main change keeps the part type and warns", async () => {
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-rebase-stored-test"));
+    const made = await seedShowcaseCopies(host, () => "2026-12-05T00:00:00.000Z");
+    const seeded = made.find((c) => c.name === SHOWCASE_STORED_BRANCH)!;
+    const branch = (await host.open(seeded.modelId))!;
+    const stored = (await branch.sequencer.head()).elements[SHOWCASE_STORED_TYPE];
+    expect(stored?.kind === "part_type" && stored.definition.geometry[0]?.material).toBe(SHOWCASE_STORED_MATERIAL);
+    // Main never sees the branch's part type.
+    expect((await host.main.sequencer.head()).elements[SHOWCASE_STORED_TYPE]).toBeUndefined();
+
+    const main = await host.main.sequencer.head();
+    const changed = await host.main.sequencer.submit({
+      idempotencyKey: "g712-main-unrelated",
+      baseRevision: main.revision,
+      actor: { id: "firm:architect", name: "firm:architect", kind: "human" },
+      clientSessionId: "g712",
+      command: { type: "set_branch_approvals", approvals: "none", expected: main.settings.branchApprovals ?? "each_step" },
+    });
+    expect(changed.status).toBe("committed");
+
+    const service = branch.hub as unknown as { options: { branches: { handle: (msg: unknown, who: unknown) => Promise<{ type: string; status?: string; warnings?: readonly { elementIds: readonly string[]; words: string }[]; message?: string }> } } };
+    const reply = await service.options.branches.handle({ type: "branch_rebase", requestId: "r" }, { actorId: "firm:architect", canWrite: true });
+    expect(reply).toMatchObject({ type: "branch_rebase_result", status: "rebased" });
+    expect(reply.warnings).toEqual([{ elementIds: [SHOWCASE_STORED_TYPE], words: expect.stringContaining(`"${SHOWCASE_STORED_MATERIAL}" is not a material in this model`) }]);
+    const after = await branch.sequencer.head();
+    expect(after.settings.branchApprovals).toBe("none");
+    const kept = after.elements[SHOWCASE_STORED_TYPE];
+    expect(kept?.kind === "part_type" && kept.definition.geometry[0]?.material).toBe(SHOWCASE_STORED_MATERIAL);
   });
 });

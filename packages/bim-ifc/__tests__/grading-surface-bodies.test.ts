@@ -71,6 +71,30 @@ function byGuid(file: StepFile, guid: string | undefined): ReadEntity {
   return e;
 }
 
+it("keeps the DEM credit and liability notice on the exported terrain", () => {
+  const log = twoLevels("dem-credit");
+  const sourceNotice = "© Source's terrain. " + "Use only under the source licence. ".repeat(9) + "No liability.";
+  log.ok({
+    type: "civil.build_grading_surface", id: "dem", name: "Terrain", role: "existing",
+    sourceNotice, featureLineIds: [], spotPoints: [
+      { id: "a", xMm: 0, yMm: 0, elevationMm: 0 },
+      { id: "b", xMm: 1000, yMm: 0, elevationMm: 100 },
+      { id: "c", xMm: 0, yMm: 1000, elevationMm: 150 },
+    ],
+  });
+  const { file, report } = exported(log.head);
+  const terrain = byGuid(file, report.globalIds.dem);
+  expect(ref(terrain, 6)).toBeGreaterThan(0);
+  const sets = ofType(file, "IFCRELDEFINESBYPROPERTIES")
+    .filter(rel => refs(rel, 4).includes(terrain.id))
+    .map(rel => file.entities.get(ref(rel, 5)));
+  const notice = sets.find(set => text(set, 2) === "MutinyBIM_Source");
+  expect(notice).toBeDefined();
+  const field = file.entities.get(refs(notice!, 4)[0]!);
+  expect(text(field, 0)).toBe("Notice");
+  expect(field?.args[2]).toEqual({ kind: "typed", type: "IFCTEXT", value: { kind: "string", value: sourceNotice } });
+});
+
 /** The face sets of a product's body, or [] when it has none. Throws when its body is not one Tessellation. */
 function faceSets(file: StepFile, product: ReadEntity): ReadEntity[] {
   const shapeId = ref(product, 6);

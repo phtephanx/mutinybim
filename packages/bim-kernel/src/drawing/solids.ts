@@ -1,33 +1,38 @@
 import type { ViewCategory } from "../documents";
-import { rectangularBeamPrism } from "../elements/beam-prism";
+import { statedBeamDimensions } from "../elements/read";
+import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { kindRowOf } from "../kinds/rows";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { activeClassRegistry } from "../registry";
-import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
+import { classSolidsOf, hasClassSolids, type ClassSolidPart, type ClassSolidPurpose } from "../kinds/class-solids-point";
 import { localBounds, partToWorld, resolveGeometry, type Vec3 } from "../parts";
 import { lyingConvexPieces, lyingIsConvex, lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { mountedPositions } from "../part-mount";
-import { flexRings } from "../routing/flex";
+import { isFaceConnection } from "../routing/topology";
+import { flexRings } from "../routing/flex-path";
+import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
-import { partViewCategory } from "../view-categories";
+import { elementViewCategory } from "../categories/element";
 import { sizeHeight, sizeWidth } from "../routing/rules";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
-import { partGeometryReady, partMesh } from "../part-model/engine";
+import { partMesh, partModelReady, singleLoftPrism } from "../part-model/engine";
+import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
-import { prismMesh } from "./prism-mesh";
+import { convexPrismMesh, prismMesh } from "./prism-mesh";
 import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
+import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
-import { ceilingBody, slabBody, type LayerBody } from "./layer-bodies";
+import { ceilingBody, slabBody, slabEdgeBodies, type LayerBody } from "./layer-bodies";
 
 /**
  * Elements as 3D solids for sections, 3D views and plan hiding. A solid is a
@@ -52,7 +57,8 @@ export type SolidRole = "mep" | "architecture" | typeof EQUIPMENT_CATEGORY;
 
 export interface ElementSolid {
   readonly owner: string;
-  readonly category: ViewCategory;
+  /** Fixed view category for legacy pen settings; null leaves category styling to the element's class overrides. */
+  readonly category: ViewCategory | null;
   readonly role: SolidRole;
   readonly pieces: readonly Piece[];
   /** Duct and pipe centreline, for single-line (coarse) drawing. */
@@ -130,8 +136,8 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
  * documents, systems). `floorMm` places legacy elements that carry no level
  * elevation (the drawing view's level).
  */
-export function elementSolid(model: ModelState, el: BimElement, floorMm: number): ElementSolid | null {
-  const byClass = hasClassSolids() ? classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry()) : null;
+export function elementSolid(model: ModelState, el: BimElement, floorMm: number, purpose: ClassSolidPurpose = "display"): ElementSolid | null {
+  const byClass = hasClassSolids() ? classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry(), purpose) : null;
   if (byClass) return solidOfParts(el.id, byClass);
   const face = kindRowOf(el.kind)?.solid;
   if (face) {
@@ -212,7 +218,9 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       const z = levelElevation(model, el.levelId) + el.offsetMm;
       const drawnAs = PART_CATEGORY[type.definition.category] ?? EQUIPMENT_CATEGORY;
       const role: SolidRole = drawnAs === "air_terminal" || drawnAs === EQUIPMENT_CATEGORY ? EQUIPMENT_CATEGORY : "mep";
-      const category = partViewCategory(model, el) ?? drawnAs;
+      // Clash roles describe the body. Drawing categories follow the same class
+      // precedence as Visibility/Graphics, including explicit classifications.
+      const category = elementViewCategory(model.elements, el);
       // A curb is real: drawn from the host up to the base under the part's footprint, so 3D, sections and elevations show what it stands on.
       const curb: Piece[] = [];
       if (el.curbMm && el.curbMm > 0) {
@@ -220,8 +228,9 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
         const outline = [partToWorld(el, { x: b.min[0], y: b.min[1] }), partToWorld(el, { x: b.max[0], y: b.min[1] }), partToWorld(el, { x: b.max[0], y: b.max[1] }), partToWorld(el, { x: b.min[0], y: b.max[1] })];
         curb.push(prism(outline, z + b.min[2] - el.curbMm, z + b.min[2]));
       }
-      // Without the geometry engine (still loading in a browser) a modeled part falls back to its features' bounding boxes below.
-      const modeled = type.definition.model !== undefined && partGeometryReady();
+      const ready = partModelReady(type.definition);
+      const loftRings = ready ? null : singleLoftPrism(type.definition, el.values);
+      const modeled = ready || loftRings !== null;
       const pieces: Piece[] = [...curb];
       const world = (x: number, y: number) => partToWorld(el, { x, y });
       let mesh: { readonly positions: Float64Array; readonly indices: Uint32Array } | null = null;
@@ -274,8 +283,10 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
         }
       }
       if (mesh) return { owner: el.id, category, role, pieces, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
+      // A part shaped by a mesh file this host hasn't loaded draws nothing, never a box in its place.
+      if (modeled && !loftRings && meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return { owner: el.id, category, role, pieces };
       if (modeled) {
-        const local = partMesh(type.definition, el.values, "fine");
+        const local = loftRings ? convexPrismMesh(loftRings) : partMesh(type.definition, el.values, "fine");
         const mounted = mountedPositions(local.positions, el.mount);
         const positions = new Float64Array(mounted.length);
         for (let i = 0; i < mounted.length; i += 3) {
@@ -306,6 +317,14 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       return { owner: el.id, category: "walls", role: BUILDING_ROLE, pieces: blocks?.map((b) => prism(b.outline, floorMm + b.z0, floorMm + b.z1, b.tilt0, b.tilt1)) ?? [prism(outline, floorMm, floorMm + height)] };
     }
     case "column": {
+      // A column with its own section (an imported I or H) is that outline, upright over its span.
+      const plan = columnSectionPlan(el);
+      if (plan) {
+        const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
+        const mesh = uprightSectionMesh(plan, span.baseZMm, span.topZMm);
+        const solid = mesh && solidOfShape(el.id, { form: "mesh", ...mesh, category: "structure", role: BUILDING_ROLE });
+        if (solid) return solid;
+      }
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const c = el.position;
@@ -322,6 +341,12 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       };
     }
     case "beam": {
+      // A beam with its own section (an imported I, L or angle) is that outline swept along its line.
+      const own = beamSectionMesh(el, floorMm);
+      if (!own && purpose === "check" && !statedBeamDimensions(model.elements, el)) return null;
+      const swept = own ?? rolledBeamMesh(el, { elements: model.elements, floorMm });
+      const sweptSolid = swept && solidOfShape(el.id, { form: "mesh", ...swept, category: "structure", role: BUILDING_ROLE });
+      if (sweptSolid) return sweptSolid;
       const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
       if (!block) return null;
       const piece = prism(block.outline, block.z0, block.z1, block.tilt0, block.tilt1);
@@ -389,11 +414,37 @@ function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementS
  * floor and to hide what is behind it.
  */
 export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number): ElementSolid | null {
+  if (el.kind === "run_fitting" && isFaceConnection(model.elements, el)) return null;
   const solid = elementSolid(model, el, floorMm);
+  if (solid && el.kind === "run_segment" && el.branches.length) {
+    const cut = faceOpeningMesh(model.elements, el, { floorMm: levelElevation(model, el.levelId) });
+    if (cut) {
+      const positions = Float64Array.from(cut.positions);
+      const indices = Uint32Array.from(cut.indices);
+      return { ...solid, pieces: [], mesh: { positions, indices, edges: meshEdges(positions, indices) } };
+    }
+  }
   if (solid) return solid;
   if (el.kind === "slab") {
     const body = slabBody(el, floorMm);
-    return body ? layerSolid(el.id, body) : null;
+    const floor = body ? layerSolid(el.id, body) : null;
+    const edges = slabEdgeBodies(el, floorMm);
+    if (edges.length === 0) return floor;
+    // Turned-down edges: one loft per slab edge, from its underside width to its bottom width, beside the slab's own body.
+    const pieces: Piece[] = edges.flatMap((e) =>
+      e.segments.map((s): Piece => {
+        const at = (q: Vec2, z: number) => p3(q.x, q.y, tiltedZ(z, e.tilt, q));
+        return {
+          r0: [s.outerA, s.outerB, s.innerTopB, s.innerTopA].map((q) => at(q, e.underZ)),
+          r1: [s.outerA, s.outerB, s.innerBotB, s.innerBotA].map((q) => at(q, e.bottomZ)),
+          smooth: false,
+          edge0: true,
+          edge1: true,
+        };
+      }),
+    );
+    const base = floor ?? { owner: el.id, category: "structure" as const, role: BUILDING_ROLE, pieces: [] };
+    return { ...base, pieces: [...base.pieces, ...pieces] };
   }
   const c = asCeiling(el);
   if (!c) return null;

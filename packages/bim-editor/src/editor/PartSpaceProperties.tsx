@@ -1,16 +1,13 @@
 'use client'
 
 import { useState } from 'react'
-import { workingSpaceZone } from '@permitzip/bim-pack-electrical/host'
 import {
   CLEARANCE_FACES,
   CLEARANCE_PURPOSE_LABELS,
   hostState,
   linkedReferenceItem,
   resolveLinkedWallHost,
-  localBounds,
   partClearances,
-  resolveGeometry,
   slabsUnder,
   unitSystemOf,
   type ClearanceFace,
@@ -23,16 +20,14 @@ import {
 } from '@permitzip/bim-kernel'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
-import { Checkbox } from '../ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../ui/field'
 import { Input } from '../ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../ui/item'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { offersWorkingSpace, WorkingSpaceForm } from './electrical/WorkingSpaceForm'
 import { useLinkedReferenceState } from './linked-reference/use-linked-reference'
 import { indexedWall, MM_PER_FT, MM_PER_IN, feetInches } from './placement'
-import { useEditorHost } from '@permitzip/bim-editor/host'
-import { NEC_EDITIONS, useNecRulesFrom } from './electrical/use-nec-rules'
 
 /**
  * Where a placed part stands and the space it needs, in the Properties
@@ -253,7 +248,7 @@ function ClearanceList({
         ))}
       </ItemGroup>
       {editing && <ZoneEditor key={editing} part={part} zone={zones.find((z) => z.id === editing) ?? null} fromType={typeIds.has(editing)} send={send} onDone={() => setEditing(null)} />}
-      {type && (type.category === 'electrical_equipment' || type.connectors.some((c) => c.domain === 'electrical')) && <WorkingSpaceForm projectId={projectId} part={part} type={type} canEdit={canEdit} send={send} />}
+      {type && offersWorkingSpace(type) && <WorkingSpaceForm projectId={projectId} model={model} part={part} type={type} disabledReason={canEdit ? null : NO_EDIT} send={send} />}
     </FieldSet>
   )
 }
@@ -317,98 +312,6 @@ function ZoneEditor({ part, zone, fromType, send, onDone }: { part: PartInstance
           </Button>
         )}
       </div>
-    </form>
-  )
-}
-
-function WorkingSpaceForm({ projectId, part, type, canEdit, send }: { projectId: string; part: PartInstance; type: PartTypeDefinition; canEdit: boolean; send: (command: Command) => void }) {
-  const nec = useNecRulesFrom(useEditorHost().data.codeAdoption, projectId)
-  const saved = part.clearances?.working_space?.basis ?? type.clearances?.find((z) => z.purpose === 'working_space')?.basis
-  const [volts, setVolts] = useState(String(saved?.voltageToGround ?? 120))
-  const [condition, setCondition] = useState<'1' | '2' | '3'>(saved ? (String(saved.condition) as '1' | '2' | '3') : '1')
-  const [double, setDouble] = useState((saved?.depthMultiplier ?? 1) > 1)
-  const [error, setError] = useState<string | null>(null)
-  const add = (e: React.FormEvent) => {
-    e.preventDefault()
-    const v = Number(volts)
-    if (!nec.necEdition) {
-      setError('Choose the NEC edition first: the Code Study has none.')
-      return
-    }
-    const b = localBounds(resolveGeometry(type, part.values))
-    const made = workingSpaceZone(nec.necEdition, { voltageToGround: v, condition: Number(condition) as 1 | 2 | 3, equipmentWidthMm: b.max[1] - b.min[1], equipmentHeightMm: b.max[2] - b.min[2], ...(double ? { depthMultiplier: 2 } : {}) })
-    if (!made.zone) {
-      setError(made.reason)
-      return
-    }
-    setError(null)
-    const { space, zone } = made
-    send({ type: 'set_part_clearances', id: part.id, scope: 'instance', overrides: { [zone.id]: { name: zone.name, purpose: zone.purpose, face: zone.face, depth: space.depthMm, width: space.widthMm, height: space.heightMm, fromFloor: true, ...(zone.basis ? { basis: zone.basis } : {}) } } })
-  }
-  return (
-    <form onSubmit={add} className="flex flex-col gap-2" data-testid="working-space-form">
-      <FieldGroup className="grid grid-cols-2 gap-2">
-        <Field>
-          <FieldLabel htmlFor="bm-ws-volts">Volts to ground</FieldLabel>
-          <Input id="bm-ws-volts" inputMode="decimal" value={volts} onChange={(e) => setVolts(e.target.value)} disabled={!canEdit} />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="bm-ws-condition">Condition</FieldLabel>
-          <Select value={condition} onValueChange={(v) => setCondition(v as '1' | '2' | '3')} disabled={!canEdit}>
-            <SelectTrigger id="bm-ws-condition" size="sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="1">1: nothing opposite</SelectItem>
-                <SelectItem value="2">2: grounded parts opposite</SelectItem>
-                <SelectItem value="3">3: live parts opposite</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-      </FieldGroup>
-      <FieldDescription className="text-xs">{nec.label}</FieldDescription>
-      {nec.source !== 'project' && (
-        <Field>
-          <FieldLabel htmlFor="bm-ws-edition">NEC edition</FieldLabel>
-          <Select value={nec.edition ?? undefined} onValueChange={(v) => nec.pick(NEC_EDITIONS.find((e) => e === v) ?? null)} disabled={!canEdit}>
-            <SelectTrigger id="bm-ws-edition" size="sm">
-              <SelectValue placeholder="Choose" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {NEC_EDITIONS.map((e) => (
-                  <SelectItem key={e} value={e}>
-                    NEC {e}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-      )}
-      <Field orientation="horizontal">
-        <Checkbox id="bm-ws-double" checked={double} onCheckedChange={(v) => setDouble(v === true)} disabled={!canEdit} />
-        <FieldLabel htmlFor="bm-ws-double" className="font-normal">
-          Double the depth (as noted on the drawings)
-        </FieldLabel>
-      </Field>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span>
-            <Button type="submit" size="sm" variant="outline" className="w-full" disabled={!canEdit} data-testid="working-space-add">
-              Set NEC 110.26 working space
-            </Button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>{canEdit ? 'Depth from Table 110.26(A)(1); at least 30 in. wide and 6½ ft high, from the floor' : NO_EDIT}</TooltipContent>
-      </Tooltip>
-      {error && (
-        <FieldDescription className="text-danger-600" role="alert">
-          {error}
-        </FieldDescription>
-      )}
     </form>
   )
 }

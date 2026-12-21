@@ -104,9 +104,9 @@ export class IfcText {
   }
 
   /** A product placed in a storey: `entity(GlobalId,$,Name,$,ObjectType,placement,shape,Tag,...rest)`. */
-  product(storey: string, entity: string, name: string, at: readonly [number, number, number], shape: number | null, rest = "", opts: { tag?: string; objectType?: string; axis?: readonly [number, number, number] } = {}): number {
+  product(storey: string, entity: string, name: string, at: readonly [number, number, number], shape: number | null, rest = "", opts: { tag?: string; objectType?: string; axis?: readonly [number, number, number]; z?: readonly [number, number, number] } = {}): number {
     const rel = this.storeyPlacements.get(storey) ?? null;
-    const p = this.place(rel, this.axis3(at, undefined, opts.axis));
+    const p = this.place(rel, this.axis3(at, opts.z, opts.axis));
     const head = `${this.guid()},$,'${name}',$,${opts.objectType ? `'${opts.objectType}'` : "$"},#${p},${shape ? `#${shape}` : "$"},${opts.tag ? `'${opts.tag}'` : "$"}`;
     const id = this.add(entity, rest ? `${head},${rest}` : head);
     const s = this.storeys.get(storey);

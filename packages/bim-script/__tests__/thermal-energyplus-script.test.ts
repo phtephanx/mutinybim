@@ -25,10 +25,11 @@ import {
   createAnalysisRunner,
   createDefaultThermalAnalysisRunner,
   createEnergyPlusAnalysisHandler,
+  exportScriptRequests,
   type AnalysisEngineHandler,
 } from "@permitzip/bim-mcp";
 import { EPJSON_EXPORT_TARGET, registerEpJsonExportTarget } from "@permitzip/bim-pack-thermal";
-import { ScriptRunError, defineScript, runScript, sliceModel, thermal, type CompileEpJsonResult } from "../src";
+import { ScriptRunError, defineScript, runScript, searchReference, sliceModel, thermal, type CompileEpJsonResult } from "../src";
 
 beforeAll(() => {
   installFirstPartyAddOns();
@@ -110,6 +111,10 @@ function buildSampleOfficeModel(trueNorthDeg = 30): ModelState {
 }
 
 describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
+  it.each(["interzone wall", "interzone walls"])("finds the EnergyPlus compiler first for %s", query => {
+    expect(searchReference(query)[0]).toMatchObject({ kind: "function", name: "thermal.compileEpJson" });
+  });
+
   it("thermal.compileEpJson compiles synchronously in-script with report-safe summary, assemblies, and true north", async () => {
     const model = buildSampleOfficeModel(30);
     let capturedFull: CompileEpJsonResult | undefined;
@@ -169,6 +174,7 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
         thermal.exportEpJson(ctx, {
           label: "Sample Office EnergyPlus Export",
           fileName: "sample-office",
+          indoorRelativeHumidity: 0.45,
         });
         thermal.exportEpJson(ctx, {
           level: "Level 1",
@@ -192,6 +198,7 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
       scope: { kind: "model" },
       label: "Sample Office EnergyPlus Export",
       fileName: "sample-office.epjson",
+      indoorRelativeHumidity: 0.45,
     });
     expect(out.exports?.[1]).toEqual({
       target: "epjson",
@@ -200,8 +207,19 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
       fileName: "sample-office-l1.epjson",
     });
 
+    const humiditySchedules: number[] = [];
+    await exportScriptRequests(model, out.exports ?? [], {
+      persist: async ({ bytes }) => {
+        const doc = JSON.parse(new TextDecoder().decode(bytes));
+        humiditySchedules.push(doc["Schedule:Constant"].IndoorDesignRh_Dehumidify.hourly_value);
+      },
+    });
+    expect(humiditySchedules).toEqual([45, 50]);
+
     expect(EPJSON_EXPORT_TARGET.id).toBe("epjson");
+    const options = { indoorRelativeHumidity: out.exports?.[0]?.indoorRelativeHumidity };
     const first = exportTo("epjson", {
+      options,
       model,
       project: { id: "demo-site", name: "Sample Office" },
       timeStamp: "2026-01-01T00:00:00.000Z",
@@ -209,6 +227,7 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
       fileName: "sample-office.epjson",
     });
     const second = exportTo("epjson", {
+      options,
       model,
       project: { id: "demo-site", name: "Sample Office" },
       timeStamp: "2026-01-01T00:00:00.000Z",
@@ -224,6 +243,7 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
     expect(parsed.Version).toBeDefined();
     expect(parsed.Zone).toBeDefined();
     expect(parsed["BuildingSurface:Detailed"]).toBeDefined();
+    expect(parsed["Schedule:Constant"]?.IndoorDesignRh_Dehumidify).toMatchObject({ hourly_value: 45 });
   });
 
   it("thermal.runEnergyPlus queues energyplus_native ctx.analyze requests and validates runPeriod", async () => {
@@ -314,6 +334,8 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
               heatingTotalW: 3100,
               supplyAirflowM3PerS: 0.32,
               outdoorAirM3PerS: 0.05,
+              // A worker says what its loads cover; without this they are read as the room's own load and not written.
+              loadBasis: "coil_with_ventilation",
             },
           ],
         },
@@ -417,6 +439,120 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
     expect(executorCalls).toEqual([1]);
     expect(execRes[0]?.writtenBackCount).toBe(1);
     expect(execRes[0]?.writtenBackRevision).toBe(4);
+  });
+
+  describe("what a native run's summary says about its loads", () => {
+    // The worker's answer for the document it was sent: EnergyPlus 26.1 sizing tables, and optionally the coil rates.
+    const workerFetch = (withCoilRates: boolean, seen: Record<string, unknown>[] = []): typeof fetch => async (_input, init) => {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { epJson: Record<string, Record<string, unknown>> };
+      seen.push(body.epJson);
+      const zoneNames = Object.keys(body.epJson.Zone ?? {});
+      const day = Object.keys(body.epJson["SizingPeriod:DesignDay"] ?? {})[0] ?? "DAY";
+      const header = ",,Calculated Design Load [W],User Design Load [W],Calculated Design Air Flow [m3/s],User Design Air Flow [m3/s],Design Day Name,Minimum Outdoor Air Flow Rate [m3/s]";
+      const table = (title: string, load: number) => [title, "", header, ...zoneNames.map((z) => `,${z.toUpperCase()},${load.toFixed(2)},${(load * 1.15).toFixed(2)},0.320,0.368,${day.toUpperCase()},0.050`), ""];
+      const variables = ["Supply Air Sensible Cooling Rate", "Supply Air Latent Cooling Rate", "Outdoor Air Sensible Cooling Rate", "Outdoor Air Latent Cooling Rate", "Outdoor Air Standard Density Volume Flow Rate", "Supply Air Total Heating Rate"];
+      const values = [4650, 2110, 450, 1480, 0.05, 3900];
+      const eso = [
+        "Program Version,EnergyPlus, Version 26.1.0-6f2e40d102",
+        ...zoneNames.flatMap((z, zi) => variables.map((v, vi) => `${100 + zi * 10 + vi},1,IDEALLOADS_${z.toUpperCase()},Zone Ideal Loads ${v} [${vi === 4 ? "m3/s" : "W"}] !TimeStep`)),
+        "End of Data Dictionary",
+        `1,${day.toUpperCase()},  37.54, -77.43,  -5.00,  50.00`,
+        "2,1, 7,21, 0,15, 0.00,15.00,SummerDesignDay",
+        ...zoneNames.flatMap((_z, zi) => values.map((value, vi) => `${100 + zi * 10 + vi},${value}`)),
+        "End of Data",
+      ].join("\n");
+      const payload = {
+        engineVersion: "26.1.0",
+        tabularCsv: [...table("Zone Sensible Cooling", 4200), ...table("Zone Sensible Heating", 3100)].join("\n"),
+        ...(withCoilRates ? { variablesEso: eso } : {}),
+      };
+      return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) } as unknown as Response;
+    };
+    const run = async (withCoilRates: boolean, options: Record<string, unknown> = {}) => {
+      const model = buildSampleOfficeModel(20);
+      const executorCalls: number[] = [];
+      const seen: Record<string, unknown>[] = [];
+      const runner = createAnalysisRunner([
+        createEnergyPlusAnalysisHandler({
+          workerUrl: "https://thermal-worker.example.test",
+          fetchImpl: workerFetch(withCoilRates, seen),
+          writebackExecutor: async ({ commands }) => {
+            executorCalls.push(commands.length);
+            return { writtenBackCount: commands.length };
+          },
+        }),
+      ]);
+      const [result] = await runner({
+        extra: {}, projectId: "demo-site", modelId: model.modelId, model, dryRun: false,
+        requests: [{ engine: ENERGYPLUS_NATIVE_ENGINE, options: { designDayOnly: true, hvacMode: "ideal_loads", writeback: true, ...options }, writeback: true }],
+      });
+      return { result, executorCalls, seen };
+    };
+    type SpaceRow = Record<string, unknown> & { unavailable?: Record<string, string> };
+
+    it("reports the latent load as unknown, with the reason, when the worker returns sizing tables only", async () => {
+      const { result, executorCalls } = await run(false);
+      expect(result?.status).toBe("completed");
+      const space = (result?.summary?.spaces as SpaceRow[])[0]!;
+      expect(space).toMatchObject({ spaceId: "sp-101", loadBasis: "zone", coolingSensibleW: 4200, coolingLatentW: null, coolingTotalW: null, outdoorAirM3PerS: 0.05 });
+      // Never the old share of the sensible load.
+      expect(space.coolingLatentW).not.toBe(840);
+      expect(space.unavailable?.coolingLatentW).toMatch(/no latent load and no outdoor-air load/);
+      expect(result?.summary).toMatchObject({
+        loadBasis: "zone", totals: { coolingLatentW: null, coolingTotalW: null },
+        proposedWritebackCommandCount: 0, writebackSkipped: [{ spaceId: "sp-101", reason: expect.stringMatching(/no latent load/) }],
+      });
+      // Nothing is written over the space's load record.
+      expect(executorCalls).toEqual([]);
+      expect(result?.writebackCommands ?? []).toEqual([]);
+      expect(result?.warnings?.join(" ")).toMatch(/not written back/);
+    });
+
+    it("reports coil loads with outdoor air when the worker returns the ideal-loads rates, and writes them back", async () => {
+      const { result, executorCalls, seen } = await run(true, { indoorRelativeHumidity: 0.45 });
+      const space = (result?.summary?.spaces as SpaceRow[])[0]!;
+      expect(space).toMatchObject({ peakCoolingAt: "07/21 14:15", peakHeatingAt: "07/21 14:15" });
+      expect(result?.summary?.sizingNote).toMatch(/individual space peaks/);
+      expect(space).toMatchObject({ spaceId: "sp-101", loadBasis: "coil_with_ventilation", coolingSensibleW: 4650, coolingLatentW: 2110, coolingTotalW: 6760, heatingTotalW: 3900, outdoorAirM3PerS: 0.05 });
+      expect(space.unavailable).toBeUndefined();
+      expect(result?.summary).toMatchObject({ loadBasis: "coil_with_ventilation", totals: { coolingLatentW: 2110, coolingTotalW: 6760 }, proposedWritebackCommandCount: 1, writebackSkipped: [] });
+      expect(executorCalls).toEqual([1]);
+      // The document sent to the worker asks for the rates and holds the room at the run's design humidity.
+      const sent = seen[0] as Record<string, Record<string, Record<string, unknown>>>;
+      expect(Object.keys(sent["Output:Variable"] ?? {})).toHaveLength(6);
+      expect(sent["Schedule:Constant"]?.IndoorDesignRh_Dehumidify).toMatchObject({ hourly_value: 45 });
+    });
+
+    it("refuses an indoor humidity that is not a fraction", async () => {
+      const { result } = await run(true, { indoorRelativeHumidity: 50 });
+      expect(result).toMatchObject({ status: "failed", error: expect.stringMatching(/fraction between 0 and 1/) });
+    });
+
+    it("thermal.compileEpJson reports each zone's design outdoor air and what a native run returns", async () => {
+      const model = buildSampleOfficeModel(0);
+      let designDay: CompileEpJsonResult | undefined;
+      let detailed: CompileEpJsonResult | undefined;
+      const script = defineScript({
+        kind: "layout", reads: { all: true }, parameters: {},
+        run(ctx) {
+          designDay = thermal.compileEpJson(ctx, { includeEpJson: false });
+          detailed = thermal.compileEpJson(ctx, { includeEpJson: false, runWeatherFilePeriod: true });
+          ctx.report("Native load basis", { designDay: designDay.summary.nativeLoadBasis, weatherFile: detailed.summary.nativeLoadBasis });
+        },
+      });
+      await runScript(script, { slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "test-load-basis" });
+      expect(designDay?.summary).toMatchObject({ nativeLoadBasis: "coil_with_ventilation", indoorRelativeHumidity: 0.5 });
+      expect(designDay?.summary.designOutdoorAir).toHaveLength(designDay!.summary.counts.zones);
+      const total = designDay!.summary.designOutdoorAir.reduce((sum, row) => sum + row.m3PerS, 0);
+      expect(designDay?.summary.designOutdoorAirM3PerS).toBeCloseTo(total, 6);
+      for (const row of designDay!.summary.designOutdoorAir) expect(["ventilation_calc", "authored", "space_use", "load_point", "ashrae_default"]).toContain(row.source);
+      expect(detailed?.summary.nativeLoadBasis).toBe("zone");
+    });
+
+    it("finds the load basis from a plain question", () => {
+      expect(searchReference("latent load from energyplus").slice(0, 3).map((hit) => hit.name)).toContain("thermal.runEnergyPlus");
+      expect(searchReference("outdoor air in the energy model").slice(0, 3).map((hit) => hit.name)).toContain("thermal.compileEpJson");
+    });
   });
 
   it("fails closed when no EnergyPlus worker is configured or when an unregistered engine is requested", async () => {

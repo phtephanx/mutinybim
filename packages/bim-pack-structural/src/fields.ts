@@ -1,10 +1,13 @@
-import { columnVerticalSpan, lineLengthsMm, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
+import { fineLengthText, columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
-import { drawnFootingThicknessMm } from "./bodies";
-import { STRUCT_KEYS } from "./frame";
-import { structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
+import { readFootingButts } from "./footing-butt";
+import { outlineExtent, readFootingOutline, readFootingSteps, perimeter, polygonArea } from "./footing-outline";
+import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastSectionOf } from "./bodies";
+import { frameSupportsOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
+import { hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { memberSectionById } from "./sections";
+import { SLAB_TYPE_FIELDS } from "./slab-types";
 
 /**
  * The structural classes' own fields (beam length/section/loads, column
@@ -27,7 +30,32 @@ const deflectionRatio = (span: Quantity<"length">, deflection: Quantity<"length"
 };
 
 const READS_TYPE = { elementKinds: ["element_type"] } as const;
-const READS_FRAME = { elementKinds: ["level", "column", "beam", "slab", "component", "part", "part_type", "element_type"] } as const;
+const READS_PEDESTAL = { elementKinds: ["level", "column", "component", "element_type"] } as const;
+// One index per support set, reused for every pedestal schedule row.
+const foundationRows = new WeakMap<FrameSupports, {
+  byId: ReadonlyMap<string, FrameFooting>;
+  columns: ReadonlyMap<string, string[]>;
+  pads: ReadonlyMap<string, string>;
+}>();
+function foundationIndex(elements: Elements) {
+  const supports = frameSupportsOf({ elements });
+  const hit = foundationRows.get(supports);
+  if (hit) return hit;
+  const byId = new Map(supports.footings.map(f => [f.id, f]));
+  const columns = new Map<string, string[]>();
+  for (const [id, on] of supportBearings(supports)) {
+    if (on?.kind !== "pedestal") continue;
+    const row = columns.get(on.id) ?? [];
+    row.push(supports.columnById.get(id)?.label ?? id);
+    columns.set(on.id, row);
+  }
+  for (const names of columns.values()) names.sort();
+  const index = { byId, columns, pads: pedestalFootings(supports.footings) };
+  foundationRows.set(supports, index);
+  return index;
+}
+const pedestalSupport = (els: Elements, el: BimElement) => foundationIndex(els).byId.get(el.id);
+const READS_FRAME = { elementKinds: LOAD_PATH_READ_KINDS } as const;
 
 interface LoadPathIndex {
   readonly beams: ReadonlyMap<string, BeamLoadResult>;
@@ -45,7 +73,7 @@ function loadPathFor(elements: Elements): LoadPathIndex {
   const idx: LoadPathIndex = {
     beams: new Map(result.beams.map((b) => [b.id, b] as const)),
     columns: new Map(result.columns.map((c) => [c.id, c] as const)),
-    footings: new Map(result.footings.map((f) => [f.id, f] as const)),
+    footings: new Map([...result.footings, ...result.pedestals].filter(hasFootingReaction).map((f) => [f.id, f] as const)),
   };
   loadPathCache.set(elements, idx);
   return idx;
@@ -77,13 +105,6 @@ const forceField = (path: string, label: string, classes: readonly string[], rea
   read: (el, ctx) => finite(read(el, loadPathFor(ctx.elements))),
 });
 
-function sectionNameOf(elements: Elements, el: BimElement): string | null {
-  const fromVal = textOrNull(elementTypeValue(elements, el, STRUCT_KEYS.section));
-  if (fromVal) return fromVal;
-  if (el.kind === "beam") return textOrNull(el.sectionName);
-  return null;
-}
-
 function sectionDisplayOf(elements: Elements, el: BimElement): string | null {
   const name = sectionNameOf(elements, el);
   if (!name) return null;
@@ -109,10 +130,12 @@ function columnTopLevelName(elements: Elements, el: BimElement): string | null {
 export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
   id: "struct.members",
   fields: [
+    // Slab type, direct note and tag fields (slab-types.ts)
+    ...SLAB_TYPE_FIELDS,
     // Original four fields (paths, labels, and groups preserved)
     mmLength("length", "Length", ["struct.beam"], (el) => (el.kind === "beam" ? lineLengthsMm(el).lengthMm : null), locked("Drag the beam's ends.")),
-    mmLength("width", "Width", ["struct.column", "struct.footing"], (el) => (el.kind === "column" || el.kind === "component" ? el.size.x : null)),
-    mmLength("depth", "Depth", ["struct.column", "struct.footing"], (el) => (el.kind === "column" || el.kind === "component" ? el.size.y : null)),
+    mmLength("width", "Width", ["struct.column", "struct.footing", "struct.pedestal"], (el) => (el.kind === "column" ? el.size.x : el.kind === "component" ? outlineExtent(el.values, el.size).x : null)),
+    mmLength("depth", "Depth", ["struct.column", "struct.footing", "struct.pedestal"], (el) => (el.kind === "column" ? el.size.y : el.kind === "component" ? outlineExtent(el.values, el.size).y : null)),
     { path: "material", label: "Material", classes: ["struct.column"], valueType: "choice", choices: ["concrete", "steel"], writer: locked("Edit it in the model."), group: "Identity", read: (el) => (el.kind === "column" ? el.material : null) },
 
     // Column height, level constraints & section metadata
@@ -124,13 +147,28 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
     { path: "material.id", label: "Material ID", classes: ["struct.beam"], valueType: "text", writer: locked("Set the material on the member or its type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "material.id")) },
     { path: "grade", label: "Steel grade", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.grade on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "struct.grade")) },
 
-    // Beam nominal depth & live structural forces
+    // Read the same width the body uses, including a double tee's selected flange width.
+    mmLength(
+      "width",
+      "Width",
+      ["struct.beam"],
+      (el, els) => {
+        if (el.kind !== "beam") return null;
+        if (memberSectionOutline(el)) return el.widthMm ?? null;
+        const precast = precastSectionOf(els, el);
+        return precast ? to(precast.width, "mm") : el.widthMm ?? null;
+      },
+      locked("Its section sets the width. Choose a catalogue section to replace the outline."),
+      READS_TYPE,
+    ),
+    // Beam nominal depth (its own outline's overall depth, when it has one) & live structural forces
     mmLength(
       "depth",
       "Depth",
       ["struct.beam"],
       (el, els) => {
         if (el.kind !== "beam") return null;
+        if (memberSectionOutline(el)) return el.depthMm ?? null;
         const name = sectionNameOf(els, el);
         const sec = name ? memberSectionById(name) : null;
         return sec ? to(sec.depth, "mm") : null;
@@ -215,20 +253,162 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       },
     },
 
-    // Footing thickness: a pad's stated or 18 in.; any other footing's stated one, as its body and volume
+    mmLength("diameter", "Diameter", ["struct.pile"], (el) => (el.kind === "component" ? el.size.x : null)),
+    mmLength(
+      "pile_length",
+      "Pile length",
+      ["struct.pile"],
+      (el, els) => (el.kind === "component" ? pileLengthMm(els, el) : null),
+      locked("Set struct.pile_length_mm on the pile or its type."),
+      READS_TYPE,
+    ),
+
+    {
+      path: "footing_kind",
+      label: "Footing kind",
+      classes: ["struct.footing"],
+      valueType: "text",
+      writer: locked("The footing class determines its kind."),
+      group: "Identity",
+      read: (el) => {
+        if (el.kind !== "component") return null;
+        if (el.classId === "struct.pile_cap") return "Pile cap";
+        if (el.classId === "struct.footing_pad") return "Pad";
+        return "Unspecified";
+      },
+    },
+    // Footprint: the exact polygon when stated, else the width × depth rectangle.
+    {
+      path: "footing_shape",
+      label: "Footing shape",
+      classes: ["struct.footing"],
+      valueType: "text",
+      writer: locked("Set struct.footing_outline, or join footings."),
+      group: "Identity",
+      read: (el) => {
+        if (el.kind !== "component") return null;
+        const o = readFootingOutline(el.values);
+        return o.kind === "ok" ? `Polygonal (${o.points.length} corners)` : o.kind === "invalid" ? "Outline can't be used" : "Rectangular";
+      },
+    },
+    // The pads a strip footing runs into (a link: each keeps its own row).
+    {
+      path: "butts_to",
+      label: "Butts to",
+      classes: ["struct.footing"],
+      valueType: "text",
+      writer: locked("Use building.buttFooting or building.unbuttFooting."),
+      group: "Identity",
+      deps: { elementKinds: ["component"] },
+      read: (el, ctx) => {
+        if (el.kind !== "component") return null;
+        const b = readFootingButts(el.values);
+        if (b.kind === "none") return "";
+        if (b.kind === "invalid") return "Link can't be used";
+        return b.butts.pads.map((id) => { const e = ctx.elements[id]; const m = e && "values" in e ? (e.values as Record<string, unknown> | undefined)?.mark : undefined; return typeof m === "string" && m ? m : id; }).join(", ");
+      },
+    },
+    // A stepped bottom: the depths a joined footing of different thicknesses keeps, mm below its top.
+    {
+      path: "bottom_steps",
+      label: "Bottom steps",
+      classes: ["struct.footing"],
+      valueType: "text",
+      writer: locked("Join footings of different thickness (building.joinFootings) to make a stepped bottom."),
+      group: "Dimensions",
+      read: (el, ctx) => {
+        if (el.kind !== "component") return null;
+        const st = readFootingSteps(el.values);
+        if (st.kind === "invalid") return "Steps can't be used";
+        return st.kind === "ok" ? `Stepped: ${st.steps.map((s) => fineLengthText(s.thicknessMm, ctx.unitSystem)).join(", ")}` : "One thickness";
+      },
+    },
+    {
+      path: "footprint_area",
+      label: "Footprint area",
+      classes: ["struct.footing"],
+      valueType: "quantity",
+      kind: "area",
+      unit: "m2",
+      writer: locked("Edit the footing's size or outline."),
+      group: "Dimensions",
+      read: (el) => {
+        if (el.kind !== "component") return null;
+        const o = readFootingOutline(el.values);
+        if (o.kind === "invalid") return null;
+        return (o.kind === "ok" ? polygonArea(o.points) : Math.abs(el.size.x * el.size.y)) / 1e6;
+      },
+    },
+    mmLength("footprint_perimeter", "Footprint perimeter", ["struct.footing"], (el) => {
+      if (el.kind !== "component") return null;
+      const o = readFootingOutline(el.values);
+      return o.kind === "invalid" ? null : o.kind === "ok" ? perimeter(o.points) : 2 * (Math.abs(el.size.x) + Math.abs(el.size.y));
+    }),
+    // A stepped footing stores a maximum for its envelope. Only a uniform footing has a single thickness.
     mmLength(
       "thickness",
       "Thickness",
       ["struct.footing"],
-      (el, els) => el.kind === "component" ? drawnFootingThicknessMm(els, el) : null,
+      (el, els) => el.kind === "component" && readFootingSteps(el.values).kind === "none" ? drawnFootingThicknessMm(els, el) : null,
       locked("Set struct.footing_thickness_mm on the footing or its type."),
       READS_TYPE,
     ),
 
+    // Foundation pedestals: their own height, shape, elevations and what they stand on and carry. A pedestal is
+    // never a "footing" or a "column" in a schedule: `foundation_role` says which it is.
+    {
+      path: "foundation_role",
+      label: "Foundation role",
+      classes: ["struct.footing", "struct.pedestal"],
+      valueType: "text",
+      writer: locked("The element's class determines its role."),
+      group: "Identity",
+      read: (el) => (el.kind === "component" ? (el.classId === "struct.pedestal" || el.category === "pedestal" ? "Pedestal" : "Footing") : null),
+    },
+    mmLength("pedestal_height", "Pedestal height", ["struct.pedestal"], (el, els) => (el.kind === "component" ? pedestalHeightMm(els, el) : null), locked("Set struct.pedestal_height_mm on the pedestal or its type."), READS_TYPE),
+    {
+      path: "pedestal_shape",
+      label: "Pedestal shape",
+      classes: ["struct.pedestal"],
+      valueType: "text",
+      writer: locked("Set struct.pedestal_shape on the pedestal or its type."),
+      group: "Structural",
+      deps: READS_TYPE,
+      read: (el, ctx) => (el.kind === "component" ? (pedestalIsRound(ctx.elements, el) ? "Round" : "Rectangular") : null),
+    },
+    mmLength("bottom_elevation", "Bottom elevation", ["struct.pedestal"], (el, els) => pedestalSupport(els, el)?.pedestal?.baseZMm ?? null, locked("Move the pedestal or its level to change its bottom elevation."), READS_PEDESTAL),
+    mmLength("top_elevation", "Top elevation", ["struct.pedestal"], (el, els) => pedestalSupport(els, el)?.topZMm ?? null, locked("Change the pedestal's height or bottom elevation to move its top."), READS_PEDESTAL),
+    {
+      path: "footing_below",
+      label: "Footing below",
+      classes: ["struct.pedestal"],
+      valueType: "text",
+      writer: locked("Found from the footing whose plan holds the pedestal's centre and whose top meets its bottom."),
+      group: "Relationships",
+      deps: READS_PEDESTAL,
+      read: (el, ctx) => {
+        const index = foundationIndex(ctx.elements);
+        const footingId = index.pads.get(el.id);
+        return footingId ? index.byId.get(footingId)?.label ?? footingId : null;
+      },
+    },
+    {
+      path: "supported_columns",
+      label: "Supported columns",
+      classes: ["struct.pedestal"],
+      valueType: "text",
+      writer: locked("Found from the columns that bear on the pedestal."),
+      group: "Relationships",
+      deps: READS_PEDESTAL,
+      read: (el, ctx) => {
+        return foundationIndex(ctx.elements).columns.get(el.id)?.join(", ") ?? null;
+      },
+    },
+
     // Live gravity load path reactions on columns & footings (dead, live, equipment, total)
-    forceField("gravity_dead", "Dead load", ["struct.column", "struct.footing"], (el, idx) => idx.columns.get(el.id)?.load.dead ?? idx.footings.get(el.id)?.load.dead ?? null),
-    forceField("gravity_live", "Live load", ["struct.column", "struct.footing"], (el, idx) => idx.columns.get(el.id)?.load.live ?? idx.footings.get(el.id)?.load.live ?? null),
-    forceField("gravity_equipment", "Equipment load", ["struct.column", "struct.footing"], (el, idx) => idx.columns.get(el.id)?.load.equipment ?? idx.footings.get(el.id)?.load.equipment ?? null),
-    forceField("gravity_total", "Gravity load", ["struct.column", "struct.footing"], (el, idx) => idx.columns.get(el.id)?.load.total ?? idx.footings.get(el.id)?.load.total ?? null),
+    forceField("gravity_dead", "Dead load", ["struct.column", "struct.footing", "struct.pedestal"], (el, idx) => idx.columns.get(el.id)?.load.dead ?? idx.footings.get(el.id)?.load.dead ?? null),
+    forceField("gravity_live", "Live load", ["struct.column", "struct.footing", "struct.pedestal"], (el, idx) => idx.columns.get(el.id)?.load.live ?? idx.footings.get(el.id)?.load.live ?? null),
+    forceField("gravity_equipment", "Equipment load", ["struct.column", "struct.footing", "struct.pedestal"], (el, idx) => idx.columns.get(el.id)?.load.equipment ?? idx.footings.get(el.id)?.load.equipment ?? null),
+    forceField("gravity_total", "Gravity load", ["struct.column", "struct.footing", "struct.pedestal"], (el, idx) => idx.columns.get(el.id)?.load.total ?? idx.footings.get(el.id)?.load.total ?? null),
   ],
 };

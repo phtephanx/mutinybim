@@ -243,6 +243,24 @@ describe("script-sent-once", () => {
     await c.close();
   });
 
+  it("lands either model's preview after running one script on both models concurrently", async () => {
+    const c = await connect(localHost());
+    try {
+      const run = (model_id: string) => c.call("bim_run_script", { model_id, script: { source: SOURCE, reads: READS } });
+      const [a, b] = await Promise.all([run("demo"), run("other")]);
+      expect(a.script_id).toMatch(KEPT_SCRIPT_ID);
+      expect(b.script_id).toBe(a.script_id);
+      expect(await levelNine()).toBeUndefined();
+      expect(await levelNine("other")).toBeUndefined();
+      expect(await c.call("bim_apply_output", argsOf(a))).toMatchObject({ status: "saved" });
+      expect(await levelNine("other")).toBeUndefined();
+      expect(await c.call("bim_apply_output", argsOf(b))).toMatchObject({ status: "saved" });
+      for (const id of ["demo", "other"]) expect(await levelNine(id)).toMatchObject({ name: "Level 9" });
+    } finally {
+      await c.close();
+    }
+  });
+
   it("nothing can be swapped between the preview and the landing: other values, selection, area, model or output are refused before anything runs", async () => {
     const c = await connect(localHost());
     const preview = await c.call("bim_run_script", { model_id: "demo", script: { source: SOURCE, reads: READS }, values: { height: 3 } });
@@ -583,6 +601,10 @@ describe("script-sent-once", () => {
     if (!featured) throw new Error("Missing named sample.");
     const fullExample = await c.call("bim_script_reference", { example: featured.name });
     expect(fullExample).toMatchObject({ example: featured.name, title: featured.title, builds: featured.builds, source: featured.source });
+    const foundation = await c.call("bim_script_reference", { example: "piles-and-pile-caps" });
+    expect(foundation).toMatchObject({
+      example: "piles-and-pile-caps", source: expect.stringContaining("building.pile("),
+    });
     // Top-level kit lines summarize every namespace dynamically ("routes (20): duct, ..."), O(namespaces).
     expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^routes \(\d+\): /), expect.stringMatching(/^documents \(\d+\): /)]));
     // A compact namespace still advertises a real topic or function.

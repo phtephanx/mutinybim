@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 9 lane Q9 (`q9-no-workflow-in-kernel`): the kernel's question and
  * submittal code carries no workflow. No due date, no "late", no "overdue",

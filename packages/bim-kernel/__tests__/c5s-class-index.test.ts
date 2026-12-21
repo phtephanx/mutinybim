@@ -37,7 +37,7 @@ const elementValuesSpy = store.elementValues as jest.MockedFunction<typeof store
 type Elements = ModelState["elements"];
 
 const RTU = builtinPartType("builtin:rtu-5-ton@1");
-const PANEL = builtinPartType("builtin:panelboard-225-480@2");
+const PANEL = builtinPartType("builtin:panelboard-225-480@3");
 
 function run(m: ModelState, c: Command): ModelState {
   const r = executeCommand(m, c);

@@ -45,6 +45,22 @@ describe("density loads", () => {
     expect(kernel.bag.va).toBeCloseTo(calc.bag.va ?? NaN, 6);
   });
 
+  it("a 1,000 ft² art classroom needs 10 × 20 + 0.18 × 1,000 = 380 cfm of outdoor air; its 700 cfm of exhaust is a separate total, never added to it", () => {
+    const art = row("art_classroom");
+    const areaM2 = 1000 * SQFT;
+    const occupants = defaultOccupants(art, areaM2);
+    expect(occupants).toBe(20);
+    const calc = densityLoads(art, SPACE_USE_RATE_TARGETS, { areaM2, occupants });
+    expect(calc.bag.cfm).toBeCloseTo(380, 6);
+    expect(calc.parameters?.exhaust_cfm).toBeCloseTo(700, 6);
+    const pinned = pinSpaceUse(SPACE_USE_LIBRARY_ID, art, SPACE_USE_RATE_TARGETS);
+    if (typeof pinned === "string") throw new Error(pinned);
+    // What the kernel stores and sums for the space is outdoor air alone.
+    expect(pinned.rates.map((r) => `${r.key}/${r.per}`)).toEqual(["cfm/occupant", "cfm/area"]);
+    expect(evaluateDensity(pinned.rates, { areaM2, occupants }).bag.cfm).toBeCloseTo(380, 6);
+    expect(pinned.parameterRates).toEqual([{ key: "exhaust_cfm", per: "area", value: expect.closeTo(0.7 / SQFT, 9) }]);
+  });
+
   it("says which rates couldn't apply instead of reading a missing area as zero", () => {
     const r = densityLoads(row("restaurant_dining"), SPACE_USE_RATE_TARGETS, { areaM2: null, occupants: null });
     expect(r.bag).toEqual({});

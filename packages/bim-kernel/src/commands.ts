@@ -9,7 +9,16 @@ import { translatedFlatLine } from "./placement/line-face";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { connectorEndsTable } from "./kinds/ends";
 import { hostedAt } from "./kinds/hosted";
-import { asElementId, type ModelState } from "./types";
+import { asElementId, branchApprovalsOf, type BranchApprovals, type ModelState } from "./types";
+import { parseBranchModelId } from "./branches/types";
+
+/** Why `set_branch_approvals` is refused on a branch: the rule belongs to Main and its owner. */
+export const BRANCH_APPROVALS_ON_MAIN_ONLY = "The branch approval rule is set on Main by the model's owner, not on a branch. Switch to Main to change it.";
+
+/** The rule in words: "allow unattended agent edits, deletes, merges and rebases on eligible development branches" or "ask a person at each step". */
+export function branchApprovalsWords(rule: BranchApprovals): string {
+  return rule === "none" ? "allow unattended agent edits, deletes, merges and rebases on eligible development branches" : "ask a person to approve each agent step";
+}
 import { directTouchedIdsOf, finish, guard, recordDirectTouched, registerCommandParser, withReportingSettings, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
 import { executePartCommand, partCommandSchemas, type CommandContext, type PartCommand } from "./part-commands";
 import { executeViewCommand, isViewCommand, viewCommandSchemas } from "./commands/views";
@@ -67,6 +76,7 @@ import "./kinds/records";
 import "./services/write-gate";
 import "./materials/gate";
 import "./validity/record-reliance";
+import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
 export * from "./command-core";
 
@@ -76,6 +86,7 @@ const profileSchema = z.discriminatedUnion("shape", [
   z.object({ shape: z.literal("round"), diameter: z.number().positive() }),
 ]);
 const unitSystemSchema = z.enum(["imperial", "metric"]);
+const branchApprovalsSchema = z.enum(["each_step", "none"]);
 
 /** Every intent command that is one edit on its own (no batches): what a `batch_edits` step may be. */
 const editStepOptions = strictCommands([
@@ -89,13 +100,18 @@ const editStepOptions = strictCommands([
     expected: unitSystemSchema.describe("The current model unit system, or imperial on an older model"),
   }),
   z.object({
+    type: z.literal("set_branch_approvals"),
+    approvals: branchApprovalsSchema.describe("each_step: every agent result on a branch asks a person; none: allow unattended work on verified development branches"),
+    expected: branchApprovalsSchema.describe("The rule in force now (each_step on a model that never set it)"),
+  }),
+  z.object({
     type: z.literal("move_wall"),
     wallId: z.string().min(1),
     delta: vec2Schema,
     /** Leave the walls joined to it where they are (Revit's Disjoin); absent: their joined ends follow. */
     disjoin: z.boolean().optional(),
   }),
-  z.object({ type: z.literal("resize_riser"), riserId: z.string().min(1).max(200), profile: profileSchema }),
+  z.object({ type: z.literal("resize_riser"), riserId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH), profile: profileSchema }),
   z.object({ type: z.literal("set_tag_text"), tagId: z.string().min(1), text: z.string().min(1).max(200) }),
   z.object({ type: z.literal("move_tag"), tagId: z.string().min(1), offset: vec2Schema }),
   ...partCommandSchemas,
@@ -138,6 +154,7 @@ const editStepOptions = strictCommands([
 ]);
 
 export const MAX_EDIT_BATCH_STEPS = 500;
+export { MAX_ELEMENT_IDS_PER_EDIT } from "./elements/commands";
 
 /** A pack command as the dispatcher carries it: its `type` and the fields its own schema checked. */
 export interface PackCommand {
@@ -376,7 +393,7 @@ export const editBatchCommandSchemas = [
     /** A reviewed batch must be decided on this exact head, never rebased. */
     expectedHeadRevision: z.number().int().min(0).optional(),
     /** Optional determination ids explicitly overridden by this batch when `strictProvenance` is enabled. */
-    overrideDeterminationIds: z.array(z.string().min(1).max(200)).max(200).optional(),
+    overrideDeterminationIds: z.array(z.string().min(1).max(ELEMENT_ID_MAX_LENGTH)).max(200).optional(),
     /** For an exact saved-revision preview: refuse rather than rebasing this batch onto a newer head. */
     expectedRevision: z.number().int().min(0).optional(),
   }),
@@ -403,7 +420,7 @@ export const serverCommandSchemas = strictCommands([
   /** Publish approved wording for an internal determination note, on the host's exact reviewed revision. */
   z.object({
     type: z.literal("publish_private_note"),
-    determinationId: z.string().trim().min(1).max(200),
+    determinationId: z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH),
     publicNote: z.string().trim().min(1).max(1000),
   }),
   /** One chunk of a linked model's import on a new branch (import/apply.ts); the records come in `CommandContext.importLanding`. */
@@ -598,6 +615,7 @@ function executeCommandInternal(
     command.type === "attach_record_evidence" ||
     command.type === "record_issued_artifact" ||
     command.type === "set_model_unit_system" ||
+    command.type === "set_branch_approvals" ||
     command.type === "set_strict_provenance"
   ) {
     return res;
@@ -635,10 +653,29 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
       summary: [command.unitSystem === "metric" ? "Use metric length messages" : "Use feet and inches in length messages"],
     }, { ...model.settings, unitSystem: command.unitSystem }));
   }
+  if (command.type === "set_branch_approvals") {
+    if (parseBranchModelId(model.modelId)) {
+      return { ok: false, error: { code: "forbidden", message: BRANCH_APPROVALS_ON_MAIN_ONLY, elementIds: [] } };
+    }
+    const current = branchApprovalsOf(model.settings);
+    if (current !== command.expected) {
+      return { ok: false, error: { code: "conflict", message: "The branch approval rule changed meanwhile. Read it again and choose again.", elementIds: [] } };
+    }
+    if (current === command.approvals) {
+      return { ok: false, error: { code: "invalid_value", message: `Branches already ${branchApprovalsWords(current)}.`, elementIds: [] } };
+    }
+    return guard(() => ({
+      ok: true as const,
+      model: { ...model, settings: { ...model.settings, branchApprovals: command.approvals } },
+      changedIds: [], removedIds: [], addedConnections: [], removedConnections: [],
+      readSet: {}, authored: [], intents: [],
+      summary: [`Branches now ${branchApprovalsWords(command.approvals)}`],
+    }));
+  }
   if (command.type === "merge_branch_part") {
     const landing = context.mergeLanding;
     if (!landing) return { ok: false, error: { code: "forbidden", message: SERVER_ONLY_COMMAND_REFUSAL, elementIds: [] } };
-    return guard(() => landMergePart(model, landing.writes, { add: landing.add, remove: landing.remove }, landing.settings));
+    return guard(() => landMergePart(model, landing.writes, { add: landing.add, remove: landing.remove }, landing.settings, landing.asStored));
   }
   if (command.type === "publish_private_note") {
     const approved = context.privateNotePublication;

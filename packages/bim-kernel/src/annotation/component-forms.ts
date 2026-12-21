@@ -43,7 +43,7 @@ export type ComponentOptionDef =
   | (OptionBase & { readonly kind: "flag"; readonly default: boolean })
   | (OptionBase & { readonly kind: "text"; readonly maxLength: number; readonly default: string });
 
-/** A short label drawn with a component, level on paper. `at` is in the unit box; `sizeMm` is the paper cap height. */
+/** A short label drawn with a component, level on paper by default. `at` is in the unit box; `sizeMm` is the paper cap height. */
 export interface ComponentLabel {
   readonly at: readonly [number, number];
   readonly text: string;
@@ -51,6 +51,10 @@ export interface ComponentLabel {
   readonly anchor: "start" | "middle" | "end";
   /** Hang the text below `at` instead of sitting on it. */
   readonly below?: boolean;
+  /** Follow the projected component axis, reading from the bottom or right of the sheet. */
+  readonly orientation?: "along";
+  /** Clear hatch and linework behind the letters. */
+  readonly mask?: boolean;
 }
 
 export interface ComponentSize {

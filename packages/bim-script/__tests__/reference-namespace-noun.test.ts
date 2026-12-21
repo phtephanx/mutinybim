@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * Bare namespace aliases find the whole family in a short search. A longer
+ * Small namespaces fit in a short search. Larger families use an explicit wildcard. A longer
  * query still ranks on its own meaning, including pipe and duct branches.
  */
 import { searchReference } from "../src";
@@ -9,18 +9,27 @@ import { searchReference } from "../src";
 const names = (q: string, limit?: number) => searchReference(q, limit).map((h) => h.name);
 
 describe("search: a namespace's own name finds its functions", () => {
-  it.each(["branch", "branches", " BRANCH? "])("'%s' returns the branches.* family in the default results", (query) => {
+  it.each(["branch", "branches", " BRANCH? "])("'%s' prioritizes the branch family within the default budget", (query) => {
     const hits = names(query);
-    for (const fn of ["branches.create", "branches.checkout", "branches.proposeMerge", "branches.close", "branches.list", "branches.current", "branches.rebaseFromMain", "branches.rebase", "branches.mergeInto", "branches.ownRevisions", "branches.undo", "branches.discardChanges"]) expect(hits).toContain(fn);
-    // Routing functions that only mention a pipe branch come after the namespace.
-    const firstRoute = hits.findIndex((n) => n.startsWith("routes."));
-    if (firstRoute >= 0) expect(hits.indexOf("branches.proposeMerge")).toBeLessThan(firstRoute);
+    expect(hits).toHaveLength(8);
+    expect(hits.every(name => name.startsWith("branches."))).toBe(true);
+    expect(hits).toEqual(expect.arrayContaining(["branches.create", "branches.checkout", "branches.proposeMerge"]));
   });
 
-  it("respects short result limits unless the full namespace was explicitly requested", () => {
+  it.each(["branch", "branches", " BRANCH? "])("retrieves the whole family for '%s' when space is requested", (query) => {
+    const all = names("branches.*");
+    expect(names(query, all.length).sort()).toEqual(all.sort());
+  });
+
+  it("respects short limits and finds every branch action with an explicit wildcard", () => {
     expect(names("branch", 3)).toHaveLength(3);
     expect(names("branches", 3)).toHaveLength(3);
-    expect(names("branches.*", 3)).toHaveLength(12);
+    expect(names("branches.*", 3).sort()).toEqual([
+      "branches.create", "branches.checkout", "branches.proposeMerge", "branches.close",
+      "branches.list", "branches.current", "branches.rebaseFromMain", "branches.rebase",
+      "branches.mergeInto", "branches.ownRevisions", "branches.undo", "branches.discardChanges",
+      "branches.approvals", "branches.setApprovals",
+    ].sort());
   });
 
   it.each([

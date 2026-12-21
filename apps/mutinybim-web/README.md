@@ -42,9 +42,14 @@ account in a private window and share the model with it to edit together.
 The app pays for no AI and has no AI account. Two ways to use one:
 
 - **Ask AI** in the editor sends a question and a summary of the model from
-  the person's browser straight to their provider (Anthropic, OpenAI, xAI, or
-  any OpenAI-style address) with the key they pasted in Settings. The key is
-  kept in that browser's storage only; it never reaches this server.
+  the person's browser straight to their provider (Anthropic, OpenAI, xAI,
+  OpenRouter, or any OpenAI-style `https://` address) with the key they pasted
+  in Settings, and shows the answer as it arrives (Stop cuts it short). The
+  key is kept in that browser's storage only (`mutinybim.ai.v2`; a key saved
+  under the older `mutinybim.ai.v1` is moved over on first read); it never
+  reaches this server. The calls go through `@permitzip/bim-ai`, which picks
+  the model's profile and turns vendor errors into plain words. The page's
+  `connect-src ... https:` is what lets the browser reach any vendor address.
 - **Connect an assistant** by address: paste `https://<this app>/mcp` into
   the assistant (below). Or run the tool server on your own computer with
   an agent key (`mbk_…`, shown once, stored as a digest):
@@ -109,6 +114,14 @@ by address and the person signs in; there is no key to paste.
   under a short id, so the assistant names the id to preview it, to fix it
   (exact replacements) and to land it, also after a restart. Only the
   person who sent it can use the id.
+- **Pending saves.** Repeat the exact `apply_with.args` from a pending
+  `bim_apply_output` to check its result. For an explicit model and branch
+  or a direct copy ID, the same signed-in assistant can reconnect under
+  the same grant and read the original result. Access is checked again.
+  This applies to the native Web assistant, not CLI grants or linked servers.
+  The running app retains up to 256 pending-call results for up to 24 hours.
+  A restart clears this memory. Check the model before retrying after a
+  restart, a new sign-in or a long delay.
 - **Its name.** The assistant's changes, and the editor's list of who is
   here, carry the name it registered with ("Claude", "ChatGPT"), marked as an
   agent.
@@ -144,8 +157,9 @@ this machine made with bubblewrap, a Linux sandbox that needs no root:
   user, scripts are refused in words rather than run unsealed.
 
 What the box shares with the app is the machine's kernel; a kernel flaw is
-the one way out of it. The next step, when traffic warrants it, is the same
-box on a separate machine that holds no data.
+the one way out of it. With a [script machine](#script-machine) set, the same
+box runs on a separate machine that holds no data, so it shares a kernel with
+nothing but itself.
 
 ## Settings
 
@@ -176,6 +190,13 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_MAIL_FROM` | none | The sender, such as `MutinyBIM <no-reply@app.example.com>`. Required when mail is on. The startup log shows only its domain. |
 | `MUTINYBIM_WEB_UPLOAD_BACKEND` | unset | Stable backend ID for [optional hosted uploads](#optional-hosted-uploads). |
 | `MUTINYBIM_WEB_STORAGE` | `disk` | Set to `s3` for a [private bucket](#private-bucket). |
+| `MUTINYBIM_WEB_RENDER_URL` | none (renders on this machine) | A [render machine](#render-machine) for presentation renders, such as `http://mutinybim-render.flycast`. |
+| `MUTINYBIM_WEB_RENDER_SECRET` | none | The secret this app and its render machine share: 32+ random characters, set as a secret on both. With only one of the two set, every render is refused in words that say which is missing; the server still starts. |
+| `MUTINYBIM_WEB_RENDER_FALLBACK` | `refuse` | `local` renders on this machine when the render machine can't be reached; `refuse` says so in words instead. |
+| `MUTINYBIM_WEB_SCRIPT_URL` | none (scripts run in this machine's box) | A [script machine](#script-machine) for sealed scripts, such as `http://mutinybim-scripts.flycast`. Used only with `MUTINYBIM_WEB_SCRIPTS=sealed`. |
+| `MUTINYBIM_WEB_SCRIPT_SECRET` | none | The secret this app and its script machine share: 32+ random characters, set as a secret on both. With only one of the two set, every script is refused in words that say which is missing; the server still starts. |
+| `MUTINYBIM_WEB_SCRIPT_FALLBACK` | `refuse` | `local` runs the script in this machine's box when the script machine can't be reached; `refuse` says so in words instead. |
+| `MUTINYBIM_BUILD` | none | The commit the image was built from (a Docker build argument). The app and its render and script machines refuse to work across different builds. |
 
 ### Supabase Auth & Google sign-in
 
@@ -507,8 +528,9 @@ Script exports from a copy are listed under that copy's **Saved copy exports**,
 not in Main's Files. A script proposing edits shows an export manifest but
 cannot produce a download until the exact edit is approved and saved. A
 read-only script can export the copy's saved revision directly. The download
-link does not give access by itself. Each request must still be signed in as
-someone who can open that copy. Issuing or filing drawing sets from a
+link does not give access by itself. Each request must still come from
+someone who can open that copy: a signed-in browser, or the bearer token of
+an assistant or CLI grant that reaches the copy. Issuing or filing drawing sets from a
 restricted copy still does not publish to Main.
 
 **Publish notes** in My models lets a model owner review exact public wording
@@ -552,6 +574,18 @@ the owner, personal shares and team shares, view-only included. Anyone else
 gets the same "not here" answer as for a file that doesn't exist. The link the
 tools return (`<this app>/files/<id>`) is that same checked address, so an
 assistant can hand it to the person.
+
+For a GLB or IFC export marked `download_auth`, the assistant or CLI can
+fetch `download_url` using the tool server's `Authorization: Bearer` header.
+Send that header only to the tool server's own origin, never to an external
+redirect. Other formats, printed and issued sets and their manifests require
+a browser session. A `models` grant reaches the models its person can open.
+A CLI grant must name the exact model or copy. A `cli:branch` grant reaches
+only the named proposal or private copy. The app checks the token and the
+person's access again after opening the file. A bearer request never falls back to the browser's cookie. An
+expired or revoked token gets 401, and a file outside the grant gets the same
+404 as a missing file. Apps that verify the browser session per request
+(`withVerifiedSession`) take no bearer token on these routes.
 
 - By default, PDFs live under `<data>/assistant-files/<account>/sets/`. Only the row goes in the database.
 - Sets stored before the table existed are listed once, at the first start
@@ -599,6 +633,66 @@ process with a ten-minute timeout, one conversion at a time. Only successful
 conversions update the shared reference. A model can have 50 references and
 50 versions per reference. All branches see the same references. Unlinking
 clears converted views while retaining the uploaded sources.
+
+Hosted floor and reflected ceiling plans use the current IFC source at its
+saved placement. Choose a linked storey in **View properties → Linked models**
+if the level is ambiguous. The sheet canvas and hosted Main script previews
+use the same plan cutter. To compare an existing plan sheet in a script, run
+
+```ts
+documents.renderSheet(ctx, "M-101", { linkedModels: true });
+documents.renderSheet(ctx, "M-101", { linkedModels: false });
+```
+
+A previous upload and a hidden reference are excluded. When a source cannot
+be read, inspect the linked model status before printing. Hosted cuts use at
+most eight links, 150 MiB of visible IFC files and two concurrent requests.
+Section drawings and fabrication clearance checks use separate paths.
+
+A script that reads linked geometry (`reads: { linked: true }`) gets what the
+link's current version states, read from its converted file on each run:
+a room's number (IfcSpace `Name`), name (`LongName`), storey, occupancy and
+own outline, and a wall's, door's or window's name, type, `IsExternal`,
+thermal transmittance and solar heat gain. Nothing is kept between runs, so a
+link made before these were read needs no action. One thing does come from
+the conversion: the wall a door or window is cut into. A link converted
+before openings were kept reports the wall found round the opening in plan
+(`hostSource: "geometry"`). Choose **Upload a new version…** with the same
+IFC to convert it again; after that the file's own relation is used
+(`hostSource: "ifc"`). A whole property set is never handed to a script, only
+those values. A thermal transmittance is read only when the file's unit for it
+is the SI one, W/(m²·K).
+
+With managed IFC references, a signed-in assistant can use the built-in
+Web script on `/mcp`. Get examples with
+`bim_script_reference({topic:"ifc-placement"})`. Use a native model on Main.
+
+```js
+const target = {
+  model_id, branch: "main", script: { key: "host.ifc-placement", version: "1" },
+};
+await bim_check_output(target);
+const { references } = await bim_run_script(target);
+const link = references.find(r => r.referenceId === chosenReferenceId);
+const preview = await bim_run_script({
+  ...target,
+  values: {
+    referenceId: link.referenceId,
+    expectedVersionId: link.currentVersionId,
+    expectedReferenceRevision: link.referenceRevision,
+    ...link.adjustment, z: link.adjustment.z + 0.15,
+  },
+});
+```
+
+The example raises a selected link by 150 mm. Inputs are absolute XYZ
+translations in metres after rotation in degrees around the file's +Z axis.
+Show the person `preview.before` and `preview.after`. Only editors can request
+the change. Send `preview.apply_with.args` unchanged to `bim_apply_output` for
+approval. Refresh the model to check the result. Placement is shared across
+copies and persists through **Update file** on the same link. Check alignment
+again if the replacement has a different origin. To revert, preview the old
+values against the current link revision and request approval again.
 
 For personal storage, configure the linked-host encryption key. Under
 **Settings → Storage → Bring your own bucket**, connect a private AWS S3,
@@ -693,6 +787,13 @@ drawing without labels still works, and a text-only underlay can receive
 revised text. Check parser warnings for omitted or truncated content.
 References to other files in a CAD drawing are not opened.
 
+For hosted IFCs, the linked models panel can offer **Download source IFC**.
+Its `sourceIfcDownloadPath` uses the original upload, with the reference ID
+and selected version checked again on download. Switching versions or
+unlinking invalidates that menu link. The model's **Files** page retains its
+usual access to individual uploads. Source files keep their original coordinates.
+The viewer's Fragments endpoint serves converted geometry.
+
 For hosted IFCs, use `mutiny auth login --model "$MODEL" --links` to authorize
 immediate reference management on this model. Use `files put` first, then
 `mutiny files ifc-link "$FILE" --model "$MODEL"`. Supply `--reference "$REF"`
@@ -705,10 +806,33 @@ Use `updateIfc` with `adjustment: {x, y, z, rotationDeg}` in metres and degrees.
 Keep file access tokens outside the isolated script. Reference changes are
 shared host operations. Native drawing edits still go through approval.
 
+On hosted Main models, the core assistant can check linked IFC geometry
+with `bim_model_summary`, `ctx.model.linkedWalls()`, `ctx.model.linkedElements()`
+and clash reports. The host projects the current viewer fragments into
+axis-aligned bounds in model millimetres. Read `linked_note` for coverage.
+These bounds omit property sets, space boundaries and wall cuts. Verify
+actual clearances in the viewer. Missing, changed or oversized references
+leave the linked check unverified. The host accepts up to eight references,
+128 MiB of fragments and 50,000 indexed items in one read.
+
+An open proposal reads the same geometry from Main's links, for edits and
+reports alike. It may be made from Main or from another open proposal, as
+long as every copy up to Main is an open proposal. The assistant needs edit
+access to the proposal and current access to Main. A script declares
+`reads: { linked: true }` and needs no revisions copied by hand. Its preview
+returns `linked_revisions`, `apply_with.args` carries them, and
+`bim_apply_output` refuses and names the current revisions when a file,
+version or placement changed after the preview. The check runs again after
+the person approves. To hold a run to one registration, put the complete
+array from `branch-ifc-revisions` in `reads.linkedRevisions`. A private
+working copy, a copy below a closed or private one, and a CLI grant receive
+no projected geometry through this provider.
+
 A CLI file grant covers a single Main model. It permits downloads and, with
 edit access, immediate uploads shared with model readers. Each model edit still
 needs approval. Ordinary read, member, branch and assistant grants have no
-access to the file endpoints. Revoke access from **Connect an assistant**.
+access to the upload endpoints. For GLB and IFC download permissions,
+see Stored files. Revoke access from **Connect an assistant**.
 For a self-hosted server set `MUTINYBIM_SERVER` to its origin first.
 
 ```sh
@@ -802,8 +926,48 @@ default seccomp profile doesn't, so a plain `docker run` reports scripts off).
 Size the machine for the app (3 GB) plus about 1.2 GB per script running at
 once: 8 GB for the default two.
 
+Model creation stages and flushes the starter file before publishing a
+hard link on the same volume. Linux also syncs the staging and model
+directories. For local Windows development, Node cannot sync directory
+handles, so the app flushes the file again through its final name before
+marking the model ready. A failed flush leaves the reservation pending for
+retry. The Windows path does not guarantee directory metadata survives a
+power loss. Use a persistent Linux volume for the hosted server.
+
 The image starts as root only to give the mounted `/data` to its own user
 (`docker-entrypoint.sh`), then runs the app as that user.
+
+Before it listens, the server builds the sample starter (the Showcase) once
+and keeps a copy, so the first model made from it does not hold up other
+requests; the start-up log gives the time as `starterTemplatesMs` (several
+seconds; Fly's health check allows 30). The **Start from** cards on My models
+never build it: they show the levels and sheets the Showcase seed declares
+(`SHOWCASE_OUTLINE` in `@permitzip/bim-first-party/seed`, checked against the
+real build by `packages/bim-first-party/__tests__/showcase-outline.test.ts`).
+
+### Optional web host adapter
+
+A site operator can keep a trusted web integration across image upgrades.
+With `MUTINYBIM_WEB_HOST_SHA256` unset, the web server starts normally and
+ignores any adapter files. This setting applies only to the web process.
+
+1. Review a single, self-contained ES module. It must use only Node built-ins
+   and export `startWebAppV1({ createApp, config, options })`. Call the supplied
+   factory with the current config and the original options plus your providers.
+   Return the app or a promise for it. The server calls `listen()` and `close()`.
+2. Compute the lowercase SHA-256 digest of those exact bytes before copying
+   them. Store the module as `host-<digest>.mjs` at the root of the persistent
+   web data directory, readable only by the web service user.
+3. Set `MUTINYBIM_WEB_HOST_SHA256` to that digest in the operator environment,
+   independently of the data directory. Restart the web process and check
+   the integration through its ordinary signed-in workflow.
+
+The adapter runs with the full privileges of the web server. Treat it as
+server code. Never take a digest from a request, an upload or the data
+directory. The server checks a regular file of at most 64 MiB and loads
+only the verified bytes. A missing, changed or incompatible selection stops
+startup. Keep the previous file to roll back by restoring its digest.
+Disable the setting only when the ordinary app can safely run on its own.
 
 ### Fly.io
 
@@ -824,6 +988,174 @@ fly certs add app.mutinybim.com --app mutinybim-web
 Always pass `--ha=false`: a second machine would start with an empty volume.
 Operator commands run as the app's user:
 `fly ssh console --app mutinybim-web --user mutinybim -C "sh -c 'cd /app && HOME=/tmp MUTINYBIM_WEB_DATA=/data MUTINYBIM_WEB_ORIGIN=https://app.mutinybim.com npm run web:reset-password -- person@example.com'"`.
+
+### Diagnosing web timeouts
+
+The web process checks its own event loop once a second after it starts listening.
+If a tick runs at least two seconds late, look for `[mutinybim-web] event loop delayed`
+in the web logs. The warning appears **when the loop resumes**. Compare the interval
+ending at that timestamp with failed health checks and request timeouts.
+
+- `elapsedMs` is the whole interval between ticks. `delayMs` is the excess over one second.
+- `cpuMs` is process CPU time across threads for the interval. It can exceed elapsed time.
+- `rssMiB` and `heapUsedMiB` are resident memory and used JavaScript heap at recovery.
+
+Check machine CPU and memory charts alongside those readings. A delayed tick alone
+cannot identify a slow request or prove memory exhaustion. A process that never
+resumes cannot write this warning. Check machine exits and proxy errors too.
+
+### Render machine
+
+Presentation renders (`rendering.renderStill`, `rendering.renderFlythrough`)
+path trace on the CPU for up to 180 s. On the app's own shared-CPU machine a
+large one uses up its burst, Fly then throttles the whole machine, and the
+editor and everyone's scripts slow down with it. `fly.render.toml` is a
+second Fly app, `mutinybim-render`, that runs the same image with another
+command (`src/render-server.ts`): the same render job, on 8 dedicated
+processors, with no volume and nothing kept.
+
+- **What crosses.** The app sends the saved revision it renders (the
+  outside-reader projection, as JSON, gzipped) and the request; the render
+  machine sends back the file and its description. The Showcase is 4.6 MB of
+  JSON, 0.7 MB sent. The file is the same, byte for byte, as a render on the
+  app's machine.
+- **Who can reach it.** It has no public address: only a private (flycast)
+  one on the organization's network, and no `http_service`. Every request is
+  signed with HMAC-SHA-384 under the shared secret, which never crosses the
+  wire, and checked in constant time; every answer is signed back. Model data
+  stays on Fly's private network and is never logged.
+- **How much.** Two renders at once (as `MUTINYBIM_WEB_SCRIPT_RUNS`), four
+  threads each, two more waiting; any more are refused in words ("busy …
+  Render again in a minute"). A request takes at most 64 MB gzipped and
+  256 MB of JSON. A render ends by the 180 s the app allows, counted from
+  when the app asked.
+- **When idle.** Fly stops the machine when no request is open and starts it
+  on the next one, so it costs money only while it renders (plus its disk
+  while stopped). A cold start took 8.4 s to listen locally (2.3 s with the
+  TypeScript cache warm), plus Fly's start of a stopped machine; the app keeps
+  sending the same job for up to a minute meanwhile, and a long call answers
+  `pending` until the file is ready.
+- **Modeled parts.** The render job loads the solid geometry engine before
+  it takes the scene, and the render machine starts loading it as it starts
+  (its log says `solid geometry engine loaded in N ms`), so modeled parts are
+  traced from their solids, not their bounding boxes. If the engine can't
+  load, each render's warnings say so.
+- **When it can't be reached.** The render is refused in words, and nothing
+  renders on the app's machine: rendering there would load the very machine
+  the render machine exists to spare, and would hide an outage. Set
+  `MUTINYBIM_WEB_RENDER_FALLBACK=local` on `mutinybim-web` to render there
+  instead.
+
+From the repository root, once (no secret value is typed or shown):
+
+```bash
+fly apps create mutinybim-render
+fly ips allocate-v6 --private --app mutinybim-render        # http://mutinybim-render.flycast
+secret="$(openssl rand -hex 32)"
+fly secrets set --stage --app mutinybim-render MUTINYBIM_RENDER_SECRET="$secret"
+fly secrets set --stage --app mutinybim-web MUTINYBIM_WEB_RENDER_SECRET="$secret" MUTINYBIM_WEB_RENDER_URL=http://mutinybim-render.flycast
+unset secret
+```
+
+Then on every release, both apps from the same commit, the render machine
+first:
+
+```bash
+build="$(git rev-parse HEAD)"
+fly deploy . --config apps/mutinybim-web/fly.render.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --no-public-ips --build-arg MUTINYBIM_BUILD="$build"
+fly deploy . --config apps/mutinybim-web/fly.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --build-arg MUTINYBIM_BUILD="$build"
+fly ips list --app mutinybim-render                          # one private address, no public one
+fly logs --app mutinybim-web --no-tail | grep "renders"      # "render machine at mutinybim-render.flycast"
+fly logs --app mutinybim-render --no-tail | grep "solid geometry"   # "solid geometry engine loaded in N ms" once the machine has started
+```
+
+To rotate its secret with zero downtime, park the outgoing secret in
+`MUTINYBIM_RENDER_SECRET_PREVIOUS` on `mutinybim-render` first, then set the
+new `MUTINYBIM_RENDER_SECRET` on `mutinybim-render` (which accepts both keys
+and signs each reply with whichever matched), and finally set
+`MUTINYBIM_WEB_RENDER_SECRET` on `mutinybim-web`. To stop
+using it, `fly secrets unset --app mutinybim-web MUTINYBIM_WEB_RENDER_URL MUTINYBIM_WEB_RENDER_SECRET`:
+renders run on the app's machine again.
+
+### Script machine
+
+An outside assistant's scripts (`bim_run_script` previews, the run
+`bim_apply_output` repeats before it saves, clash and other check scripts,
+part previews and catalog lookups) run in [the sealed script box](#the-sealed-script-box).
+On the app's own shared-CPU machine a heavy one (a clash check across a large
+model) uses up the burst balance; Fly then throttles the whole machine, the
+editor slows down, and the next scripts run past their 30 s and stop.
+`fly.scripts.toml` is a third Fly app, `mutinybim-scripts`, that runs the same
+image with another command (`src/script-server.ts`): the same box, on two
+dedicated processors, with no volume and nothing kept.
+
+- **What crosses.** The app still decides who may run what, reads the model
+  and cuts the slice the script's manifest declares and the person may read.
+  It sends the script, its values and that slice, gzipped; nothing else in a
+  request is read (no limits, no flags). The script machine has no database,
+  no model files and no setting but its secret, so a script there can never
+  read more of a model than the app sent. It sends back the run's answer,
+  which the app checks again exactly as it checks its own box's: the result's
+  shape, then the kit's output parser. Applying, approvals and the model
+  server stay on the app.
+- **The same limits.** The box there is the box here: no network, nothing but
+  the request, nobody's user, 1 GB of JavaScript memory, 30 s, 2 MB of
+  output, set by the script machine itself. The 30 s stays wall-clock time,
+  as everywhere the runner contract holds; on dedicated processors that
+  never throttle, a script's 30 s is its own work rather than time lost
+  waiting for a throttled processor. CPU time stays capped too, at 45 s.
+- **Turns.** One run at a time per person and two at once
+  (`MUTINYBIM_WEB_SCRIPT_RUNS`) are still kept on the app, so a person's place
+  in line is the same wherever the box is. The script machine takes two at
+  once and two waiting (`MUTINYBIM_SCRIPT_RUNS`, `MUTINYBIM_SCRIPT_QUEUE`);
+  a run that can't get a turn within 30 s, and any past those, are refused in
+  words ("busy … Run the script again in a minute").
+- **Who can reach it.** No public address, only a private (flycast) one, and
+  no `http_service`. Every request is signed with HMAC-SHA-384 under the
+  shared secret, which never crosses the wire, and checked in constant time;
+  every answer is signed back and an unsigned one is never believed. Signed
+  texts start with the protocol's name, so a request signed for the render
+  machine is never taken here. Scripts and model data are never logged.
+- **When idle.** Fly stops the machine when no request is open and starts it
+  on the next one; the app keeps handing over the same run for up to a
+  minute meanwhile, and a retried send never runs twice. A run's status reads
+  stay open while it runs, so the proxy never stops it mid-run.
+- **When it can't be reached.** The script is refused in words, and nothing
+  runs on the app's machine: running there would load the very machine the
+  script machine exists to spare, and would hide an outage. Set
+  `MUTINYBIM_WEB_SCRIPT_FALLBACK=local` on `mutinybim-web` to run in its own
+  box instead.
+
+From the repository root, once (no secret value is typed or shown):
+
+```bash
+fly apps create mutinybim-scripts
+fly ips allocate-v6 --private --app mutinybim-scripts       # http://mutinybim-scripts.flycast
+secret="$(openssl rand -hex 32)"
+fly secrets set --stage --app mutinybim-scripts MUTINYBIM_SCRIPT_SECRET="$secret"
+fly secrets set --stage --app mutinybim-web MUTINYBIM_WEB_SCRIPT_SECRET="$secret" MUTINYBIM_WEB_SCRIPT_URL=http://mutinybim-scripts.flycast
+unset secret
+```
+
+Then on every release, all apps from the same commit, the script machine
+before the app:
+
+```bash
+build="$(git rev-parse HEAD)"
+fly deploy . --config apps/mutinybim-web/fly.scripts.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --no-public-ips --build-arg MUTINYBIM_BUILD="$build"
+fly deploy . --config apps/mutinybim-web/fly.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --build-arg MUTINYBIM_BUILD="$build"
+fly ips list --app mutinybim-scripts                         # one private address, no public one
+fly logs --app mutinybim-scripts --no-tail | grep "script box" # "the script box is sealed", else why it isn't
+fly logs --app mutinybim-web --no-tail | grep "scripts"      # "sealed, on the script machine at mutinybim-scripts.flycast"
+```
+
+To rotate its secret with zero downtime, park the outgoing secret in
+`MUTINYBIM_SCRIPT_SECRET_PREVIOUS` on `mutinybim-scripts` first, then set the
+new `MUTINYBIM_SCRIPT_SECRET` there (it takes both and signs each reply with
+whichever matched), then set `MUTINYBIM_WEB_SCRIPT_SECRET` on `mutinybim-web`,
+and finally unset the previous one. To stop using it,
+`fly secrets unset --app mutinybim-web MUTINYBIM_WEB_SCRIPT_URL MUTINYBIM_WEB_SCRIPT_SECRET`:
+scripts run in the app's own box again.
 
 ## Embedded storage backends
 
@@ -977,3 +1309,34 @@ context, a changed revision/copy, disconnection or a lost review watch closes
 the comparison. Before/After and Open in model do not apply a proposal or grant
 access to a private branch. Unsupported element kinds are withheld. This path
 does not enable the development proposal queue or its apply/rebase endpoints.
+
+### Export a saved sheet from the core script tools
+
+On Main, use `bim_script_reference({ example: "export-sheet-pdf" })`. The example
+prints Showcase M-101. For another sheet, set its number explicitly in the script.
+
+```ts
+documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } });
+```
+
+This writes one review PDF per request in **Files → Sheet PDFs**. Download it
+while signed in to the model. No revision or issue mark is added. For a script
+that edits the model, the export follows the approved save.
+
+For a saved sheet on an open proposal, run `branch-ifc-revisions` on Main
+first. With edit access to the proposal, use the complete revision array as
+`reads.linkedRevisions` on the branch. The proposal may be made from Main or
+from another open proposal. A read-only script can call
+`documents.renderSheet` or export a sheet PDF. The web assistant reads the
+saved proposal views, cuts Main's current IFC and keeps the PDF with the
+proposal. A pinned script may edit the model instead. Export the sheet in a
+separate script after the edit is saved. Other exports also require a
+separate script. Refresh the revisions if a file or placement changes: the
+refusal names the current ones.
+
+Plan and reflected ceiling plan viewports use the same authorized IFC cuts as
+the web plan renderer. A missing or ambiguous storey must be resolved before
+printing. Check the returned linked plan count and print notes. Section and 3D
+viewports print native geometry only. Keep the original sheet and linked
+sources for coordination. The legacy single-sheet pack tool stores a local
+file and does not use this route.

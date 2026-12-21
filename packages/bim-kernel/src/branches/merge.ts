@@ -22,15 +22,17 @@ import { mergedPhaseOrderProblem } from "../organization/phase-order";
 import { currentSchemaVersion, schemaSteps, schemaVersionOf } from "../schema-version/registry";
 import { draftElements } from "../store";
 import { treeNetwork } from "../tree-network";
-import type { DrawingItem, Viewport } from "../documents";
+import { MAX_VIEW_HIDDEN_ELEMENTS, type DrawingItem, type Viewport } from "../documents";
+import { viewVisibilitySchema } from "../view-visibility";
 import { noteText } from "../annotation/rich-text";
 import { textBlockFor } from "../annotation/text-note";
 import { parseStructuredBlockTable } from "../drawing/table-blocks";
-import { readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
+import { DEFAULT_BRANCH_APPROVALS, readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
 import type { ElementCoverage } from "../responsibility/types";
 import { danglingReferenceConflicts, mergeElementName } from "./merge-refs";
 export { mergeElementName } from "./merge-refs";
-import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeSideNames, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
+import { identifyMergeConflicts } from "./merge-conflict-summary";
+import { boundedConflict, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeSideNames, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
 
 const IGNORED_MERGE_KEYS = new Set(["version", "authoredRev"]);
 
@@ -112,6 +114,32 @@ function collectGraphCouplingConflictFields(
   return touched;
 }
 
+/** Only view visibility uses membership semantics. Keep the receiving order and append new hides. */
+function mergeHiddenIds(base: unknown = [], ours: unknown = [], theirs: unknown = []): string[] | null {
+  const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every(id => typeof id === "string");
+  if (!ids(base) || !ids(ours) || !ids(theirs)) return null;
+  const left = new Set(ours), right = new Set(theirs);
+  const merged = new Set([...left, ...right]);
+  // Revealing a previously hidden element on either side removes it from the result.
+  for (const id of base) if (!left.has(id) || !right.has(id)) merged.delete(id);
+  return merged.size <= MAX_VIEW_HIDDEN_ELEMENTS ? [...merged] : null;
+}
+
+/** Each linked model has one display override. Keep the existing field conflict for competing edits to one override. */
+function mergeReferenceDisplays(base: unknown = {}, ours: unknown = {}, theirs: unknown = {}): Record<string, unknown> | null {
+  if (!isPlainRecord(base) || !isPlainRecord(ours) || !isPlainRecord(theirs)) return null;
+  const result = new Map(Object.entries(ours));
+  for (const id of new Set([...Object.keys(base), ...Object.keys(theirs)])) {
+    const before = Object.hasOwn(base, id) ? base[id] : undefined;
+    const incoming = Object.hasOwn(theirs, id) ? theirs[id] : undefined;
+    if (sameValue(before, incoming)) continue;
+    if (!sameValue(result.get(id), before) && !sameValue(result.get(id), incoming)) return null;
+    if (incoming === undefined) result.delete(id);
+    else result.set(id, incoming);
+  }
+  return Object.fromEntries(result);
+}
+
 /**
  * Recursive field-level 3-way merge over plain objects (e.g. `element`, `element.values`, `element.props`).
  * Disjoint edits merge cleanly; conflicting edits on the same leaf path are collected into `conflicts`.
@@ -124,6 +152,7 @@ function mergeObjectThreeWay(
   conflicts: MergeFieldConflict[],
   skipIgnoredTopLevel: boolean,
   derivedKeys?: ReadonlySet<string>,
+  viewProps = false,
 ): Record<string, unknown> {
   const keys = new Set<string>([...Object.keys(baseObj), ...Object.keys(oursObj), ...Object.keys(theirsObj)]);
   const out: Record<string, unknown> = {};
@@ -153,6 +182,25 @@ function mergeObjectThreeWay(
     }
     if (sameValue(ov, tv)) {
       if (oHas) out[key] = ov;
+      continue;
+    }
+    if (viewProps && key === "hiddenElementIds") {
+      const ids = mergeHiddenIds(bv, ov, tv);
+      if (ids) {
+        if (ids.length) out[key] = ids;
+        continue;
+      }
+    }
+    if (viewProps && key === "references") {
+      const references = mergeReferenceDisplays(bv, ov, tv);
+      if (references) {
+        out[key] = references;
+        continue;
+      }
+    }
+    if (skipIgnoredTopLevel && baseObj.kind === "view" && key === "props" &&
+        (bv === undefined || isPlainRecord(bv)) && isPlainRecord(ov) && isPlainRecord(tv)) {
+      out[key] = mergeObjectThreeWay(bv ?? {}, ov, tv, path, conflicts, false, undefined, true);
       continue;
     }
     // Both sides changed this key differently — recurse into nested plain maps (`values`, `props`, `fields`)
@@ -751,7 +799,7 @@ export function threeWayMerge(
     removeConnections: merged.remove,
     alreadyOnMain,
     ...(autoMerged.length > 0 ? { autoMerged } : {}),
-    conflicts,
+    conflicts: identifyMergeConflicts(conflicts.map(boundedConflict), (id) => branch(id) ?? main(id) ?? base(id)),
   };
 }
 
@@ -823,6 +871,14 @@ export function resolveMergeConflicts(
     const ours = main(conflict.elementId);
     const theirs = branch(conflict.elementId);
 
+    const invalidVisibility = (props: unknown) => {
+      if (props === undefined || viewVisibilitySchema.safeParse(props).success) return false;
+      remainingConflicts.push({
+        ...conflict,
+        words: `View ${conflict.elementId} needs valid linked display settings and at most ${MAX_VIEW_HIDDEN_ELEMENTS} hidden element IDs. Correct the custom choice or keep one side.`,
+      });
+      return true;
+    };
     const whole = resList.find((r) => !r.field);
     if (whole) {
       if (whole.choose === "ours") {
@@ -831,6 +887,7 @@ export function resolveMergeConflicts(
         writes.push({ elementId: conflict.elementId, record: theirs });
       } else if (whole.choose === "custom") {
         const record = (whole.value ?? null) as BimElement | null;
+        if (record?.kind === "view" && invalidVisibility(record.props)) continue;
         if (conflict.kind === "duplicate_document" && record !== null) {
           // A whole-record replacement must identify the same document. Reject
           // incomplete edits before the overlap check reads a name or frame.
@@ -878,6 +935,7 @@ export function resolveMergeConflicts(
         merged = setFieldAtPath(merged, fc.path, chosen);
       }
       if (unresolvedFields.length === 0) {
+        if (merged.kind === "view" && resList.some(r => r.choose === "custom") && invalidVisibility(merged.props)) continue;
         autoMerged.push(conflict.elementId);
         writes.push({ elementId: conflict.elementId, record: merged as unknown as BimElement });
       } else {
@@ -940,7 +998,7 @@ export function resolveMergeConflicts(
     removeConnections: initial.removeConnections,
     alreadyOnMain,
     ...(autoMerged.length > 0 ? { autoMerged } : {}),
-    conflicts: remainingConflicts,
+    conflicts: identifyMergeConflicts(remainingConflicts.map(boundedConflict), (id) => branch(id) ?? main(id) ?? base(id)),
   };
 }
 
@@ -987,6 +1045,7 @@ const MODEL_SETTINGS_KEYS = [
   "requirementsSources",
   "strictProvenance",
   "unitSystem",
+  "branchApprovals",
 ] as const;
 
 type ModelSettingsKey = (typeof MODEL_SETTINGS_KEYS)[number];
@@ -997,6 +1056,7 @@ function normalizeSettingValue(settings: ModelSettings, key: ModelSettingsKey): 
   const raw = settings[key];
   if (key === "unitSystem") return raw ?? "imperial";
   if (key === "strictProvenance") return raw ?? false;
+  if (key === "branchApprovals") return raw ?? DEFAULT_BRANCH_APPROVALS;
   return raw;
 }
 
@@ -1034,6 +1094,9 @@ export function threeWayMergeSettings(
   const conflictFields: MergeFieldConflict[] = [];
 
   for (const key of MODEL_SETTINGS_KEYS) {
+    // The target owns its approval policy. A branch snapshot may predate
+    // revocation on Main and must never carry permission through a merge.
+    if (key === "branchApprovals") continue;
     const bNorm = normalizeSettingValue(base, key);
     const oNorm = normalizeSettingValue(ours, key);
     const tNorm = normalizeSettingValue(theirs, key);
@@ -1093,14 +1156,14 @@ export function threeWayMergeSettings(
 
   const conflict: MergeConflict | null =
     conflictFields.length > 0
-      ? {
+      ? boundedConflict<MergeConflict>({
           elementId: MODEL_SETTINGS_MERGE_ID,
           kind: "both_modified",
           fields: conflictFields,
           words: sides
             ? `${sides.receiving} and ${sides.incoming} both changed model settings (${conflictFields.map((f) => f.path).join(", ")}), differently. Resolve ${MODEL_SETTINGS_MERGE_ID} with "ours" to keep the settings on ${sides.receiving}, "theirs" to take those on ${sides.incoming}, or "custom", ${PREVIEW_AGAIN}.`
             : `Main and this branch both changed model settings (${conflictFields.map((f) => f.path).join(", ")}), differently. Reconcile them on the branch, then propose again.`,
-        }
+        })
       : null;
 
   if (conflict) {
@@ -1118,6 +1181,13 @@ export function threeWayMergeSettings(
   };
 }
 
+/** `model` with the stored records already in place: the landing's starting point (they stay touched, so they are written and derived). */
+function withStoredRecords(model: ModelState, writes: readonly MergeWrite[], stored: ReadonlySet<ElementId>): ModelState {
+  const elements = draftElements(model.elements);
+  for (const w of writes) if (w.record !== null && stored.has(w.elementId)) elements[w.elementId] = w.record;
+  return { ...model, elements };
+}
+
 /** Deterministic approval digest for a branch's `ModelSettings` change. */
 export function settingsDeltaDigest(baseRevision: number, settings: ModelSettings): string {
   return sha256HexOf(canonicalize({ baseRevision, settings: readModelSettings(settings), v: 1 }));
@@ -1128,12 +1198,20 @@ export function settingsDeltaDigest(baseRevision: number, settings: ModelSetting
  * replace Main's (or remove them), and the branch's connections are made and
  * cut. Every element written is read from Main first, so the commit's read
  * set refuses it when Main moved on underneath.
+ *
+ * `asStored` names writes the receiving line already stores exactly as written
+ * (a rebase carrying a branch's own record that Main never changed; never a
+ * removal). The landing starts from Main with those records in place, so the
+ * edit gates read them as stored records: a value they already carried
+ * round-trips, they are derived like any write, and an issue they already
+ * have stays open instead of refusing. They are not read from Main.
  */
 export function landMergePart(
   main: ModelState,
   writes: readonly MergeWrite[],
   connections: { readonly add: readonly Connection[]; readonly remove: readonly Connection[] } = { add: [], remove: [] },
   settings?: ModelSettings,
+  asStored: readonly ElementId[] = [],
 ): ExecuteResult {
   const nextSettings = settings !== undefined ? readModelSettings(settings) : undefined;
   const settingsChanged = nextSettings !== undefined && changedSettingsKeys(main.settings, nextSettings).length > 0;
@@ -1164,12 +1242,19 @@ export function landMergePart(
     return finish(reader, working, [], [], () => [], {});
   }
 
-  const workingBase: ModelState = settingsChanged && nextSettings !== undefined ? { ...main, settings: nextSettings } : main;
+  const settled: ModelState = settingsChanged && nextSettings !== undefined ? { ...main, settings: nextSettings } : main;
+  const recorded = asStored.length > 0 ? new Set(writes.filter((w) => w.record !== null).map((w) => w.elementId)) : null;
+  const stored = new Set(recorded ? asStored.filter((id) => recorded.has(id)) : []);
+  const workingBase = stored.size > 0 ? withStoredRecords(settled, writes, stored) : settled;
   const reader = new TrackedReader(workingBase);
   const working = draftElements(workingBase.elements);
   const touched: ElementId[] = [];
   const removed: ElementId[] = [];
   for (const w of writes) {
+    if (stored.has(w.elementId)) {
+      touched.push(w.elementId);
+      continue;
+    }
     const current = reader.find(w.elementId);
     if (w.record === null) {
       if (current) {
@@ -1186,9 +1271,10 @@ export function landMergePart(
     removedIds: removed,
     removedConnections: connections.remove.filter((c) => live.has(c.id)),
     addedConnections: connections.add.filter((c) => !live.has(c.id)),
+    ...(stored.size > 0 ? { storedIds: [...stored] } : {}),
   });
   if (!landed.ok) return landed;
-  const phase = mergedPhaseOrderProblem(main, landed.model, [...touched, ...removed]);
+  const phase = mergedPhaseOrderProblem(stored.size > 0 ? workingBase : main, landed.model, [...touched, ...removed]);
   if (phase) return { ok: false, error: { code: "invalid_value", message: `This merge would leave an invalid phase order. ${phase.message} Change the element's phases or their order, then merge again.`, elementIds: [phase.id] } };
   return landed;
 }

@@ -194,7 +194,7 @@ describe("Wave 9 #837 — compact & multi-sheet SLD for 55-node multifamily serv
 
   it("recognizes meter stacks as horizontal buses in electricalDiagramGraph, oneLineSpecFromModel, and evaluateDiagram", () => {
     const ms4 = withPackSet(ALL, () => builtinPartType("builtin:meter-stack-4gang-208@1"));
-    const unitPanel = withPackSet(ALL, () => builtinPartType("builtin:panelboard-125-208-1ph@2"));
+    const unitPanel = withPackSet(ALL, () => builtinPartType("builtin:panelboard-125-208-1ph@3"));
     expect(ms4).toBeDefined();
     expect(unitPanel).toBeDefined();
 
@@ -560,7 +560,7 @@ describe("Wave 9 #837 — multi-primitive cabinet geometry & 4-gang / 6-gang met
       },
       {
         // Version 2 mounts by the bottom of the enclosure (panel-mounting-v2.test.ts).
-        id: "builtin:panelboard-225-480@2",
+        id: "builtin:panelboard-225-480@3",
         expectedOrig: { min: [-10 * IN, 0, 0], max: [10 * IN, 5.75 * IN, 60 * IN] },
         minPrimitives: 7,
       },

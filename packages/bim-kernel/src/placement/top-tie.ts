@@ -65,13 +65,28 @@ export function tiedHeightMm(p: TopTiePlacement, elevation: (levelId: ElementId)
   return height >= MIN_TIED_HEIGHT_MM ? height : null;
 }
 
-/** Resolved vertical span (world mm) of a column: honours `topLevelId` + `topOffsetMm`, `height`, vertical line placement, or fallback storey height. */
-export function columnVerticalSpan(
-  elements: Elements,
-  el: Column,
-  fallbackFloorMm: number,
-  defaultHeightMm = 10 * 304.8,
-): { readonly baseZMm: number; readonly topZMm: number; readonly heightMm: number; readonly topLevelId: ElementId | null } {
+export interface ColumnSpan {
+  readonly baseZMm: number;
+  readonly topZMm: number;
+  readonly heightMm: number;
+  readonly topLevelId: ElementId | null;
+}
+
+/** Drawing callers may supply a presentation height when no top can be resolved. */
+export function columnVerticalSpan(elements: Elements, el: Column, fallbackFloorMm: number, defaultHeightMm = 10 * 304.8): ColumnSpan {
+  const { baseZMm, span } = columnSpanOf(elements, el, fallbackFloorMm);
+  return span ?? { baseZMm, topZMm: baseZMm + defaultHeightMm, heightMm: defaultHeightMm, topLevelId: null };
+}
+
+/** Physical checks cannot infer a top from a viewer's default storey height. */
+export function resolvedColumnSpan(elements: Elements, el: Column, fallbackFloorMm: number): ColumnSpan | null {
+  const p = el.placement;
+  if (p && elements[p.levelId]?.kind !== "level") return null;
+  if (p && (p.kind === "point" || p.kind === "line") && p.topLevelId !== undefined && elements[p.topLevelId]?.kind !== "level") return null;
+  return columnSpanOf(elements, el, fallbackFloorMm).span;
+}
+
+function columnSpanOf(elements: Elements, el: Column, fallbackFloorMm: number): { baseZMm: number; span: ColumnSpan | null } {
   const p = el.placement;
   const baseLevel = p ? elements[p.levelId] : undefined;
   const levelZ = baseLevel?.kind === "level" ? baseLevel.elevationMm : fallbackFloorMm;
@@ -82,15 +97,15 @@ export function columnVerticalSpan(
     const topLvl = elements[p.topLevelId];
     if (topLvl?.kind === "level") {
       const topZMm = topLvl.elevationMm + (p.topOffsetMm ?? 0);
-      if (topZMm > baseZMm) return { baseZMm, topZMm, heightMm: topZMm - baseZMm, topLevelId: topLvl.id };
+      if (topZMm > baseZMm) return { baseZMm, span: { baseZMm, topZMm, heightMm: topZMm - baseZMm, topLevelId: topLvl.id } };
     }
   }
   if (typeof el.height === "number" && Number.isFinite(el.height) && el.height > 0) {
-    return { baseZMm, topZMm: baseZMm + el.height, heightMm: el.height, topLevelId: null };
+    return { baseZMm, span: { baseZMm, topZMm: baseZMm + el.height, heightMm: el.height, topLevelId: null } };
   }
   if (p?.kind === "line") {
     const lineTop = levelZ + Math.max(p.startOffsetMm, p.endOffsetMm);
-    if (lineTop > baseZMm) return { baseZMm, topZMm: lineTop, heightMm: lineTop - baseZMm, topLevelId: null };
+    if (lineTop > baseZMm) return { baseZMm, span: { baseZMm, topZMm: lineTop, heightMm: lineTop - baseZMm, topLevelId: null } };
   }
   const searchAbove = Math.max(levelZ, baseZMm);
   let nextLevel: Level | null = null;
@@ -98,9 +113,9 @@ export function columnVerticalSpan(
     if (l.elevationMm > searchAbove + 1 && (!nextLevel || l.elevationMm < nextLevel.elevationMm)) nextLevel = l;
   }
   if (nextLevel) {
-    return { baseZMm, topZMm: nextLevel.elevationMm, heightMm: nextLevel.elevationMm - baseZMm, topLevelId: nextLevel.id };
+    return { baseZMm, span: { baseZMm, topZMm: nextLevel.elevationMm, heightMm: nextLevel.elevationMm - baseZMm, topLevelId: nextLevel.id } };
   }
-  return { baseZMm, topZMm: baseZMm + defaultHeightMm, heightMm: defaultHeightMm, topLevelId: null };
+  return { baseZMm, span: null };
 }
 
 /** A level's elevation in `elements`, or null when it isn't a level. */

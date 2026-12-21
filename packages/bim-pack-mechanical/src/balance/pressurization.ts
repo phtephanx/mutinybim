@@ -1,4 +1,4 @@
-import { qty, to, type Quantity } from "@permitzip/bim-units";
+import { qty, to, type Quantity, type UnitFor } from "@permitzip/bim-units";
 import {
   AIR_ZONE_PARAMS,
   EXHAUST_CFM_PARAMS,
@@ -370,18 +370,18 @@ function subtotalsOf(b: QuantityBalance<"flow_air">): PressurizationSubtotals | 
   return { exhaust: exhaust as Quantity<"flow_air">, makeupAir: makeupAir as Quantity<"flow_air">, outdoorAir: outdoorAir as Quantity<"flow_air"> };
 }
 
-function setText(b: QuantityBalance<"flow_air">, state: PressureState | null, target: PressureTargetResolution | null, meets: boolean | null): string {
+export function pressureBalanceText(b: QuantityBalance<"flow_air">, state: PressureState | null, target: PressureTargetResolution | null, meets: boolean | null, units?: { readonly flow: UnitFor<"flow_air">; readonly word: string }): string {
   if (b.status !== "complete") return `No net yet: ${b.missing.map((m) => m.reason).join(" ")}`;
   if (b.contributors.length === 0) return "Nothing moves air in or out here yet.";
   const t = target ? ` (target ${target.target}, ${meets ? "met" : "NOT met"})` : "";
-  return `net ${signedCfm(cfmOf(b.net))} cfm: ${state}${t}`;
+  return `net ${signedCfm(to(b.net, units?.flow ?? "cfm"))} ${units?.word ?? "cfm"}: ${state}${t}`;
 }
 
 function makeSet(id: string, name: string, contributors: readonly BalanceContributor<"flow_air">[], tolerance: QuantityBalanceTolerance<"flow_air">, target: PressureTargetResolution | null): PressurizationSet {
   const balance = balanceOf("flow_air", contributors, tolerance);
   const state = stateOf(balance);
   const meetsTarget = state === null || target === null || balance.contributors.length === 0 ? null : state === target.target;
-  return { id, name, balance, subtotals: subtotalsOf(balance), state, target, meetsTarget, text: setText(balance, state, target, meetsTarget) };
+  return { id, name, balance, subtotals: subtotalsOf(balance), state, target, meetsTarget, text: pressureBalanceText(balance, state, target, meetsTarget) };
 }
 
 function zoneTarget(elements: Elements, zone: Zone, source: PressureTargetSource | null): PressureTargetResolution | null {
@@ -518,4 +518,15 @@ export function pressurizationScopeZones(elements: Elements, report: Pressurizat
   const ids = new Set<ElementId>();
   for (const s of spacesOnLevel(elements, scope.levelId)) for (const z of zonesOfSpace(elements, s.id)) ids.add(z.id);
   return { zones: report.zones.filter((z) => ids.has(z.zoneId)), showBuilding: false };
+}
+
+/** Select the same air movers and load lines for a calculation and its sheet block. */
+export function pressurizationScopeRows(elements: Elements, report: PressurizationReport, scope: PressurizationScope) {
+  const selection = pressurizationScopeZones(elements, report, scope);
+  if (selection.showBuilding) return { ...selection, rows: report.contributors, heat: report.heat, empty: report.empty };
+  const zoneIds = new Set(selection.zones.map((z) => z.zoneId));
+  const rows = report.contributors.filter((c) => c.zoneIds.some((id) => zoneIds.has(id)));
+  const partIds = new Set(rows.map((c) => c.partId));
+  const empty = rows.length > 0 ? null : scope.kind === "zone" ? "This zone has nothing that moves air in or out yet." : "No zones on this level move air in or out yet.";
+  return { ...selection, rows, empty, heat: report.heat.filter((h) => partIds.has(h.partId)) };
 }

@@ -42,7 +42,8 @@ export interface SheetDiffViewerProps {
   readonly focusRequest?: { readonly elementId: string; readonly nonce: number } | null
   /** Live pixel width of the docked right-hand `]` rail so the diff viewer stops flush at its edge. */
   readonly rightInsetPx?: number
-  readonly onClose: () => void
+  readonly onClose?: () => void
+  readonly closeLabel?: string
   readonly onOpenSheet?: (sheetId: string) => void
 }
 
@@ -69,6 +70,36 @@ const MODES: readonly { readonly id: SheetDiffMode; readonly label: string }[] =
 
 const SPREAD_GAP_MM = 24
 
+type CalloutBox = { x0: number; y0: number; x1: number; y1: number }
+
+// Scan the free vertical spans in this label's column. The highlighted box
+// itself is occupied, so the closest fit is always above or below it.
+function placeLabel(box: CalloutBox, x: number, width: number, height: number, gap: number, paperHeight: number, occupied: CalloutBox[]): number {
+  let above: number | undefined
+  let below = 1
+  for (const other of occupied) {
+    if (x >= other.x1 + gap || x + width <= other.x0 - gap) continue
+    const lastTop = other.y0 - gap - height
+    if (below <= lastTop) {
+      if (other.y0 > box.y0) break
+      above = lastTop
+    }
+    below = Math.max(below, other.y1 + gap)
+  }
+
+  const fitsBelow = below + height <= paperHeight - 1
+  let y = below
+  if (above !== undefined && (!fitsBelow || box.y0 - above - height <= below - box.y1)) {
+    y = above
+  } else if (!fitsBelow) {
+    // Keep the label on paper even when the entire column is occupied.
+    y = Math.max(1, Math.min(box.y0 - gap - height, paperHeight - height - 1))
+  }
+  const index = occupied.findIndex((other) => other.y0 > y)
+  occupied.splice(index < 0 ? occupied.length : index, 0, { x0: x, y0: y, x1: x + width, y1: y + height })
+  return y
+}
+
 export function SheetDiffViewer({
   sheet,
   beforeModel,
@@ -80,6 +111,7 @@ export function SheetDiffViewer({
   focusRequest,
   rightInsetPx = 0,
   onClose,
+  closeLabel = 'Back to model',
   onOpenSheet,
 }: SheetDiffViewerProps) {
   const [internalMode, setInternalMode] = useState<SheetDiffMode>('overlay')
@@ -237,7 +269,12 @@ export function SheetDiffViewer({
     const padX = 6 / pxPerMm
     const pillH = 18 / pxPerMm
     const gap = 3 / pxPerMm
-    const placedPills: { x0: number; y0: number; x1: number; y1: number }[] = []
+    const callouts = visibleHighlights.map((highlight) => {
+      const { min, max } = highlight
+      const box = { x0: min.x, y0: min.y, x1: Math.max(min.x + 4, max.x), y1: Math.max(min.y + 4, max.y) }
+      return { highlight, box }
+    })
+    const occupied = callouts.map(({ box }) => box).sort((a, b) => a.y0 - b.y0)
 
     return (
       <svg
@@ -245,10 +282,8 @@ export function SheetDiffViewer({
         className="pointer-events-none absolute inset-0 h-full w-full"
         aria-label="Sheet change callouts"
       >
-        {visibleHighlights.map((h, i) => {
+        {callouts.map(({ highlight: h, box }, i) => {
           const { stroke, fill } = highlightColor(h.status)
-          const w = Math.max(4, h.max.x - h.min.x)
-          const hh = Math.max(4, h.max.y - h.min.y)
           const prefix = h.status === 'added' ? '+' : h.status === 'removed' ? '−' : '~'
           const pillText = `${prefix} ${h.label}`
           const pillW = Math.min(
@@ -256,23 +291,15 @@ export function SheetDiffViewer({
             Math.max(fs * 3.5, pillText.length * fs * 0.64 + padX * 2),
           )
           const pillX = Math.max(1, Math.min(paper.x - pillW - 1, h.min.x))
-          let pillY = Math.max(1, h.min.y - pillH - gap)
-          for (let tries = 0; tries < 6; tries++) {
-            const overlaps = placedPills.some(
-              (p) => pillX < p.x1 + gap && pillX + pillW > p.x0 - gap && pillY < p.y1 + gap && pillY + pillH > p.y0 - gap,
-            )
-            if (!overlaps) break
-            pillY = Math.max(1, pillY - pillH - gap)
-          }
-          placedPills.push({ x0: pillX, y0: pillY, x1: pillX + pillW, y1: pillY + pillH })
+          const pillY = placeLabel(box, pillX, pillW, pillH, gap, paper.y, occupied)
 
           return (
             <g key={`${h.elementId}-${h.viewportId ?? i}`}>
               <rect
                 x={h.min.x}
                 y={h.min.y}
-                width={w}
-                height={hh}
+                width={box.x1 - box.x0}
+                height={box.y1 - box.y0}
                 fill={fill}
                 stroke={stroke}
                 strokeWidth={sw}
@@ -315,18 +342,15 @@ export function SheetDiffViewer({
     >
       {/* Top toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-background px-3 py-2 text-xs shadow-xs">
-        <div className="flex min-w-0 max-w-full flex-1 items-center gap-2 overflow-hidden">
+        <div className="flex min-w-0 max-w-full flex-1 basis-40 items-center gap-2 overflow-hidden">
           <Badge variant="secondary" className="shrink-0 font-mono">
             {sheet.number}
           </Badge>
-          <span className="min-w-0 truncate font-medium">{sheet.name}</span>
-          <span className="hidden shrink-0 text-muted-foreground xl:inline">
-            ({baseLabel} → {targetLabel})
-          </span>
+          <span title={sheet.name} className="min-w-0 truncate font-medium">{sheet.name}</span>
         </div>
 
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-          <div className="flex items-center gap-1" role="group" aria-label="Sheet comparison mode">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Sheet comparison mode">
             {MODES.map((m) => (
               <Button
                 key={m.id}
@@ -412,10 +436,10 @@ export function SheetDiffViewer({
             </Button>
           ) : null}
 
-          <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onClose} data-testid="sheet-diff-close">
+          {onClose && <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onClose} data-testid="sheet-diff-close">
             <X className="mr-1 size-3" aria-hidden />
-            Back to model
-          </Button>
+            {closeLabel}
+          </Button>}
         </div>
       </div>
 

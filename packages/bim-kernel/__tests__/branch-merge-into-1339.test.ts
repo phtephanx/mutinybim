@@ -294,6 +294,35 @@ describe("history graph: parent lanes and branch-to-branch merges (#1339)", () =
     expect(graph.nodes.find(n => n.id === "A@10")?.isMergeCommit).toBe(true);
   });
 
+  test("orders nested landings above their exact sources even when the source revision is larger", () => {
+    const graph = buildHistoryGraph({
+      mainModelId: "m", mainHead: 6, mainCommits: [summarizeChangeset(landing(6, "m~A", 7), "main")],
+      branches: [ref("A", 5), ref("B", 6, "A")],
+      branchCommits: {
+        A: [summarizeChangeset(edit(6, "A"), "A"), summarizeChangeset(landing(7, "m~B", 12), "A")],
+        B: [summarizeChangeset(edit(12, "B"), "B"), summarizeChangeset(edit(13, "B"), "B")],
+      },
+      versions: [],
+    });
+    expect(graph.edges.filter(e => e.kind === "merge").map(e => e.id).sort()).toEqual(["merge:A@7->main@6", "merge:B@12->A@7"]);
+    for (const edge of graph.edges) {
+      expect(edge.fromRow).toBeGreaterThan(edge.toRow);
+      expect(graph.nodes[edge.fromRow]?.id).toBe(edge.fromNodeId);
+      expect(graph.nodes[edge.toRow]?.id).toBe(edge.toNodeId);
+    }
+  });
+
+  test("neither merged state nor a later edit proves a merge endpoint", () => {
+    const graph = buildHistoryGraph({
+      mainModelId: "m", mainHead: 7, mainCommits: [summarizeChangeset(edit(6, "main"), "main"), summarizeChangeset(landing(7, "m~B"), "main")],
+      branches: [{ ...ref("A", 5), state: "merged" }, ref("B", 5)],
+      branchCommits: { A: [summarizeChangeset(edit(6, "A"), "A")], B: [summarizeChangeset(edit(8, "B"), "B")] },
+      versions: [],
+    });
+    expect(graph.edges.filter(e => e.kind === "merge")).toEqual([]);
+    expect(graph.nodes.find(n => n.id === "main@7")?.isMergeCommit).toBe(true);
+  });
+
   test("a rebase on a branch's own lane is not a merge commit", () => {
     const graph = buildHistoryGraph({ mainModelId: "m", mainHead: 5, mainCommits: [], branches: [ref("A", 5)], branchCommits: { A: [summarizeChangeset(landing(6, "m~A"), "A")] }, versions: [] });
     expect(graph.nodes.find((n) => n.id === "A@6")?.isMergeCommit).toBeUndefined();

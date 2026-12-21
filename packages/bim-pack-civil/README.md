@@ -68,6 +68,24 @@ the same quantity and adds a cell-size error this overlay does not. The code com
 Only the ground **both** surfaces cover is in the volume. Ground only one of them covers is
 reported as no overlap and adds nothing. A vertical face has no plan area and adds nothing.
 
+**Worked example: partial overlap.** Two synthetic 10 ft × 10 ft pads, both flat. The existing
+pad covers x = 0 to 10 ft, the proposed pad covers x = 5 to 15 ft, both cover y = 0 to 10 ft,
+and the proposed pad is 1 ft higher.
+
+| Quantity | Value | Why |
+| --- | --- | --- |
+| Existing area | 100 ft² | 10 ft × 10 ft |
+| Proposed area | 100 ft² | 10 ft × 10 ft |
+| Overlap area | 50 ft² | the strip x = 5 to 10 ft, 5 ft × 10 ft |
+| Fill | 50 ft³ | 50 ft² × 1 ft |
+| Cut | 0 ft³ | the proposed pad is nowhere below the existing one |
+
+Fill is 50 ft³, not the 100 ft³ of a whole pad. The other half of each pad has ground from only
+one surface, so there is no height difference to measure there. It is left out of the volume. It
+is not measured as zero depth. Check the reported overlap area against the area you meant to
+grade before you use the volume. The test `counts only the overlap, not either surface's full
+area` in `__tests__/c5v-landxml-cutfill.test.ts` holds these numbers.
+
 **Licensed review is pending.** This calculation is not for a permit set or a bid until a
 licensed civil engineer has reviewed it. Issue
 [#44](https://github.com/permitzip/mutinybim/issues/44) carries the `needs licensed review`

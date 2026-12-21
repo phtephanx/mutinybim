@@ -5,6 +5,7 @@ import { ContainerScriptRunner } from "@permitzip/bim-script-runner/container";
 import { CONTAINER_RUNS_WHERE, createLocalHost, LOCAL_RUNS_WHERE, type LocalHost, type LocalHostOptions } from "./local/host";
 import { installLocalOptInAddOns } from "./local/opt-in";
 import { remoteModelServer, startInMemoryModelServer, type LocalModelServer } from "./local/model-server";
+import { renderServiceRenderer } from "./render/service";
 import { LOCAL_SCHEMAS } from "./schemas";
 import { createBimToolServer, familySlug, TOOL_FAMILIES, type BimToolPack } from "./server";
 import { serveHttp, serveStdio } from "./transports";
@@ -20,6 +21,8 @@ import { serveHttp, serveStdio } from "./transports";
  *   mutinybim-mcp --read-only                      reads and previews only
  *   mutinybim-mcp --no-scripts                     scripts refused
  *   mutinybim-mcp --runner container               each script in a fresh sealed Docker container (no network)
+ *   MUTINYBIM_RENDER_SECRET=… mutinybim-mcp --render-url http://127.0.0.1:3200
+ *                                                  presentation renders on a render machine (its secret from the environment)
  *   mutinybim-mcp --packs drafting,electrical       [DEPRECATED] the core plus those legacy tool families from the start
  *   mutinybim-mcp --packs all --files ./mutinybim-files
  *                                                  [DEPRECATED] the core plus every legacy add-on tool family; prefer @permitzip/bim-script
@@ -46,10 +49,12 @@ export interface CliOptions {
   readonly packs: "none" | "all" | readonly string[];
   /** Where printed sheets, issued sets and saved pictures are written. */
   readonly files: string;
+  /** A render machine for presentation renders (its secret: MUTINYBIM_RENDER_SECRET); null renders on this computer. */
+  readonly renderUrl: string | null;
 }
 
 export const USAGE =
-  "usage: mutinybim-mcp [--http [--port 3333] [--host 127.0.0.1]] [--model-server ws://host:port/sync] [--model <id> ...] [--approve ask|auto] [--read-only] [--no-scripts] [--runner local|container [--runner-image <tag>]] [--packs none|all|<family,…>] [--files <dir>]";
+  "usage: mutinybim-mcp [--http [--port 3333] [--host 127.0.0.1]] [--model-server ws://host:port/sync] [--model <id> ...] [--approve ask|auto] [--read-only] [--no-scripts] [--runner local|container [--runner-image <tag>]] [--packs none|all|<family,…>] [--files <dir>] [--render-url <url>]";
 
 export function parseArgs(argv: readonly string[]): CliOptions | { readonly error: string } {
   let transport: CliOptions["transport"] = "stdio";
@@ -64,6 +69,7 @@ export function parseArgs(argv: readonly string[]): CliOptions | { readonly erro
   let runnerImage: string | null = null;
   let packs: CliOptions["packs"] = "none";
   let files = "mutinybim-files";
+  let renderUrl: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => {
@@ -99,6 +105,7 @@ export function parseArgs(argv: readonly string[]): CliOptions | { readonly erro
           packs = names.map((n) => familySlug(n) ?? n);
         }
       } else if (arg === "--files") files = value();
+      else if (arg === "--render-url") renderUrl = value();
       else return { error: `Unknown option ${arg}. ${USAGE}` };
     } catch (err) {
       return { error: `${err instanceof Error ? err.message : String(err)} ${USAGE}` };
@@ -106,7 +113,7 @@ export function parseArgs(argv: readonly string[]): CliOptions | { readonly erro
   }
   if (!Number.isInteger(port) || port < 0 || port > 65535) return { error: `--port is a port number. ${USAGE}` };
   if (runnerImage !== null && runner !== "container") return { error: `--runner-image needs --runner container. ${USAGE}` };
-  return { transport, port, host, modelServer, models: models.length > 0 ? models : ["demo"], approve, readOnly, scripts, runner, runnerImage, packs, files };
+  return { transport, port, host, modelServer, models: models.length > 0 ? models : ["demo"], approve, readOnly, scripts, runner, runnerImage, packs, files, renderUrl };
 }
 
 /** An empty model with one level, so a first script has somewhere to put things. */
@@ -190,10 +197,13 @@ async function serveLocal(
   const server = given ? given.server : options.modelServer ? remoteModelServer(options.modelServer, options.models) : startInMemoryModelServer();
   if (!given && !options.modelServer) for (const id of options.models) await server.seed(starterModel(id));
   const scriptRunner = cliScriptRunner(options);
+  // The secret comes from the environment, never the command line (which other users of the computer can read).
+  const renderer = options.renderUrl ? renderServiceRenderer({ url: options.renderUrl, secret: process.env.MUTINYBIM_RENDER_SECRET ?? "", log: (line) => process.stderr.write(`[mutinybim-mcp] ${line}\n`) }) : undefined;
   const host = createLocalHost({
     server, repoRoot, approve: options.approve, readOnly: options.readOnly, scripts: options.scripts,
     ...(given?.linkedSurfaces ? { linkedSurfaces: given.linkedSurfaces } : {}),
     ...(scriptRunner.runner ? { runner: scriptRunner.runner } : {}),
+    ...(renderer ? { renderer } : {}),
   });
   const where = given ? given.where : options.modelServer ? `the model server at ${redactAddress(options.modelServer)}` : "an in-memory model server (nothing is kept after it stops)";
   const instructions =

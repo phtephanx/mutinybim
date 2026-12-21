@@ -384,6 +384,12 @@ export interface EditorReferencesPort {
   bytes(input: { readonly url: string }, options?: EditorRequestOptions): Promise<EditorFileAnswer>
   /** A reference's element parameters, or the devices its IFC left out, at a `url` built from `revitParametersUrl`. Body: `{ available, ... }`. */
   read(input: { readonly url: string }, options?: EditorRequestOptions): Promise<EditorDataAnswer>
+  /**
+   * A mesh file the model names, by its digest (`sha384:<hex>`): an imported object's exact shape, kept beside the
+   * model. The editor checks it against the digest before drawing it. Absent: this host keeps none, and parts shaped
+   * by one say their file isn't loaded.
+   */
+  meshFile?(input: { readonly digest: string }, options?: EditorRequestOptions): Promise<EditorFileAnswer>
 }
 
 /** One person's memory of each view on a project: where they left each 3D view, and whether each view opens on the live model or its printed drawing. */
@@ -480,6 +486,8 @@ export interface EditorDataHost {
   readonly routeDefaults?: EditorRouteDefaultsPort
   readonly costSource?: EditorCostSourcePort
   readonly responsibilities?: EditorResponsibilitiesPort
+  /** Optional collaboration on the same merge records as responsibilities. */
+  readonly pullRequests?: import('@permitzip/bim-sync').PullRequestPort
   readonly changeOrders?: EditorChangeOrdersPort
   readonly codeChange?: EditorCodeChangePort
   readonly questions?: EditorQuestionsPort

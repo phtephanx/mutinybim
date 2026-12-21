@@ -58,6 +58,15 @@ test('hosted proposal and landing pin the reviewed parts without uploading model
   expect(send).toHaveBeenCalledTimes(2)
 })
 
+test('hosted proposal preserves a nested destination when pinning equal revision numbers', async () => {
+  const send = jest.fn().mockResolvedValue(reply({ id: 'review' }))
+  await proposeMergeFrom(hostedResponsibilities(modelId, viewerId, send), modelId, {
+    ...heads, targetId: 'renovation', alreadyOnMain: 0, conflicts: [],
+    parts: [{ ...part, elementIds: [asElementId('level')], lastChangedRevision: 1, approvers: ['Owner'] }],
+  })
+  expect(JSON.parse(send.mock.calls[0]![1].body).request.body).toEqual({ ...heads, targetId: 'renovation', digests: [deltaDigest] })
+})
+
 test('Checklist only resolves names and permits decisions on the proposed source revision, then clears a refused review', async () => {
   historyRouter.replace('/m/hall?view=plan')
   const empty: ModelState = { modelId, revision: asRevision(0), settings: DEFAULT_SETTINGS, connections: [], elements: {} }

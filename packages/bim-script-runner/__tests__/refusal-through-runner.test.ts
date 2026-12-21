@@ -68,7 +68,7 @@ describe("refusal-through-runner", () => {
 
   it("the reference's worked example runs: the script catches the refusal, branches on its code and goes on", async () => {
     const example = KIT_ENTRIES.find((e) => e.name === "scriptRefusalOf")?.example ?? "";
-    expect(example).toContain('scriptRefusalOf(err)?.kernel_code !== "already_exists"');
+    expect(example).toContain('scriptRefusalOf(err, { repairHint: true })?.repair_hint');
     expect(KIT_RECIPES.find((r) => r.name === "A refused step")?.example).toBe(example);
     // On a model whose "roof" id is taken (here by a level of another name), the first step is refused and the second lands.
     const taken = executeCommand(oneLevel(), { type: "create_level", levelId: "roof", name: "Penthouse", elevationMm: 6000 });
@@ -77,6 +77,11 @@ describe("refusal-through-runner", () => {
     expect(result).toMatchObject({ ok: true, output: { kind: "edits", steps: 1 } });
     const made = result.ok ? (result.output as { batches: { commands: { levelId: string }[] }[] }).batches[0]?.commands[0]?.levelId : "";
     expect(made).toMatch(/^level-/);
+    // The opt-in hint (backlog H31) names the taken ID and the saved revision the script read.
+    const reports = result.ok ? (result.output as { report?: { label: string; value: unknown }[] }).report ?? [] : [];
+    expect(reports[0]).toEqual({ label: "Repair hint", value: expect.objectContaining({
+      action: "use_fresh_id", element_ids: ["roof"], revision: taken.model.revision,
+    }) });
   }, 120_000);
 
   it("ignores kernel fields supplied by a script's own error", () => {

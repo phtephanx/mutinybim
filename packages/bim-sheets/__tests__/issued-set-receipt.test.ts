@@ -51,6 +51,17 @@ async function expectPdfMatchesPages(bytes: Uint8Array, revision: number) {
   expect(compact!.height).toBeCloseTo(11 * 72, 4);
 }
 
+it("prints exact sheet IDs ahead of matching sheet numbers and keeps number lookup case insensitive", async () => {
+  const made = executeCommand(fixture(), { type: "create_sheet", sheetId: "A-101", number: "B-202", name: "Another drawing" });
+  if (!made.ok) throw new Error(made.error.message);
+  const printed = await renderDrawingSet(made.model, {
+    ...opts, sheets: ["A-101", "a-101", "B-202"], snapshotSha256: sha(canonicalJson(made.model)),
+  });
+  expect(printed.sheetPdfs.map(({ sheetId, number }) => [sheetId, number])).toEqual([
+    ["A-101", "B-202"], ["compact", "A-101"],
+  ]);
+});
+
 it("binds rendered and issued receipts to one PDF page per selected sheet in actual page order", async () => {
   const model = fixture();
   const captured = canonicalJson(model);

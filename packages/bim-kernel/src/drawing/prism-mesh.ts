@@ -1,4 +1,5 @@
 import { signedPolygonArea } from "../placement/area-pieces";
+import type { HollowPrism } from "../part-model/engine";
 import type { Vec2 } from "../types";
 import { triangulateSimplePolygon } from "./polygon-clip";
 
@@ -27,6 +28,33 @@ export function prismMesh(outline: readonly Vec2[], z0: number, z1: number): { p
     positions.set([p.x, p.y, z0], i * 3);
     positions.set([p.x, p.y, z1], (n + i) * 3);
   });
+  return { positions, indices: prismIndices(n, caps) };
+}
+
+/** The two proven convex end rings of a translated loft in their local frame.
+ * Use the actual displaced ends even when the sketch grid rounded a corner. */
+export function convexPrismMesh([a, b]: HollowPrism): { positions: Float64Array; indices: Uint32Array } {
+  const n = a.length;
+  const positions = new Float64Array(6 * n);
+  const caps: number[] = [];
+  // Orient the first ring toward the other end, including reflected features.
+  const [x, y, z] = a[0]!;
+  const [ux, uy, uz] = a[1]!;
+  const [vx, vy, vz] = a[2]!;
+  const [dx, dy, dz] = b[0]!;
+  const span = (dx - x) * ((uy - y) * (vz - z) - (uz - z) * (vy - y))
+    + (dy - y) * ((uz - z) * (vx - x) - (ux - x) * (vz - z))
+    + (dz - z) * ((ux - x) * (vy - y) - (uy - y) * (vx - x));
+  for (let i = 0; i < n; i++) {
+    const j = span < 0 ? n - 1 - i : i;
+    positions.set(a[j]!, i * 3);
+    positions.set(b[j]!, (n + i) * 3);
+    if (i >= 2) caps.push(0, i - 1, i);
+  }
+  return { positions, indices: prismIndices(n, caps) };
+}
+
+function prismIndices(n: number, caps: readonly number[]): Uint32Array {
   const indices: number[] = [];
   for (let t = 0; t < caps.length; t += 3) {
     const [a, b, c] = [caps[t]!, caps[t + 1]!, caps[t + 2]!];
@@ -36,5 +64,5 @@ export function prismMesh(outline: readonly Vec2[], z0: number, z1: number): { p
     const j = (i + 1) % n;
     indices.push(i, j, n + j, i, n + j, n + i);
   }
-  return { positions, indices: Uint32Array.from(indices) };
+  return Uint32Array.from(indices);
 }

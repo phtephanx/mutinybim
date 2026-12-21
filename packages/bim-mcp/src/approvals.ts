@@ -16,6 +16,8 @@
  *   (`--approve auto`). Script edits that export files still ask.
  */
 
+import { parseBranchModelId } from "@permitzip/bim-kernel";
+
 /** Bounded linework for an exact, checked edit. Coordinates are normalized for the review canvas. */
 export interface ScriptApprovalPlan {
   readonly panels: readonly {
@@ -51,6 +53,8 @@ export interface ApprovalProposal {
   readonly previewBinding?: string;
   /** Existing approval gate retry binding for an exact, staged model action. */
   readonly reviewedActionReceipt?: string;
+  /** Publication to a shared review requires the signed-in person's confirmation on the host. */
+  readonly pullComment?: true;
   /**
    * The ids this result changes and the ids its script read explicitly (at
    * most MAX_TOUCHED_IDS; absent when there are more). A host that keeps an
@@ -61,7 +65,37 @@ export interface ApprovalProposal {
   readonly touchedIds?: readonly string[];
   /** Set when the model moved past the previewed revision and the same output re-checked cleanly on this later head. */
   readonly rebasedOnto?: number;
+  /**
+   * Set when the model's branch approval rule lets this result land without
+   * a per-step approval (#1402): an ordinary result on a branch, never Main,
+   * and Main's owner has allowed unattended work. A gate lands it
+   * without asking (`by: "branch_rule"`) after its own access checks; a gate
+   * may still ask.
+   */
+  readonly branchRule?: BranchRuleGrant;
+  /** Changing future approval requirements always needs explicit consent, even in a local demo. */
+  readonly changesBranchApprovals?: true;
 }
+
+/** What lets a branch result land without asking: the branch, and the rule read from Main at apply time. */
+export interface BranchRuleGrant {
+  readonly projectId: string;
+  readonly baseModelId: string;
+  readonly branchId: string;
+  readonly approvals: "none";
+}
+
+/** Both hosted and local gates require a grant for this exact branch and project. */
+export function branchRuleApplies(proposal: ApprovalProposal): boolean {
+  const grant = proposal.branchRule;
+  const on = proposal.modelId ? parseBranchModelId(proposal.modelId) : null;
+  return !!on && grant?.approvals === "none" && grant.projectId === proposal.projectId &&
+    grant.baseModelId === on.baseModelId && grant.branchId === on.branchId &&
+    !proposal.changesBranchApprovals && !proposal.pullComment && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
+}
+
+/** Said on a result that landed under the branch rule. */
+export const BRANCH_RULE_NOTE = "Landed without a per-step approval: the model owner enabled unattended work on eligible development branches with branches.setApprovals. Main still asks.";
 
 /** Touched ids an approval carries at most; past this a host treats any later change as stale. */
 export const MAX_TOUCHED_IDS = 5000;
@@ -87,6 +121,15 @@ export type ApprovalDecision = { readonly approved: true; readonly by: string } 
 export interface ApprovalIo {
   /** Ask the person yes or no through the client; "unsupported" when the client can't ask. */
   confirm(message: string): Promise<"approved" | "declined" | "unsupported">;
+  /**
+   * Present inside `bim_apply_output`, which answers `pending` in time while
+   * the person decides and carries on. A gate names where the person approves
+   * (a link), and may keep waiting for as long as its approval stays open:
+   * the agent reads the outcome by sending the same call again.
+   */
+  waiting?(where: { readonly url?: string; readonly message: string }): void;
+  /** Inside `bim_apply_output`: true once the call answered pending, so a gate may wait past its in-call wait. */
+  answeredPending?(): boolean;
 }
 
 export interface ApprovalGate {
@@ -120,10 +163,12 @@ export function elicitationApproval(): ApprovalGate {
   return {
     mode: "elicitation",
     async decide(_extra, proposal, io) {
+      if (branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
       const rebased = proposal.rebasedOnto !== undefined && proposal.outputEvidence ? [rebasedWords(proposal.outputEvidence.baseRevision, proposal.rebasedOnto)] : [];
       const lines = [proposal.summary, ...(proposal.reasons ?? []), ...rebased, ...(proposal.exportDetails ?? [])].join("\n");
       let answer: Awaited<ReturnType<ApprovalIo["confirm"]>>;
       try {
+        io.waiting?.({ message: "Waiting for the person to approve it in the agent client's approval box." });
         answer = await io.confirm(`MutinyBIM wants to ${lines}\nApprove?`);
       } catch (err) {
         console.error("[bim-mcp] asking the person to approve failed", { tool: proposal.tool, err });
@@ -152,14 +197,21 @@ export const autoApproval: ApprovalGate = {
   },
 };
 
+/** What one apply does that decides its gate. */
+export interface GateCall {
+  readonly exportsFiles: boolean;
+  /** The result changes the model's branch approval rule (#1402). */
+  readonly changesBranchApprovals?: boolean;
+}
+
 /**
  * The gate that decides one apply. `--approve auto` lands changes without
- * asking, except a result that exports files: that one asks the person.
- * The apply asks this gate and the preview reports it (`approvalAsks`), so
- * the two can't disagree.
+ * asking, except a result that exports files or changes the branch approval
+ * rule: that one asks the person. The apply asks this gate and the preview
+ * reports it (`approvalAsks`), so the two can't disagree.
  */
-export function gateFor(gate: ApprovalGate, call: { readonly exportsFiles: boolean }): ApprovalGate {
-  return call.exportsFiles && gate.mode === "auto" ? elicitationApproval() : gate;
+export function gateFor(gate: ApprovalGate, call: GateCall): ApprovalGate {
+  return (call.exportsFiles || call.changesBranchApprovals) && gate.mode === "auto" ? elicitationApproval() : gate;
 }
 
 /**
@@ -173,7 +225,7 @@ export function gateFor(gate: ApprovalGate, call: { readonly exportsFiles: boole
  */
 export type ApprovalAsks = "every_time" | "host_decides" | "not_asked";
 
-export function approvalAsks(gate: ApprovalGate, call: { readonly exportsFiles: boolean }): ApprovalAsks {
+export function approvalAsks(gate: ApprovalGate, call: GateCall): ApprovalAsks {
   const mode = gateFor(gate, call).mode;
   switch (mode) {
     case "elicitation": return "every_time";

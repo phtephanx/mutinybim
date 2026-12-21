@@ -27,7 +27,7 @@ import {
   type RunSegment,
   type RunSize,
 } from "../src";
-import { drawRunFitting } from "../src/drawing/runs";
+import { drawRunFitting, drawRunSegment } from "../src/drawing/runs";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -377,6 +377,79 @@ describe("#1062 rectangular vertical riser branching and RouteJoin face", () => 
 });
 
 describe("#1062 SMACNA duct tee, vaned tee, bullhead tee, and pants wye families", () => {
+  it.each([1, -1])("keeps the main size clear of the centre takeoff and its vanes (side %i)", (side) => {
+    const m = commit(baseModel(), {
+      type: "route_run", idPrefix: "paired", domain: "duct", levelId: "L1",
+      size: BRANCH_12x8, elevationMm: 12 * FT, system: SA,
+      fittings: { branch_rect: { family: "duct.tee.bullhead", params: { vanes: "double" } } },
+      from: { kind: "run_branch", segmentId: "trunk-s1" },
+      points: [{ x: 20 * FT, y: 0 }, { x: 20 * FT, y: side * 6 * FT }],
+    });
+    const positions: number[] = [];
+    drawRunSegment(m, m.elements["trunk-s1"] as RunSegment, () => {}, (at) => positions.push(at.y), 24, { detail: "fine" });
+    expect(positions).toHaveLength(1);
+    expect(positions[0]! * side).toBeLessThan(-12 * IN);
+    // Same trade, same takeoff, but a single-line override hides the body.
+    // Retain the schematic label preference whichever side the branch takes.
+    const schematic: number[] = [];
+    drawRunSegment(m, m.elements["trunk-s1"] as RunSegment, () => {}, (at) => schematic.push(at.y), 24, { detail: "fine", singleLineBelowMm: 25 * IN });
+    expect(schematic).toEqual([6 * 24]);
+  });
+
+  it.each(["side", "top"] as const)("centres two separate banks of vanes on the %s-face bullhead", (face) => {
+    const m = commit(baseModel(), {
+      type: "route_run", idPrefix: "paired", domain: "duct", levelId: "L1",
+      size: BRANCH_12x8, elevationMm: (face === "top" ? 16 : 12) * FT, system: SA,
+      fittings: { branch_rect: { family: "duct.tee.bullhead", params: { vanes: "double" } } },
+      from: { kind: "run_branch", segmentId: "trunk-s1", ...(face === "top" ? { face } : {}) },
+      points: [{ x: 12 * FT, y: 0 }, { x: 12 * FT, y: -6 * FT }],
+    });
+    const tee = Object.values(m.elements).find((e): e is RunFitting => e.kind === "run_fitting" && !!e.host)!;
+    expect(tee.family).toBe("duct.tee.bullhead");
+    const port = tee.ports[0]!;
+    const profile = (vanes: string, collar_mm: number, vane_radius_mm: number) =>
+      fittingBody(m.elements, { ...tee, params: { ...tee.params, vanes, collar_mm, vane_radius_mm } });
+    for (const [collar, radius] of [[101.6, 50.8], [25, 150], [300, 25]] as const) {
+      const bare = profile("none", collar, radius);
+      expect(bare.plates).toHaveLength(0);
+      const single = profile("single", collar, radius);
+      const doubled = profile("double", collar, radius);
+      expect(doubled.faces).toEqual(bare.faces);
+      expect(doubled.tubes).toEqual(bare.tubes);
+      expect(doubled.plates.length).toBeGreaterThanOrEqual(2);
+      expect(doubled.plates.length % 2).toBe(0);
+      expect(doubled.plates).toHaveLength(single.plates.length);
+      const addedTriangles = (fittingMesh(doubled).indices.length - fittingMesh(single).indices.length) / 3;
+      expect(addedTriangles).toBe(2 * single.plates.length);
+      const banks: number[][][] = [[], []];
+      // Project onto the diagonal. Disjoint intervals also exclude a back
+      // wall crossing the next curved face between the sampled points.
+      const previous = new Map<number, number>();
+      for (const plate of doubled.plates) {
+        if (plate.kind !== "sheet") throw Error("Expected an extruded vane");
+        expect(plate.points.at(-1)).toEqual(plate.points[0]);
+        const side = Math.sign(plate.points[0]!.x - port.position.x);
+        const points = plate.points.map((p) => {
+          const along = side * (p.x - port.position.x);
+          const out = face === "top" ? p.z - port.position.z : port.position.y - p.y;
+          expect(along).toBeGreaterThan(0);
+          expect(along).toBeLessThan(6 * IN);
+          expect(out).toBeGreaterThan(0);
+          expect(out).toBeLessThan(Math.max(collar, 6 * IN));
+          return [along, out] as const;
+        });
+        const diagonal = points.map(([along, out]) => along + out);
+        expect(Math.min(...diagonal)).toBeGreaterThan(previous.get(side) ?? 0);
+        previous.set(side, Math.max(...diagonal));
+        banks[side > 0 ? 1 : 0]!.push(points.flat());
+      }
+      expect(banks[0]!.length).toBe(banks[1]!.length);
+      for (const [i, row] of banks[0]!.entries()) {
+        row.forEach((value, j) => expect(value).toBeCloseTo(banks[1]![i]![j]!, 6));
+      }
+    }
+  });
+
   it("registers all SMACNA tee/wye families with 3D geometry, turning vanes, 2D plan drawing, and lower vaned pressure loss", () => {
     const ids = ["duct.tee.rect", "duct.tee.rect_vanes", "duct.tee.bullhead", "duct.wye.pants"] as const;
     for (const id of ids) {
@@ -456,12 +529,17 @@ describe("#1062 SMACNA duct tee, vaned tee, bullhead tee, and pants wye families
     expect(bullheadBody.plates.length).toBeGreaterThanOrEqual(2);
     expect(fittingMesh(bullheadBody).indices.length).toBeGreaterThan(0);
 
-    // 2D plan drawing at fine detail emits extra vane strokes vs medium detail.
-    let fineLines = 0;
-    let medLines = 0;
-    drawRunFitting(m, fitOf("b-vaned"), () => { fineLines += 1; }, true, 48, { detail: "fine" });
-    drawRunFitting(m, fitOf("b-vaned"), () => { medLines += 1; }, false, 48, { detail: "medium" });
-    expect(fineLines).toBeGreaterThan(medLines);
+    // Each double vane adds a back wall to the fine plan only.
+    const tee = fitOf("b-vaned");
+    const single = { ...tee, params: { ...tee.params, vanes: "single" } };
+    const lines = (fit: RunFitting, detail: "fine" | "medium") => {
+      let count = 0;
+      drawRunFitting(m, fit, () => { count += 1; }, detail === "fine", 48, { detail });
+      return count;
+    };
+    expect(lines(single, "fine")).toBeGreaterThan(lines(single, "medium"));
+    expect(lines(tee, "fine") - lines(single, "fine")).toBe(vanedBody.plates.length);
+    expect(lines(tee, "medium")).toBe(lines(single, "medium"));
 
     // Pressure-loss formulas: all new families use the existing Idelchik (1986) branchCoefficient baseline
     // (entryFactor = 1; tuned per-family defaults are deferred to a dedicated licensed-review change).

@@ -1,6 +1,9 @@
 'use client'
 
-import { Contrast, Eye, EyeOff, Lock } from 'lucide-react'
+import Contrast from 'lucide-react/icons/contrast'
+import Eye from 'lucide-react/icons/eye'
+import EyeOff from 'lucide-react/icons/eye-off'
+import Lock from 'lucide-react/icons/lock'
 import { GROUP_VISIBILITIES, organizationOf, type GroupVisibility, type ModelState } from '@permitzip/bim-kernel'
 import { Field, FieldContent, FieldDescription, FieldLabel } from '../../ui/field'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'

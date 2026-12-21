@@ -1,7 +1,8 @@
-import { canonicalJson, readAuthorRef, validateModel, writeAuthorRef, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, readAuthorRef, validateModel, withTypeInstances, writeAuthorRef, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Finding, Severity } from "@permitzip/bim-lint";
 import { evaluateClashes, type RawClashReportOptions } from "./kit-checks";
+import { touchedScopeWarning } from "./touched-scope";
 
 /**
  * What an applied script result actually changed, checked against what its
@@ -12,7 +13,8 @@ import { evaluateClashes, type RawClashReportOptions } from "./kit-checks";
  * - landed against previewed: created, changed and deleted counts on both
  *   sides, and the ids on one side only;
  * - findings: model checks and touched-scope clash findings on the landed
- *   records, before and after; only the ones this change introduced (by
+ *   records (and the placed parts of a landed part type), before and after;
+ *   only the ones this change introduced (by
  *   stable finding id) are listed, the ones already there are only counted;
  * - preservation: records outside the previewed set that changed (should be
  *   none);
@@ -184,10 +186,16 @@ function modelCheckFindings(model: ModelState): LandedFinding[] {
   });
 }
 
-/** Findings that touch `ids` (model checks) or that the touched-scope clash check reports for them. */
+/**
+ * Findings that touch `ids` (model checks) or that the touched-scope clash check reports for them.
+ * An edited part type touches its placed parts (they change shape with it), on both sides of the save.
+ */
 function findingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, notes: string[]): Map<string, LandedFinding> {
   const out = new Map<string, LandedFinding>();
-  const touched = new Set(ids);
+  const reach = withTypeInstances(model.elements, ids);
+  const cut = touchedScopeWarning(reach);
+  if (cut) notes.push(cut);
+  const touched = new Set(reach.ids);
   try {
     for (const f of modelCheckFindings(model)) if (f.element_ids.some((id) => touched.has(id))) out.set(f.id, f);
   } catch (err) {

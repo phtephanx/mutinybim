@@ -10,7 +10,7 @@ import {
   type Vec2,
   type Zone,
 } from "@permitzip/bim-kernel";
-import { collectPlacedLuminaires, type PhotometricGridPoint, type PlacedLuminaire } from "./calc";
+import { collectPlacedLuminaires, emitsNormalLight, type PhotometricGridPoint, type PlacedLuminaire } from "./calc";
 import { sampleCandelaDirection } from "./ies-parser";
 import { occlusionIndexOf, type OcclusionIndex } from "./occlusion";
 
@@ -333,7 +333,7 @@ export function evaluateExteriorSitePhotometrics(
       exteriorEntries.push({ lum: effectiveLum, mountingKind: info.mountingKind, familyName: info.familyName, typeName: info.typeName });
     }
   }
-  const exteriorLums = exteriorEntries.map((e) => e.lum);
+  const exteriorLums = exteriorEntries.map((e) => e.lum).filter(emitsNormalLight);
 
   // Build Exterior Luminaire Schedule rows
   const schedMap = new Map<
@@ -607,7 +607,7 @@ export function evaluateExteriorSitePhotometrics(
     spillViolations,
     passSpillLight,
     luminaires,
-    totalExteriorLuminaires: exteriorLums.length,
+    totalExteriorLuminaires: exteriorEntries.length,
     totalExteriorWatts: roundNum(totalExteriorWatts, 1),
     totalAreaSqFt: roundNum(totalAreaSqFt, 1),
     overallAvgFc,

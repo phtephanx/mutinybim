@@ -198,9 +198,8 @@ describe("Wave 5 PartBuilder vertical origin, unknown-key validation, and instan
     });
     expect(preserved.ok).toBe(true);
     if (preserved.ok) {
-      const updatedType = Object.values(preserved.model.elements).find(
-        (el) => el.kind === "part_type" && el.definition.instanceParams.length > 0,
-      );
+      expect(preserved.model.elements["part-1"]).toMatchObject({ values: { custom_note: "Keep me" } });
+      const updatedType = preserved.model.elements[typeId];
       expect(updatedType?.kind).toBe("part_type");
       if (updatedType?.kind === "part_type") {
         expect(updatedType.definition.instanceParams.map((p) => p.name)).toContain("custom_note");
@@ -213,6 +212,8 @@ describe("Wave 5 PartBuilder vertical origin, unknown-key validation, and instan
       types: [{ typeId, definition: defWithoutParam }],
     });
     expect(allowed.ok).toBe(true);
+    if (allowed.ok) expect(allowed.model.elements["part-1"]).not.toHaveProperty("values.custom_note");
+    expect(model.elements["part-1"]).toMatchObject({ values: { custom_note: "Keep me" } });
   });
 });
 

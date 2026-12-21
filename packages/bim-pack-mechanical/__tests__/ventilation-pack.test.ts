@@ -145,6 +145,46 @@ describe("outdoor air per space", () => {
     expect(r?.standards.imc.exhaustReason).toMatch(/no area exhaust rate/);
   });
 
+  it("1,000 ft² art classroom (IMC: 20 per 1,000 ft², 10 cfm/person, 0.18 cfm/ft², 0.7 cfm/ft² exhaust): 20 people, Vbz = 200 + 180 = 380 cfm, exhaust 700 cfm, cited to its table line", () => {
+    const m = model([space("sp-art", "106", "Art room", 40, 25, { use: pinned("art_classroom") })]);
+    const r = new VentilationEngine({ uses: catalog }).space(m.elements, asElementId("sp-art"));
+    if (!r) throw new Error("no result");
+    expect(r.occupants).toBe(20);
+    const imc = r.standards.imc;
+    expect(imc.arithmetic).toBe("Vbz = 10 cfm/person × 20 people + 0.18 cfm/ft² × 1,000 ft² = 380 cfm");
+    expect(cfm(imc.voz)).toBeCloseTo(380, 6);
+    expect(cfm(imc.exhaust)).toBeCloseTo(700, 6);
+    expect(imc.exhaustReason).toBeNull();
+    expect(imc.cites.map((c) => c.text)).toEqual(expect.arrayContaining(["IMC 2021 Table 403.3.1.1 (Education: Art classroom) (not verified)", "IMC 2021 Table 403.3.1.1, exhaust column (not verified)"]));
+    // ASHRAE 62.1 prints the same outdoor air; the exhaust rate is the IMC's, and the row says whose it is instead of "none".
+    const ashrae = r.standards.ashrae_62_1;
+    expect(cfm(ashrae.voz)).toBeCloseTo(380, 6);
+    expect(ashrae.exhaust).toBeNull();
+    expect(ashrae.exhaustReason).toBe("The exhaust rate for Art classrooms is cited to IMC 2021 Table 403.3.1.1 (Education: Art classroom) (not verified); the library has none cited to ASHRAE 62.1-2019");
+    expect(r.inputs).toContain("recirculation: at most 10% of a supply airstream shared with other rooms may be its air (IMC 2021 Table 403.3.1.1 note g; 403.2.1 item 4 (not verified))");
+  });
+
+  it("900 ft² classroom for ages 5 to 8: 25 per 1,000 ft² rounds 22.5 up to 23 people, Vbz = 230 + 108 = 338 cfm; a 5,000 ft² gym floor: 35 people, Vbz = 700 + 900 = 1,600 cfm", () => {
+    const m = model([space("sp-k2", "107", "Classroom", 30, 30, { use: pinned("classroom_5_8") }), space("sp-gym", "108", "Gym", 100, 50, { use: pinned("gym_play_area") })]);
+    const engine = new VentilationEngine({ uses: catalog });
+    const k2 = engine.space(m.elements, asElementId("sp-k2"));
+    expect(k2?.occupants).toBe(23);
+    expect(cfm(k2?.standards.imc.voz ?? null)).toBeCloseTo(338, 6);
+    expect(k2?.standards.imc.exhaust).toBeNull();
+    expect(k2?.inputs.join(" ")).not.toMatch(/recirculation/);
+    const gym = engine.space(m.elements, asElementId("sp-gym"));
+    expect(gym?.occupants).toBe(35);
+    expect(cfm(gym?.standards.imc.voz ?? null)).toBeCloseTo(1600, 6);
+  });
+
+  it("a 400 ft² locker room has no outdoor air rate, only exhaust: 0.25 × 400 = 100 cfm", () => {
+    const m = model([space("sp-lk", "109", "Lockers", 20, 20, { use: pinned("locker_dressing_room") })]);
+    const r = new VentilationEngine({ uses: catalog }).space(m.elements, asElementId("sp-lk"));
+    expect(r?.standards.imc.status).toBe("not_required");
+    expect(cfm(r?.standards.imc.voz ?? null)).toBe(0);
+    expect(cfm(r?.standards.imc.exhaust ?? null)).toBeCloseTo(100, 6);
+  });
+
   it("an Ez override of 0.8 with a reason gives Voz = 705 / 0.8 = 881.25 cfm; without a reason it is refused in words", () => {
     const m = model([dining()]);
     const ok = new VentilationEngine({ uses: catalog, overrides: { "sp-dining": { ez: { value: 0.8, reason: "ceiling supply of warm air, ceiling return" } } } }).space(m.elements, asElementId("sp-dining"));

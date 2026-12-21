@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { commandSchema, executeCommand, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { completeLintEdit } from "./helpers/lint-edit";
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { HARDWARE_SET_KEY, RULE_IDS } from "../src";
 import { saveTable } from "./fixtures/rating-table";
@@ -18,7 +19,7 @@ function saveAndLint(before: ModelState, raw: unknown) {
     if (!res.ok) throw new Error(res.error.message);
     const after = { ...res.model, revision: (before.revision + 1) as Revision };
     const changedIds = [...res.changedIds, ...res.removedIds].map(String);
-    const block = lintEdit(engine, { before, after, changedIds, options: { config: DEFAULT_LINT_CONFIG } });
+    const block = completeLintEdit(engine, { before, after, changedIds, options: { config: DEFAULT_LINT_CONFIG } });
     expect(block.status).toBe("ok");
     expect(block.truncated).toBe(false);
     return { after, block };

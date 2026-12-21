@@ -495,8 +495,8 @@ describe("batches are one edit", () => {
 
 describe("built-in electrical parts", () => {
   const types = [
-    "builtin:panelboard-225-mcb@2",
-    "builtin:panelboard-125-208-1ph@2",
+    "builtin:panelboard-225-mcb@3",
+    "builtin:panelboard-125-208-1ph@3",
     "builtin:switchboard-sections-1600-480@1",
     "builtin:transformer-45kva@1",
     "builtin:transformer-112_5kva@1",
@@ -536,7 +536,7 @@ describe("built-in electrical parts", () => {
     placeBuiltin(b, "ats", "builtin:ats-400-480@1", { panel_name: "ATS-1" });
     placeBuiltin(b, "ds", "builtin:disconnect-fused-60-480@1", { panel_name: "DS-1" });
     placeBuiltin(b, "ct", "builtin:ct-cabinet-meter-800-480@1", { panel_name: "CT-1" });
-    placeBuiltin(b, "unit", "builtin:panelboard-125-208-1ph@2", { panel_name: "A101" });
+    placeBuiltin(b, "unit", "builtin:panelboard-125-208-1ph@3", { panel_name: "A101" });
     placeBuiltin(b, "swbd", "builtin:switchboard-sections-1600-480@1", { panel_name: "MSB" });
     const info = (id: string) => {
       const el = b.el(id);
@@ -571,7 +571,7 @@ describe("built-in electrical parts", () => {
     const b = referenceDistribution();
     placeBuiltin(b, "gen", "builtin:generator-150kw-480@1", { panel_name: "GEN-1" });
     placeBuiltin(b, "ats", "builtin:ats-400-480@1", { panel_name: "ATS-1" });
-    placeBuiltin(b, "eq", "builtin:panelboard-225-480-mcb@2", { panel_name: "EH1" });
+    placeBuiltin(b, "eq", "builtin:panelboard-225-480-mcb@3", { panel_name: "EH1" });
     b.ok({ type: "create_service_link", linkId: "f-ats-n", sourceId: "mdp", members: [{ elementId: "ats", connector: "normal" }], electrical: { ratingA: 400 } });
     b.ok({ type: "create_service_link", linkId: "f-ats-e", sourceId: "gen", members: [{ elementId: "ats", connector: "emergency" }] });
     b.ok({ type: "create_service_link", linkId: "f-eh1", sourceId: "ats", members: [{ elementId: "eq" }] });

@@ -114,6 +114,8 @@ function shortSourceTag(s: LoadAssumptionSource): string {
       return "Use";
     case "load_point":
       return "LP";
+    case "run_override":
+      return "Run";
     case "ashrae_default":
       return "Def";
   }

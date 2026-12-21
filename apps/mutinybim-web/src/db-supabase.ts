@@ -425,6 +425,34 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       if (!Array.isArray(rows)) throw new Error("[mutinybim-web supabase-db] expected a shared model list");
       return rows.flatMap((r) => toSharedModel(r) ?? []);
     },
+    async modelEditors(modelId) {
+      // The same union as web_access_to. PostgREST cannot embed users in a
+      // UNION view, so fetch names only for ids granted edit on this model.
+      const editors: { id: string; display_name: string }[] = [];
+      let after: string | undefined;
+      const pageSize = 50;
+      for (;;) {
+        const rows = await selectRows("model_share_sources", {
+          select: "user_id", model_id: eq(modelId), role: eq("edit"), order: "user_id.asc", limit: String(pageSize),
+          ...(after ? { user_id: `gt.${after}` } : {}),
+        });
+        if (!rows.length) break;
+        const ids = new Set(rows.flatMap(r => isRecord(r) ? [str(r, "user_id")] : []));
+        if (!ids.size) break;
+        const people = await selectRows("users", {
+          select: "id,display_name", id: `in.(${Array.from(ids, id => JSON.stringify(id)).join(",")})`, order: "id.asc",
+        });
+        for (const person of people) {
+          if (!isRecord(person)) continue;
+          const id = str(person, "id");
+          if (ids.has(id)) editors.push({ id, display_name: str(person, "display_name") });
+        }
+        if (rows.length < pageSize) break;
+        // A person may be in many teams. Skip every grant for this last id.
+        after = [...ids].at(-1);
+      }
+      return editors;
+    },
     async sharesOf(modelId) {
       const rows = await selectRows("model_shares", {
         select: "grant_id,user_id,role,created_at,users!model_shares_user_id_fkey(email,display_name)",

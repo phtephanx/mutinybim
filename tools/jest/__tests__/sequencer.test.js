@@ -1,7 +1,10 @@
 /** @jest-environment node */
 // @mutinybim-bare-kernel
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import config from "../../../jest.config.cjs";
+import refresh from "../durations.cjs";
 import durations from "../durations.json";
 import Sequencer from "../sequencer.cjs";
 const rootDir = path.resolve(__dirname, "../../..");
@@ -13,6 +16,7 @@ const heavy = [scale, examples, assistant];
 const others = Array.from({ length: 40 }, (_, i) => `unmeasured/other-${i}.test.ts`);
 const measured = Object.keys(durations);
 
+const { parseLog } = refresh;
 const relative = (test) => path.relative(rootDir, test.path).split(path.sep).join("/");
 const asTests = (paths) => paths.map(file => ({ path: path.join(rootDir, file), context: { config: { rootDir, cache: false }, hasteFS: { getSize: () => 1 } } }));
 
@@ -22,7 +26,7 @@ function partition(paths, shardCount) {
   return Array.from({ length: shardCount }, (_, i) => sequencer.shard(tests, { shardIndex: i + 1, shardCount }).map(relative));
 }
 
-const seconds = (shard) => shard.reduce((sum, file) => sum + (durations[file] ?? 0.65), 0);
+const seconds = (shard) => shard.reduce((sum, file) => sum + (durations[file] ?? 1.4), 0);
 
 it("is the sequencer Jest runs, with measured times for the longest suites", () => {
   expect(config.testSequencer).toBe("<rootDir>/tools/jest/sequencer.cjs");
@@ -60,4 +64,40 @@ it("starts the long suites first, after any that failed last time, and keeps Jes
   const sorted = sequencer.sort(asTests([others[0], scale, others[1], examples, others[2], assistant])).map(relative);
   expect(sorted.slice(0, 4)).toEqual([others[1], examples, assistant, scale]);
   expect(sorted.slice(4).sort()).toEqual([others[0], others[2]]);
+});
+
+it("runs every suite Jest finds exactly once across CI's unit-test shards", () => {
+  const workflow = fs.readFileSync(path.join(rootDir, ".github/workflows/ci.yml"), "utf8");
+  const count = Number(/npx jest --shard=\$\{\{ matrix\.shard \}\}\/(\d+)/.exec(workflow)[1]);
+  const matrix = /^\s+shard: \[([\d, ]+)\]$/m.exec(workflow)[1].split(",").map(Number);
+  expect(matrix).toEqual(Array.from({ length: count }, (_, i) => i + 1));
+
+  const jest = path.join(rootDir, "node_modules/jest/bin/jest.js");
+  const listed = JSON.parse(execFileSync(process.execPath, [jest, "--listTests", "--json"], { cwd: rootDir, encoding: "utf8" }));
+  const all = listed.map((file) => path.relative(rootDir, file).split(path.sep).join("/")).sort();
+  expect(all.length).toBeGreaterThan(1000);
+  expect(new Set(all).size).toBe(all.length);
+
+  const shards = partition(all, count);
+  const union = shards.flat().sort();
+  expect(union.length).toBe(all.length); // no suite on two shards
+  expect(union).toEqual(all); // and none left out
+  for (const shard of shards) expect(shard.length).toBeGreaterThan(0);
+  const times = shards.map(seconds);
+  expect(Math.max(...times) - Math.min(...times)).toBeLessThan(10);
+}, 120_000);
+
+it("reads suite times from a CI job log", () => {
+  const log = [
+    "2026-12-19T12:24:59.9671172Z PASS packages/a/__tests__/slow.test.ts (88.63 s)",
+    "2026-12-19T12:25:00.0000000Z \u001b[1mPASS\u001b[22m packages/a/__tests__/quick.test.ts",
+    "2026-12-19T12:25:01.0000000Z FAIL apps/b/__tests__/broken.test.tsx (12 s)",
+    "2026-12-19T12:25:02.0000000Z   POSTGRES_PASSWORD: postgres",
+    "2026-12-19T12:25:03.0000000Z PASS packages/a/__tests__/slow.test.ts.snap",
+  ].join("\n");
+  expect([...parseLog(log)]).toEqual([
+    ["packages/a/__tests__/slow.test.ts", 88.63],
+    ["packages/a/__tests__/quick.test.ts", null],
+    ["apps/b/__tests__/broken.test.tsx", 12],
+  ]);
 });

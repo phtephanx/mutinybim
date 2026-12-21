@@ -62,7 +62,9 @@ function placeNode(node: ExportMeshNode, outId: string, member: FederationMember
     positions.set([c * x - s * y + tx, s * x + c * y + ty, z + tz], i);
     normals.set([c * nx - s * ny, s * nx + c * ny, nz], i);
   }
-  return { ...node, id: outId, name: `${source.discipline} · ${node.name} (${member.state})`, materialIndex: materialBase + node.materialIndex, positions, normals };
+  return { ...node, id: outId, name: `${source.discipline} · ${node.name} (${member.state})`, materialIndex: materialBase + node.materialIndex, positions, normals,
+    ...(node.materialGroups ? { materialGroups: node.materialGroups.map(group => ({ ...group, materialIndex: materialBase + group.materialIndex })) } : {}),
+  };
 }
 
 /** Use native export geometry, keeping the model and all source snapshots untouched. */
@@ -93,7 +95,7 @@ export function buildFederationFrame(candidate: FederationMilestone, day: string
       for (const row of entries) rows.set(row.member.id, { ...row, geometry: "source-unavailable", nodeIds: [] });
       continue;
     }
-    const scene = extractExportScene(model, { kind: "elements", ids: entries.map((entry) => asElementId(entry.member.elementId)) }, { detail: "coarse", centerAtOrigin: false });
+    const scene = extractExportScene(model, { kind: "elements", ids: entries.map((entry) => asElementId(entry.member.elementId)) }, { detail: "coarse", centerAtOrigin: false, separatePartMaterials: true });
     const materialBase = materials.length;
     materials.push(...scene.materials.map((material, index) => ({ ...material, id: `${source.id}:${index}` })));
     warnings.push(...scene.warnings.map((warning) => `${source.id}: ${warning}`));

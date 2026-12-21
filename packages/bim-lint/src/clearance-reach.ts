@@ -1,5 +1,6 @@
 import { localBounds, paramValue, partClearances, partSweep, placeClearance, resolveClearances, resolveDim, resolveGeometry, resolvePositionEnvelopes, type Dim, type ModelState, type PartInstance, type PlacedClearance } from "@permitzip/bim-kernel";
 import { unionAabb, type Aabb } from "./geometry/convex";
+import { openingKeepOutZones, type Opening } from "@permitzip/bim-kernel";
 
 /**
  * Where a part's clearance zones reach, for finding the owners an edit can
@@ -43,7 +44,7 @@ export interface ClearanceReach {
   readonly unbounded: boolean;
 }
 
-function planBox(z: PlacedClearance, growX = 0, growY = 0): Aabb {
+function planBox(z: Pick<PlacedClearance, "corners">, growX = 0, growY = 0): Aabb {
   const xs = z.corners.map((c) => c.x);
   const ys = z.corners.map((c) => c.y);
   return {
@@ -98,7 +99,12 @@ function unshiftedZones(model: ModelState, part: PartInstance, sweeps: boolean):
 }
 
 /** Null when the part has no clearance zone and no travel (most parts): the rule has nothing to test far from its body. */
-export function clearanceReach(elements: ModelState["elements"], part: PartInstance): ClearanceReach | null {
+export function clearanceReach(elements: ModelState["elements"], part: PartInstance | Opening): ClearanceReach | null {
+  if (part.kind === "opening") {
+    let box: Aabb | null = null;
+    for (const zone of openingKeepOutZones({ elements } as ModelState, part)) box = addBox(box, planBox(zone));
+    return box ? { box, unbounded: false } : null;
+  }
   if (part.planned !== undefined) return null;
   // Zones and sweeps read only the part, its type and its level; the units only word a sweep's refusal (kernel partSweep).
   const model = { elements } as ModelState;

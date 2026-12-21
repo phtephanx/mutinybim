@@ -3,12 +3,12 @@ import type { Command } from "@permitzip/bim-kernel";
 /**
  * Showcase sheet G-711: automated checks on a merge proposal, like CI on a
  * pull request. The demo server seeds the branch "Merge checks demo (CRAH
- * relocation)" from Main with two edits a reviewer should hear about before
+ * relocation)" from Main with edits a reviewer should hear about before
  * reading it: a second CRAH placed on top of CRAH-1 (a clash) and a new sheet
  * whose client line can't fit its title block (a Print Proof error).
  * Proposing it with `branches.proposeMerge` runs the checks and attaches them
- * to the proposal; Propose merge in the editor shows the same checks. They
- * inform the review and never block the merge.
+ * to the proposal; Propose merge in the editor shows the same checks. Target
+ * branch rules can require passing checks before merging.
  */
 export const SHOWCASE_CHECKS_BRANCH = "Merge checks demo (CRAH relocation)";
 
@@ -43,11 +43,12 @@ export function mergeChecksShowcaseCommands(): readonly Command[] {
         paragraph("AUTOMATED CHECKS ON A MERGE PROPOSAL  /  SYNTHETIC AND NOT ISSUED", true),
         paragraph(""),
         paragraph("LIKE CI ON A PULL REQUEST: THE REVIEWER SEES THE FINDINGS FIRST", true),
-        paragraph(`1. Switch to the branch "${SHOWCASE_CHECKS_BRANCH}". It places a second CRAH on top of CRAH-1 and adds sheet M-711, whose client line is too long for its title block.`),
-        paragraph("2. Open Propose merge to Main. Automated checks lists the findings over what the branch changed: clashes around the changed elements, validation issues naming them, and Print Proof on the sheets it changed, with counts by severity and the top findings."),
-        paragraph("3. An agent proposes the same branch with branches.proposeMerge(ctx, { summary }) (the merge-proposal-checks example, step \"propose\"). A person approves the proposal; the result carries the checks."),
+        paragraph(`1. Switch to the branch "${SHOWCASE_CHECKS_BRANCH}". It overlaps CRAH-1, revises eight sheets and adds M-711 with an oversized client line.`),
+        paragraph("2. Open Propose merge to Main. In Automated checks, verify a clash and nine sheets checked. Print Proof on the ninth sheet, M-711, catches the title block error after the first eight sheets."),
+        paragraph("3. An agent proposes the same branch with branches.proposeMerge(ctx, { summary }) (the merge-proposal-checks example, step \"propose\"). The preview submits nothing. A person approves each apply, which saves the proposal step 2 would, in the same review list, with its checks."),
         paragraph("4. branches.list(ctx) carries each proposed branch's proposal and its checks (the example's default step). Each check says whether it ran; one that can't run never stops the others."),
-        paragraph("5. Checks inform the designer of record's review. They never block the merge: every part still merges only with its approvals."),
+        paragraph("5. If the target requires passing checks, fix errors before merging. The hosted branch author or owner can run step \"propose\" again to refresh a stale pull request. Check the discussion version and both revisions before approving the refresh."),
+        paragraph("6. On a hosted model, inspect mergePolicy in the model-pull-requests example. Under Pull requests, the owner can use Branch rules to allow owner merges or name merge admins for a destination. Required reviews and checks still apply."),
       ],
     },
   ];

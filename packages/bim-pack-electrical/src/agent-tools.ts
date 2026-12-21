@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { AgentToolDescriptor, JsonSchemaObject } from "@permitzip/bim-pack/runtime";
 // Wave 2 moves these out of the kernel into this package: switch to local imports then.
 import { type ModelState } from "@permitzip/bim-kernel";
+import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { electricalCatalogEntrySchema } from "./catalog";
 import { DENSITY_PRESETS, ROOM_RULES } from "./propose/types";
 import { SERVICE_SYSTEMS } from "./connections/service-layout";
@@ -23,7 +24,8 @@ import { faultCurrentAt, faultCurrentSummary } from "./calc/fault-current";
 export interface ElectricalPackRead {
   readonly id: string;
   readonly label: string;
-  run(model: ModelState, input: unknown): unknown;
+  /** `scope` says which kinds `model` holds in full (a script's slice); absent, assume nothing is missing only if the read doesn't care. */
+  run(model: ModelState, input: unknown, scope?: PackReadScope): unknown;
 }
 
 /** The JSON Schema of a tool's own arguments (the host adds where the model is). */

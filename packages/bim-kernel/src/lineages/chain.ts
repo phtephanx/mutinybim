@@ -32,20 +32,38 @@ export interface LineageChainLink {
  * Throws LineageError for an unknown id, a missing parent or a cycle.
  */
 export function lineageChain(lookup: LineageLookup, id: string): readonly LineageChainLink[] {
+  const links: LineageChainLink[] = [];
+  walkLineage(lookup, id, new Map(), links);
+  return links;
+}
+
+/** Validate the given starts against one model snapshot, looking up each reachable
+ * lineage once. A closed copy can still be part of an open copy's ancestry. */
+export function assertLineageAncestry(lookup: LineageLookup, starts: Iterable<string>): void {
+  const visitedBy = new Map<string, string>();
+  for (const id of starts) walkLineage(lookup, id, visitedBy);
+}
+
+/** A repeat within this walk is a cycle. A previous walk already checked the
+ * remainder of the chain. Only callers reading a chain need the pinned links. */
+function walkLineage(lookup: LineageLookup, id: string, visitedBy: Map<string, string>, links?: LineageChainLink[]): void {
+  if (visitedBy.has(id)) return;
   const start = lookup(id);
   if (!start) throw new LineageError(LINEAGE_WORDS.unknownLineage(id));
-  const links: LineageChainLink[] = [{ lineage: start, pinnedAt: null }];
-  const seen = new Set<string>([start.id]);
+  visitedBy.set(id, id);
+  links?.push({ lineage: start, pinnedAt: null });
   let at: Lineage = start;
   while (at.parent) {
-    const parent = lookup(at.parent.lineageId);
+    const { lineageId, revision } = at.parent;
+    const previous = visitedBy.get(lineageId);
+    if (previous === id) throw new LineageError(LINEAGE_WORDS.cycle(start.id));
+    if (previous !== undefined) return;
+    const parent = lookup(lineageId);
     if (!parent) throw new LineageError(LINEAGE_WORDS.brokenChain(at.id));
-    if (seen.has(parent.id)) throw new LineageError(LINEAGE_WORDS.cycle(start.id));
-    seen.add(parent.id);
-    links.push({ lineage: parent, pinnedAt: at.parent.revision });
+    visitedBy.set(lineageId, id);
+    links?.push({ lineage: parent, pinnedAt: revision });
     at = parent;
   }
-  return links;
 }
 
 /** The ids of `id`'s ancestors, nearest first (not `id` itself). */
@@ -66,6 +84,33 @@ export function ancestorAnchor(lookup: LineageLookup, from: string, to?: string)
   const link = target === undefined ? undefined : chain.slice(1).find((l) => l.lineage.id === target);
   if (!link || link.pinnedAt === null) throw new LineageError(LINEAGE_WORDS.notAncestor(from, to ?? "(no parent)"));
   return { lineageId: link.lineage.id, revision: link.pinnedAt };
+}
+
+/** Where a copy's work goes now: a link of its chain, and the copies above it that already merged on the way there. */
+export interface MergeTargetLink extends LineageChainLink {
+  /** The copy's chain revision of the target's line: where the merged copies (or the copy itself) forked from it. */
+  readonly pinnedAt: number;
+  /** The copies between this one and the target whose work already landed on their own parent, nearest first. Empty: the target is the parent. */
+  readonly merged: readonly Lineage[];
+}
+
+/**
+ * Where `chain[0]`'s work merges into and rebases onto: its parent, or, once
+ * that parent's own work merged into its parent, that one, and so on up
+ * ("re-parent on merge"). `merged(lineage)` says whether a copy's work
+ * landed on its parent; a copy closed without merging stops the walk, so an
+ * abandoned parent stays the target (still closed). Null for the first
+ * lineage. With copies skipped, the three-way base is the copy's own line at
+ * its pin: everything the skipped copies did up to it is already on the
+ * target, so the target's changes since `pinnedAt` and the skipped copies'
+ * changes up to the pin are what may differ from it.
+ */
+export function mergeTarget(chain: readonly LineageChainLink[], merged: (lineage: Lineage) => boolean): MergeTargetLink | null {
+  let i = 1;
+  while (i < chain.length - 1 && merged(chain[i]!.lineage)) i++;
+  const link = chain[i];
+  if (!link || link.pinnedAt === null) return null;
+  return { lineage: link.lineage, pinnedAt: link.pinnedAt, merged: chain.slice(1, i).map((l) => l.lineage) };
 }
 
 /**

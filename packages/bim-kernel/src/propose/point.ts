@@ -8,6 +8,7 @@ import { elementsOfKind } from "../store";
 import type { ModelState, Vec2 } from "../types";
 import { MAX_PLACE_DEVICES, type ProposeCommand } from "./commands";
 import { pointInOutline } from "./perimeter";
+import { derivedId } from "../derived-id";
 
 /**
  * Proposers (contract 1.4.0, `kernel.proposer` v1): a proposer reads what
@@ -145,7 +146,7 @@ export function acceptGhostsCommand(model: Pick<ModelState, "elements">, ghosts:
     devices: ghosts.map((g) => {
       const zone = model.elements[g.roomId]?.partition?.zone;
       return {
-        partId: `${prefix}-${g.roomId}-${Math.round(g.position.x)}-${Math.round(g.position.y)}`.slice(0, 200),
+        partId: derivedId(`${prefix}-${g.roomId}-${Math.round(g.position.x)}-${Math.round(g.position.y)}`),
         typeId: g.typeId,
         position: g.position,
         rotationDeg: g.rotationDeg,

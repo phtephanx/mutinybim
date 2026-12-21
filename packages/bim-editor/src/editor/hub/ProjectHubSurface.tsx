@@ -25,6 +25,7 @@ import {
   divergencesIn,
   elementsOfKind,
   organizationOf,
+  sheetsByNumber,
   sheetsShowingElements,
   stageMembersOf,
   submittalsIn,
@@ -45,6 +46,7 @@ import { UnifiedStorybookBoard } from './UnifiedStorybookBoard'
 import { ChangeOrdersHubSection, type HubChangeOrderRow } from './ChangeOrdersHubSection'
 import { CodesGovernanceHubSection } from './CodesGovernanceHubSection'
 import { BranchHistoryGraph } from './BranchHistoryGraph'
+import { PullRequestDesk, type PullRequestActions } from '../pull-requests/PullRequestDesk'
 import type { BranchChannel } from '../branches/useBranches'
 
 export type HubDialogRequest =
@@ -57,7 +59,7 @@ export type HubDialogRequest =
   | 'change_orders'
   | 'coordination'
 
-interface Props {
+interface Props extends PullRequestActions {
   readonly projectId: string
   readonly projectName: string
   readonly model: ModelState | null
@@ -68,8 +70,8 @@ interface Props {
   readonly submit: SubmitCommand
   readonly selectedIds: readonly string[]
   readonly focusRecordId?: string | null
-  readonly onShowInModel: (ids: readonly string[], label?: string) => void
-  readonly onOpenSheet: (sheetId: string) => void
+  readonly onShowInModel: (ids: readonly string[], label?: string, pullId?: string) => void
+  readonly onOpenSheet: (sheetId: string, pullId?: string) => void
   readonly onOpenView: (viewId: string) => void
   readonly onOpenDialog: (dialog: HubDialogRequest) => void
   /** Live branch/version/history graph wiring for `Versions & Groups`. */
@@ -152,7 +154,16 @@ function readSubmittalsAndDivergences(model: ModelState | null): {
  * Full-width Procore-style Project Hub workspace tab.
  * Navigation lives in the main collapsible left rail (`SurfaceRail` › Project Hub) so there is never a double sidebar.
  */
-export function ProjectHubSurface({
+export function ProjectHubSurface(props: Props) {
+  // Pull requests have their own access-scoped feed. Neither the demo privacy
+  // selector nor the other hub sections' model scans participate in review.
+  if (props.section === 'pull-requests') {
+    return <PullRequestDesk key={props.projectId} {...props} />
+  }
+  return <ProjectRecords {...props} />
+}
+
+function ProjectRecords({
   projectId,
   projectName,
   model,
@@ -184,7 +195,7 @@ export function ProjectHubSurface({
   const org = useMemo(() => (model ? organizationOf(model) : null), [model])
   const questions = useMemo(() => (model ? elementsOfKind(model.elements, 'question') : []), [model])
   const { submittals, divergences } = useMemo(() => readSubmittalsAndDivergences(model), [model])
-  const sheets = useMemo(() => (model ? elementsOfKind(model.elements, 'sheet').filter((s) => !s.deleted) : []), [model])
+  const sheets = useMemo(() => (model ? sheetsByNumber(elementsOfKind(model.elements, 'sheet').filter((s) => !s.deleted)) : []), [model])
   const views = useMemo(() => (model ? elementsOfKind(model.elements, 'view').filter((v) => !v.deleted) : []), [model])
   const codes = useMemo(() => (model ? currentCodesFor(model).codesOfRecord : []), [model])
 
@@ -277,7 +288,7 @@ export function ProjectHubSurface({
               Privacy View:
             </span>
             <Select value={privacyParty} onValueChange={setPrivacyParty}>
-              <SelectTrigger className="h-7 w-52 text-xs" data-testid="hub-privacy-perspective-select">
+              <SelectTrigger className="h-7 w-52 text-xs" aria-label="Privacy view" data-testid="hub-privacy-perspective-select">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

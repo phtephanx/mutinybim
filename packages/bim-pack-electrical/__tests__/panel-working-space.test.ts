@@ -21,19 +21,19 @@ const def = (id: string) => {
 const workingSpace = (id: string) => def(id).clearances?.find((z) => z.purpose === "working_space");
 
 describe("built-in panels carry their NEC 110.26 working space", () => {
-  it.each(["builtin:panelboard-225-mcb@2", "builtin:panelboard-225-480-mcb@2", "builtin:panelboard-125-208-1ph@2", "builtin:panelboard-225-480@2", "builtin:switchboard-800-480@2"])("%s has a working space zone", (id) => {
+  it.each(["builtin:panelboard-225-mcb@3", "builtin:panelboard-225-480-mcb@3", "builtin:panelboard-125-208-1ph@3", "builtin:panelboard-225-480@3", "builtin:switchboard-800-480@3"])("%s has a working space zone", (id) => {
     expect(workingSpace(id)).toMatchObject({ id: "working_space", purpose: "working_space", fromFloor: true, height: 78 * IN, cite: "NEC 110.26(A)(1)" });
   });
 
   it("the main-breaker panel's zone is the MLO panel's at the same voltage and size", () => {
-    expect(workingSpace("builtin:panelboard-225-480-mcb@2")).toEqual(workingSpace("builtin:panelboard-225-480@2"));
+    expect(workingSpace("builtin:panelboard-225-480-mcb@3")).toEqual(workingSpace("builtin:panelboard-225-480@3"));
   });
 
   it("is 36 in. deep at 208 V and 42 in. at 480 V, and at least 30 in. wide", () => {
-    expect(workingSpace("builtin:panelboard-225-mcb@2")).toMatchObject({ depth: 36 * IN, width: 30 * IN });
-    expect(workingSpace("builtin:panelboard-225-480-mcb@2")).toMatchObject({ depth: 42 * IN, width: 30 * IN });
+    expect(workingSpace("builtin:panelboard-225-mcb@3")).toMatchObject({ depth: 36 * IN, width: 30 * IN });
+    expect(workingSpace("builtin:panelboard-225-480-mcb@3")).toMatchObject({ depth: 42 * IN, width: 30 * IN });
     // The 14¼ in. load center still gets the 30 in. minimum width.
-    expect(workingSpace("builtin:panelboard-125-208-1ph@2")).toMatchObject({ depth: 36 * IN, width: 30 * IN });
+    expect(workingSpace("builtin:panelboard-125-208-1ph@3")).toMatchObject({ depth: 36 * IN, width: 30 * IN });
   });
 });
 
@@ -73,7 +73,7 @@ describe("the working space lands in front of the panel's door", () => {
       .filter((finding) => finding.rule === "clearance-intrusion" && finding.elementIds.includes("lp"));
   }
 
-  const PANELS = ["builtin:panelboard-225-mcb@2", "builtin:panelboard-225-480-mcb@2", "builtin:panelboard-125-208-1ph@2"] as const;
+  const PANELS = ["builtin:panelboard-225-mcb@3", "builtin:panelboard-225-480-mcb@3", "builtin:panelboard-125-208-1ph@3"] as const;
   const cases = PANELS.flatMap((id) => [0, 90, 180, 270].map((r) => [id, r] as const));
 
   it.each(cases)("%s turned %s°: a box in front of the door is in its working space", (id, r) => {

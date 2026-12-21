@@ -11,6 +11,7 @@ import {
   resolveReferenceDisplay,
   resolveViewProps,
   withCategoryDisplay,
+  withHiddenLinkedElements,
   withReferenceDisplay,
   workingViewOf,
   type BimElement,
@@ -25,7 +26,7 @@ import {
   type ViewElement,
 } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
-import { referenceTone } from '@permitzip/bim-viewer-3d/light'
+import { referenceTone } from '@permitzip/bim-viewer-3d/startup'
 import { workingViewName } from '../views-sheets/use-crop-3d'
 import { newId, type SubmitCommand } from '../views-sheets/types'
 
@@ -43,6 +44,9 @@ export interface LinkedDisplayEntry {
   readonly preset: ReferenceDisplayPreset | 'custom'
 }
 
+/** A refusal or a tab-only preview has already been explained by the host. */
+type DisplaySaveResult = 'refused' | 'local' | void
+
 export interface LinkedDisplay {
   /** Where changes are saved, in words ("this view", "your 3D view"). */
   readonly targetLabel: string
@@ -51,9 +55,11 @@ export interface LinkedDisplay {
   readonly setPreset: (referenceId: string, label: string, preset: ReferenceDisplayPreset) => void
   readonly setTransparency: (referenceId: string, label: string, pct: number) => void
   readonly setVisible: (referenceId: string, label: string, visible: boolean) => void
-  readonly setCategory: (referenceId: string, label: string, category: string, next: ReferenceCategoryDisplay | null) => void
+  readonly setCategory: (referenceId: string, label: string, category: string, next: ReferenceCategoryDisplay | null) => DisplaySaveResult
   /** Drawings: the pen for the model's cut or beyond lines; null goes back to the drawing default. */
   readonly setPen: (referenceId: string, label: string, kind: 'cut' | 'beyond', pen: LineWeight | null) => void
+  /** Hide (or show again) linked elements one by one, by IFC GlobalId; `'all'` with `hidden: false` shows every one. The rest of their category stays. */
+  readonly setElementsHidden: (referenceId: string, label: string, globalIds: readonly string[] | 'all', hidden: boolean) => DisplaySaveResult
 }
 
 export interface LinkedDisplayReference {
@@ -62,6 +68,8 @@ export interface LinkedDisplayReference {
 }
 
 interface Args {
+  /** Project and branch hosting the canvas. The same view and link IDs may exist on another branch. */
+  readonly scopeKey?: string
   readonly viewer: ModelViewer3D | null
   readonly references: readonly LinkedDisplayReference[]
   /** The view open in the canvas or as a drawing (null: the free model). */
@@ -87,7 +95,7 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
   const { viewer, references, openView, views, elements, userId, userName, canEdit, blockedReason, submit, notify, cachedExtent, onVisibilityChange } = args
   const working = useMemo(() => workingViewOf(views, userId), [views, userId])
   const target = openView ?? working
-  const targetKey = openView ? `view:${openView.id}` : 'free'
+  const targetKey = JSON.stringify([args.scopeKey, userId, openView?.id ?? null])
   const surface = referenceSurfaceOf(openView)
   const targetLabel = openView ? (openView.props?.workingFor ? 'your 3D view' : 'this view') : 'your 3D view'
   /** Changes kept in this tab only (no edit access), per what is open. */
@@ -102,9 +110,14 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
 
   const discipline = useCallback((id: string): LinkedModelDiscipline => references.find((r) => r.id === id)?.discipline ?? 'architecture', [references])
 
+  // A read-only preview must never enter a saved references map when access
+  // changes. Ignore it immediately and discard it for later read-only sessions.
+  useEffect(() => {
+    if (canEdit) setLocal((prev) => Object.keys(prev).length ? {} : prev)
+  }, [canEdit])
   const rawStored = useCallback(
-    (id: string): ReferenceDisplay | undefined => local[`${targetKey}:${id}`] ?? effectiveTargetRefs?.[id],
-    [local, targetKey, effectiveTargetRefs],
+    (id: string): ReferenceDisplay | undefined => (canEdit ? undefined : local[`${targetKey}:${id}`]) ?? effectiveTargetRefs?.[id],
+    [canEdit, local, targetKey, effectiveTargetRefs],
   )
 
   const stored = useCallback(
@@ -194,7 +207,7 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
   }, [])
 
   const save = useCallback(
-    (id: string, next: ReferenceDisplay, label: string) => {
+    (id: string, next: ReferenceDisplay, label: string): DisplaySaveResult => {
       const key = `${targetKey}:${id}`
       const nextVis = next.visible
       if (nextVis !== undefined) {
@@ -204,7 +217,7 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
         clearPending(key)
         setLocal((prev) => ({ ...prev, [key]: next }))
         notify(`Showing it this way in this tab only. ${blockedReason}`, 'info')
-        return
+        return 'local'
       }
       const currentResolvedVis = resolveReferenceDisplay(rawStored(id), surface, discipline(id)).visible
       const hasOptimisticVis = nextVis !== undefined && nextVis !== currentResolvedVis
@@ -219,6 +232,7 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
             emitVisibleWithOverride(id, currentResolvedVis)
           }
           notify(refusal, 'error')
+          return 'refused'
         }
         return
       }
@@ -245,6 +259,7 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
           emitVisibleWithOverride(id, currentResolvedVis)
         }
         notify(refusal, 'error')
+        return 'refused'
       }
     },
     [
@@ -280,7 +295,7 @@ interface MakeArgs {
   readonly surface: ReferenceSurface
   readonly stored: (referenceId: string) => ReferenceDisplay | undefined
   readonly discipline: (referenceId: string) => LinkedModelDiscipline
-  readonly save: (referenceId: string, next: ReferenceDisplay, undoLabel: string) => void
+  readonly save: (referenceId: string, next: ReferenceDisplay, undoLabel: string) => DisplaySaveResult
 }
 
 /** The panel controls over any store of linked model display (the canvas hook, or a view's properties). */
@@ -298,6 +313,11 @@ export function makeLinkedDisplay({ targetLabel, surface, stored, discipline, sa
       const key = kind === 'cut' ? 'cutPen' : 'beyondPen'
       const { [key]: _old, ...rest } = base(id)
       save(id, pen ? { ...rest, [key]: pen } : rest, `change ${label}'s ${kind === 'cut' ? 'cut' : 'beyond'} line weight`)
+    },
+    setElementsHidden: (id, label, globalIds, hidden) => {
+      const count = globalIds === 'all' ? null : globalIds.length
+      const what = count === null ? `every hidden element of ${label}` : count === 1 ? `an element of ${label}` : `${count} elements of ${label}`
+      return save(id, withHiddenLinkedElements(stored(id), globalIds, hidden, { surface, discipline: discipline(id) }), `${hidden ? 'hide' : 'show'} ${what} in ${targetLabel}`)
     },
   }
 }

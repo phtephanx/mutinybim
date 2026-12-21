@@ -7,12 +7,12 @@
  * (a fresh kernel with the other first-party add-ons: since step 3
  * Structural is first-party, so installed in every host) the beam's camber field and the
  * footing class item are absent, with it they are back with the same ids,
- * revisions and bytes.
+ * keys and aliases. Camber revision 3 stamps units on new edits.
  *
  * Fails on round 13's code: `aec.ts` held both rows itself, there was no
  * `builtinLibraryBundle()` and Structural contributed no library rows.
  */
-import { withBaseFields, type Registry } from "@permitzip/bim-kernel";
+import { fieldProviderRegistry, hasFieldSource, withBaseFields, type Registry } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { STRUCT_LIBRARY_ROWS, STRUCTURAL_PACK } from "@permitzip/bim-pack-structural";
 import { AEC_LIBRARY, FileLibraryProvider, builtinLibraryBundle, builtinLibrarySource, loadBundle } from "../src";
@@ -20,8 +20,8 @@ import { bimFormulaEngine, bimUnitsCatalog } from "../src/bim-formula";
 
 const env = { formula: bimFormulaEngine, units: bimUnitsCatalog };
 
-/** The two rows exactly as round 13's built-in bundle stored them. */
-const ROUND_13_ROWS = [
+/** The original footing and the unit-aware revision of the original camber field. */
+const EXPECTED_ROWS = [
   {
     section: "classes",
     item: {
@@ -37,7 +37,7 @@ const ROUND_13_ROWS = [
   },
   {
     section: "fields",
-    item: { id: "aec:field:struct.beam.camber", revision: 2, key: "struct.camber", aliases: ["camber"], label: "Camber", appliesTo: ["struct.beam"], valueType: "quantity", kind: "length", unit: "in", group: "Dimensions", editable: true, storage: { kind: "values" } },
+    item: { id: "aec:field:struct.beam.camber", revision: 3, key: "struct.camber", aliases: ["camber"], label: "Camber", appliesTo: ["struct.beam"], valueType: "quantity", kind: "length", unit: "in", group: "Dimensions", editable: true, storage: { kind: "values", explicitUnit: true } },
   },
 ];
 
@@ -59,8 +59,8 @@ describe("k14 library rows from the Structural add-on", () => {
     expect(ids.filter((id) => /struct\./.test(id))).toEqual([]);
   });
 
-  it("Structural's rows are round 13's, byte for byte", () => {
-    expect(JSON.stringify(STRUCT_LIBRARY_ROWS)).toBe(JSON.stringify(ROUND_13_ROWS));
+  it("Structural retains the footing and publishes camber revision 3 with explicit units", () => {
+    expect(JSON.stringify(STRUCT_LIBRARY_ROWS)).toBe(JSON.stringify(EXPECTED_ROWS));
   });
 
   it("without Structural installed, the bundle loads and camber and the footing item are absent", async () => {
@@ -82,6 +82,24 @@ describe("k14 library rows from the Structural add-on", () => {
     const bundle = builtinLibraryBundle();
     expect(idsOf(bundle.fields)).toContain("aec:field:struct.beam.camber");
     expect(idsOf(bundle.classes)).toContain("aec:class:struct.footing");
+  });
+
+  it("offers camber on beams before loading the library and keeps its one editable field after loading", () => {
+    withPackSet(structuralOn, () => {
+      const base = fieldProviderRegistry();
+      expect(base.field("struct.beam", "struct.camber")).toBeUndefined();
+      expect(hasFieldSource(base, "struct.beam", "struct.camber")).toBe(true);
+      expect(hasFieldSource(base, "struct.beam_steel", "struct.camber")).toBe(true);
+      expect(hasFieldSource(base, "struct.column_steel", "struct.camber")).toBe(false);
+      const loaded = loadBundle(builtinLibraryBundle(), { ...env, registry: base });
+      if (!loaded.ok) throw new Error(loaded.problems.map((p) => p.message).join("\n"));
+      const field = loaded.registry.field("struct.beam_steel", "struct.camber");
+      expect(field).toMatchObject({
+        source: "library:aec:field:struct.beam.camber@3", unit: "in",
+        writer: { kind: "command", command: "set_element_values", argument: "struct.camber", valueUnit: "in" },
+      });
+      expect(loaded.registry.field("struct.beam_steel", "camber")?.key).toBe(field?.key);
+    });
   });
 
   it("with Structural pinned as well, its rows join once, after the kernel's own, and read as before", async () => {

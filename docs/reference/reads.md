@@ -32,8 +32,13 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.load_inventory` | Recorded panel VA and missing circuit data, without sizing |
 | `electrical.loads` | A panel's connected and demand loads, per phase |
 | `electrical.luminaire_source_evidence` | The distribution and aiming used by selected native luminaires |
+| `electrical.outage` | What loses power when a breaker opens: equipment, loads and the rooms they serve, and what stays on and why |
 | `electrical.planned_row_facts` | A planned part's circuit |
 | `electrical.rebalance_plan` | Phase moves that balance a panel |
+| `electrical.standby` | Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches |
 | `mechanical.duct_size` | The duct size a system's criteria call for |
 | `mechanical.thermal_design_day_basis` | EnergyPlus compiler input digest, exact zone map, source units and missing design facts |
+| `plumbing.review_indirect_waste` | Review indirect waste discharge |
 | `run_performance` | Duct velocity and friction |
+| `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column. |
+| `structural.load_criteria` | Structural: project-level gravity load criteria by model level, including explicit floor/roof classification, source, unset values, and whether the criteria are applied |

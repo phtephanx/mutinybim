@@ -56,7 +56,11 @@ describe("structural detail components in the script kit", () => {
       ctx.report("cat", cat.components.filter((c) => c.id.startsWith("structural.")));
     });
     const rows = out.report?.find((r) => r.label === "cat")?.value as { id: string; options?: { name: string; kind: string; default: unknown; minIn?: number; values?: string[] }[] }[];
-    expect(rows).toHaveLength(13);
+    expect(rows).toHaveLength(14);
+    expect(rows.find((r) => r.id === "structural.step_symbol")?.options).toMatchObject([
+      { name: "label", kind: "text", default: "STEP" },
+      { name: "crossLine", kind: "flag", default: true },
+    ]);
     const hss = rows.find((r) => r.id === "structural.hss_section");
     expect(hss?.options?.find((o) => o.name === "wall")).toMatchObject({ kind: "length", default: 0.25, minIn: 0.125 });
     expect(rows.find((r) => r.id === "structural.rebar_hook")?.options?.find((o) => o.name === "hook")).toMatchObject({ kind: "choice", values: ["90", "180"], default: "90" });
@@ -117,7 +121,7 @@ describe("structural detail components in the script kit", () => {
     const slice = sliceModel(emptyModel(), precastScript.manifest.reads, [], FEATURES);
     const out = await runScript(precastScript, { slice, values: {}, scriptHash: "precast-details" });
     const report = out.report?.find((r) => r.label === "Precast connection detail")?.value as { structuralComponents: number; qa: { ok: boolean; issues: string[] } };
-    expect(report.structuralComponents).toBe(13);
+    expect(report.structuralComponents).toBe(14);
     expect(report.qa.issues).toEqual([]);
     expect(report.qa.ok).toBe(true);
     const model = applyOutput(emptyModel(), out);

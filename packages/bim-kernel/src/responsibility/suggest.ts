@@ -8,10 +8,15 @@
  * says an element belongs to (a network id, else a service id). A selector
  * with more values than a person could check at a glance is left out (the
  * suggestion is then broader, never narrower than the part).
+ *
+ * The words are bounded by construction (`SCOPE_WORDS_MAX`): when the full
+ * names don't fit they become a summary with exact counts. Only the words
+ * shorten; the structured scope always lists every value.
  */
 import { GLOBAL_LEVEL } from "../partition";
 import type { BimElement, ModelState } from "../types";
 import type { CoverageContext, ResponsibilityScope } from "./types";
+import { boundedList } from "../words";
 
 /** Most values one suggested selector lists; beyond it the selector is dropped. */
 export const SUGGESTED_SCOPE_MAX = 12;
@@ -22,9 +27,26 @@ export interface SuggestedScope {
   readonly words: string;
 }
 
-function list(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+/** Longest suggested-scope words: the merge and responsibility contracts hold them to this. */
+export const SCOPE_WORDS_MAX = 300;
+
+/**
+ * A scope's levels and system names in words, never longer than `max`.
+ * Exactly today's words when they fit ("Level 2 and Level 3; system SA-1").
+ * Otherwise each list becomes its exact count, naming as many leading
+ * values as fit ("11 levels (Level 1, Level 2, … and 9 more); 3 systems").
+ * A name is shown whole or not at all.
+ */
+export function scopeWordsFor(levels: readonly string[], systemNames: readonly string[], max = SCOPE_WORDS_MAX): string {
+  const words = boundedList(
+    [
+      { names: levels, one: "level", many: "levels", full: (names) => names },
+      { names: systemNames, one: "system", many: "systems", full: (names, count) => `${count === 1 ? "system" : "systems"} ${names}` },
+    ],
+    "; ",
+    max,
+  );
+  return words || "all of it";
 }
 
 function nameOf(model: Pick<ModelState, "elements">, id: string): string {
@@ -47,8 +69,5 @@ export function suggestedScopeFor(elements: readonly BimElement[], ctx: Pick<Cov
   const scope: { levels?: string[]; systems?: string[] } = {};
   if (levels.size > 0 && levels.size <= SUGGESTED_SCOPE_MAX) scope.levels = [...levels].sort();
   if (systems.size > 0 && systems.size <= SUGGESTED_SCOPE_MAX) scope.systems = [...systems].sort();
-  const parts: string[] = [];
-  if (scope.levels) parts.push(list(scope.levels));
-  if (scope.systems) parts.push(`${scope.systems.length === 1 ? "system" : "systems"} ${list(scope.systems.map((s) => nameOf(model, s)))}`);
-  return { scope, words: parts.length > 0 ? parts.join("; ") : "all of it" };
+  return { scope, words: scopeWordsFor(scope.levels ?? [], (scope.systems ?? []).map((s) => nameOf(model, s))) };
 }

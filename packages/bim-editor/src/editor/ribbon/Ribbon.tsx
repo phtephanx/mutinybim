@@ -3,7 +3,12 @@
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { MutinyIcon, ScrollStrip, useMutinyTheme } from '@permitzip/bim-ui'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, ChevronUp, Layers, MoreHorizontal, Search } from 'lucide-react'
+import Check from 'lucide-react/icons/check'
+import ChevronDown from 'lucide-react/icons/chevron-down'
+import ChevronUp from 'lucide-react/icons/chevron-up'
+import Layers from 'lucide-react/icons/layers'
+import MoreHorizontal from 'lucide-react/icons/ellipsis'
+import Search from 'lucide-react/icons/search'
 import { toast } from 'sonner'
 import { Button } from '../../ui/button'
 import { ButtonGroup } from '../../ui/button-group'
@@ -302,7 +307,7 @@ function SplitCommand({ command, compact }: { readonly command: RibbonCommand; r
       <DropdownMenu>
         <TooltipHint text={command.disabledReason ?? `Choose another kind of ${command.label.toLowerCase()}`}>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="w-5" aria-label={`${command.label}: choose another`} data-testid={command.testId ? `${command.testId}-menu` : undefined}>
+            <Button variant="ghost" size="icon-sm" className="w-6" aria-label={`${command.label}: choose another`} data-testid={command.testId ? `${command.testId}-menu` : undefined}>
               <ChevronDown />
             </Button>
           </DropdownMenuTrigger>
