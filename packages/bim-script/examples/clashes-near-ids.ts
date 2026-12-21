@@ -27,7 +27,14 @@ export default defineScript({
 
     // The new work: one pipe that crosses an existing pipe, one that runs clear far away.
     const west = pipe("west", { x: 300000, y: 1000 }, { x: 302000, y: 1000 });
-    pipe("west-existing", { x: 301000, y: 0 }, { x: 301000, y: 2000 });
+    // The catalogue lacks this drain's outside diameter. The clash is still
+    // reported, with the nominal diameter assumption in the message.
+    const drop = { x: mm(301000), y: mm(1000) };
+    routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(inch(1), "pvc"), height: mm(3200),
+      system: { id: "clash-ids-west-existing", kind: "condensate", name: "Existing drain" },
+      points: [drop, { ...drop, height: mm(2000) }],
+    });
     // An unrelated crossing between the two new pipes.
     pipe("middle-a", { x: 330000, y: 1000 }, { x: 332000, y: 1000 });
     pipe("middle-b", { x: 331000, y: 0 }, { x: 331000, y: 2000 });
@@ -36,7 +43,7 @@ export default defineScript({
     const ids = [west.segment(1), east.segment(1)];
     ctx.report("New pipes", ids);
     const near = checks.clashes(ctx, { ids, types: ["hard", "clearance"] });
-    ctx.report("Clashes near the new pipes", near.map((f) => ({ rule: f.rule, elements: f.elementIds })));
+    ctx.report("Clashes near the new pipes", near.map((f) => ({ rule: f.rule, elements: f.elementIds, message: f.message })));
     ctx.report("Report near the new pipes", checks.clashReport(ctx, { scope: "all", ids, types: ["hard", "clearance"], detail: "summary" }));
     // Near is not naming: `involving: true` keeps only findings that name one of the ids.
     ctx.report("Clashes the new pipes are in", checks.clashes(ctx, { ids, involving: true, types: ["hard", "clearance"] }).map((f) => f.elementIds));

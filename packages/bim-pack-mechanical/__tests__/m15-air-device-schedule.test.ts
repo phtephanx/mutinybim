@@ -12,7 +12,7 @@ import { evaluateScheduleV2, fieldProviderRegistry, libraryRowsOf, resolveConnec
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { fromSI, measureIn } from "@permitzip/bim-units";
 import { DIFFUSER, FT, K15Model } from "../../bim-kernel/__tests__/k15-fixtures";
-import { ADDON_UI, AIR_DEVICE_SCHEDULE, MECHANICAL_SCHEDULE_TEMPLATE_NAMES } from "../src";
+import { ADDON_UI, AIR_DEVICE_SCHEDULE, MECHANICAL_SCHEDULE_TEMPLATE_NAMES, resolveAirTerminalFlow } from "../src";
 
 function office(): K15Model {
   const m = new K15Model();
@@ -63,13 +63,25 @@ describe("mechanical schedule templates", () => {
       const total = rows.totals?.get("cfm");
       if (cfm?.type !== "quantity" || !total) throw new Error("Expected numeric CFM rows and grand total");
 
+      let resolvedTotal = 0;
       for (const [id, expected] of [["sd-1", 150], ["sd-2", sd2Cfm], ["sd-3", 150]] as const) {
         const supply = resolveConnectors(DIFFUSER.definition, m.part(id).values).find((c) => c.systemKind === "supply_air");
         expect(supply?.flow).toBe(expected);
         const row = rows.elementIds.indexOf(id);
         expect(row).toBeGreaterThanOrEqual(0);
         expect(fromSI(cfm.values[row]!, "cfm")).toBeCloseTo(expected, 8);
+
+        const terminal = resolveAirTerminalFlow(m.head.elements, id);
+        expect(terminal).toMatchObject({
+          sourceKind: "part", usable: true, hasMixedRoles: false, hasUnknownRole: false, scheduleConflict: null, issues: [],
+          connectors: [{
+            elementId: id, connectorId: "neck", systemKind: "supply_air", role: "supply_air",
+            flowDirection: "in", flowStatus: "present", flowSource: "connector", flowM3s: cfm.values[row],
+          }],
+        });
+        resolvedTotal += terminal.connectors[0]!.flowM3s!;
       }
+      expect(resolvedTotal).toBeCloseTo(total.value, 12);
       expect(measureIn(total, "cfm")).toBeCloseTo(totalCfm, 8);
     }
 

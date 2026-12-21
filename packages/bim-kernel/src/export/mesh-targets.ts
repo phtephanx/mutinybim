@@ -94,7 +94,7 @@ export const GLB_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   write: (input) => {
     const opts = parseMeshOptions(input.options);
-    const scene = extractExportScene(input.model, input.scope, opts);
+    const scene = extractExportScene(input.model, input.scope, { ...opts, separatePartMaterials: true, float32Unit: GLB_COORDINATES.unit });
     const bytes = writeGlb(scene);
     return {
       bytes,
@@ -116,7 +116,7 @@ export const OBJ_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   write: (input) => {
     const opts = parseMeshOptions(input.options);
-    const scene = extractExportScene(input.model, input.scope, opts);
+    const scene = extractExportScene(input.model, input.scope, { ...opts, doublePrecision: true });
     const coordinates = { unit: opts.unit ?? OBJ_COORDINATES.unit, upAxis: opts.upAxis ?? OBJ_COORDINATES.upAxis };
     const bytes = writeObj(scene, coordinates);
     return {
@@ -139,7 +139,7 @@ export const STL_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   write: (input) => {
     const opts = parseMeshOptions(input.options);
-    const scene = extractExportScene(input.model, input.scope, opts);
+    const scene = extractExportScene(input.model, input.scope, { ...opts, float32Unit: opts.unit ?? STL_COORDINATES.unit });
     const coordinates = { ...STL_COORDINATES, unit: opts.unit ?? STL_COORDINATES.unit };
     const bytes = writeStl(scene, { unit: coordinates.unit });
     return {
@@ -156,7 +156,7 @@ export const STL_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
 
 /** Direct helper: export `scope` from `model` as a glTF 2.0 Binary (`.glb`) buffer. */
 export function exportGlb(model: ModelState, scope: ExportScope = { kind: "model" }, options: ExportMeshOptions = {}): { readonly bytes: Uint8Array; readonly scene: ExportMeshScene } {
-  const scene = extractExportScene(model, scope, options);
+  const scene = extractExportScene(model, scope, { ...options, separatePartMaterials: true, float32Unit: GLB_COORDINATES.unit });
   return { bytes: writeGlb(scene), scene };
 }
 
@@ -166,7 +166,7 @@ export function exportObj(
   scope: ExportScope = { kind: "model" },
   options: ExportMeshOptions & { readonly unit?: ExportUnit; readonly upAxis?: "y" | "z" } = {},
 ): { readonly bytes: Uint8Array; readonly scene: ExportMeshScene } {
-  const scene = extractExportScene(model, scope, options);
+  const scene = extractExportScene(model, scope, { ...options, doublePrecision: true });
   return {
     bytes: writeObj(scene, {
       ...(options.unit !== undefined ? { unit: options.unit } : {}),
@@ -182,7 +182,7 @@ export function exportStl(
   scope: ExportScope = { kind: "model" },
   options: ExportMeshOptions & { readonly unit?: ExportUnit } = {},
 ): { readonly bytes: Uint8Array; readonly scene: ExportMeshScene } {
-  const scene = extractExportScene(model, scope, options);
+  const scene = extractExportScene(model, scope, { ...options, float32Unit: options.unit ?? STL_COORDINATES.unit });
   return {
     bytes: writeStl(scene, {
       ...(options.unit !== undefined ? { unit: options.unit } : {}),

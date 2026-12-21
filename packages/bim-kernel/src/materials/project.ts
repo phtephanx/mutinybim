@@ -2,7 +2,7 @@ import { z } from "zod";
 import { canonicalJson } from "../canonical";
 import { catalogKey } from "../catalog/key";
 import { elementValues } from "../store";
-import { KNOWN_MATERIAL_LAYER_FUNCTIONS, asElementId, type BimElement, type ElementId, type MaterialLayer, type MaterialLayerSet } from "../types";
+import { KNOWN_MATERIAL_LAYER_FUNCTIONS, asElementId, isMaterialLayerFunction, type BimElement, type ElementId, type MaterialLayer, type MaterialLayerSet } from "../types";
 import { MATERIAL_CUT_HATCHES, MATERIAL_PATTERNS, MATERIAL_RIPPLES, MATERIAL_SURFACE_HATCHES, type MaterialDef, type MaterialTextureMaps } from "./contract";
 
 /**
@@ -38,9 +38,6 @@ export const PROJECT_ASSET_ID_PATTERN = /^project\.[a-z0-9][a-z0-9_]*$/;
 export const PROJECT_ASSET_ID_MAX_LENGTH = 80;
 /** At most this many layers in one project layer set. */
 export const MAX_PROJECT_LAYERS = 40;
-
-/** Layer functions a project layer set may name: the kernel's own, or an add-on's `<pack>.<word>`. */
-const NAMESPACED_LAYER_FUNCTION = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
 
 const projectId = (what: string) =>
   z
@@ -139,7 +136,7 @@ const projectLayerSchema = z
     function: z
       .string()
       .trim()
-      .refine((f) => (KNOWN_MATERIAL_LAYER_FUNCTIONS as readonly string[]).includes(f) || NAMESPACED_LAYER_FUNCTION.test(f), {
+      .refine(isMaterialLayerFunction, {
         message: `A layer's function is one of ${KNOWN_MATERIAL_LAYER_FUNCTIONS.join(", ")}, or an add-on's <pack>.<word>`,
       })
       .optional(),

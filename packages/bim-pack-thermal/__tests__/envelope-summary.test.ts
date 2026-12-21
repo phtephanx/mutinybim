@@ -52,12 +52,18 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     const constructions = doc.Construction ?? {};
     const infiltration = doc["ZoneInfiltration:DesignFlowRate"] ?? {};
 
-    // Authored wall, roof, slab, window, and door constructions must be emitted (not degraded to defaults;
-    // mass-bearing wall materials compile as real Material composite assemblies rather than Material:NoMass)
-    expect(constructions["Const_Composite_architecture.stucco_white_t254_R4_38"]).toBeDefined();
-    expect(constructions["Const_NoMass_R5_71"]).toBeDefined();
+    // Authored wall, roof, slab, window, and door constructions must be emitted (not degraded to defaults).
+    // The stucco wall type declares material.layer_set architecture.ext_wall_stucco_r20: it compiles as
+    // that set's four layers plus the residual its authored R-4.38 adds, never as 254 mm of solid stucco.
+    expect(constructions["Const_LayerSet_architecture.ext_wall_stucco_r20_R4_38"]).toBeDefined();
+    expect(constructions["Const_Composite_architecture.stucco_white_t254_R4_38"]).toBeUndefined();
+    // The standing-seam roof declares architecture.roof_standing_seam_r30. Its layers give R within 5 % of the
+    // authored R-5.71, so the layers alone are the construction (no residual).
+    expect(constructions["Const_LayerSet_architecture.roof_standing_seam_r30"]).toBeDefined();
+    expect(constructions["Const_NoMass_R5_71"]).toBeUndefined();
     expect(constructions["Const_NoMass_R5_38"]).toBeDefined();
-    expect(constructions["Const_NoMass_R1_76"]).toBeDefined();
+    // The terrazzo ground slab declares architecture.floor_terrazzo_on_concrete: its layers plus the authored R-1.76 residual.
+    expect(constructions["Const_LayerSet_architecture.floor_terrazzo_on_concrete_R1_76"]).toBeDefined();
     expect(constructions["Const_Window_U1_98_S0_34"]).toBeDefined();
     expect(constructions["Const_Door_R0_169"]).toBeDefined();
     expect(constructions["Const_Door_R0_335"]).toBeDefined();
@@ -82,20 +88,24 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(report.totals.overallWwrPct).toBeGreaterThan(15);
     expect(report.totals.overallWwrPct).toBeLessThanOrEqual(40);
     expect(report.totals.wwrCompliant).toBe(true);
-    expect(report.totals.exceedsCount).toBe(0);
+    // The only EXCEEDS row is the uninsulated limestone terrace exposed floor: limestone now carries
+    // ISO 10456 thermal data, so the row is checked instead of reported as DEFAULT.
+    const exceeds = report.assemblies.filter((a) => a.compliance === "EXCEEDS");
+    expect(exceeds.map((a) => `${a.category}: ${a.assemblyName}`)).toEqual(["Exposed Floor: Terrace & Entry Apron — Honed Limestone Pavers"]);
+    expect(report.totals.exceedsCount).toBe(1);
     expect(report.totals.passCount).toBeGreaterThanOrEqual(12);
 
     const names = report.assemblies.map((a) => a.assemblyName);
-    expect(names).toContain('Flat Concrete Roof Deck — 8" Polyiso (R-31)');
-    expect(names).toContain('Standing-Seam Metal Shed Roof — 10" Polyiso (R-33)');
+    expect(names).toContain('Flat Concrete Roof Deck — Polyiso (R-31)');
+    expect(names).toContain('Standing-Seam Metal Shed Roof — Polyiso (R-33)');
     expect(names.some((n) => n.includes("Smooth White Stucco"))).toBe(true);
     expect(names.some((n) => n.includes("Storefront Curtain Wall"))).toBe(true);
     expect(names.some((n) => n.includes("Honed Terrazzo"))).toBe(true);
 
     // Every authored assembly row carries its real EnergyPlus construction name & thermal mass metadata
     const stucco = report.assemblies.find((a) => a.assemblyName.includes("Smooth White Stucco"));
-    expect(stucco?.epConstructionName).toBe("Const_Composite_architecture.stucco_white_t254_R4_38");
-    expect(stucco?.thermalMassMode).toBe("composite_mass");
+    expect(stucco?.epConstructionName).toBe("Const_LayerSet_architecture.ext_wall_stucco_r20_R4_38");
+    expect(stucco?.thermalMassMode).toBe("layered_mass");
     expect(stucco?.heatCapacityJPerM2K).toBeGreaterThan(0);
     expect(stucco?.compliance).toBe("PASS");
 
@@ -302,9 +312,10 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(envBlock.unresolved).toEqual([]);
     expect(asmBlock.unresolved).toEqual([]);
     expect(envBlock.text).toContain("BUILDING ENVELOPE & FENESTRATION SCHEDULE");
-    expect(envBlock.text).toContain("Const_Composite_architecture.stucco_white_t254_R4_38");
+    expect(envBlock.text).toContain("Const_LayerSet_architecture.ext_wall_stucco_r20_R4_38");
     expect(envBlock.text).toContain("Const_Window_U1_98_S0_34");
-    expect(envBlock.text).toContain("90.1 PASS");
+    // One row (the limestone terrace exposed floor) exceeds, so the sheet says REVIEW rather than PASS.
+    expect(envBlock.text).toContain("REVIEW");
     expect(asmBlock.text).toContain("HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
     expect(asmBlock.text).toContain("DESIGN STUDIO");
     expect(asmBlock.text).toContain(report.simulationBasis.epJsonShortDigest);

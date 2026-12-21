@@ -138,13 +138,15 @@ describe("a beam extruded from a closed polyline", () => {
     expect(beams(plan)).toEqual(beams(importIfc(want.text(), opts)));
   });
 
-  it("any other outline stays linked as before", () => {
+  it("any other outline comes in as the beam's own section outline (#923), not a rectangle", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     beamOf(f, "Ell", [0, 0, 2600], f.extrude(f.polygon([[-100, -200], [100, -200], [100, 0], [0, 0], [0, 200], [-100, 200]]), 4000, f.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0])), undefined, "SweptSolid");
     const plan = importIfc(f.text(), opts);
-    expect(beams(plan)).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its section isn't a solid rectangle or circle"]);
+    expect(linkedReasons(plan)).toEqual([]);
+    const [ell] = plan.records.filter((r): r is Beam => r.kind === "beam");
+    expect(ell).toMatchObject({ widthMm: 200, depthMm: 400 });
+    expect(ell?.sectionOutline).toHaveLength(6);
   });
 
   it("converts a non-400mm rectangular brep beam with its own widthMm and depthMm and preserves exact dimensions on solid/export", () => {

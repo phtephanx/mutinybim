@@ -80,6 +80,9 @@
       "@permitzip/bim-kernel/typicals": [
         "./bim-kernel/src/organization/typicals-extras.ts"
       ],
+      "@permitzip/bim-kernel/mesh-outline": [
+        "./bim-kernel/src/reference-geometry/mesh-outline.ts"
+      ],
       "@permitzip/bim-units": [
         "./bim-units/src/index.ts"
       ],

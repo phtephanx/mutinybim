@@ -95,6 +95,11 @@ that, name it:
 - landing: `apply_with.args` already names the id, and runs with the values
   and selection the preview ran with.
 
+If a reply contains `script_id` but the connector cannot send `script.id`,
+refresh its tool definitions (`tools/list`) on a fresh connection to the
+same server. Keep the preview pending until you can send `apply_with.args`
+unchanged. Never replace its id with source or drop a branch or receipt.
+
 `code: "runner_error"` is the script machine, not the script: run it once
 more by id (`retry_with`) and don't rewrite it. "That preview has expired"
 means the id is too old: send the script again. A server that answers with no
@@ -216,6 +221,9 @@ the job.
 `approval_asks` says what this server does on apply: `every_time` (it asks
 the person on every apply, whatever `approval` says), `host_decides` (your
 host's own approval step) or `not_asked` (`--approve auto`, a local demo).
+On a branch, `lands_without_approval: true` means the model's branch rule
+lets it land without asking, whatever `approval_asks` says (the owner sets it on Main with
+`branches.setApprovals`). Main always asks.
 
 Saving to the firm library always asks. Never change `approval` in
 `apply_with.args`. A saved script version may be run by other agents only

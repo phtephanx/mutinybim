@@ -1,5 +1,8 @@
 import { linkAdapterId, fieldProviderSupport, type FieldProvider, type ProviderField } from "@permitzip/bim-kernel";
 
+import { outageFrom } from "../../connections/outage";
+import { standbyReport } from "../../connections/standby";
+
 const { command, instanceParam, locked, resolvedNumber, resolvedText } = fieldProviderSupport;
 
 /**
@@ -69,7 +72,25 @@ const poweredFields: ProviderField[] = [
   text(POWERED, "Identity", locked("A panel's name, else its mark, else its type; change those."))(["name", "Name"]),
 ];
 
+const traceDeps = { elementKinds: ["part", "part_type", "room", "space", "service_link"] } as const;
 const linkFields: ProviderField[] = [
+  text(LINK, "Circuit", locked("Calculated from the circuit and the loads it supplies."))(["outage.summary", "Outage impact", {
+    deps: traceDeps,
+    read: (el, { elements }) => {
+      if (el.kind !== "service_link") return null;
+      const r = outageFrom(elements, { linkId: el.id });
+      return r ? `${r.equipmentDown.length} equipment down, ${r.lost.length} loads lost, ${r.rooms.length} rooms affected, ${r.held.length} held` : null;
+    },
+  }]),
+  text(LINK, "Circuit", locked("Calculated from the project's standby sources and emergency loads."))(["standby.summary", "Project standby inventory and emergency loads", {
+    deps: traceDeps,
+    read: (el, { elements }) => {
+      if (el.kind !== "service_link" || linkAdapterId(el) !== "electrical") return null;
+      const { sources, lifeSafety } = standbyReport(elements, null);
+      const count = (kind: typeof sources[number]["kind"]) => sources.filter((s) => s.kind === kind).length;
+      return `${count("generator")} generators, ${count("ups")} UPS, ${count("transfer_switch")} switches, ${count("inverter")} inverters / ${lifeSafety.traced} traced, ${lifeSafety.onOwnBattery} on battery, ${lifeSafety.findings.length} untraced`;
+    },
+  }]),
   ...([["name", "Circuit or feeder"], ["number", "Circuit number"], ["breaker", "Breaker"], ["frame", "Frame"], ["phases", "Phases"], ["conductors", "Conductors"], ["wire_size", "Wire size"], ["material", "Conductor material"]] as const).map(
     text(LINK, "Circuit", locked("Set by its breaker, positions and conductors.")),
   ),

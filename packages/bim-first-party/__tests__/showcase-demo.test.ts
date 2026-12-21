@@ -12,32 +12,110 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
-import { buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { ANCHORAGE_PLATE_IDS, ANCHORAGE_SUPPORT_IDS } from "../src/seed/showcase-anchorage";
+import { COLUMN_RESECTION_IDS } from "../src/seed/showcase-column-resection";
+import { buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, frameForViewport, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord } from "@permitzip/bim-pack-civil";
-import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, ELECTRICAL_SCRIPT_READS, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
+import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, collectPlacedLuminaires, ELECTRICAL_SCRIPT_READS, evaluateEgressPhotometrics, evaluateNormalPhotometrics, modelCodeOutsideNec, outageFrom, standbyReport } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
-import { S601_WEIGHT_WARNINGS } from "./showcase-precast-weights";
+import { SHOWCASE_WEIGHT_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
+import { showcaseDataHall } from "../src/seed/showcase-data-hall";
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 import { FOOTING_BODY_IDS } from "../src/seed/showcase-footing-bodies";
+import { SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
+import { DOUBLE_TEE_TROUGH_IDS } from "../src/seed/showcase-double-tee-trough";
+import { POST_ON_BEAM_IDS } from "../src/seed/showcase-post-on-beam";
+import { IFC_ROOM_IDS } from "../src/seed/showcase-ifc-rooms";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { REJOIN_DIFFUSER } from "../src/seed/showcase-typical-floor-rejoin";
 import { CHANGE_HEIGHT_REGISTERS } from "../src/seed/showcase-change-height";
+import { AIR_SCHEMATIC_FIT_DIFFUSERS } from "../src/seed/showcase-air-schematic-fit";
+import { REGISTER_DETAIL_IDS } from "../src/seed/showcase-duct-registers";
+import { DUCT_PRESSURE_DIFFUSER, DUCT_PRESSURE_DIFFUSER_OPEN } from "../src/seed/showcase-duct-pressure-parts";
 import { PART_LEVEL_GRILLES } from "../src/seed/showcase-part-level";
 import { SMALL_AIR_TERMINALS_PART_IDS } from "../src/seed/showcase-small-air-terminals";
 import { AIRFLOW_GRILLES, AIRFLOW_SYSTEM } from "../src/seed/showcase-air-terminal-airflow";
 import { NECK_SWAP_GRILLES } from "../src/seed/showcase-terminal-neck-swap";
-import { highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
+import { commandSchema, highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
 import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room";
 
 describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
+
+  it("uses valid placement and rating commands for the data hall lights", () => {
+    const isLight = (id: string) => id.startsWith("lt-dc-") || id.startsWith("lt-dh-ext-");
+    const placed = new Set<string>();
+    const rated = new Set<string>();
+    for (const command of showcaseDataHall()) {
+      if (command.type === "place_part" && isLight(command.partId)) {
+        commandSchema.parse(command);
+        placed.add(command.partId);
+      }
+      if (command.type === "set_element_values" && command.elementIds.some(isLight)) {
+        commandSchema.parse(command);
+        if (command.values?.["electrical.emergency_lumens"] === undefined) continue;
+        for (const id of command.elementIds) {
+          expect(placed.has(id)).toBe(true);
+          rated.add(id);
+        }
+      }
+    }
+    expect(placed).toContain("lt-dc-dh1-0-0");
+    expect(placed).toContain("lt-dh-ext-4");
+    expect(rated).toEqual(placed);
+    for (const id of placed) {
+      expect(model.elements[id]).toMatchObject({
+        kind: "part",
+        values: {
+          emergency: true,
+          emergency_mode: "unswitched",
+          "electrical.emergency_mode": "battery_pack",
+          "electrical.emergency_runtime_min": 90,
+          "electrical.emergency_end_factor": 0.6,
+          "electrical.emergency_lumens": id.startsWith("lt-dh-ext-") ? 1200 : 1400,
+        },
+      });
+    }
+  });
+
+  it("keeps EX-1 as a sign and credits only EX-2’s rated emergency heads", () => {
+    const lights = collectPlacedLuminaires(model);
+    const sign = lights.find((light) => light.id === "exit-1");
+    const combo = lights.find((light) => light.id === "exit-2");
+    expect(model.elements["exit-1"]).toMatchObject({ values: { "electrical.emergency_role": "exit_sign" } });
+    expect(model.elements["exit-2"]).toMatchObject({ values: { "electrical.emergency_role": "emergency_heads" } });
+    expect(sign?.photo).toMatchObject({ isExitSignOnly: true, emergencyScale: 0 });
+    expect(combo?.photo).toMatchObject({
+      isEmergencyOnly: true,
+      hasExitLegend: true,
+      emergencyRating: { source: "declared", output: "lumens", runtimeMin: 90, endFactor: 0.6 },
+    });
+    expect(combo && combo.photo.normalLumens * combo.photo.emergencyScale).toBeCloseTo(450);
+  });
+
+  it("keeps E-203 readings clear of contour labels, grid references and fixture marks", () => {
+    const scene = buildSheetSceneFor(model, "sheet-e203", { projectName: "Showcase" });
+    for (const color of ["#334155", "#0369a1"]) {
+      expect(scene.primitives.some((item) => item.kind === "text" && item.color === color && /^\d/.test(item.text))).toBe(true);
+    }
+    const note = scene.textBlocks?.find((block) => block.itemId === "note-e203-designated-exits");
+    const printed = note?.layout.lines.map((line) => line.pieces.map((piece) => piece.text).join("").trim()).join(" ");
+    const selected = evaluateEgressPhotometrics(model, { gridSpacingFt: 2, workplaneHeightIn: 0, exitDoorIds: ["d-101"] });
+    const pad = selected.paths.find((path) => path.kind === "exit_discharge");
+    expect(selected.coverage.exitDoors.sampled).toEqual(["d-101"]);
+    expect(pad?.gridPoints).toHaveLength(9);
+    expect(printed).toContain("5 exterior door pads. Selecting D101 alone samples 1.");
+    expect(printed).toContain(`${pad?.minFc} fc initially and ${pad?.minFc90Min} fc after 90 minutes.`);
+    const proof = sheetProof(model, "sheet-e203", { labelsOnly: true });
+    expect(proof.findings).toEqual([]);
+  });
 
   it("keeps both G-905 demonstration moves inside the plotted slab", () => {
     const outline = (frame: number, row: number) => {
@@ -170,6 +248,13 @@ describe("createShowcaseDemoModel", () => {
     for (const el of [branch, piece, tee, model.elements["p001-takeoff-main-s1"]]) expect(el && "groupId" in el && el.groupId).toBe("group-p001-short-takeoff");
   });
 
+  it("prints the active-phase fixture check with its synthetic table on P-001", () => {
+    const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-p001", { projectName: "MutinyBIM Showcase" })).replace(/\u00a0/g, " ");
+    expect(svg).toContain("Synthetic fixture table A");
+    expect(svg).toMatch(/2 required, [0-9]+ modelled/);
+    expect(svg).toMatch(/1 required, [0-9]+ modelled/);
+  });
+
   it("shows on P-001 a 45° wye, a short stub and a drain resized with its branch fitting slid clear (#1116)", () => {
     const trunk = model.elements["p001-dwv-trunk-s1"];
     const arm = model.elements["p001-dwv-short-stub-s1"];
@@ -199,6 +284,9 @@ describe("createShowcaseDemoModel", () => {
     expect(proof.findings.filter((f) => f.kind === "collision")).toEqual([]);
     const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-p001", { projectName: "MutinyBIM Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("SHOWCASE: SANITARY FITTING RULES");
+    expect(svg).toContain("Drop 62.5 mm over 3000 mm horizontal");
+    expect(svg).toContain("Model against design");
+    expect(svg).toContain("Exercise criterion B");
     // The sanitary riser and isometric on P-102 select systems by service: this one is hidden from both.
     for (const id of ["view-plumb-riser-dwv", "view-plumb-iso"]) {
       const diagram = model.elements[id];
@@ -439,6 +527,35 @@ describe("createShowcaseDemoModel", () => {
     expect(documentIndex(model).viewportByView.get("view-plan-roof")?.sheetId).toBe("sheet-a106");
   });
 
+  it("prints the open D104 width conflict and the provisional plan choice on A-103", () => {
+    expect(model.elements["d-104"]).toMatchObject({ kind: "opening", mark: "D104", width: Math.round(42 * 25.4) });
+    const q = model.elements["q-a103-d104-width"];
+    if (q?.kind !== "question") throw new Error("Missing door width question");
+    expect(q).toMatchObject({ number: "RFI-104", anchor: { elementIds: ["d-104"] }, status: "open", askOf: "Architect" });
+    expect(Object.fromEntries(q.externalRefs!.map(r => [r.provider, r.ref]))).toEqual({
+      "conflict.about": "D104 width", "conflict.a": "A-101 plan", "conflict.a.says": "42 in",
+      "conflict.b": "Sample hardware schedule", "conflict.b.says": "36 in", "conflict.follows": "a",
+    });
+    const scene = buildSheetSceneFor(model, "sheet-a103", { projectName: "Showcase" });
+    const cells = scene.primitives.filter(p => p.kind === "text").map(p => p.text.replace(/\u00a0/g, " "));
+    expect(cells).toEqual(expect.arrayContaining([
+      q.number, "D104 width", "A-101 plan — 42 in", "Sample hardware schedule — 36 in", "MODEL FOLLOWS", "A-101 plan", q.askOf, q.status,
+    ]));
+    expect(sheetProof(model, "sheet-a103").findings).toEqual([]);
+  });
+
+  it("prints the same C2S offset on A-103 as the linked drawing check", () => {
+    const engine = new LintEngine();
+    engine.build(model);
+    const findings = engine.check({ config: DEFAULT_LINT_CONFIG, onlyRules: ["off-linked-drawing"] });
+    const sample = findings.find(f => f.elementIds.includes("cad-arch-plan-l1") && f.elementIds.includes("col-l1-2s"));
+    expect(sample?.message).toContain('17.642" off A-101_Arch_Floor_Plan.dwg (A-GRID)');
+    const scene = buildSheetSceneFor(model, "sheet-a103", { projectName: "Showcase" });
+    const note = scene.textBlocks?.find(block => block.itemId === "note-a103-drawing-offsets");
+    const text = note?.layout.lines.map(line => line.pieces.map(piece => piece.text).join("")).join(" ");
+    expect(text).toContain('Column C2S is 17.642" off the nearest line on A-GRID.');
+  });
+
   it("shows a partition retyped to the 8 in CMU on sheet A-103, drawn at the CMU's 7 5/8 in", () => {
     const thick = (id: string) => {
       const w = model.elements[id];
@@ -449,6 +566,13 @@ describe("createShowcaseDemoModel", () => {
     expect(documentIndex(model).viewportByView.get("view-type-swap")?.sheetId).toBe("sheet-a103");
     const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-a103", { projectName: "Showcase" })).replace(/ /g, " ");
     expect(svg).toContain("TYPE SWAP: PARTITION TO 8&quot; CMU");
+  });
+
+  it("prints the duration reader's results for explicit and unitless ratings on A-103", () => {
+    const scene = buildSheetSceneFor(model, "sheet-a103", { projectName: "Showcase" });
+    const note = scene.textBlocks?.find(block => block.itemId === "note-a103-rating-durations");
+    const lines = note?.layout.lines.map(line => line.pieces.map(piece => piece.text).join("").trim());
+    expect(lines).toEqual(expect.arrayContaining(["60 min = 60 minutes", "1 h = 60 minutes", "1-hour = 60 minutes", "90 = no unit"]));
   });
 
   it("shows the saved sub-rooms and read-only example on A-103", () => {
@@ -579,8 +703,8 @@ describe("createShowcaseDemoModel", () => {
     expect(count("space")).toBe(21); // 19 parent spaces, plus the two sub-rooms in 219.
     expect(count("grid")).toBe(17);
     // Three building roofs plus the P-001 vent detail, M-212 wing, A-202 partition,
-    // A-501 cool roof and A-1097 gable roof.
-    expect(count("architecture.roof")).toBe(8);
+    // A-501 cool roof, A-1097 gable roof, A-1110 clay barrel tile gable and the M-307 stand-in roof.
+    expect(count("architecture.roof")).toBe(10);
     expect(count("architecture.stair")).toBe(1);
     expect(count("part")).toBeGreaterThanOrEqual(70);
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
@@ -633,8 +757,8 @@ describe("createShowcaseDemoModel", () => {
     };
 
     const l1CeilingLights = parts.filter((p) => partCategory(p) === "lighting_fixture" && p.levelId === "L1" && !p.host);
-    // The M-401 grilles, M-402 grilles, M-205/M-207 diffusers, M-208 registers, M-215 grilles and M-403 terminals are standalone examples outside the campus.
-    const detail = new Set<string>([...AIRFLOW_GRILLES, ...NECK_SWAP_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS, REJOIN_DIFFUSER, ...CHANGE_HEIGHT_REGISTERS, ...SMALL_AIR_TERMINALS_PART_IDS, ...PART_LEVEL_GRILLES]);
+    // The M-401 grilles, M-402 grilles, M-205/M-207 diffusers, M-208 registers, M-215 grilles, M-216 registers, M-217 diffusers, M-403 terminals and M-404 diffusers are standalone examples outside the campus.
+    const detail = new Set<string>([...AIRFLOW_GRILLES, ...NECK_SWAP_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS, REJOIN_DIFFUSER, ...CHANGE_HEIGHT_REGISTERS, ...SMALL_AIR_TERMINALS_PART_IDS, ...PART_LEVEL_GRILLES, ...REGISTER_DETAIL_IDS, ...AIR_SCHEMATIC_FIT_DIFFUSERS, DUCT_PRESSURE_DIFFUSER, DUCT_PRESSURE_DIFFUSER_OPEN]);
     const l1AirTerminals = parts.filter((p) => partCategory(p) === "air_terminal" && p.levelId === "L1" && !detail.has(p.id));
     expect(l1CeilingLights.length).toBeGreaterThanOrEqual(10);
     expect(l1AirTerminals.length).toBe(7);
@@ -787,6 +911,29 @@ describe("createShowcaseDemoModel", () => {
     }
   });
 
+  it("E-201 prints live outage and emergency supply results from the electrical reads", () => {
+    const check = (m: typeof model) => {
+      const link = m.elements["fdr-hp1"];
+      if (link?.kind !== "service_link") throw new Error("Missing HP-1 feeder");
+      const outage = outageFrom(m.elements, { linkId: link.id });
+      if (!outage) throw new Error("No outage result");
+      const { lifeSafety } = standbyReport(m.elements, null);
+      const text = buildSheetSceneFor(m, "sheet-e201", { projectName: "Showcase" }).primitives
+        .flatMap((p) => p.kind === "text" ? [p.text] : []).join(" ").replace(/\u00a0/g, " ");
+      expect(text).toContain(`${outage.lost.length} loads lost, ${outage.rooms.length} rooms affected, ${outage.held.length} held`);
+      expect(text).toContain("2 generators, 4 UPS");
+      expect(text).toContain(`${lifeSafety.traced} traced, ${lifeSafety.onOwnBattery} on battery, ${lifeSafety.findings.length} untraced`);
+      return { outage, lifeSafety };
+    };
+    const before = check(model);
+    const fixture = before.outage.lost.find((p) => p.category === "lighting_fixture");
+    const lamp = fixture && model.elements[fixture.id];
+    if (lamp?.kind !== "part") throw new Error("No ordinary fixture on HP-1");
+    const after = check({ ...model, elements: { ...model.elements, [lamp.id]: { ...lamp, values: { ...lamp.values, "electrical.emergency_mode": "battery_pack" } } } });
+    expect(after.outage.lost).toHaveLength(before.outage.lost.length - 1);
+    expect(after.lifeSafety.onOwnBattery).toBe(before.lifeSafety.onOwnBattery + 1);
+  });
+
   it("E-204 shows panel HP-1 under two registered demand rule sets: same connected load, different demand (#1098)", () => {
     const rulesOf = (viewId: string) => {
       const view = model.elements[viewId];
@@ -836,6 +983,9 @@ describe("createShowcaseDemoModel", () => {
       expect(line.at.y).toBeGreaterThan(0);
       expect(line.at.y).toBeLessThan(scene.paper.y);
     }
+    // The shared rule's words for a recorded code that isn't the NEC (#1512), while the Showcase itself stays on the NEC.
+    expect(JSON.stringify(model.elements["note-e204-recorded-code"])).toContain("This project's electrical code is I.S. 10101 2020. MutinyBIM has no tables for it.");
+    expect(modelCodeOutsideNec(model)).toBeNull();
     const note = model.elements["note-e204-demand-profiles"];
     const noteText = JSON.stringify(note);
     expect(noteText).toContain("All four schedules read panel HP-1");
@@ -846,6 +996,7 @@ describe("createShowcaseDemoModel", () => {
 
   it("renders all expected sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
+    const doorHoleSheet = "A-1098";
     const wallOpeningSheet = "M-211";
     const regionSheet = "G-907";
     const connectorSheet = "M-210";
@@ -865,6 +1016,11 @@ describe("createShowcaseDemoModel", () => {
       "A-1095",
       "A-1096",
       "A-1097",
+      "A-1099",
+      "A-1100",
+      "A-1101",
+      "A-1102",
+      "A-1110",
       "A-151",
       "A-201",
       "A-202",
@@ -900,8 +1056,12 @@ describe("createShowcaseDemoModel", () => {
       "G-026",
       "G-027",
       "G-028",
+      "G-029",
+      "G-030",
+      "G-031",
       "G-057",
       "G-058",
+      "G-059",
       "G-061",
       "G-075",
       "G-439",
@@ -913,6 +1073,7 @@ describe("createShowcaseDemoModel", () => {
       "G-709",
       "G-710",
       "G-711",
+      "G-712",
       "G-721",
       "G-901",
       "G-902",
@@ -921,6 +1082,15 @@ describe("createShowcaseDemoModel", () => {
       "G-905",
       "G-908",
       "G-909",
+      "G-910",
+      "G-911",
+      "G-912",
+      "G-913",
+      "G-914",
+      "G-916",
+      "G-917",
+      "G-918",
+      "G-921",
       "M-101",
       "M-152",
       "M-201",
@@ -936,12 +1106,22 @@ describe("createShowcaseDemoModel", () => {
       "M-213",
       "M-214",
       "M-215",
+      "M-216",
+      "M-217",
+      "M-218",
+      "M-219",
+      "M-220",
       "M-301",
       "M-302",
       "M-303",
+      "M-304",
+      "M-305",
+      "M-306",
+      "M-307",
       "M-401",
       "M-402",
       "M-403",
+      "M-404",
       "M-501",
       "P-001",
       "P-101",
@@ -956,6 +1136,7 @@ describe("createShowcaseDemoModel", () => {
       "P-110",
       "P-111",
       "P-112",
+      "P-113",
       "P-501",
       "Q-001",
       "Q-005",
@@ -972,14 +1153,24 @@ describe("createShowcaseDemoModel", () => {
       "S-503",
       "S-504",
       "S-505",
+      "S-506",
+      "S-507",
+      "S-508",
+      "S-514",
+      "S-521",
       "S-601",
       "S-603",
+      "S-604",
+      doorHoleSheet,
       wallOpeningSheet,
       regionSheet,
       connectorSheet,
     ].sort());
 
-    const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
+    // The building's lit rooms and spaces: G-916's imported rooms stand apart, west of the site, with no fixtures.
+    const imported = new Set<string>(Object.values(IFC_ROOM_IDS));
+    const lit = Object.values(model.elements).filter((e) => (e.kind === "room" || e.kind === "space") && !imported.has(e.id)).map((e) => e.id);
+    const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true, spaceIds: lit });
     expect(normal.spaces.length).toBe(23); // 21 spaces + architect rooms Stair 1 and Roof Mechanical
     expect(normal.failingSpaces).toBe(0);
     expect(normal.pass).toBe(true);
@@ -992,8 +1183,25 @@ describe("createShowcaseDemoModel", () => {
 
     for (const sh of sheets) {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
-      if (sh.number === "G-058") {
+      if (sh.number === "G-059") {
+        const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const mark of ["LOAD-01", "D-01", "B-01", "G-01"]) expect(plan).toContain(mark);
+        expect(plan).toContain("Inspect decision");
+      } else if (sh.number === "G-058") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThan(0);
+      } else if (sh.number === "G-030") {
+        const view = model.elements["view-g030-generic-import"];
+        if (view?.kind !== "view") throw new Error("Missing generic import view");
+        const visible = new Set(visibleViewLevelElements(model, view).map((el) => el.id as string));
+        expect(visible.has("g030-generic-proxy")).toBe(true);
+        expect(visible.has("g030-explicit-rtu")).toBe(false);
+        const other = model.elements["view-g030-equipment"];
+        if (other?.kind !== "view") throw new Error("Missing equipment comparison view");
+        const equipment = visibleViewLevelElements(model, other).map((el) => el.id);
+        expect(equipment).toContain("g030-explicit-rtu");
+        expect(equipment).not.toContain("g030-generic-proxy");
+        expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("GENERIC IMPORTS STAY OUT OF THE EQUIPMENT CATEGORY");
       } else if (sh.number === "G-057") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
       } else if (sh.number === "E-001") {
@@ -1008,8 +1216,13 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "G-026" || sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
         // Expanded into bordered CAD table primitives (plus live graphical plan viewports on G-721 and G-901)
         expect(scene.primitives.length).toBeGreaterThan(60);
-      } else if (sh.number === "G-706" || sh.number === "G-707" || sh.number === "G-708" || sh.number === "G-709" || sh.number === "G-710" || sh.number === "G-711") {
+      } else if (sh.number === "G-706" || sh.number === "G-707" || sh.number === "G-708" || sh.number === "G-709" || sh.number === "G-710" || sh.number === "G-711" || sh.number === "G-712") {
         expect(scene.textBlocks).toHaveLength(1);
+        if (sh.number === "G-711") {
+          const guide = sceneToSvg(scene).replace(/\u00a0/g, " ");
+          expect(guide).toContain("target requires passing checks");
+          expect(guide).not.toContain("never block the merge");
+        }
       } else if (sh.number === regionSheet) {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
       } else if (sh.number === "G-439") {
@@ -1025,12 +1238,15 @@ describe("createShowcaseDemoModel", () => {
         };
         expect(verticalExtents("showcase-sill-default")).toEqual([900, 2600]);
         expect(verticalExtents("showcase-sill-inherited")).toEqual([1100, 2600]);
+        // Its own sill under opening.sill_mm, over its type's 1100 mm (bug 76).
+        expect(verticalExtents("showcase-sill-own")).toEqual([1500, 2500]);
         expect(scene.primitives.length).toBeGreaterThan(10);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("NO INSTANCE SILL OVERRIDE");
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OWN SILL");
       } else if (sh.number === "M-214") {
         const drawing = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(drawing).toContain("ROOF EXHAUST FANS OVER SHAFT OPENINGS");
-        for (const mark of ["M214-1", "M214-2"]) expect(drawing).toContain(mark);
+        for (const mark of ["M214-1", "M214-2", "M214-3"]) expect(drawing).toContain(mark);
       } else if (sh.number === "M-213") {
         // Two small typical-floor HVAC schematics placed at the size they print, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
@@ -1054,10 +1270,28 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("LINE-OF-SIGHT STUDY");
         expect(text).toContain("PARTLY VISIBLE");
+      } else if (sh.number === "A-1099") {
+        // Level 1 with each room's route to D101 or D105 drawn on it, and the note of lengths, pinches and doorways.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("PATH OF TRAVEL: LEVEL 1 ROOMS TO D101 AND D105");
+        expect(text).toContain("In doorway D102");
+      } else if (sh.number === "A-1100") {
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("WALK PROFILE");
+        expect(model.elements["vp-a1100"]).toMatchObject({ viewId: "view-3d-walkthrough-low-body", sheetId: sh.id });
+        expect(model.elements["view-3d-walkthrough-low-body"]).toMatchObject({
+          props: { walkProfile: { eyeHeightMm: 1200, bandsMm: [50, 250, 450, 740, 1100], maxStepMm: 13 } },
+        });
       } else if (sh.number === "A-1097") {
         // Two 3D views of one small pavilion, its floors, roof and ceiling printed as solids, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(100);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("PRINTED 3D VIEWS DRAW FLOORS, ROOFS AND CEILINGS");
+      } else if (sh.number === doorHoleSheet) {
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const mark of ["D-HOLE-A", "D-HOLE-B", "D-HOLE-C"]) expect(text).toContain(mark);
+        expect(text).toContain("1045 x 2190");
+        expect(text).toContain("1130 x 2100");
       } else if (sh.number === "A-1096") {
         // A 3D view of a sunken basin and its sump pit beside a section through them, with the note: a sparse sheet.
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -1085,6 +1319,12 @@ describe("createShowcaseDemoModel", () => {
         // One small riser plan (#1247): the riser, three takeoffs and their caps, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OPPOSED TAKEOFFS ON A SHAFT RISER");
+      } else if (sh.number === "P-113") {
+        // One table: the utility demand summary, marked preliminary.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("UTILITY DEMAND SUMMARY");
+        expect(text).toContain("PRELIMINARY, FOR COORDINATION ONLY");
       } else if (sh.number === "M-212") {
         // One small roof plan: the wing roof, a shaft cap and two condensers, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
@@ -1097,12 +1337,78 @@ describe("createShowcaseDemoModel", () => {
         // One small elevation of two wings' roof equipment and a three-column schedule, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("ROOF EQUIPMENT | A ORIGINAL (LEFT) AND B LOWERED (RIGHT)");
+      } else if (sh.number === "M-216") {
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DIRECT MOUNTS ON EXPOSED DUCT");
+      } else if (sh.number === "M-218") {
+        // One small plan of three units over their boxes and a section through the drops, plus the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("RECTANGULAR DROP OUT OF A UNIT");
+      } else if (sh.number === "M-219") {
+        // One small locked isometric of RTU-1 with its own dimensions, note and tags, plus the sheet's explanation.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("NOTES, TAGS AND DIMENSIONS ON A 3D VIEW");
+      } else if (sh.number === "M-220") {
+        // An elevation and a plan of three short stepped trunks, plus the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("REDUCERS FLAT ON ONE SIDE CARRY THE RUN");
       } else if (sh.number === "G-075") {
         // A cover sheet of two pictures, a black band, three shade swatches and its notes: no views, so few primitives.
         expect(scene.primitives.length).toBeGreaterThan(20);
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("PICTURES AND SOLID FILLS ON A SHEET");
         expect(text.match(/<image\b/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+      } else if (sh.number === "G-029") {
+        // Two pictures (stills a script had the server path trace: in sun, and at dusk by glowing lights) and their notes: no views, so few primitives.
+        expect(scene.primitives.length).toBeGreaterThan(10);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("PRESENTATION RENDER  •  MADE BY A SCRIPT");
+        expect(text).toContain("AMENITY DECK AT DUSK");
+        expect(text.match(/<image\b/g)?.length ?? 0).toBe(2);
+      } else if (sh.number === "G-912") {
+        // One table of what an imported wall kept from its IFC file, plus the note: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/ /g, " ")).toContain("VALUE AS THE FILE GIVES IT");
+      } else if (sh.number === "G-921") {
+        // Three small imported meshes in a plan and a section, their table and the note: a sparse sheet.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("MESH FILE");
+      } else if (sh.number === "G-913") {
+        // Two tables read from a linked file's index (its rooms, then its walls, windows and doors), plus the note: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("AREA OF ITS OUTLINE (M2)");
+        expect(text).toContain("Classroom");
+        expect(text).toContain("WALL FROM");
+      } else if (sh.number === "G-914") {
+        // One small wall elevation and a plan of the wall and a slab, plus the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OPENINGS NOTHING FILLS, FROM AN IFC FILE (mm)");
+      } else if (sh.number === "G-916") {
+        // One table of imported rooms' heights and floor offsets, plus the note with the import's notes: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(30);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("HEIGHT, FROM ITS BODY");
+      } else if (sh.number === "M-305") {
+        // A text sheet: the energy export's HVAC systems (object, zones, terminals, control zone, sizing source), no views.
+        expect(scene.primitives.length).toBeGreaterThan(10);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("HVAC SYSTEMS IN THE ENERGY MODEL");
+      } else if (sh.number === "M-306") {
+        // A text sheet: the ventilation engine's table for three school rooms and its recirculation check, no views.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OUTDOOR AIR AND EXHAUST BY ROOM");
+      } else if (sh.number === "A-1101") {
+        // One small facade in elevation and plan: two windows, their surrounds and install kits, plus the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("WINDOW TRIM ON WALL FACES");
+      } else if (sh.number === "G-918") {
+        // Two 3D views of the linked rooms (drawn where the host has the linked file), the table of what each prints, and the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("IFC GLOBALID");
+        expect(text).toContain("Hidden by GlobalId");
+      } else if (sh.number === "G-917") {
+        // One small plan (three walls and a slab) beside the layers read from the model and the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("LAYERS KEPT FROM THE IFC FILE");
       } else if (sh.number === "A-106") {
         // Roof plan: roof, deck and framing plus Roof Mechanical R1, a sparser sheet than the floor plans.
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -1161,12 +1467,26 @@ describe("createShowcaseDemoModel", () => {
         expect(svg).toContain("P-SYN-025");
         expect(svg).toContain("CONTRACT NO.");
         expect(svg).toContain("AG-SYN-462");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("WHICH ADDED ELEMENTS CHANGED A RESULT");
+        const lighting = svg.replace(/\u00a0/g, " ");
+        expect(lighting).toContain("11.81 fc before and 2.94 fc with both additions.");
+        expect(lighting).toContain("Without VAV-1 the average is 11.81 fc. Without R-1 the average is 2.94 fc.");
+        expect(lighting).toContain("Removing VAV-1 restores the earlier reading");
+        expect(lighting).toContain("no modeled walls");
+        expect(lighting).toContain("which-elements-changed for a walled room");
+        const sprinklerNotes = svg.replace(/\u00a0/g, " ");
+        expect(sprinklerNotes).toContain("Area review assumption");
+        expect(sprinklerNotes).toContain("Egress review assumption");
+        expect(sprinklerNotes.match(/Sprinklered \[specified\]/g)).toHaveLength(2);
       }
       if (sh.number === "Q-005") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("Section drawing: candidate");
         expect(plainSvg).toContain("Supplier reactions: missing");
         expect(plainSvg).toContain("Unseen instructions were not reviewed.");
+        expect(plainSvg).toContain("0 of 6 ready. Ask for the pad height. It blocks 6 of 6 options.");
+        expect(plainSvg).toContain("4 of 6 ready. Ask for the breaker rating. It blocks 2 of 6 options.");
+        expect(plainSvg).toContain("Run the blocking-input script.");
       }
       if (sh.number === "G-704") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
@@ -1241,12 +1561,20 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("MEP test branch (carried into unified set)");
         expect(plainSvg).toContain("nothing is deleted");
       }
+      if (sh.number === "G-712") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("AN OLD RECORD THE REBASE NEVER CHANGES DOES NOT BLOCK IT");
+        expect(plainSvg).toContain("Access panels (stored material name)");
+        expect(plainSvg).toContain("branch-rebase-warnings");
+      }
       if (sh.number === "G-708") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("INTEGRATE TRADES ON A SHARED BRANCH BEFORE MAIN");
         expect(plainSvg).toContain("Plumbing (condensate interface)");
         expect(plainSvg).toContain("A merge into Main is refused");
         expect(plainSvg).toContain("locked_on_target");
+        expect(plainSvg).toContain("the element's id, kind and name and each field");
+        expect(plainSvg).toContain("never three copies");
       }
       if (sh.number === "G-709") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
@@ -1254,6 +1582,8 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Review the merge proposal under it.");
         expect(plainSvg).toContain("Merged or closed, each with its state");
         expect(plainSvg).toContain("run the branch-proposals example");
+        expect(plainSvg).toContain("pullRequests.conflicts(ctx)");
+        expect(plainSvg).toContain("names them");
       }
       if (sh.number === "G-706") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
@@ -1312,6 +1642,12 @@ describe("createShowcaseDemoModel", () => {
           expect(plain).toContain(`STA 0+00.00 ft  /  ${issue}`);
         }
         expect(plain).not.toContain("NOT EVALUATED");
+      }
+      if (sh.number === "C-001") {
+        const text = svg.replace(/\u00a0/g, " ");
+        expect(text).toContain("441 points");
+        expect(text).toContain("800 triangles");
+        expect(text).toContain("Missed rise   /   22 m");
       }
       if (sh.number === "C-106") {
         // Bug #7: the same grading in NAVD88 — contours on whole datum feet, FFE from the Level 1 slab top.
@@ -1382,6 +1718,9 @@ describe("createShowcaseDemoModel", () => {
       }
       if (sh.number === "E-201") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("AFC 42 KA");
+        // The live schedule points to both read-only examples for load details.
+        expect(svg.replace(/\u00a0/g, " ")).toContain("electrical-outage");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("standby-sources");
         expect(svg).toMatch(/\d+(?:\.\d+)?\s*kVA/i);
       }
       if (sh.number === "M-501") {
@@ -1396,7 +1735,8 @@ describe("createShowcaseDemoModel", () => {
       }
       if (sh.number === "E-203") {
         expect(svg).toContain("PHOTOMETRICS (NORMAL)");
-        expect(svg).toContain("EGRESS LIGHTING (NFPA 101)");
+        expect(svg).toContain("EGRESS LIGHTING (NFPA 101) — PASS PER PATH");
+        expect(svg).toContain("40:1 per modeled path.");
         expect(svg).toContain("PHOTOMETRIC SUMMARY SCHEDULE");
         expect(svg).toContain("EMERGENCY / EGRESS LIGHTING COMPLIANCE SCHEDULE");
       }
@@ -1409,7 +1749,9 @@ describe("createShowcaseDemoModel", () => {
         expect(svg).toContain("16&quot;x10&quot;");
       }
       if (sh.number === "S-101") {
-        expect(svg).toContain("PAD FOOTING SCHEDULE");
+        expect(svg).toContain("FOOTING AND PILE CAP SCHEDULE");
+        expect(svg).toContain("FD-D3DC");
+        expect(svg).toContain("Pile cap");
         expect(svg).toContain("F1A");
         expect(svg).toContain("C25B");
       }
@@ -1443,6 +1785,104 @@ describe("createShowcaseDemoModel", () => {
     }
   });
 
+  it("keeps the full S-301 schedules inside the border and clear of the basis note", () => {
+    const sheet = model.elements["sheet-s301"];
+    const note = model.elements["note-s301-basis"];
+    if (sheet?.kind !== "sheet" || note?.kind !== "drawing_item" || !note.note) throw new Error("Missing S-301 or basis note");
+    const paper = sheetPaper(sheet);
+    const origin = note.points[0]!;
+    // Schedule rows grow down from the placed top left. Check the live frame after all framing is present.
+    const tables = sheetViewports(model, sheet);
+    expect(tables.map(({ viewport }) => viewport.id).sort()).toEqual(["vp-sched-beams", "vp-sched-column-pieces", "vp-sched-columns"]);
+    for (const { viewport, view } of tables) {
+      const { center, size } = frameForViewport(model, viewport, view);
+      const left = center.x - size.x / 2;
+      const bottom = center.y + size.y / 2;
+      expect(center.y - size.y / 2).toBeGreaterThan(12);
+      expect(bottom).toBeLessThan(paper.y - 12);
+      if (left < origin.x + note.note.box.width) expect(bottom).toBeLessThan(origin.y);
+    }
+  });
+
+  it("keeps both G-030 visibility samples out of the building quantities", () => {
+    for (const id of ["view-sched-campus-takeoff", "view-quantity-handoff", "view-sched-rtu"]) {
+      const view = model.elements[id];
+      if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error(`Missing schedule ${id}`);
+      const paper = scheduleV2Paper(model, view.props.scheduleV2);
+      if (paper.kind !== "list") throw new Error(`Expected list schedule ${id}`);
+      const measured = paper.table.evaluated.elementIds.flat();
+      expect(measured).toContain("rtu-1");
+      expect(measured).not.toContain("g030-generic-proxy");
+      expect(measured).not.toContain("g030-explicit-rtu");
+    }
+  });
+
+  it("distinguishes the pile cap from adjacent pads in the S-101 footing schedule", () => {
+    const view = model.elements["view-sched-footings"];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing footing schedule");
+    const paper = scheduleV2Paper(model, view.props.scheduleV2);
+    if (paper.kind !== "list") throw new Error("Expected a list of footings");
+    const { headings, rows, elementIds } = paper.table.evaluated;
+    expect(headings.slice(0, 2)).toEqual(["MARK", "KIND"]);
+    // The schedule covers all 39 campus foundations and the four S-501 pads.
+    expect(rows).toHaveLength(43);
+    for (const id of [...SHOWCASE_PRECAST_BAY_IDS.footings, ...FOOTING_BODY_IDS, ...POST_ON_BEAM_IDS.footings, DOUBLE_TEE_TROUGH_IDS.footing, ...ANCHORAGE_SUPPORT_IDS]) expect(elementIds.flat()).not.toContain(id);
+    expect(rows.filter((row) => row[1] === "Pad")).toHaveLength(42);
+    const entry = (id: string) => rows[elementIds.findIndex((ids) => ids.includes(id))]?.slice(0, 2);
+    for (const n of [1, 2, 3, 4]) expect(entry(`s501-ftg-c${n}`)).toEqual([`F${n}`, "Pad"]);
+    expect(entry("ftg-dh-D3-DC")).toEqual(["FD-D3DC", "Pile cap"]);
+    expect(entry("ftg-dh-D2-DC")).toEqual(["FD-D2DC", "Pad"]);
+    expect(elementIds.flat().filter((id) => id.startsWith("pile-dh-"))).toEqual([]);
+  });
+
+  it("keeps the S-151 pile note consistent with the S-101 cap mark in metric", () => {
+    const metric = showcaseInUnits(model, "metric");
+    const scene = buildSheetSceneFor(metric, "sheet-s151", { projectName: "Showcase" });
+    const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+    expect(text).toContain("pile cap FD-D3DC");
+    expect(text).toContain("406 mm diameter piles");
+    expect(text).toContain("12.192 m long");
+    expect(sheetProof(metric, "sheet-s151", { projectName: "Showcase" }).counts.unit_leak).toBe(0);
+  });
+
+  it.each([
+    ["S-601", SHOWCASE_PRECAST_BAY_IDS.footings[0], "PF-1"],
+    ["S-508", POST_ON_BEAM_IDS.footings[0], "TF-1"],
+    ["S-603", DOUBLE_TEE_TROUGH_IDS.footing, "F-5"],
+  ] as const)("keeps S-101 foundation membership when the pile cap and a %s pad swap marks", (_sheet, padId, padMark) => {
+    const view = model.elements["view-sched-footings"];
+    const cap = model.elements["ftg-dh-D3-DC"];
+    const pad = model.elements[padId];
+    if (view?.kind !== "view" || !view.props?.scheduleV2 || cap?.kind !== "component" || pad?.kind !== "component") {
+      throw new Error("Missing foundation schedule, cap or study pad");
+    }
+    const swapped = { ...model, elements: {
+      ...model.elements,
+      [cap.id]: { ...cap, values: { ...cap.values, mark: padMark } },
+      [pad.id]: { ...pad, values: { ...pad.values, mark: "FD-D3DC" } },
+    } };
+    const paper = scheduleV2Paper(swapped, view.props.scheduleV2);
+    if (paper.kind !== "list") throw new Error("Expected a list of footings");
+    const { elementIds, rows } = paper.table.evaluated;
+    expect(rows).toHaveLength(43);
+    expect(elementIds.flat()).not.toContain(pad.id);
+    expect(rows[elementIds.findIndex(ids => ids.includes(cap.id))]?.slice(0, 2)).toEqual([padMark, "Pile cap"]);
+  });
+
+  it("checks the full column head at C2B-2 on S-301 and notices a lowered deck", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-s301", { projectName: "Showcase" });
+    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("COLUMN C2B-2");
+    const deck = model.elements["deck-roof-west"];
+    if (deck?.kind !== "slab") throw new Error("Missing roof deck");
+    const engine = new LintEngine(activeLintRules().filter(rule => rule.id === "struct.column_head_contact"));
+    engine.build(model);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
+    engine.build({ ...model, elements: { ...model.elements, [deck.id]: { ...deck, thickness: deck.thickness + 50 } } });
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([
+      expect.objectContaining({ elementIds: ["c2b-head", "col-l2-2b", deck.id], message: expect.stringContaining("overlap") }),
+    ]);
+  });
+
   it("exercises the full @permitzip/bim-pack-structural gravity load path, column constraints, tributary zones, and footing lint", () => {
     // 1. Level-tied, continuous multi-story, and fixed-height columns preserve exact vertical spans
     const continuous = model.elements["col-l1-1"];
@@ -1460,22 +1900,24 @@ describe("createShowcaseDemoModel", () => {
       expect(columnVerticalSpan(model.elements, balcony, 0).heightMm).toBeCloseTo(12 * 304.8 - Math.round(8 * 25.4), 0);
     }
 
-    // 2. Full gravity load path: Roof & Floor decks + RTU-1 equipment weight → Beams → Columns → Pad Footings
+    // 2. Full gravity load path: Roof & Floor decks + RTU-1 equipment weight → Beams → Columns → Footings
     const lp = structuralLoadPath(model);
     // S-501's tee-on-ledge and face-hung spandrel bearings are not yet
     // represented (#1214). S-202 intentionally has no modeled supports.
     // S-601's precast bay (#1226) is left out: the load path doesn't yet follow a tee onto a girder's ledge (#1214),
     // and its concrete members have no catalogue section to weigh. Its seats are checked by struct.bearing_length.
     // S-505's footings (footings of every kind drawn at their thickness) stand under no column, so they carry no load.
-    const bay = new Set<string>([...Object.values(SHOWCASE_PRECAST_BAY_IDS).flat(), ...FOOTING_BODY_IDS]);
+    // S-506's own-section members are a section demonstration, not a frame: its beams rest on nothing.
+    // S-508's timber frame (#1513) has no catalogue section either; its own test covers it.
+    const bay = new Set<string>([...Object.values(SHOWCASE_PRECAST_BAY_IDS).flat(), ...FOOTING_BODY_IDS, ...Object.values(SECTION_OUTLINE_IDS), ...Object.values(POST_ON_BEAM_IDS).flat(), ...ANCHORAGE_SUPPORT_IDS, ...ANCHORAGE_PLATE_IDS]);
     // S-603's tees and A-202's tee bear on two walls each, which the load path doesn't follow yet (#1214).
     const unsupported = ["s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n", "s603-dt-a", "s603-dt-b", "a202-dt"];
     expect(lp.unsupportedBeamEnds.filter((u) => !bay.has(u.beamId)).map((u) => u.beamId).sort()).toEqual(unsupported.flatMap((id) => [id, id]).sort());
-    expect([...lp.problems].sort()).toEqual(S601_WEIGHT_WARNINGS);
+    expect([...lp.problems].sort()).toEqual(SHOWCASE_WEIGHT_WARNINGS);
     expect(lp.beams.length).toBeGreaterThanOrEqual(68);
-    expect(lp.columns.filter((c) => !bay.has(c.id)).length).toBe(52); // 48 campus columns + S-501's four PC24X24s
-    expect(lp.footings.filter((f) => !bay.has(f.id)).length).toBe(43); // 39 campus pads + S-501's four
+    expect(lp.columns.filter((c) => !bay.has(c.id)).length).toBe(55); // 48 campus columns + S-501's four PC24X24s + two on S-507 + S-603's PC-6 through the tees' joint
+    expect(lp.footings.filter((f) => !bay.has(f.id)).length).toBe(44); // 38 campus pads + one pile cap + S-501's four + S-603's F-5
     for (const f of lp.footings.filter((x) => !bay.has(x.id))) {
       expect(f.load.total).toBeGreaterThan(0);
     }
@@ -1491,8 +1933,11 @@ describe("createShowcaseDemoModel", () => {
     const strips = frame.beams.flatMap((b) => beamStrips(frame, b));
     expect(strips.length).toBeGreaterThanOrEqual(10);
 
-    // 4. Structural lint: zero unsupported columns (every L1 column bears on a pad footing)
-    expect(footingUnsupportedAll(model)).toEqual([]);
+    // Campus columns bear on pads or the pile cap. The S-506 and S-507 samples have no foundation.
+    // S-508's TP-9 stands on a beam, which footingUnsupportedAll does not follow.
+    expect(footingUnsupportedAll(model).flatMap((f) => f.elementIds).sort()).toEqual([
+      SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h, COLUMN_RESECTION_IDS["RS-C1"], COLUMN_RESECTION_IDS["RS-C2"], POST_ON_BEAM_IDS.upperPosts[4],
+    ].sort());
   });
 
   it("integrates vent trees onto sanitary risers only, never onto domestic water risers", () => {
@@ -1677,6 +2122,8 @@ describe("createShowcaseDemoModel", () => {
       expect(s301Svg).toContain("L/871");
       expect(s301Svg).toContain("L/754");
       expect(s301Svg.replace(/\u00a0/g, " ")).toContain("STRUCTURAL DEFLECTION &amp; LOAD PATH BASIS");
+      // The load path read (#79) is shown here: the basis note names the script that reads these numbers.
+      expect(s301Svg.replace(/\u00a0/g, " ")).toContain("structural-load-path");
       // Verify the two placed schedule viewports on Arch D Sheet S-301 do not overlap horizontally and fit inside the titleblock margin
       const colVp = model.elements["vp-sched-columns"];
       const bmVp = model.elements["vp-sched-beams"];

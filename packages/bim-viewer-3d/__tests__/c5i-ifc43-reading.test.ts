@@ -44,4 +44,12 @@ describe("IFC 4.3 entities in the linked-model reader", () => {
     expect(importer.relations.get(WEBIFC.IFCRELNESTS)).toEqual({ forRelating: "IsNestedBy", forRelated: "Nests" });
     expect(added).toContain(WEBIFC.IFCBUILTSYSTEM);
   });
+
+  it("keeps openings and what they void and fill, so a window can name its wall", () => {
+    expect(EXTRA_IFC_CLASSES).toEqual(expect.arrayContaining([WEBIFC.IFCOPENINGELEMENT, WEBIFC.IFCOPENINGSTANDARDCASE]));
+    expect(EXTRA_IFC_CLASSES.every((id) => Number.isInteger(id))).toBe(true);
+    const relations = new Map(EXTRA_IFC_RELATIONS);
+    expect(relations.get(WEBIFC.IFCRELVOIDSELEMENT)).toEqual({ forRelating: "HasOpenings", forRelated: "VoidsElements" });
+    expect(relations.get(WEBIFC.IFCRELFILLSELEMENT)).toEqual({ forRelating: "HasFillings", forRelated: "FillsVoids" });
+  });
 });

@@ -1,28 +1,61 @@
 export const REFERENCE_INDEX_LIMIT = 7000;
 
-/** Keep every lookup key. Spend the remaining space on whole titles in catalog
- * order. Full titles and source stay available through search and example lookup. */
-export function withExampleTitles<T extends { examples: string[] }>(
-  index: T, titles: readonly string[], limit = REFERENCE_INDEX_LIMIT,
-  compactHints?: (index: T) => T,
-): T {
-  let space = limit - 1 - JSON.stringify(index).length;
-  // A growing catalog can fill the response before a single title is added.
-  // Only then use shorter instructions, and remeasure the whole JSON payload.
-  if (space < 0 && compactHints) {
-    index = compactHints(index);
-    space = limit - 1 - JSON.stringify(index).length;
+/** A few examples across trades, shown with their titles in the index. Every
+ * other example is reached by search, by name or from a recipe or stage. */
+export const FEATURED_EXAMPLES = [
+  "small-office", "rooftop-unit", "plumbing-riser", "electrical-room",
+  "mechanical-details", "wall-junctions", "concrete-foundation-design", "civil-site",
+] as const;
+
+/** The index's pointer to the example catalog. Its size does not grow with the
+ * catalog: it carries the count, how to open or find an example, and the
+ * featured few. Full titles, topics and source stay with search and lookup. */
+export function exampleIndex(
+  examples: readonly { readonly name: string; readonly title: string }[],
+  featured: readonly string[] = FEATURED_EXAMPLES,
+) {
+  const titles = new Map(examples.filter(({ name }) => featured.includes(name)).map(({ name, title }) => [name, title]));
+  return {
+    count: examples.length,
+    list: '{examples:"list"} returns names. Repeat with offset set to next_offset until null.',
+    open: '{example:"<name>"} gives source',
+    find: '{search:"<words>"} matches titles and topics',
+    featured: featured.flatMap((name) => {
+      const title = titles.get(name);
+      if (title === undefined) return [];
+      return [name.replaceAll("-", " ").toLowerCase() === title.toLowerCase() ? name : `${name}: ${title}`];
+    }),
+  };
+}
+
+/** Page by catalog position. Count whole JSON strings including escapes, commas
+ * and the actual continuation value. Include any missing-name hint in the limit. */
+export function examplePage(
+  catalog: readonly { readonly name: string }[], offset = 0,
+  extra: { found?: false; example?: string; message?: string; note?: string } = {},
+  limit = REFERENCE_INDEX_LIMIT,
+) {
+  const count = catalog.length;
+  const examples: string[] = [];
+  const page = { ...extra, count, examples, next_offset: null as number | null };
+  let size = JSON.stringify(page).length - 4; // omit the initial null
+  for (let i = offset; i < count; i++) {
+    const name = catalog[i]!.name;
+    size += JSON.stringify(name).length + (examples.length ? 1 : 0);
+    const next = i + 1 < count ? i + 1 : null;
+    if (size + JSON.stringify(next).length >= limit) {
+      if (!examples.length) throw Error("An example name exceeds the reference page budget.");
+      break;
+    }
+    examples.push(name);
+    page.next_offset = next;
   }
-  const examples = index.examples.map((name, i) => {
-    const title = titles[i];
-    if (!title || name.replaceAll("-", " ").toLowerCase() === title.toLowerCase()) return name;
-    // Count escaped quotes, newlines and backslashes as sent over MCP.
-    const extra = JSON.stringify(title).length; // two JSON quotes replaced by ": "
-    if (extra > space) return name;
-    space -= extra;
-    return `${name}: ${title}`;
-  });
-  return { ...index, examples };
+  return page;
+}
+
+/** Shorten hints only when the whole index would reach the limit. */
+export function fitReferenceIndex<T>(index: T, compactHints?: (index: T) => T, limit = REFERENCE_INDEX_LIMIT): T {
+  return JSON.stringify(index).length < limit || !compactHints ? index : compactHints(index);
 }
 
 /** The tasks map holds topic lookup strings. A value may be the recipe's name
@@ -135,28 +168,4 @@ export function compactReferenceHints<T extends { kit: string[]; tasks: Record<s
   const concise = compactRecipeTopics(compactTaskHints(index, resolvesTo, limit, "redundant"), recipes, resolvesTo, limit, true);
   const short = compactNamespaceHints(concise, keys, limit);
   return compactRecipeTopics(compactTaskHints(short, resolvesTo, limit), recipes, resolvesTo, limit, false);
-}
-
-/** The last rung: every hint is already short and the example names alone
- * still overflow. List whole names in catalog order while they fit and count
- * the rest. Any name, listed or not, reads with {example}, and an unknown name
- * answers with every name, so no example drops out of reach. */
-export function compactExampleNames<T extends { examples: string[] }>(index: T, limit = REFERENCE_INDEX_LIMIT): T {
-  if (JSON.stringify(index).length < limit) return index;
-  const count = index.examples.length;
-  if (!count) return index;
-  const notice = (n: number) => `${n} more; {example:"<name>"} reads any, and an unknown name lists all`;
-  // Measure the empty array once. Each name adds its escaped JSON and a
-  // separator, while the count in the notice may lose a digit (10 to 9).
-  let size = JSON.stringify({ ...index, examples: [], examples_more: notice(count) }).length;
-  let kept = 0;
-  for (const name of index.examples) {
-    const rest = count - kept;
-    size += JSON.stringify(name).length + (kept ? 1 : 0) + String(rest - 1).length - String(rest).length;
-    if (size >= limit) break;
-    kept++;
-  }
-  return Object.fromEntries(Object.entries(index).flatMap(([key, value]) => key === "examples"
-    ? [[key, index.examples.slice(0, kept)], ["examples_more", notice(count - kept)]]
-    : [[key, value]])) as T;
 }

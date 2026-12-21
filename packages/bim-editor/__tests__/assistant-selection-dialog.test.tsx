@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { asElementId, asRevision, DEFAULT_SETTINGS, type AssistantSelectionContext, type ModelState } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { AssistantSelectionDialog } from '../src/editor/connect-agent/AssistantSelectionDialog'
-import { assistantSelectionPrompt, captureAssistantSelection } from '../src/editor/connect-agent/selection-context'
+import { assistantSelectionPrompt, captureAssistantSelection, sameAssistantTarget } from '../src/editor/connect-agent/selection-context'
 
 const receipt: AssistantSelectionContext = {
   version: 1, project_id: 'workspace', model_id: 'demo~alternate', branch_id: 'alternate', revision: 7,
@@ -64,4 +64,14 @@ test.each(['light', 'dark'] as const)('shows the unsent draft and refuses stale 
     if (prior) Object.defineProperty(navigator, 'clipboard', prior)
     else Reflect.deleteProperty(navigator, 'clipboard')
   }
+})
+
+test('a saved draft is hidden if the project, model, open view or selection changes', () => {
+  const plan = { kind: 'model', mode: 'plan' } as const
+  const matches = (project: string, model: string | null, ids: string[]) => sameAssistantTarget(receipt, project, model, plan, ids)
+  expect(matches('workspace', receipt.model_id, ['L1'])).toBe(true)
+  expect(matches('other', receipt.model_id, ['L1'])).toBe(false)
+  expect(matches('workspace', null, ['L1'])).toBe(false)
+  expect(matches('workspace', receipt.model_id, ['L2'])).toBe(false)
+  expect(sameAssistantTarget(receipt, 'workspace', receipt.model_id, { kind: 'sheet', id: 'A' }, ['L1'])).toBe(false)
 })

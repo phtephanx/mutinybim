@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { sharedFieldItemSchema, type SharedFieldItem } from '@permitzip/bim-library'
+import { sharedFieldItemSchema, type SharedFieldItem } from '@permitzip/bim-library/editor'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'

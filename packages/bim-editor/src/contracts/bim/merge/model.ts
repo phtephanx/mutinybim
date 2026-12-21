@@ -1,6 +1,8 @@
 import { z } from "zod"
 import {
   approvalEvaluator,
+  MERGE_CONFLICT_WORDS_MAX,
+  SCOPE_WORDS_MAX,
   asElementId,
   type ApprovalRule,
   type ElementId,
@@ -65,7 +67,7 @@ export const storedPartSchema = z.object({
   deltaDigest: z.string().regex(/^[0-9a-f]{64}$/),
   lastChangedRevision: z.number().int().min(0).optional(),
   suggestedScope: z.object({ levels: z.array(z.string().min(1).max(200)).max(50).optional(), systems: z.array(z.string().min(1).max(200)).max(50).optional() }).optional(),
-  suggestedScopeWords: z.string().min(1).max(300).optional(),
+  suggestedScopeWords: z.string().min(1).max(SCOPE_WORDS_MAX).optional(),
 })
 export type StoredMergePart = MergePart & {
   readonly deltaDigest: string
@@ -75,7 +77,7 @@ export type StoredMergePart = MergePart & {
   readonly suggestedScopeWords?: string
 }
 
-const conflictSchema = z.object({ elementId: z.string().min(1).max(200), words: z.string().min(1).max(1000) })
+const conflictSchema = z.object({ elementId: z.string().min(1).max(200), words: z.string().min(1).max(MERGE_CONFLICT_WORDS_MAX) })
 
 export const storedPartsSchema = z.array(storedPartSchema).max(2000)
 export const storedConflictsSchema = z.array(conflictSchema).max(5000)

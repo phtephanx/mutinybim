@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState, PartTypeDefinition } from "@permitzip/bim-kernel";
+import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeDefinition, type Sketch } from "@permitzip/bim-kernel";
 
 /**
  * G-909: parts on their side keep their own shape.
@@ -16,9 +16,14 @@ import type { Command, ModelState, PartTypeDefinition } from "@permitzip/bim-ker
  * - SL-1, SL-2: a timber sleeper as an IFC prism lying level comes in: a
  *   trapezoid 260 mm at its foot, 220 mm at its top, 180 mm high and 2.6 m
  *   long, a generic model stood on its side. SL-2 is turned 30 degrees.
+ * - TR-1: a rectangular transition, a loft from an 800 x 100 mm opening to a
+ *   350 x 250 mm one 150 mm to one side, 600 mm long. Two sections with the
+ *   same number of corners are joined corner to corner, so each of its four
+ *   sides is one flat face: a trapezoid in the plan and in the long section.
  *
- * Sheet G-909 holds a plan, a section across all three looking along them
- * (each shows its own cross-section) and a section along their length.
+ * Sheet G-909 holds a plan, a section across the L and the sleepers looking
+ * along them (each shows its own cross-section) and a section along their
+ * length.
  * Synthetic, in its own group, shown only on G-909.
  */
 
@@ -64,9 +69,67 @@ export const PARTS_ON_SIDE_SLEEPER_TYPE: PartTypeDefinition = {
   source: { kind: "ifc", entity: "IfcBuildingElementProxy", typeName: "Timber sleeper", boundingBoxGeometry: true },
 };
 
-/** The L unit, the two sleepers and the pipe in the L's open corner. */
+/** A 60 mm bar rises across SL-1. Its box intersects the sleeper, its solid clears it. */
+function slopingBar(): PartTypeDefinition {
+  const ring = (id: string, plane: string, u: number, v: number): Sketch => ({
+    id, name: id, plane,
+    points: [{ id: "center", u, v }],
+    entities: [{ id: "rim", kind: "circle", center: "center", radius: 30 }],
+    constraints: [{ kind: "fix", point: "center", u, v }],
+  });
+  return {
+    familyName: "Sloping bar", typeName: "60 mm", category: "generic",
+    typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+    geometry: [], symbol: [], tagFields: ["mark"], source: { kind: "script", key: "showcase-g909" },
+    model: {
+      schema: 2, id: "sloping-bar", planDisplay: "model", symbols: [], types: [],
+      referencePlanes: [{ id: "end", name: "End", axis: "x", offset: 1900 }],
+      sketches: [ring("a", "center_lr", 0, 0), ring("b", "end", 1800, 700)],
+      profiles: ["a", "b"].map(id => ({ id, name: id, sketch: id, outer: { edges: ["rim"] } })),
+      features: [{ kind: "loft", id: "bar", name: "Bar", operation: "join", profiles: ["a", "b"] }],
+    },
+  };
+}
+
+export const PARTS_ON_SIDE_TRANSITION = "g909-transition";
+export const PARTS_ON_SIDE_TRANSITION_TYPE = "g909-transition-type";
+
+/**
+ * A transition along x between two rectangular openings of different
+ * proportions, as the kit's `PartBuilder.transition` writes it: a loft of two
+ * four-cornered sections, its inlet 300 mm behind the insertion point and its
+ * outlet 300 mm in front, both centred 125 mm above its base.
+ */
+export function rectTransition(): PartTypeDefinition {
+  const opening = (id: string, plane: string, width: number, height: number, across: number): Sketch => {
+    const corners: [number, number][] = [[across - width / 2, 125 - height / 2], [across + width / 2, 125 - height / 2], [across + width / 2, 125 + height / 2], [across - width / 2, 125 + height / 2]];
+    return {
+      id, name: id, plane,
+      points: corners.map(([u, v], i) => ({ id: `p${i + 1}`, u, v })),
+      entities: corners.map((_, i) => ({ kind: "line", id: `e${i + 1}`, a: `p${i + 1}`, b: `p${((i + 1) % 4) + 1}` })),
+      constraints: corners.map(([u, v], i) => ({ kind: "fix", point: `p${i + 1}`, u, v })),
+    };
+  };
+  return {
+    familyName: "Rectangular transition", typeName: "800 x 100 to 350 x 250", category: "generic",
+    typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+    geometry: [], symbol: [], tagFields: ["mark"], source: { kind: "script", key: "showcase-g909" },
+    model: {
+      schema: 2, id: "rect-transition", planDisplay: "model", symbols: [], types: [],
+      referencePlanes: [{ id: "inlet", name: "Inlet", axis: "x", offset: -300 }, { id: "outlet", name: "Outlet", axis: "x", offset: 300 }],
+      sketches: [opening("a", "inlet", 800, 100, 0), opening("b", "outlet", 350, 250, 150)],
+      profiles: ["a", "b"].map(id => ({ id, name: id, sketch: id, outer: { edges: ["e1", "e2", "e3", "e4"] } })),
+      features: [{ kind: "loft", id: "body", name: "Transition", operation: "join", profiles: ["a", "b"] }],
+    },
+  };
+}
+
+/** The L unit, the two sleepers, the pipe in the L's open corner, the sloping bar and the transition. */
 export function showcasePartsOnSide(): readonly Command[] {
   return [
+    { type: "place_part", partId: "g909-bar", typeId: "g909-bar-type", partType: slopingBar(), levelId: "L1", position: at(500, 600), offsetMm: 160, mark: "B-1" },
+    // East of the sleepers and clear of everything: its box is x 2800 to 3400, y 500 to 1300, 150 to 400 mm up.
+    { type: "place_part", partId: PARTS_ON_SIDE_TRANSITION, typeId: PARTS_ON_SIDE_TRANSITION_TYPE, partType: rectTransition(), levelId: "L1", position: at(3100, 900), offsetMm: 150, mark: "TR-1" },
     { type: "place_part", partId: "g909-l-unit", typeId: "g909-l-type", partType: PARTS_ON_SIDE_L_TYPE, levelId: "L1", position: at(2000, 0), mount: "on_side", mark: "LU-1" },
     { type: "place_part", partId: "g909-sleeper-1", typeId: "g909-sleeper-type", partType: PARTS_ON_SIDE_SLEEPER_TYPE, levelId: "L1", position: at(2600, 1500), mount: "on_side", mark: "SL-1" },
     { type: "place_part", partId: "g909-sleeper-2", typeId: "g909-sleeper-type", levelId: "L1", position: at(2600, 3500), rotationDeg: 30, mount: "on_side", mark: "SL-2" },
@@ -85,6 +148,21 @@ export function showcasePartsOnSide(): readonly Command[] {
     { type: "trim_extend_runs", mode: "axis", primaryId: `${PIPE}-s1`, end: "start", byMm: 0, cap: true, idPrefix: "g909-cap-start" },
     { type: "trim_extend_runs", mode: "axis", primaryId: `${PIPE}-s1`, end: "end", byMm: 0, cap: true, idPrefix: "g909-cap-end" },
   ];
+}
+
+/** Check just the two inside faces of LU-1, as if supplied without thickness. */
+function innerFaceCheck() {
+  const pt = (x: number, y: number, z: number) => ({ ...at(x, y), z });
+  const faces = [1, 2].flatMap(i => {
+    const [za, ya] = L_OUTLINE[i]!;
+    const [zb, yb] = L_OUTLINE[i + 1]!;
+    const a = pt(0, ya, za), b = pt(2000, ya, za), c = pt(2000, yb, zb), d = pt(0, yb, zb);
+    return [[a, b, c], [a, c, d]];
+  });
+  const hits = (y: number) => referenceSurfaceContacts({
+    min: pt(950, y - 50, 350), max: pt(1050, y + 50, 450),
+  }, faces).contacts.length;
+  return `5. LU-1 INNER FACES ONLY. A 100 MM CUBE ON THE PIPE AXIS TOUCHES ${hits(0)} TRIANGLES. SHIFTED 150 MM TOWARD THE UPSTAND IT TOUCHES ${hits(150)}.`;
 }
 
 /** The plan, the section and sheet G-909. Run after `showcasePartsOnSide`. */
@@ -146,7 +224,10 @@ export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] 
         { runs: [{ text: "1. A PART'S EXTRUSION LAID ON ITS SIDE LIES ALONG THE PART, ITS OUTLINE THE CROSS-SECTION. 3D, SECTIONS, CLASH AND EXPORTS USE THAT SHAPE, NOT ITS BOX." }] },
         { runs: [{ text: "2. LU-1: THE PIPE IN THE L'S OPEN CORNER IS INSIDE THE UNIT'S BOX BUT CLEAR OF THE UNIT, SO NO CLASH IS REPORTED." }] },
         { runs: [{ text: "3. SL-1, SL-2: AN IFC PRISM LYING LEVEL COMES IN AS A GENERIC MODEL ON ITS SIDE, EVERY FACE CHECKED. A TILTED OR SLANTED ONE STAYS LINKED." }] },
-        { runs: [{ text: "4. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: "4. B-1 RISES 700 MM ACROSS SL-1. THE BAR CLEARS THE SLEEPER EVEN THOUGH THEIR BOUNDING BOXES OVERLAP." }] },
+        { runs: [{ text: innerFaceCheck() }] },
+        { runs: [{ text: "6. TR-1 TAPERS FROM 800 x 100 TO 350 x 250 MM, 150 MM TO ONE SIDE. A LOFT OF TWO RECTANGLES IS JOINED CORNER TO CORNER: EACH OF ITS FOUR SIDES IS ONE FLAT FACE." }] },
+        { runs: [{ text: "7. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

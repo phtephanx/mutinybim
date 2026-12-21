@@ -134,6 +134,13 @@ export interface SampledCameraPose {
   readonly atmosphere?: ViewAtmosphere;
 }
 
+/** Match the perspective view's vertical span at the target plane, in millimetres. */
+export function cameraPoseHeightMm(pose: Pick<SampledCameraPose, "eyeMm" | "targetMm" | "fovDeg">): number {
+  const { eyeMm: eye, targetMm: target, fovDeg } = pose;
+  const distance = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z);
+  return 2 * distance * Math.tan(fovDeg * Math.PI / 360);
+}
+
 /** Total duration of a `CameraPath` in seconds. */
 export function cameraPathDurationSec(path: CameraPath): number {
   if (path.keyframes.length < 2) return 0;
@@ -177,6 +184,19 @@ function lerpNumber(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+function lerpField<T extends number | null | undefined>(
+  a: T,
+  b: T,
+  t: number,
+  round = false,
+): number | T {
+  if (typeof a === "number" && typeof b === "number") {
+    const value = lerpNumber(a, b, t);
+    return round ? Math.round(value) : value;
+  }
+  return a;
+}
+
 function interpolateAtmosphere(
   a: ViewAtmosphere | undefined,
   b: ViewAtmosphere | undefined,
@@ -185,29 +205,23 @@ function interpolateAtmosphere(
   if (!a && !b) return undefined;
   if (!a) return b;
   if (!b) return a;
-  const base = t < 0.5 ? a : b;
-  const localTimeHours =
-    a.localTimeHours !== undefined && b.localTimeHours !== undefined
-      ? lerpNumber(a.localTimeHours, b.localTimeHours, t)
-      : base.localTimeHours;
-  const exposureOffset =
-    a.exposureOffset !== undefined && b.exposureOffset !== undefined
-      ? lerpNumber(a.exposureOffset, b.exposureOffset, t)
-      : base.exposureOffset;
-  const emitterDimmer =
-    a.emitterDimmer !== undefined && b.emitterDimmer !== undefined
-      ? lerpNumber(a.emitterDimmer, b.emitterDimmer, t)
-      : base.emitterDimmer;
-  const emitterColorTempK =
-    a.emitterColorTempK !== undefined &&
-    a.emitterColorTempK !== null &&
-    b.emitterColorTempK !== undefined &&
-    b.emitterColorTempK !== null
-      ? Math.round(lerpNumber(a.emitterColorTempK, b.emitterColorTempK, t))
-      : base.emitterColorTempK;
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  // Hold flags, presets, URIs, and siteContext on key `a` until arriving at key `b` (t === 1).
+  const base = a;
+  const localTimeHours = lerpField(a.localTimeHours, b.localTimeHours, t);
+  const dayOfYear = lerpField(a.dayOfYear, b.dayOfYear, t, true);
+  const hdriIntensity = lerpField(a.hdriIntensity, b.hdriIntensity, t);
+  const hdriRotationDeg = lerpField(a.hdriRotationDeg, b.hdriRotationDeg, t);
+  const exposureOffset = lerpField(a.exposureOffset, b.exposureOffset, t);
+  const emitterDimmer = lerpField(a.emitterDimmer, b.emitterDimmer, t);
+  const emitterColorTempK = lerpField(a.emitterColorTempK, b.emitterColorTempK, t, true);
   return {
     ...base,
     ...(localTimeHours !== undefined ? { localTimeHours } : {}),
+    ...(dayOfYear !== undefined ? { dayOfYear } : {}),
+    ...(hdriIntensity !== undefined ? { hdriIntensity } : {}),
+    ...(hdriRotationDeg !== undefined ? { hdriRotationDeg } : {}),
     ...(exposureOffset !== undefined ? { exposureOffset } : {}),
     ...(emitterDimmer !== undefined ? { emitterDimmer } : {}),
     ...(emitterColorTempK !== undefined ? { emitterColorTempK } : {}),
@@ -216,7 +230,8 @@ function interpolateAtmosphere(
 
 /**
  * Deterministically evaluate a smooth Catmull-Rom camera pose (eye, target, FOV,
- * and optional interpolated solar/exposure atmosphere) at `timeSec`.
+ * and optional atmosphere with lerped numeric fields and key-switched flags/presets)
+ * at `timeSec`.
  */
 export function sampleCameraPath(path: CameraPath, timeSec: number): SampledCameraPose {
   const kfs = path.keyframes;

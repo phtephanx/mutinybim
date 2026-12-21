@@ -31,6 +31,7 @@ import {
   MARKUP_LABEL_COLOR,
   MARKUP_LABEL_FRAME_MM,
   STANDARD_SHEET_CAP_RATIO,
+  TEXT_TONE_GREY,
   TONE_GREY,
   collectConnectedSolidLineChain,
   detectCircularFill,
@@ -201,7 +202,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   };
   const winAnsi = new WinAnsiWriter();
   const black = rgb(0, 0, 0);
-  const toneColor = (tone: Tone | undefined, color?: string) => (tone && tone !== "ink" ? rgb(TONE_GREY[tone], TONE_GREY[tone], TONE_GREY[tone]) : color && !print.monochrome ? hexColor(color) : black);
+  const toneColor = (tone: Tone | undefined, color?: string, greys: Record<Tone, number> = TONE_GREY) => (tone && tone !== "ink" ? rgb(greys[tone], greys[tone], greys[tone]) : color && !print.monochrome ? hexColor(color) : black);
   // A firm title block's faces: embedded subset with a deterministic 6-letter ISO 32000-1 §9.6.4
   // subset tag derived from the glyphs drawn on this sheet, preventing BaseFont collisions when
   // mergeSheetPdfs combines multiple sheets into one drawing set while keeping single sheets deterministic.
@@ -456,7 +457,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
         const maskPath = pts.map((q, i) => `${i === 0 ? "M" : "L"}${q.px.toFixed(3)} ${(height - q.py).toFixed(3)}`).join(" ") + " Z";
         page.drawSvgPath(maskPath, { x: 0, y: height, color: rgb(1, 1, 1), borderWidth: 0 });
       }
-      const textColor = safeHref && !print.monochrome ? hexColor("#1d4ed8") : toneColor(p.tone, p.color);
+      const textColor = safeHref && !print.monochrome ? hexColor("#1d4ed8") : toneColor(p.tone, p.color, TEXT_TONE_GREY);
       if (rotateDeg) {
         // Paper turns clockwise with y down; PDF turns counter-clockwise with y up. The anchor shift turns with the words.
         const a = (-rotateDeg * Math.PI) / 180;

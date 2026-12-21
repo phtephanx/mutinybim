@@ -66,8 +66,8 @@ test('shows the clash and the title block error the branch makes, by severity, w
   const findings = screen.getAllByTestId('propose-merge-check-finding').map((li) => li.textContent ?? '')
   expect(findings.some((t) => /Clashes/.test(t))).toBe(true)
   expect(findings.some((t) => /Print Proof M-711/.test(t))).toBe(true)
-  expect(panel).toHaveTextContent('They don’t block the merge.')
-  // The checks never decide: proposing stays open.
+  expect(panel).toHaveTextContent('Checks don’t prevent a proposal. If the target branch requires checks, fix errors and refresh the proposal before merging.')
+  // Required checks can block a merge while leaving the proposal available.
   expect(screen.getByTestId('propose-merge-propose')).toBeEnabled()
 })
 
@@ -106,4 +106,19 @@ test('reports incomplete checks when Print Proof fails without blocking proposal
   expect(screen.queryByTestId('propose-merge-checks-clean')).toBeNull()
   expect(screen.getByTestId('propose-merge-checks')).toHaveTextContent(/incomplete/i)
   expect(screen.getByTestId('propose-merge-propose')).toBeEnabled()
+})
+
+test('checks the final title block after eight other sheets', async () => {
+  let { model } = branchModel()
+  const ids = ['sheet-long']
+  for (let i = 0; i < 8; i++) {
+    const sheetId = 'earlier-' + i
+    model = commit(model, { type: 'create_sheet', sheetId, number: 'G-' + (100 + i), name: 'PLAN' }).model
+    ids.push(sheetId)
+  }
+  open(model, ids)
+  const words = await screen.findByTestId('propose-merge-checks-words')
+  expect(words).toHaveTextContent('9 sheets')
+  expect(screen.getByTestId('propose-merge-check-sheet')).toHaveTextContent('M-711')
+  expect(screen.getByTestId('propose-merge-checks')).not.toHaveTextContent('Incomplete')
 })

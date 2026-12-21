@@ -62,6 +62,11 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 // bim-kernel/__tests__/golden/one-line-{example,horizontal-box3d}.svg.
 const WINDINGS: Readonly<Record<string, Golden>> = JSON.parse(readFileSync(path.join(__dirname, "fixtures/transformer-winding-goldens.json"), "utf8"));
 
+// Keep the round 11 circuit scenes intact too. Automatic mark placement moves RTU-2,
+// MUA-1 and lta1 in each reference plan. The synthetic plan also gains one LT-20
+// mark and leader at the crop edge. Circuit strokes and home runs are unchanged.
+const PLAN_MARKS: Readonly<Record<string, Golden>> = JSON.parse(readFileSync(path.join(__dirname, "fixtures/plan-mark-goldens.json"), "utf8"));
+
 function expectGolden(key: string, text: string, expected = GOLDENS): void {
   if (WRITE) {
     written[key] = { sha256: sha(text), length: text.length };
@@ -193,7 +198,7 @@ describe("e12: old models open identically after Electrical leaves the kernel", 
     planView(b, "v-orth", { style: "orthogonal", homeRuns: false });
     planView(b, "v-numbers", { style: "numbers" });
     planView(b, "v-off", { style: "off" });
-    for (const id of ["v-default", "v-arcs", "v-orth", "v-numbers", "v-off"]) expectGolden(`circuits.reference.${id}`, scene(b.head, id));
+    for (const id of ["v-default", "v-arcs", "v-orth", "v-numbers", "v-off"]) expectGolden(`circuits.reference.${id}`, scene(b.head, id), PLAN_MARKS);
   });
 
   it("plans: every view of the demo and full-BIM XS", () => {
@@ -211,7 +216,11 @@ describe("e12: old models open identically after Electrical leaves the kernel", 
     const b = new Building();
     b.head = model;
     b.ok({ type: "create_view", viewId: "v-s", name: "Synthetic power", viewType: "floor_plan", crop: { min: { x: -200000, y: -200000 }, max: { x: 200000, y: 200000 } }, props: { level: "Electrical", scale: 96, discipline: "electrical", circuitGraphics: { style: "orthogonal" } } } as Command);
-    expectGolden("plans.synthetic.v-s", scene(b.head, "v-s"));
+    const printed = buildViewScene(b.head, "v-s").scene.primitives;
+    // The sixth LT-20 sits exactly on the crop edge. Its mark fits inside with
+    // a leader. The four fixtures beyond it must not pull marks into the plan.
+    expect(printed.filter((p) => p.kind === "text" && p.text === "LT-20")).toHaveLength(6);
+    expectGolden("plans.synthetic.v-s", canonicalJson(printed), PLAN_MARKS);
   });
 
   it("load sections: each record reads in the same sections and trades", () => {

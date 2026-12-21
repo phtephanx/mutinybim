@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { BranchRef } from '@permitzip/bim-kernel'
+import { asRevision, DEFAULT_SETTINGS, type BranchRef } from '@permitzip/bim-kernel'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { TooltipProvider } from '../src/ui/tooltip'
@@ -109,4 +109,40 @@ test('a branch from a history node starts at that revision even without a saved 
   fireEvent.change(screen.getByPlaceholderText('Lobby option B'), { target: { value: 'Earlier' } })
   fireEvent.click(screen.getByRole('button', { name: 'Start branch' }))
   await waitFor(() => expect(create).toHaveBeenCalledWith('Earlier', 1574))
+})
+
+test('only Main with manager access offers branch approvals and access loss discards the draft', async () => {
+  const host = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+  const channel: BranchChannel = {
+    branchesAvailable: () => true,
+    branch: () => null,
+    request: async () => ({ type: 'branches', requestId: 'r', branches: [branch] }),
+  }
+  const submit = jest.fn(() => null)
+  const main = { modelId: 'demo', revision: asRevision(11), elements: {}, connections: [], settings: DEFAULT_SETTINGS }
+  const show = (manager: boolean) => (
+    <EditorHostProvider host={host}>
+      <TooltipProvider>
+        <WorkspaceProvider>
+          <BranchHeader channel={channel} connected canEdit revision={11} versions={[]}
+            {...(manager ? { approvals: { main, pending: false, submit } } : {})} />
+        </WorkspaceProvider>
+      </TooltipProvider>
+    </EditorHostProvider>
+  )
+  const menu = async () => {
+    fireEvent.keyDown(screen.getByRole('button', { name: /Branch: Main/ }), { key: 'ArrowDown' })
+    return screen.findByRole('menu')
+  }
+  const view = render(show(true))
+  await menu()
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Branch approvals/ }))
+  fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'none' } })
+  view.rerender(show(false))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(await menu()).not.toHaveTextContent('Branch approvals')
+  view.rerender(show(true))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Branch approvals/ }))
+  expect(await screen.findByRole('combobox')).toHaveValue('each_step')
+  expect(submit).not.toHaveBeenCalled()
 })

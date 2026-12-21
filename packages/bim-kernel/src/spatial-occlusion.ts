@@ -1,9 +1,12 @@
+import { relativeLuminance } from "./materials/luminance";
+import { isOpenToStructure } from "./ceilings/read";
 import type { Ceiling } from "./ceilings/types";
 import { elementTypeOf } from "./elements/types";
 import { findLevelByName } from "./levels";
 import { parseHexColor, resolveElementMaterial, type MaterialDef } from "./materials";
 import { registerRevisionCarry } from "./revision-carry";
 import { elementsOfKind } from "./store";
+import { openingSillMm, PLAIN_OPENING_TYPES } from "./hosting/rows";
 import type { BimElement, Column, Level, ModelState, Opening, Slab, Vec2, Wall } from "./types";
 
 /**
@@ -148,11 +151,6 @@ export interface SpatialOcclusionIndex {
 // Shared optical material & 2D/3D geometry primitives
 // ---------------------------------------------------------------------------
 
-function srgbChannelToLinear(c8: number): number {
-  const c = Math.max(0, Math.min(1, c8 / 255));
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}
-
 /**
  * Convert a `#rrggbb` sRGB hex color to physical Light Reflectance Value (LRV)
  * in linear luminance space (`0.2126 R + 0.7152 G + 0.0722 B`), clamped to
@@ -162,10 +160,7 @@ export function hexColorToLrv(hex: string | undefined | null, fallback = 0.5): n
   if (!hex || typeof hex !== "string") return fallback;
   const rgb = parseHexColor(hex);
   if (rgb === null) return fallback;
-  const r = srgbChannelToLinear((rgb >> 16) & 0xff);
-  const g = srgbChannelToLinear((rgb >> 8) & 0xff);
-  const b = srgbChannelToLinear(rgb & 0xff);
-  const lrv = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const lrv = relativeLuminance(rgb);
   return Math.max(0.04, Math.min(0.92, Number(lrv.toFixed(4))));
 }
 
@@ -471,7 +466,7 @@ function wallVisibleTransmittance(model: Pick<ModelState, "elements">, wall: Wal
 
 function openingVisibleTransmittance(model: Pick<ModelState, "elements">, opening: Opening): number {
   const t = String(opening.openingType).toLowerCase();
-  if (t === "cased_opening" || t === "opening") return 1.0;
+  if (PLAIN_OPENING_TYPES.includes(t)) return 1.0;
   if (t === "window" || t === "skylight") {
     const mat = resolveElementMaterial(model, opening);
     const mt = materialVisibleTransmittance(mat);
@@ -583,12 +578,8 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     const host = elements[op.hostId];
     if (!host || host.kind !== "wall") continue;
     const baseZ = resolveElementBaseZ(host, levels, sortedLevels);
-    const sillVal =
-      op.values?.["opening.sill_mm"] ??
-      readSuffixedValue(op.values, "sill_height") ??
-      readSuffixedValue(elementTypeOf(elements, op)?.values, "sill_height");
-    const sillMm =
-      typeof sillVal === "number" && Number.isFinite(sillVal) ? sillVal : op.openingType === "window" ? 900 : 0;
+    // The one sill every reader shares (instance, else type, else the default): the hole, 3D and energy read it too.
+    const sillMm = openingSillMm(op, elements);
     const halfW = op.width * 0.5;
     const cutout: SpatialWallOpeningCutout = {
       s0: op.offset - halfW,
@@ -699,7 +690,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     slabs.push({ id: slab.id, zBottom, zTop, minX, maxX, minY, maxY, outline: slab.outline, holes });
   }
   for (const ceil of elementsOfKind(elements, "ceiling") as Iterable<Ceiling>) {
-    if (ceil.outline.length < 3 || ceil.role === "open_to_structure" || ceil.form === "open_to_structure") continue;
+    if (ceil.outline.length < 3 || isOpenToStructure(ceil)) continue;
     const baseZ = levels.get(ceil.levelId) ?? 0;
     const zBottom = baseZ + ceil.heightMm;
     const zTop = zBottom + 40;

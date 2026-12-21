@@ -196,8 +196,8 @@ function builtinBuilding(): Building {
     b.ok({ type: "place_part", partId: id, typeId, ...(placed.has(typeId) ? {} : { partType: def }), levelId: "lvl-1", position: { x: placed.size * 3000 + id.length * 100, y: 0 }, mark: id.toUpperCase(), values });
     placed.add(typeId);
   };
-  place("mdp", "builtin:switchboard-800-480@2", { panel_name: "MDP" });
-  place("h1", "builtin:panelboard-225-480@2", { panel_name: "H1" });
+  place("mdp", "builtin:switchboard-800-480@3", { panel_name: "MDP" });
+  place("h1", "builtin:panelboard-225-480@3", { panel_name: "H1" });
   place("t1", "builtin:transformer-75kva@1", { panel_name: "T1" });
   place("l1", "builtin:panelboard-225@1", { panel_name: "L1", mains: "225A MCB" });
   b.ok({ type: "create_service_link", linkId: "f-h1", sourceId: "mdp", positions: [1, 3, 5], members: [{ elementId: "h1" }], electrical: { ratingA: 225, feederType: "F225" } });

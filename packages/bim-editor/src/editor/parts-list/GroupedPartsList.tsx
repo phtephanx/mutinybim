@@ -114,7 +114,7 @@ export function GroupedPartsList({ entries, filter, onClearFilter, selectedTypeI
                   canEdit={onEditPart !== undefined}
                 />
               ) : (
-                <GroupHeader row={row} onToggle={() => toggle(row.key)} />
+                <div role="listitem"><GroupHeader row={row} onToggle={() => toggle(row.key)} /></div>
               )}
             </div>
           ))}

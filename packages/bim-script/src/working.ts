@@ -13,6 +13,7 @@ import { ScriptReadError, type ModelSlice } from "./slice";
 
 interface Working {
   readonly model: () => ModelState;
+  readonly comparing?: () => boolean;
   readonly uneditedInput?: () => ModelState | undefined;
   readonly packs: PackSet | undefined;
   readonly touchedIds?: () => readonly string[];
@@ -20,9 +21,26 @@ interface Working {
   readonly slice?: ModelSlice;
   readonly queueAutoCrop?: (request: ScriptRenderRequest, crop: () => ScriptRenderRequest["regionMm"]) => void;
   readonly recordBranchAction?: (action: ScriptBranchAction) => void;
+  /**
+   * Runs `read` on the working model with `ids` deleted (as the kernel deletes
+   * them, dependents included), then puts the model back. While it runs, the
+   * script only reads. `removed: false` says why the kernel refused the delete.
+   */
+  readonly withoutElements?: <T>(ids: readonly string[], words: string, read: () => T) => { readonly removed: true; readonly value: T } | { readonly removed: false; readonly why: string };
 }
 
 const WORKING = new WeakMap<ScriptContext, Working>();
+const REPORT_KEYS = new WeakMap<ScriptContext, Set<string>>();
+
+/** Once-per-run warnings are part of the reports restored by a local undo. */
+export function reportKeys(ctx: ScriptContext): Set<string> {
+  let keys = REPORT_KEYS.get(ctx);
+  if (!keys) {
+    keys = new Set<string>();
+    REPORT_KEYS.set(ctx, keys);
+  }
+  return keys;
+}
 
 export function bindWorking(ctx: ScriptContext, working: Working): void {
   WORKING.set(ctx, working);
@@ -125,6 +143,11 @@ export function sliceOf(ctx: ScriptContext): ModelSlice | undefined {
   return WORKING.get(ctx)?.slice;
 }
 
+/** A read helper must leave its ordinary diagnostics unconsumed during isolated trials. */
+export function comparingResults(ctx: ScriptContext): boolean {
+  return WORKING.get(ctx)?.comparing?.() ?? false;
+}
+
 /** The input slice backing this script, throwing `KitContextError` when called outside `runScript`. */
 export function workingSlice(ctx: ScriptContext, helper: string): ModelSlice | undefined {
   const w = WORKING.get(ctx);
@@ -137,4 +160,12 @@ export function recordBranchAction(ctx: ScriptContext, helper: string, action: S
   const w = WORKING.get(ctx);
   if (!w || !w.recordBranchAction) throw new KitContextError(helper);
   w.recordBranchAction(action);
+}
+
+/** Runs `read` on the script's model without `ids` (checks.whichChanged); see `Working.withoutElements`. */
+export function onWorkingWithout<T>(ctx: ScriptContext, helper: string, ids: readonly string[], words: string, read: () => T): { readonly removed: true; readonly value: T } | { readonly removed: false; readonly why: string } {
+  const w = WORKING.get(ctx);
+  if (!w) throw new KitContextError(helper);
+  if (!w.withoutElements) throw new ScriptBuildError(`${helper} needs a running script's ctx.`);
+  return w.withoutElements(ids, words, read);
 }

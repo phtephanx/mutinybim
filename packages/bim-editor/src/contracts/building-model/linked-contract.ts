@@ -196,6 +196,11 @@ export interface LinkedReferenceView {
   /** The project's own connected Revit model (listed first), not one of its links or an upload. */
   readonly isProjectModel: boolean;
   readonly currentVersionId: string | null;
+  /** Root-relative route bound to this project, reference and currentVersionId.
+   * If encoded as a versionId query parameter it must occur exactly once.
+   * Omit it without read permission. The host must recheck access and version
+   * at download time, never redirect to a newer source or list signed credentials. */
+  readonly sourceIfcDownloadPath?: string;
   /** Newest first. */
   readonly versions: readonly LinkedVersionView[];
   readonly adjustment: PlacementAdjustment;

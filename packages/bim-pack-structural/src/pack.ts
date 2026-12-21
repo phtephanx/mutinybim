@@ -4,15 +4,19 @@ import {
   CLASS_PLAN_GRAPHICS_POINT,
   CLASS_POINT,
   CLASS_SOLIDS_POINT,
+  COMMAND_POINT,
   COMPONENT_FORM_POINT,
   DERIVED_ZONE_RULE_POINT,
+  ELEMENT_KIND_POINT,
   LIBRARY_ROWS_POINT,
   LINKED_PLAN_DISPLAY_POINT,
   LINKED_REFERENCE_POINT,
   LINT_RULE_POINT,
   MATERIAL_POINT,
   NETWORK_ADAPTER_POINT,
+  PACK_READ_POINT,
   PARAMETER_SET_POINT,
+  SECTION_PARAMETER_POINT,
   SERVICE_POINT,
   SPACE_USE_POINT,
   SPACE_USE_RATE_POINT,
@@ -24,10 +28,13 @@ import {
   FIELD_PROVIDER_POINT,
   type RuleDef,
 } from "@permitzip/bim-pack/runtime";
-import { MEASURE_RULE_POINT } from "@permitzip/bim-kernel";
+import { CATALOG_ENTRY_POINT, MEASURE_RULE_POINT } from "@permitzip/bim-kernel";
 import { STRUCTURAL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
-import { STRUCTURAL_BODIES } from "./bodies";
+import { ANCHOR_ASSEMBLY_BODY, ANCHOR_ASSEMBLY_PLAN_GRAPHICS } from "./anchorage-views";
+import { ANCHOR_ASSEMBLY_MEASURE_RULE, ANCHOR_FIELD_PROVIDER, ANCHOR_SCHEDULE_TEMPLATES } from "./anchorage-fields";
+import { anchorGeometryRule, anchorReviewRule } from "./anchorage-lint";
+import { STRUCTURAL_BODIES, pileLengthMm } from "./bodies";
 import { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_SYMBOLS } from "./detail-components";
 import { SIMPLE_BEAM_CALC } from "./calc";
 import { FOOTING_BLOCK_DEPENDENCY, SPREAD_FOOTING_SHEET } from "./footing-sheet";
@@ -36,6 +43,8 @@ import { SPREAD_FOOTING_CALC } from "./spread-footing";
 import { WALL_FOOTING_CALC } from "./wall-footing";
 import { GRAVITY_LOAD_SERVICE, STRUCT_CLASSES, STRUCT_PARAMETER_SET } from "./catalog";
 import { STRUCTURAL_CLASSES } from "./classes";
+import { COLUMN_HEAD_CONTACT_COMMAND, COLUMN_HEAD_CONTACT_ROW } from "./column-head-contact";
+import { COLUMN_HEAD_CONTACT_RULE } from "./column-head-check";
 import { STRUCTURAL_FIELD_PROVIDER } from "./fields";
 import { STRUCTURAL_PLAN_GRAPHICS } from "./graphics";
 import { STRUCT_LIBRARY_ROWS } from "./library-rows";
@@ -43,32 +52,81 @@ import { PRESTRESSED_MEMBER_CALC } from "./prestressed-calc";
 import { PRESTRESSED_MEMBER_SHEET } from "./prestressed-sheet";
 import { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
-import { FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, footingUnsupported } from "./lint";
+import { COLUMN_ON_BEAM_RULE_ID, COLUMN_ON_BEAM_SEVERITY, FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, runColumnOnBeam, runFootingUnsupported } from "./lint";
 import { LIVE_LOAD_RATE_TARGET, STRUCT_RATE_VALUES, STRUCT_SPACE_USES } from "./live-loads";
 import { LOAD_PATH_ADAPTER } from "./load-path";
-import { beamEndUnsupportedRule, bearingLengthRule, memberClashRule } from "./member-checks";
+import { STRUCTURAL_READS } from "./reads";
+import { BEARING_LENGTH_RULE_ID, beamEndUnsupportedRule, bearingLengthRule, memberClashRule } from "./member-checks";
 import { STRUCTURAL_MEASURE_RULES } from "./measure";
 import { STRUCTURAL_MATERIALS } from "./materials";
 import { STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
+import { STRUCT_SECTION_PARAMETER } from "./section-parameter";
 import { TRIBUTARY_PURPOSE, TRIBUTARY_RULE } from "./tributary-zone";
+import { STRUCTURAL_CATALOG_ENTRY_ROWS } from "./catalog/entry-rows";
+import { STRUCTURAL_LOAD_CRITERIA_READ } from "./load-criteria-read";
 
 export const STRUCT_PACK_ID = STRUCTURAL_MANIFEST.id;
 export const STRUCT_PACK_VERSION = STRUCTURAL_MANIFEST.version;
+
+const PILE_LENGTH_RULE: RuleDef = {
+  id: "struct.pile_length_required",
+  version: 1,
+  pack: STRUCT_PACK_ID,
+  severity: "error",
+  title: "Pile with no valid length",
+  scope: "element",
+  kinds: ["component"],
+  reads: ["element_type"],
+  run(ctx, el) {
+    if (el.kind !== "component" || (el.category !== "pile" && el.classId !== "struct.pile")) return;
+    if (pileLengthMm(ctx.model.elements, el) !== null) return;
+    ctx.emit({
+      rule: "struct.pile_length_required",
+      severity: "error",
+      elementIds: [el.id],
+      at: { level: ctx.levelNameOf(el), x_ft: el.position.x / 304.8, y_ft: el.position.y / 304.8, z_ft: 0 },
+      message: "Set a positive length on this pile or its type. The pile is excluded from takeoff and blocks IFC export.",
+    });
+  },
+};
+
+/** A script that brought columns without what is under them would get an answer from part of the model. */
+const columnSupportsReadIssue = (rule: string): RuleDef["partialModelReadIssue"] => (_model, scope) => {
+  const missing = (["component", "column", "beam", "level"] as const).filter((k) => !scope.holdsAll(k));
+  return missing.length ? `To run ${rule}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
+};
 
 export const FOOTING_UNSUPPORTED_RULE: RuleDef = {
   id: FOOTING_UNSUPPORTED_RULE_ID,
   version: FOOTING_UNSUPPORTED_RULE_VERSION,
   pack: STRUCT_PACK_ID,
   severity: "error",
-  title: "Column with no footing below it",
+  title: "Column with no footing, column or beam below it",
   scope: "element",
   kinds: ["column"],
-  // A footing removed or moved changes this rule's answer for a column nowhere near the edit.
-  reads: ["component", "column"],
-  run(ctx, el) {
-    const f = footingUnsupported(ctx.model, el);
-    if (f) ctx.emit({ rule: f.rule, severity: f.severity, elementIds: f.elementIds, at: f.at, message: f.message, ...(f.fix ? { fix: f.fix } : {}) });
-  },
+  // A footing or level removed or moved changes this rule's answer for a column nowhere near the edit.
+  // Beams are left out: a post stands on its beam, so an edit's scope, which covers the beam before and after, holds
+  // the post. Naming them would rerun every column on each beam edit, past the 50 ms check on a large frame.
+  reads: ["component", "column", "level"],
+  limits: `A column standing on a beam is reported by ${COLUMN_ON_BEAM_RULE_ID}, not here: run both to see every column the load path stops at.`,
+  partialModelReadIssue: columnSupportsReadIssue(FOOTING_UNSUPPORTED_RULE_ID),
+  run: runFootingUnsupported,
+};
+
+/** A column standing on a beam: a warning under its own id, since something is below it but the load path stops there (#1513). */
+export const COLUMN_ON_BEAM_RULE: RuleDef = {
+  id: COLUMN_ON_BEAM_RULE_ID,
+  version: 1,
+  pack: STRUCT_PACK_ID,
+  severity: COLUMN_ON_BEAM_SEVERITY,
+  title: "Column standing on a beam: the gravity load path does not yet carry its load into that beam",
+  scope: "element",
+  kinds: ["column"],
+  // As for FOOTING_UNSUPPORTED_RULE, beams left out included.
+  reads: ["component", "column", "level"],
+  limits: `Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to ${BEARING_LENGTH_RULE_ID}'s seat_gap_in, or below its top by up to the check's clash tolerance.`,
+  partialModelReadIssue: columnSupportsReadIssue(COLUMN_ON_BEAM_RULE_ID),
+  run: runColumnOnBeam,
 };
 
 /** Structure against structure: members overlapping away from a joint (#1226). */
@@ -78,6 +136,11 @@ export const BEARING_LENGTH_RULE: RuleDef = bearingLengthRule(STRUCT_PACK_ID);
 /** A beam end bearing on nothing: a warning under its own id, since it may be a cantilever (#1226). */
 export const BEAM_END_UNSUPPORTED_RULE: RuleDef = beamEndUnsupportedRule(STRUCT_PACK_ID);
 
+/** Base plate and anchor rod assemblies: geometry that cannot be built (errors). */
+export const ANCHOR_GEOMETRY_RULE: RuleDef = anchorGeometryRule(STRUCT_PACK_ID);
+/** The same assemblies' reviewable states, such as a plate wider than its pedestal (warnings, under their own id). */
+export const ANCHOR_REVIEW_RULE: RuleDef = anchorReviewRule(STRUCT_PACK_ID);
+
 /**
  * The Structural add-on, first-party since round 14: installed in every host
  * and on in every model (it was a Preview add-on a model switched on). Its
@@ -86,7 +149,9 @@ export const BEAM_END_UNSUPPORTED_RULE: RuleDef = beamEndUnsupportedRule(STRUCT_
  */
 export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(CLASS_POINT, [...STRUCTURAL_CLASSES, ...STRUCT_CLASSES]),
-  contribute(FIELD_PROVIDER_POINT, [{ id: "struct.members", provider: STRUCTURAL_FIELD_PROVIDER, rank: 10 }]),
+  contribute(CATALOG_ENTRY_POINT, STRUCTURAL_CATALOG_ENTRY_ROWS),
+  contribute(PACK_READ_POINT, [STRUCTURAL_LOAD_CRITERIA_READ]),
+  contribute(FIELD_PROVIDER_POINT, [{ id: "struct.members", provider: STRUCTURAL_FIELD_PROVIDER, rank: 10 }, { id: "struct.anchorage", provider: ANCHOR_FIELD_PROVIDER, rank: 20 }]),
   contribute(PARAMETER_SET_POINT, [STRUCT_PARAMETER_SET]),
   contribute(SERVICE_POINT, [GRAVITY_LOAD_SERVICE]),
   contribute(NETWORK_ADAPTER_POINT, [LOAD_PATH_ADAPTER]),
@@ -95,17 +160,21 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(SPACE_USE_RATE_POINT, [LIVE_LOAD_RATE_TARGET]),
   contribute(SPACE_USE_POINT, STRUCT_SPACE_USES),
   contribute(SPACE_USE_RATE_VALUE_POINT, STRUCT_RATE_VALUES),
-  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE]),
+  contribute(ELEMENT_KIND_POINT, [COLUMN_HEAD_CONTACT_ROW]),
+  contribute(COMMAND_POINT, [COLUMN_HEAD_CONTACT_COMMAND]),
+  contribute(SECTION_PARAMETER_POINT, [STRUCT_SECTION_PARAMETER]),
+  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE]),
   contribute(CALC_POINT, [SIMPLE_BEAM_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC]),
   contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET]),
   contribute(BLOCK_DEPENDENCY_POINT, [FOOTING_BLOCK_DEPENDENCY]),
-  contribute(LIBRARY_ROWS_POINT, [...STRUCT_LIBRARY_ROWS, ...STRUCTURAL_SCHEDULE_TEMPLATES]),
-  contribute(CLASS_PLAN_GRAPHICS_POINT, STRUCTURAL_PLAN_GRAPHICS),
-  contribute(CLASS_SOLIDS_POINT, STRUCTURAL_BODIES),
+  contribute(LIBRARY_ROWS_POINT, [...STRUCT_LIBRARY_ROWS, ...STRUCTURAL_SCHEDULE_TEMPLATES, ...ANCHOR_SCHEDULE_TEMPLATES]),
+  contribute(CLASS_PLAN_GRAPHICS_POINT, [...STRUCTURAL_PLAN_GRAPHICS, ANCHOR_ASSEMBLY_PLAN_GRAPHICS]),
+  contribute(CLASS_SOLIDS_POINT, [...STRUCTURAL_BODIES, ANCHOR_ASSEMBLY_BODY]),
   contribute(LINKED_PLAN_DISPLAY_POINT, STRUCTURAL_LINKED_PLAN_DISPLAY),
   contribute(LINKED_REFERENCE_POINT, STRUCTURAL_LINKED_REFERENCE),
+  contribute(PACK_READ_POINT, STRUCTURAL_READS),
   contribute(MATERIAL_POINT, STRUCTURAL_MATERIALS),
-  contribute(MEASURE_RULE_POINT, STRUCTURAL_MEASURE_RULES),
+  contribute(MEASURE_RULE_POINT, [...STRUCTURAL_MEASURE_RULES, ANCHOR_ASSEMBLY_MEASURE_RULE]),
   // Structural and precast detail components (`structural.*`): default forms as symbols, options as parametric forms.
   contribute(SYMBOL_POINT, STRUCTURAL_DETAIL_SYMBOLS),
   contribute(COMPONENT_FORM_POINT, STRUCTURAL_COMPONENT_FORMS),

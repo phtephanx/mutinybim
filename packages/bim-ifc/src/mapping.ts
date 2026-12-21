@@ -113,6 +113,8 @@ const COMPONENT_CATEGORY: Readonly<Record<string, { readonly entity: string; rea
   curtain_panel: { entity: "IfcPlate", predefinedType: "CURTAIN_PANEL" },
   mullion: { entity: "IfcMember", predefinedType: "MULLION" },
   footing: { entity: "IfcFooting" },
+  pile: { entity: "IfcPile" },
+  rebar: { entity: "IfcReinforcingBar", predefinedType: "NOTDEFINED" },
 };
 
 function field(el: BimElement, key: string): string | null {
@@ -174,6 +176,12 @@ const BOX_CLASSES = new Map<string, ReadonlySet<string> | null>([
   ["IfcRailing", olderClasses("BALUSTRADE GUARDRAIL HANDRAIL")],
 ]);
 
+/**
+ * The classes whose body of several separate solids (a railing's posts, rails and balusters) is read piece by piece,
+ * so the product can come in as one part of all its exact pieces. Others keep reading a body as one solid.
+ */
+export const PIECED_ENTITIES: ReadonlySet<string> = new Set(["IfcRailing"]);
+
 /** Shared by the source reader and the exporter. Stored provenance alone never selects a STEP entity. */
 export function boxClass(entity: string, values: PartExportClass, schema = "IFC4X3_ADD2"): Pick<ResolvedIfcClass, "entity" | "typeEntity" | "predefinedType" | "typePredefinedType"> | null {
   const older = BOX_CLASSES.get(entity);
@@ -198,6 +206,19 @@ export function boxClass(entity: string, values: PartExportClass, schema = "IFC4
 }
 
 /**
+ * Whether a class is the generic model the unclassed come in through, or a child of it that is written as the same
+ * bare proxy (a frame piece classed as structure is still the plate it came in as). A child that names what it is
+ * written as (a predefined or object type of its own) keeps that.
+ */
+function isGenericModel(registry: Registry, cls: ObjectClass, hint: ObjectClassIfc): boolean {
+  if (hint.entity !== PROXY || hint.predefinedType !== undefined || hint.objectType !== undefined) return false;
+  return registry.ancestors(cls.id).some((id) => {
+    const home = registry.getClass(id);
+    return home?.source === "builtin" && home.ifc?.takesUnclassed === true;
+  });
+}
+
+/**
  * Resolve the entity, predefined type, object type and type entity one element is written as. `partType`: a part's
  * type, read when its class is a part category's built-in one, so the part is written as what it is.
  */
@@ -209,8 +230,7 @@ export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimEl
   if ((!cls && !routeHint) || !hint) {
     return { ...base, entity: PROXY, predefinedType: "USERDEFINED", objectType: cls?.label ?? el.kind, typeEntity: "IfcBuildingElementProxyType", note: cls ? `class ${cls.id} has no IFC entity` : `no class recognises a ${el.kind}` };
   }
-  if (!routeHint && el.kind === "part" && cls?.source === "builtin" && cls.ifc?.takesUnclassed
-    && hint.entity === PROXY && partType?.category === "generic") {
+  if (!routeHint && el.kind === "part" && cls && isGenericModel(registry, cls, hint) && partType?.category === "generic") {
     const source = partType.source;
     if (source?.kind === "ifc" && source.exportClass) {
       const checked = boxClass(source.entity, source.exportClass);

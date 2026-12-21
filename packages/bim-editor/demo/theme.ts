@@ -53,7 +53,7 @@ export function mutinyToShadcnVars(theme: MutinyTheme): Record<string, string> {
     ['--destructive', c.danger],
     ['--destructive-foreground', c.dangerForeground],
     ['--border', c.border],
-    ['--input', c.border],
+    ['--input', c.controlBorder],
     ['--ring', c.focusRing],
     ['--ring-3', c.focusRing],
   ]

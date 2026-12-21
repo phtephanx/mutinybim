@@ -14,7 +14,11 @@ export { BASE_REVISION, BRANCH_ARG, TRADE_BASE_REVISION, TRADE_TARGET, PROJECT_S
 export { interestOf, withAreaSessionVia, type SessionOpener } from "./area";
 export { resolveAreaLevel, resolveLevelRef } from "./level-ref";
 export { registerBimScriptTools, approvalIo, SEALED_MACHINE_WORDS, type ScriptToolHelpers, type ScriptToolOptions } from "./scripts/tools";
+export { APPLY_ANSWER_MS, createApplyLedger, type ApplyLedger } from "./scripts/apply-ledger";
 export { renderScriptRequests, type RenderScriptRequestsOptions } from "./scripts/render-images";
+export { RenderJobError, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./render/job";
+export { RENDER_SERVICE_LIMITS, RENDER_SERVICE_PROTOCOL, renderServiceRenderer, type RenderServiceClientOptions } from "./render/service";
+export { SCRIPT_MACHINE_LIMITS, SCRIPT_MACHINE_PROTOCOL, scriptMachineRunner, type ScriptMachineBox, type ScriptMachineClientOptions, type ScriptMachineRunner } from "./machine/scripts";
 export {
   exportScriptRequests,
   type ExportArtifactToPersist,
@@ -92,7 +96,7 @@ export {
   type ScriptSourceRange,
   type ScriptSourceSlice,
 } from "./scripts/source-inspect";
-export { editsChange, outputHash, partTypesChange, type ScriptChangeReport } from "./scripts/change-summary";
+export { editsChange, isSignoffStep, outputHash, partTypesChange, type ScriptChangeReport } from "./scripts/change-summary";
 export { classMembers, registerBimNetworkReadTools, registerBimSummaryReadTools } from "./reads/tools";
 export { chainOf, notPlacedYet, questionsList, withDesignFacts } from "./reads/design-reads";
 export { agentImpactOfRemoving, agentWhy, type AgentAnswer } from "./reads/graph";

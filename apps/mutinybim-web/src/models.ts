@@ -19,10 +19,10 @@ import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promis
 import path from "node:path";
 import type { Db } from "./db";
 import { HostedMerges, type MergeRecords } from "./hosted-merges";
-import { canonicalJson, DEFAULT_SETTINGS, executeCommand, isBuildingStoryLevel, modelSetupOf, parseBranchModelId, type ModelState, type Sheet } from "@permitzip/bim-kernel";
-import { lineageChain, lineageRole } from "@permitzip/bim-kernel/lineages";
+import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
+import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
 
@@ -34,26 +34,20 @@ export function blankModel(modelId: string): ModelState {
   return { ...made.model, revision: 0 as ModelState["revision"] };
 }
 
-// The installed sample is the same for every new model. Cache only a serialized
-// copy of the built-in seed. Neither a preview nor a customer's live model can
-// mutate the template or share nested records with a subsequent creation.
-let sampleContents: string | undefined;
-function sampleModel(modelId: string): ModelState {
-  if (sampleContents === undefined) {
-    const seed = createShowcaseDemoModel("starter-template-showcase");
-    const { modelId: templateId, ...contents } = seed;
-    const encoded = canonicalJson(contents);
-    // Rebuild with the actual id if a future seed embeds self-references.
-    sampleContents = encoded.includes(templateId) ? "" : encoded;
-  }
-  if (!sampleContents) return createShowcaseDemoModel(modelId);
-  return { ...JSON.parse(sampleContents) as Omit<ModelState, "modelId">, modelId };
-}
+// The installed sample is the same for every new model: a detached copy of
+// the Showcase, built once per process (copyOfShowcase), so a customer's live
+// model can neither change the template nor share records with the next one.
+const sampleModel = (modelId: string): ModelState => copyOfShowcase(modelId);
 
-/** The hosted app's two registered starters, used for both creation and discovery. */
+/**
+ * The hosted app's two registered starters, used for both creation and discovery.
+ * `outline` is what the "Start from" card shows. The sample's is the outline the
+ * Showcase seed declares (checked against its real build in bim-first-party), so
+ * drawing My models never builds the campus inside a request.
+ */
 const STARTERS = {
-  blank: { label: "A blank model", build: blankModel },
-  sample: { label: "The sample building showcase", build: sampleModel },
+  blank: { label: "A blank model", build: blankModel, outline: () => starterOutlineOf(blankModel("starter-preview-blank")) },
+  sample: { label: "The sample building showcase", build: sampleModel, outline: () => SHOWCASE_OUTLINE },
 } as const;
 
 export type StarterKind = keyof typeof STARTERS;
@@ -68,35 +62,40 @@ export function starterModel(modelId: string, kind: StarterKind): ModelState {
   return STARTERS[kind].build(modelId);
 }
 
-export interface StarterPreview {
+/**
+ * Build the sample template now, so the first model made from it is a copy
+ * of a cached template rather than a full Showcase build that holds up every
+ * other request. The server calls this before it listens. Returns the time
+ * it took; a failure is logged and left to the first creation to report.
+ */
+export function prepareStarterTemplates(): number {
+  const started = performance.now();
+  try {
+    prepareShowcaseCopies();
+  } catch (error) {
+    console.error("[mutinybim-web] the sample starter could not be prepared; the first model made from it will try again", { error });
+  }
+  return Math.round(performance.now() - started);
+}
+
+export interface StarterPreview extends StarterOutline {
   readonly kind: StarterKind;
   readonly label: string;
-  readonly levels: readonly { readonly name: string; readonly datum: boolean }[];
-  readonly sheets: readonly { readonly number: string; readonly title: string }[];
-  readonly pins: readonly { readonly id: string; readonly version: string }[];
 }
 
 const starterPreviews = new Map<StarterKind, StarterPreview | null>();
 
-/** Read each detached built-in fixture once per process. No account, reservation or model volume is touched. */
+/** Each starter's card, read once per process. No account, reservation or model volume is touched, and no starter is built. */
 export function previewOfStarter(kind: StarterKind): StarterPreview | null {
   const cached = starterPreviews.get(kind);
   if (cached !== undefined) return cached;
   try {
-    const fixture = starterModel(`starter-preview-${kind}`, kind);
-    const elements = Object.values(fixture.elements);
-    const preview: StarterPreview = {
-      kind, label: STARTERS[kind].label,
-      levels: elements.filter((el) => el.kind === "level").sort((a, b) => a.elevationMm - b.elevationMm || a.name.localeCompare(b.name))
-        .map((level) => ({ name: level.name, datum: !isBuildingStoryLevel(level) })),
-      sheets: elements.filter((el): el is Sheet => el.kind === "sheet" && !el.deleted).sort((a, b) => a.number.localeCompare(b.number) || a.title.localeCompare(b.title))
-        .map(({ number, title }) => ({ number, title })),
-      pins: modelSetupOf(fixture).pins.map(({ id, version }) => ({ id, version })),
-    };
+    const { levels, sheets, pins } = STARTERS[kind].outline();
+    const preview: StarterPreview = { kind, label: STARTERS[kind].label, levels, sheets, pins };
     starterPreviews.set(kind, preview);
     return preview;
   } catch (error) {
-    console.error("[mutinybim-web] starter preview could not read its fixture", { kind, error });
+    console.error("[mutinybim-web] starter preview could not read its outline", { kind, error });
     starterPreviews.set(kind, null);
     return null;
   }
@@ -317,7 +316,7 @@ export class ModelStore {
     } while (records !== opened.records);
     records = nextRecords ?? records;
     const file: ModelFile = { format: FILE_FORMAT, host,
-      ...(records.reviews.length ? { mergeRecords: records } : {}),
+      ...(records.reviews.length || records.protection ? { mergeRecords: records } : {}),
       ...(copyShares.length > 0 ? { privateCopyShares: copyShares } : {}) };
     if (requiredRevision !== undefined && file.host.main.head.revision !== requiredRevision) return false;
     const target = this.file(modelId);
@@ -376,7 +375,9 @@ export class ModelStore {
       return writing;
     }, records => { opened.records = records; }) : null;
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
-    const host = await InMemoryBranchHost.start(saved.head, {}, merges?.bind ?? null, {}, saved.host ?? undefined, { save: () => saver.save() });
+    const host = await InMemoryBranchHost.start(saved.head, {}, merges?.bind ?? null, {
+      pullRules: () => opened.records.protection,
+    }, saved.host ?? undefined, { save: () => saver.save() });
     const stopSaving = host.onChange((what) => {
       if (what === "records") void saver.save().catch(() => {});
     });
@@ -408,16 +409,21 @@ export class ModelStore {
   async mergeScopes(baseModelId: string) {
     const opened = await this.served(baseModelId);
     const rows = new Map((await opened.host.registry.rows(baseModelId)).map(row => [row.lineage.id, row]));
+    const merged = (lineage: Lineage) => opened.host.registry.stateOf(lineageModelId(baseModelId, lineage)) === "merged";
     return (branchId: string, userId: string) => {
       if (!rows.has(branchId)) return null;
-      const chain = lineageChain(id => rows.get(id)?.lineage, branchId).map(({ lineage }) => rows.get(lineage.id)!);
+      const links = lineageChain(id => rows.get(id)?.lineage, branchId);
+      const chain = links.map(({ lineage }) => rows.get(lineage.id)!);
       const rights = lineageRights({ userId, model: { read: true, edit: true }, chain, grants: opened.copyShares });
-      return { source: chain[0]?.lineage, parent: chain[1]?.lineage, rights };
+      const source = chain[0]?.lineage;
+      // An open branch whose parent already merged goes where the parent went (re-parent on merge).
+      const target = source?.state === "open" ? mergeTarget(links, merged)?.lineage : chain[1]?.lineage;
+      return { source, parent: chain[1]?.lineage, target: target ?? chain[1]?.lineage, ancestors: chain.slice(1).map(row => row.lineage), rights };
     };
   }
 
   /** Existing project grants reach the root; the shared lineage rules decide each copy. */
-  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string } | null> {
+  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string; readonly openProposalLine?: boolean } | null> {
     const opened = await this.served(baseModelId);
     const chain = await opened.host.chainOf(modelId);
     const here = chain?.[0];
@@ -427,7 +433,15 @@ export class ModelStore {
     });
     const rights = rightsOf(chain);
     const mine = rightsOn(rights, here.lineage.id);
-    return mine.has("read") ? { lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name } : null;
+    const branch = parseBranchModelId(modelId);
+    // Every copy from this one up to Main is an open proposal, each made from the next. A proposal
+    // of a proposal reaches Main's linked models the way a direct one does, never around a private or closed copy.
+    const root = chain[chain.length - 1]?.lineage;
+    const openProposalLine = branch?.baseModelId === baseModelId && branch.branchId === here.lineage.id &&
+      chain.length >= 2 && root?.parent === null && root.state === "open" &&
+      chain.slice(0, -1).every(({ lineage }, i) => lineage.state === "open" && lineage.role === "proposal" &&
+        lineage.parent?.lineageId === chain[i + 1]?.lineage.id);
+    return mine.has("read") ? { ...(openProposalLine ? { openProposalLine } : {}), lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name } : null;
   }
 
   /** Copy access settings are visible only to each private working copy's creator. */

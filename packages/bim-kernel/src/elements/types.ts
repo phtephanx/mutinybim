@@ -1,4 +1,6 @@
-import type { BimElement, ElementTypeElement, ParamValue } from "../types";
+import { canonicalJson } from "../canonical";
+import { elementsOfKind } from "../store";
+import type { BimElement, ElementTypeElement, ParamValue, PartInstance } from "../types";
 import { isCoreElement, isValuedElement } from "./feature";
 
 /**
@@ -68,4 +70,60 @@ export function instancesOfType(elements: Elements, typeId: string): BimElement[
   const out: BimElement[] = [];
   for (const el of Object.values(elements)) if (isCoreElement(el) && el.typeId === typeId) out.push(el);
   return out;
+}
+
+/** Existing parts reached through an edited or removed shared type. Scan the
+ * part index once per batch, and only if an existing definition changed. */
+export function instancesOfChangedPartTypes(before: Elements, after: Elements, ids: readonly string[]): PartInstance[] {
+  const changed = new Set<string>();
+  for (const id of ids) {
+    const was = before[id];
+    if (was?.kind !== "part_type") continue;
+    const now = after[id];
+    if (now?.kind === "part_type" && (now.definition === was.definition || canonicalJson(now.definition) === canonicalJson(was.definition))) continue;
+    changed.add(id);
+  }
+  return changed.size === 0 ? [] : elementsOfKind(before, "part").filter((part) => changed.has(part.typeId));
+}
+
+/** At most this many placed elements count as reached by the types in one set of ids (`withTypeInstances`). */
+export const TYPE_INSTANCE_REACH_LIMIT = 5_000;
+
+/** What `withTypeInstances` gives: the ids with the instances added, and how many it added and left out. */
+export interface TypeInstanceReach {
+  /** The ids given, then the instances added (sorted by id). */
+  readonly ids: readonly string[];
+  /** Instances added: live elements that name a type among the ids and are not among them. */
+  readonly added: number;
+  /** Instances past the limit, left out (0 when every one fits). */
+  readonly omitted: number;
+}
+
+/**
+ * `ids` plus every live element that names a `part_type` or `element_type`
+ * among them. A type has no body of its own: an edit to it reshapes its
+ * placed parts (or its walls, beams, columns...), so a check scoped to what
+ * changed reads those. One pass over the model, only when a type is among
+ * `ids`. Bounded: at most `limit` instances are added, lowest ids first; the
+ * rest are counted in `omitted` so a caller can say the scope was cut short.
+ */
+export function withTypeInstances(elements: Elements, ids: readonly string[], limit = TYPE_INSTANCE_REACH_LIMIT): TypeInstanceReach {
+  const types = new Set<string>();
+  for (const id of ids) {
+    const kind = elements[id]?.kind;
+    if (kind === "part_type" || kind === "element_type") types.add(id);
+  }
+  if (types.size === 0) return { ids, added: 0, omitted: 0 };
+  const given = new Set(ids);
+  const found: string[] = [];
+  for (const el of Object.values(elements)) {
+    const typeId = el.kind === "part" ? el.typeId : isCoreElement(el) ? el.typeId : undefined;
+    if (typeId === undefined || !types.has(typeId) || given.has(el.id)) continue;
+    if ("deleted" in el && el.deleted === true) continue;
+    found.push(el.id);
+  }
+  if (found.length === 0) return { ids, added: 0, omitted: 0 };
+  found.sort();
+  const kept = found.slice(0, Math.max(0, limit));
+  return { ids: [...ids, ...kept], added: kept.length, omitted: found.length - kept.length };
 }

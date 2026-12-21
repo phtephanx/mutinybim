@@ -21,7 +21,7 @@ describe("furniture in an IFC file (#851)", () => {
     const plan = importIfc(f.text(), opts);
     expect(plan.report.classes.find((c) => c.classId === "arch.component")).toMatchObject({ converted: 1, linked: [] });
     const table = plan.records.find((r) => r.kind === "component");
-    expect(table).toMatchObject({ kind: "component", category: "furniture", placement: { kind: "point", position: { x: 4000, y: 2000 } } });
+    expect(table).toMatchObject({ kind: "component", category: "furniture", values: { mark: "T-1" }, placement: { kind: "point", position: { x: 4000, y: 2000 } } });
   });
 
   it("still leaves a footing a footing", () => {

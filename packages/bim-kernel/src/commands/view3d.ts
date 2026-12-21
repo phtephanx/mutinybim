@@ -3,7 +3,8 @@ import { canonicalJson } from "../canonical";
 import type { AuthoredWrite } from "../command-core";
 import { DEFAULT_PLAN_SCALE, VIEW_PROJECTIONS, type ViewProps } from "../documents";
 import { round } from "../geometry";
-import { referenceDisplaySchema } from "../reference-display";
+import { peerReads } from "../elements/feature";
+import { LINKED_HIDDEN_ELEMENTS_UNREAD, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, hidesLinkedElements, referenceDisplaySchema } from "../reference-display";
 import { KernelError } from "../model";
 import { asElementId, type BimElement, type ModelState, type Partition, type ViewElement } from "../types";
 import {
@@ -13,6 +14,7 @@ import {
   boxPlanRect,
   boxTurnedTo,
   camera3dSchema,
+  walkProfileSchema,
   cameraLookingFrom,
   cropBox3dSchema,
   LOOK_FROM,
@@ -27,6 +29,8 @@ import {
   type View3dCamera,
 } from "../view3d";
 import { workingAngleFromEdge, workingAngleOf } from "../work-frame";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { lockedViewWords } from "../annotation/anchor3d";
 
 /**
  * Saved 3D view commands. They run inside the views/sheets executor (so they
@@ -35,7 +39,7 @@ import { workingAngleFromEdge, workingAngleOf } from "../work-frame";
  * delete are the ordinary view commands.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const name = z.string().trim().min(1).max(120);
 const elementIds = z.array(id).min(1).max(5000);
 const planPoint = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) });
@@ -47,6 +51,7 @@ export const view3dCommandSchemas = [
     name,
     /** Where it looks from; absent: from `lookFrom` (else the south-west and above), at its crop box. */
     camera: camera3dSchema.optional(),
+    walkProfile: walkProfileSchema.optional(),
     /**
      * Without `camera`: look at the view's own crop box (as fitted here) from
      * this side, so the camera frames exactly what the box keeps. A caller that
@@ -71,7 +76,11 @@ export const view3dCommandSchemas = [
     /** How each linked model draws in it, per linked model id (`reference-display.ts`). */
     references: z.record(id, referenceDisplaySchema).optional(),
   }),
-  z.object({ type: z.literal("set_3d_view_camera"), viewId: id, camera: camera3dSchema, projection: z.enum(VIEW_PROJECTIONS).optional() }),
+  z.object({
+    type: z.literal("set_3d_view_camera"), viewId: id, camera: camera3dSchema, projection: z.enum(VIEW_PROJECTIONS).optional(),
+    /** Leave the existing walk body unchanged when re-aiming. Null restores standing. */
+    walkProfile: walkProfileSchema.nullable().optional(),
+  }),
   z.object({
     type: z.literal("set_3d_crop_box"),
     viewId: id,
@@ -115,9 +124,11 @@ export interface View3dContext {
   readonly partition: () => Partition;
   /** After a view's crop changed: its viewport on a sheet follows. */
   readonly follow: (before: ViewElement, after: ViewElement) => void;
+  /** How many notes, tags and dimensions a view owns. */
+  readonly annotations: (viewId: string) => number;
 }
 
-function fail(message: string, ids: readonly string[], code: "invalid_value" | "already_exists" | "wrong_kind" = "invalid_value"): never {
+function fail(message: string, ids: readonly string[], code: "invalid_value" | "already_exists" | "wrong_kind" | "in_use" = "invalid_value"): never {
   throw new KernelError(code, message, ids.map(asElementId));
 }
 
@@ -158,6 +169,11 @@ function threeD(ctx: View3dContext, viewId: string): ViewElement {
   return view;
 }
 
+/** A locked view's picture is frozen: the notes, tags and dimensions it holds were placed for it (`annotation/anchor3d.ts`). */
+function refuseLocked(ctx: View3dContext, view: ViewElement, what: string): void {
+  if (view.props?.locked === true) fail(lockedViewWords(view.name, what, ctx.annotations(view.id)), [view.id], "in_use");
+}
+
 export function executeView3dCommand(ctx: View3dContext, command: View3dCommand): void {
   const { model, write, authored } = ctx;
   switch (command.type) {
@@ -170,6 +186,7 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
       }
       if (command.cropBox && command.fit) fail("Send a crop box or ask to fit it, not both.", [command.viewId]);
       if (command.camera && (command.lookFrom || command.fovDeg !== undefined)) fail("Send a camera or say where to look from, not both.", [command.viewId]);
+      if (hidesLinkedElements(command.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [command.viewId]);
       const box = command.cropBox
         ? normalizeBox(command.cropBox)
         : command.fit
@@ -180,6 +197,7 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
         detailLevel: "medium",
         cropBox3d: box,
         camera3d: command.camera ? roundCamera(command.camera) : aimedCamera(box, command.lookFrom, command.fovDeg),
+        ...(command.walkProfile ? { walkProfile: command.walkProfile } : {}),
         ...(command.projection ? { projection: command.projection } : {}),
         ...(command.cropView === false ? { cropView: false } : {}),
         ...(command.showCropBox === false ? { showCropBox: false } : {}),
@@ -192,8 +210,12 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
     }
     case "set_3d_view_camera": {
       const view = threeD(ctx, command.viewId);
+      refuseLocked(ctx, view, "camera");
       const camera = roundCamera(command.camera);
-      const props: ViewProps = { ...view.props, camera3d: camera, ...(command.projection ? { projection: command.projection } : {}) };
+      const { walkProfile: prior, ...rest } = view.props ?? {};
+      const walkProfile = command.walkProfile === undefined ? prior : command.walkProfile;
+      if (command.walkProfile !== undefined) authored.push({ elementId: view.id, field: prop("walkProfile"), value: canonicalJson(command.walkProfile) });
+      const props: ViewProps = { ...rest, ...(walkProfile ? { walkProfile } : {}), camera3d: camera, ...(command.projection ? { projection: command.projection } : {}) };
       const next: ViewElement = { ...view, props };
       write(next);
       authored.push({ elementId: view.id, field: prop("camera3d"), value: canonicalJson(camera) });
@@ -204,6 +226,8 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
     }
     case "set_3d_crop_box": {
       const view = threeD(ctx, command.viewId);
+      // Showing or hiding the box's outline changes nothing that prints; everything else moves the picture.
+      if (command.box || command.fit || command.align || (command.enabled !== undefined && command.enabled !== (view.props?.cropView !== false))) refuseLocked(ctx, view, "crop box");
       if (command.box && command.fit) fail("Send a crop box or ask to fit it, not both.", [view.id]);
       if (command.align && command.box) fail("Send a crop box or ask to align it, not both. A sent box already says how it is turned.", [view.id]);
       if (!command.fit && (command.elementIds || command.region || command.extent)) fail("Elements, a region or an extent only make sense with fit.", [view.id]);

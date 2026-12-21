@@ -11,6 +11,7 @@ import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { DEFAULT_ELEVATIONS, elementSolids } from "../src/native-geometry";
 import { kernelToScene } from "../src/coords";
 import { ModelViewer3D } from "../src/viewer";
+import { ViewerPalette } from "../src/viewer-colors";
 
 let model: ModelState;
 let part: PartInstance;
@@ -77,12 +78,8 @@ function viewerStub() {
     hiddenGroups: new Set(),
     authoredLevels: null,
     elevations: DEFAULT_ELEVATIONS,
-    palette: {
-      selected: new THREE.MeshBasicMaterial(),
-      selectedEdge: new THREE.LineBasicMaterial(),
-      hover: new THREE.MeshBasicMaterial({ color: "#31a4df" }),
-      edge: new THREE.LineBasicMaterial({ color: "#243348" }),
-    },
+    palette: new ViewerPalette({ hover: "#31a4df", edges: "#243348" }),
+    material: () => new THREE.MeshStandardMaterial(),
     keepInPlanCut: jest.fn(),
     invalidateShadows: jest.fn(),
   });
@@ -102,7 +99,6 @@ function rayViewerStub() {
   const previewRoot = new THREE.Group();
   const normal = new THREE.MeshBasicMaterial({ color: 0x555555 });
   const selected = new THREE.MeshBasicMaterial({ color: 0x3366ff });
-  const selectedEdge = new THREE.LineBasicMaterial({ color: 0x2244aa });
   const originalSolids = elementSolids(part, DEFAULT_ELEVATIONS, model);
   const savedObjects = originalSolids.map((solid) => {
     const geometry = new THREE.BufferGeometry();
@@ -138,7 +134,8 @@ function rayViewerStub() {
     hiddenElements: new Set(),
     solidsById: solidById,
     elevations: DEFAULT_ELEVATIONS,
-    palette: { selected, selectedEdge, edge: new THREE.LineBasicMaterial(), groupSelected: selected, provisional: selected },
+    palette: new ViewerPalette(),
+    material: () => selected,
     renderer: { domElement: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }, clippingPlanes: [] },
     raycaster: new THREE.Raycaster(),
     mode: "3d",
@@ -181,7 +178,6 @@ function savedAndInstancedLookupViewer() {
 function authoredViewerStub() {
   const viewer = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
   const normal = new THREE.MeshBasicMaterial({ color: 0x555555 });
-  const selected = new THREE.MeshBasicMaterial({ color: 0x3366ff });
   Object.assign(viewer, {
     lastAuthored: null,
     positionPreviewRoot: new THREE.Group(),
@@ -197,7 +193,7 @@ function authoredViewerStub() {
     hiddenGroups: new Set(),
     hiddenElements: new Set(),
     elevations: DEFAULT_ELEVATIONS,
-    palette: { normal, selected, selectedEdge: new THREE.LineBasicMaterial(), edge: new THREE.LineBasicMaterial(), groupSelected: selected, provisional: selected },
+    palette: new ViewerPalette(),
     groupRoot: new THREE.Group(),
     highlightRoot: new THREE.Group(),
     selectedRoot: new THREE.Group(),

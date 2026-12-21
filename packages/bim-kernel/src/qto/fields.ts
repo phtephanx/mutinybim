@@ -101,6 +101,8 @@ const definitions = (): readonly ProviderField[] => {
     quantityField("qto.area_net", "Net face area", "area", "m2", from("qto.area_net", "face area less hosted doors and windows")),
     quantityField("qto.area_surface", "Surface area", "area", "m2", from("qto.area_surface", "surface area along its slope")),
     quantityField("qto.volume", "Volume", "volume", "m3", from("qto.volume", "area × thickness")),
+    quantityField("qto.volume_edge_thickening", "Edge thickening volume", "volume", "m3", from("qto.volume_edge_thickening", "the concrete of a slab's turned-down edges")),
+    quantityField("qto.edge_thickening_unbound", "Unbound edge thickenings", "count", "ea", from("qto.edge_thickening_unbound", "turned-down edges that no longer fit")),
     quantityField("qto.count", "Count", "count", "ea", "one per element"),
     quantityField("qto.mass", "Weight", "mass", "kg", "the type's unit weight or weight per length"),
     {

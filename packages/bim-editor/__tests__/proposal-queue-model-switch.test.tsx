@@ -75,3 +75,24 @@ test('a proposal recorded for another model is left out of this model’s queue'
   await act(async () => answer('model-b', { proposals: [proposal('a1', 'model-a'), proposal('b1', 'model-b')] }))
   await waitFor(() => expect(result.current.proposals.map((p) => p.id)).toEqual(['b1']))
 })
+
+test('each project visit drops old tool callbacks and late replies even when model IDs repeat', async () => {
+  const { result, rerender, unmount } = renderHook(({ project }) => useAgentProposalQueue('shared', true, project), { initialProps: { project: 'one' } })
+  const first = result.current
+  rerender({ project: 'two' })
+  const second = result.current
+  expect(first.isCurrent()).toBe(false)
+  expect(second.isCurrent()).toBe(true)
+  rerender({ project: 'one' })
+  expect(first.isCurrent()).toBe(false)
+  expect(second.isCurrent()).toBe(false)
+  await first.refresh()
+  expect(pending).toHaveLength(3)
+  await act(async () => pending[2]?.resolve({ proposals: [proposal('new', 'shared')] }))
+  await act(async () => pending[0]?.resolve({ proposals: [proposal('late', 'shared')] }))
+  await act(async () => pending[1]?.resolve({ proposals: [proposal('other', 'shared')] }))
+  expect(result.current.proposals.map((p) => p.id)).toEqual(['new'])
+  const last = result.current
+  unmount()
+  expect(last.isCurrent()).toBe(false)
+})

@@ -4,14 +4,19 @@ import { elementValues, partGeometryReady, setPartMeshProvider, type ModelState 
 /**
  * Load the solid geometry engine once per process (browser tab, server
  * instance) and register it with the kernel, so modeled parts can draw.
- * A failed load is not cached: the next call tries again.
+ * Callers at once share one load. A failed load is not cached: the next call
+ * tries again; so is a registration that was since cleared, which registers
+ * the already loaded engine again.
  */
 let loading: Promise<void> | null = null;
 
 export function initPartGeometry(): Promise<void> {
   if (partGeometryReady()) return Promise.resolve();
   loading ??= loadManifoldEngine()
-    .then((engine) => setPartMeshProvider(new MeshCache(engine)))
+    .then((engine) => {
+      loading = null;
+      if (!partGeometryReady()) setPartMeshProvider(new MeshCache(engine));
+    })
     .catch((err: unknown) => {
       loading = null;
       console.error("[bim] geometry engine failed to load; modeled parts can't be drawn", err);

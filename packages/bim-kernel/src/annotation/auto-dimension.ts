@@ -8,6 +8,7 @@ import { siteOf } from "../site";
 import type { ModelState, Vec2, ViewElement } from "../types";
 import { DIMENSION_MAX_OFFSET_MM, anchorInView, dimensionChainLimitProblem, type AnchorRef, type DimSpec } from "./annotations";
 import { gridBubbleEndpoints } from "./callouts";
+import { derivedId } from "../derived-id";
 
 /**
  * Automatic dimensions in a plan or section: `each` puts one aligned
@@ -77,7 +78,7 @@ export function autoDimensionCommand(model: ModelState, viewId: string, view: Vi
       const a = anchorInView(model, view, start);
       const b = anchorInView(model, view, end);
       if (!a || !b) return `Element ${id} isn't a run, wall or grid line in this view (no start and end).`;
-      steps.push({ type: "add_drawing_item", itemId: `${opts.idPrefix}-${id}`.slice(0, 200), ownerId: viewId, shape: "dimension", points: [a, b], dim: { kind: "aligned", refs: [start, end], offsetMm } });
+      steps.push({ type: "add_drawing_item", itemId: derivedId(`${opts.idPrefix}-${id}`), ownerId: viewId, shape: "dimension", points: [a, b], dim: { kind: "aligned", refs: [start, end], offsetMm } });
     }
   } else {
     const chain = chainSteps(model, viewId, view, elementIds, opts);
@@ -198,7 +199,7 @@ function reachWords(offsetMm: number, units: UnitSystem): string {
 
 function chainItem(idPrefix: string, viewId: string, direction: "horizontal" | "vertical", points: readonly Vec2[], refs: readonly AnchorRef[], offsetMm: number): ViewCommand {
   const dim: DimSpec = { kind: "linear", direction, chain: "continuous", refs, offsetMm };
-  return { type: "add_drawing_item", itemId: `${idPrefix}-chain`.slice(0, 200), ownerId: viewId, shape: "dimension", points: [...points], dim };
+  return { type: "add_drawing_item", itemId: derivedId(`${idPrefix}-chain`), ownerId: viewId, shape: "dimension", points: [...points], dim };
 }
 
 /** First to last along the string, one dimension; `line` is where it sits along the normal on paper. */
@@ -213,7 +214,7 @@ function overallItem(idPrefix: string, viewId: string, direction: "horizontal" |
   const offsetMm = roundMm(line - dot(normalOf(direction), paper(a)));
   if (Math.abs(offsetMm) > DIMENSION_MAX_OFFSET_MM) return reachWords(offsetMm, units);
   const dim: DimSpec = { kind: "linear", direction, refs: [refs[lo.i] as AnchorRef, refs[hi.i] as AnchorRef], offsetMm };
-  return { type: "add_drawing_item", itemId: `${idPrefix}-overall`.slice(0, 200), ownerId: viewId, shape: "dimension", points: [a, b], dim };
+  return { type: "add_drawing_item", itemId: derivedId(`${idPrefix}-overall`), ownerId: viewId, shape: "dimension", points: [a, b], dim };
 }
 
 /** The dimension line's normal on paper, as the drawing measures its offset. */

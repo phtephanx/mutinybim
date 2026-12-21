@@ -12,55 +12,55 @@ Turn it on: `/mcp` (the default list).
 
 ### bim_script_reference
 
-Read once before writing a script. No args: index. stage: recipes. namespace(+search)/search/topic/example/command: lookup. library: saved scripts. script_id: inspect.
+Start with no arguments for the kit index. Use search for keywords, topic for a name, example for runnable source or command for edit fields. Use stage for recipes or namespace for functions. Narrow either with search. For a recent script, pass script_id. For saved scripts, use library with list or read with key. The server rejects script_id and library together.
 
-Input: `example`?, `namespace`?, `offset`?, `search`?, `stage`?, `target_add_ons`?, `topic`?, `command`?, `library`?, `key`?, `version`?, `script_id`?, `lines`?, `grep`?, `context`?
+Input: `example`?, `examples`?, `namespace`?, `offset`?, `search`?, `stage`?, `target_add_ons`?, `topic`?, `command`?, `library`?, `key`?, `version`?, `script_id`?, `lines`?, `grep`?, `context`?
 
 ### bim_check_output
 
-Check syntax, kit calls, parameters, commands and reads (with model_id: strict-provenance notes) or validate output against the kernel. No run or save. Reuse script_id as script.id.
+Before preview, check source without running it or saving changes. Get syntax and lint findings by line and warnings for unknown kit calls or commands. With project_id and model_id, see what reads would send, with strict-provenance notes, or get kernel checks on output. Without a model, output is only parsed. If status is has_issues, fix the findings. Reuse the returned script_id.
 
 Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`?, `selection`?, `output`?
 
 ### bim_run_script
 
-Preview a script on this thread's sealed machine (no network, 1 GB, 30 s, 2 MB) without saving; returns changes, clashes, apply_with, script_id, and planned exports. Read-only scripts can export the saved revision.
+Preview a script on this thread's sealed machine (no network, 1 GB memory, 30 s, 2 MB output) without saving edits. Review changes, requested clashes and planned exports. Keep script_id and apply_with for later calls. Read-only scripts can export the saved revision. If a limit stops the run, change the script or values before retrying.
 
 Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`, `values`?, `selection`?, `selection_context`?, `clashes`?
 
 ### bim_apply_output
 
-Land apply_with.args unchanged as one undo step after approval; re-runs to check it; exports saved revision; verification: saved readback vs preview. On revision_requested, revise, re-preview. Outside clients: output+provenance.
+After the person approves, pass apply_with.args unchanged. The server reruns the script to verify the preview, saves one undo step and exports that revision. Success returns the revision and a fresh readback comparison. On revision_requested, revise and preview again. On pending, retry identical args to read the result. After a server restart, check the model first. Outside clients must pass output and provenance and set approval to ask_every_time.
 
-Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `base_revision`, `script`?, `output`?, `provenance`?, `values`?, `selection`?, `selection_context`?, `output_hash`, `action_receipt_id`?, `label`, `steps`, `changes`, `approval`
+Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `base_revision`, `script`?, `output`?, `provenance`?, `values`?, `selection`?, `selection_context`?, `output_hash`, `action_receipt_id`?, `linked_revisions`?, `label`, `steps`, `changes`, `approval`
 
 ### bim_save_part_type
 
-Save bim_run_script's part types (apply_with.args) and the script version to the firm library after the person approves; re-runs and saves only what was previewed.
+After the person approves, pass apply_with.args from bim_run_script. For inline scripts, fill in save_as. The server reruns the script and saves only the previewed part types and script version to the firm library. If status is partly_saved, check each part's result. On stale_preview, preview again.
 
 Input: `project_id`?, `model_id`?, `branch`?, `base_revision`?, `script`, `values`?, `output_hash`, `parts`, `save_as`?
 
 ### bim_model_summary
 
-Counts by kind, areas, systems, serviceLinks, linked_models, issues, not-placed, decisions, questions, revision, and branches. Start here, then read one area.
+Start here to choose one area to read. Get the revision, counts by kind, areas, systems, issues and unplaced items (notPlacedYet). When available, see serviceLinks, linked_models, decisions, questions and branches. If model_id already names a branch, a different branch argument is refused.
 
 Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `questions`?
 
 ### bim_query_elements
 
-List elements by kind, class, area, and discipline (inches, feet, CFM) with service links and revision. Filter by level/zone on large models.
+On large models, pass level and optionally zone. Filter by kind, class or discipline to get elements (inches, feet, CFM), service links and revision. The default limit is 50. An unknown kind or class returns an error.
 
 Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `kinds`?, `class`?, `discipline`?, `ids`?, `limit`?, `why`?, `if_removed`?
 
 ### bim_inspect_network
 
-Connections and upstream path to equipment with airflow for one element. Use before editing a branch, run, or terminal.
+Before editing a branch, run or terminal, trace one element's connections, airflow and upstream path to equipment. If the element is missing, check the ID and loaded area.
 
 Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `element_id`
 
 ### bim_validation_issues
 
-Model invariant issues (element IDs, revision). Use checks.openEnds / checks.clashes for open ends.
+Check model invariants. Get the revision and up to 50 issues by default, with element IDs. If the level name is ambiguous, retry with its ID. For open ends, use checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: 'issue' }).
 
 Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `limit`?
 

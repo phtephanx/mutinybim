@@ -12,7 +12,7 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { executeCommand, extractModelAnalyticalBoundaries, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { compileModelToEpJson, extractMassBearingMaterialProps, validateEpJsonDocument } from "../src";
+import { compileModelToEpJson, extractThermalEnvelopeAndAssumptions, extractMassBearingMaterialProps, validateEpJsonDocument } from "../src";
 
 const run = (model: ModelState, command: unknown): ModelState => {
   const applied = withUpgradePolicy(() => true, () => executeCommand(model, command as Command));
@@ -57,8 +57,20 @@ describe("project assemblies in the EnergyPlus compile", () => {
     const compiled = withModelStatePacks(model, () => compileModelToEpJson(model));
     expect(validateEpJsonDocument(compiled.epJson).errors).toEqual([]);
     const doc = compiled.epJson as Record<string, Record<string, Record<string, unknown>>>;
-    const construction = doc.Construction?.["Const_LayerSet_project.ci_wall_test"];
-    expect(construction).toBeDefined();
+    // The Showcase wall type also specifies R 4.18. Keep the three real layers
+    // and verify the residual required to reach that authored value.
+    const wall = [...compiled.surfaceThermalAssemblies.values()].find((a) => a.layerSetId === "project.ci_wall_test");
+    expect(wall?.authoredTarget).toBe(true);
+    expect(wall?.materialRSiM2KPerW).toBeCloseTo(4.18, 3);
+    expect(wall?.layers.map((l) => l.materialId)).toEqual(["project.stucco_test", "project.xps_test", "architecture.cmu_concrete", undefined]);
+    const construction = doc.Construction?.[wall!.constructionName];
+    expect(construction).toEqual({
+      outside_layer: wall!.layers[0]!.epMaterialName,
+      layer_2: wall!.layers[1]!.epMaterialName,
+      layer_3: wall!.layers[2]!.epMaterialName,
+      layer_4: wall!.layers[3]!.epMaterialName,
+    });
+    expect(doc["Material:NoMass"]?.[String(construction?.layer_4)]?.thermal_resistance).toBeCloseTo(2.157, 3);
     const materials = Object.entries(doc.Material ?? {});
     const stucco = materials.find(([name]) => name.includes("project.stucco_test"))?.[1];
     const xps = materials.find(([name]) => name.includes("project.xps_test"))?.[1];
@@ -67,7 +79,31 @@ describe("project assemblies in the EnergyPlus compile", () => {
     expect(xps).toMatchObject({ conductivity: 0.0288, density: 30, specific_heat: 1500, thermal_absorptance: 0.99999, solar_absorptance: 0.7, visible_absorptance: 0.7 });
     // The same model without the layer set compiles no such construction.
     const plain = withModelStatePacks(base, () => compileModelToEpJson(base));
-    expect((plain.epJson as Record<string, Record<string, unknown>>).Construction?.["Const_LayerSet_project.ci_wall_test"]).toBeUndefined();
+    expect([...plain.surfaceThermalAssemblies.values()].some((a) => a.layerSetId === "project.ci_wall_test")).toBe(false);
+  });
+
+  it("holds the envelope check when a conductivity-only layer is below the NoMass resistance minimum", () => {
+    const materialId = "project.thin_test";
+    const id = "project.thin_set";
+    let thin = run(base, {
+      type: "save_catalog_entry",
+      entry: { type: "material", id: materialId, name: "Film", color: "#808080", thermalConductivityWPerMK: 1 },
+    });
+    thin = run(thin, {
+      type: "save_catalog_entry",
+      entry: { type: "material_layer_set", id, name: "Film and board", layers: [
+        { materialId, thicknessMm: 0.5, function: "finish" },
+        { materialId, thicknessMm: 1.25, function: "finish" },
+      ] },
+    });
+    thin = run(thin, { type: "set_element_values", elementIds: [wallId], values: { "material.layer_set": id } });
+    const report = withModelStatePacks(thin, () => extractThermalEnvelopeAndAssumptions(thin));
+    const assembly = [...report.compiled.surfaceThermalAssemblies.values()].find((a) => a.layerSetId === id)!;
+    expect(assembly.layers[0]).toMatchObject({ thicknessM: 0.0005, epObject: { thermal_resistance: 0.001 } });
+    expect(assembly.layers[1]).toMatchObject({ thicknessM: 0.00125, epObject: { thermal_resistance: 0.00125 } });
+    expect(assembly.warnings.join(" ")).toContain("Material:NoMass minimum");
+    expect(report.assemblies.find((a) => a.epConstructionName === assembly.constructionName))
+      .toMatchObject({ compliance: "N/A", codeLimit: "Not checked (minimum resistance)" });
   });
 
   it.each([

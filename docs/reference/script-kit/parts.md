@@ -13,12 +13,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`parts.rect`](#partsrect): A rectangle profile (width along the view's first axis, height along its second), centred unless center moves it; corners filleted or chamfered.
 - [`parts.circle`](#partscircle): A circle profile of a diameter, centred unless center moves it.
 - [`parts.polygon`](#partspolygon): Any closed polygon profile of fixed corners (wound either way); corners filleted or chamfered.
+- [`parts.pieceAlong`](#partspiecealong): One solid of a simple part type pushed from one point to another in the part's own frame, with its section across the push (centred on the line): a level or sloped rail, a raked baluster, a post.
 - [`parts.views`](#partsviews): The views a profile is drawn in: plan (x right, y up; bodies go up), front (y right, z up; bodies go toward the front, +x), side (x right, z up; bodies go left, +y).
 - [`parts.previewParameterDefinitions`](#partspreviewparameterdefinitions): Preview the parameter definitions in one portable parts/<id>.json library item (up to 262144 text characters) against an existing project part type with the exact same key.
 - [`parts.systemKinds`](#partssystemkinds): Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`"supply_air"`, `"domestic_cold_water"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …), optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
 - [`parts.starterTypes`](#partsstartertypes): The starter library's part types in every discipline, filtered by words in the family, type, category or id.
 - [`parts.refreshBuiltins`](#partsrefreshbuiltins): Upgrades stale built-in part types already pinned in an existing model to the latest library symbols and missing wall hosting (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
-- [`parts.connectorAt`](#partsconnectorat): Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size`, `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level).
+- [`parts.connectorAt`](#partsconnectorat): Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size` (and, for a rectangular opening, the unit `widthAxis` its width lies along as placed), `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level).
 - [`parts.placement`](#partsplacement): Reads where a placed part stands: `x`, `y` (insertion point in plan), `base` (its base height above its level: `equipment.place`'s `height`, stored as `offsetMm`), `levelId`, `levelElevation`, `baseElevation` above project zero, `rotationDeg` counter-clockwise from east, `typeId` and `mark`.
 - [`parts.setConnectorDisposition`](#partssetconnectordisposition): Marks one connector on a placed part as intentionally open (`open_as_designed`, `capped`, or `future`) with an optional reason, or passes `null` to clear an instance disposition so `checks.openEnds` and `open-part-connector` check it again.
 
@@ -231,6 +232,35 @@ export default defineScript({
 
 </details>
 
+## parts.pieceAlong
+
+One solid of a simple part type pushed from one point to another in the part's own frame, with its section across the push (centred on the line): a level or sloped rail, a raked baluster, a post. Pushed straight up it is an upright extrusion; any other way an oriented_extrusion (section x level and square across the push, y the rest of the frame). Put several in one part type's geometry (up to 64): 3D, sections, clash, mesh and IFC export read each where it is. An IFC railing drawn as separate solids comes in as these.
+
+```ts
+pieceAlong(from: { x: Length; y: Length; z: Length }, to: { x: Length; y: Length; z: Length }, section: [Length, Length][], opts?: { material?: string }): PiecePrimitive
+```
+
+Topics: railing, rail, sloped rail, baluster, post, pieces, several solids, oriented_extrusion, pushed along, direction, part geometry
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const sq: [number, number][] = [[-25, -25], [25, -25], [25, 25], [-25, 25]];
+    const rail = parts.pieceAlong({ x: units.mm(0), y: units.mm(0), z: units.mm(1000) }, { x: units.mm(3000), y: units.mm(0), z: units.mm(2732) }, sq);
+    const post = parts.pieceAlong({ x: units.mm(0), y: units.mm(0), z: units.mm(0) }, { x: units.mm(0), y: units.mm(0), z: units.mm(1000) }, sq);
+    ctx.report("pieces", [post.kind, rail.kind]);
+  },
+});
+```
+
+</details>
+
 ## parts.views
 
 The views a profile is drawn in: plan (x right, y up; bodies go up), front (y right, z up; bodies go toward the front, +x), side (x right, z up; bodies go left, +y).
@@ -387,7 +417,7 @@ export default defineScript({
 
 ## parts.connectorAt
 
-Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size`, `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level). It is the kernel's own connector read (the one `route_run` uses for a `from`/`to` on a part), so the part's rotation, mount and values are already applied: no hand-turning of the type's local offsets. `ahead(distance, left?)` returns a plan point out along the facing (and to its left; negative for right) for route points square to a turned part. Pipe legs may sit square to what the run joins as well as to east-west and the working angle, so a drain leaves a unit turned a few degrees and runs on square to it (example `connector-square-route`). Not `PartBuilder.connectorAt`, which adds a connector to a part type.
+Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size` (and, for a rectangular opening, the unit `widthAxis` its width lies along as placed), `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level). It is the kernel's own connector read (the one `route_run` uses for a `from`/`to` on a part), so the part's rotation, mount and values are already applied: no hand-turning of the type's local offsets. `ahead(distance, left?)` returns a plan point out along the facing (and to its left; negative for right) for route points square to a turned part. Pipe legs may sit square to what the run joins as well as to east-west and the working angle, so a drain leaves a unit turned a few degrees and runs on square to it (example `connector-square-route`). Not `PartBuilder.connectorAt`, which adds a connector to a part type.
 
 ```ts
 connectorAt(ctx: ScriptContext, partId: string, connectorId: string): PartConnectorRead
@@ -491,7 +521,7 @@ export default defineScript({
 
 ## parts.setConnectorDisposition
 
-Marks one connector on a placed part as intentionally open (`open_as_designed`, `capped`, or `future`) with an optional reason, or passes `null` to clear an instance disposition so `checks.openEnds` and `open-part-connector` check it again.
+Marks one connector on a placed part as intentionally open (`open_as_designed`, `capped`, or `future`) with an optional reason, or passes `null` to clear an instance disposition so `checks.openEnds` and `open-part-connector` check it again. A duct/pipe run end (`<segmentId>:end`) or a run segment/fitting id is refused in words: run ends take no disposition; cap them with `routes.capEnd` or `routes.trimExtend`, or connect them.
 
 ```ts
 setConnectorDisposition(ctx: ScriptContext, partId: string, connectorId: string, disposition: ConnectorDisposition | null): void

@@ -14,7 +14,7 @@ export type StepValue =
   | StepRef
   | { readonly str: string }
   | { readonly enum: string }
-  | { readonly real: number }
+  | { readonly real: number; /** Written in full (the shortest digits that read back as the same number), not to 15. */ readonly exact?: true }
   | { readonly int: number }
   | { readonly bool: boolean }
   | { readonly typed: string; readonly value: StepValue }
@@ -56,6 +56,12 @@ export const en = (e: string): StepValue => {
 export const real = (n: number): StepValue => {
   if (typeof n !== "number" || !Number.isFinite(n)) throw new StepValueError("real", `STEP real must be finite, got ${String(n)}`);
   return { real: n };
+};
+
+/** A real written in full: read back, it is the same float64 (a mesh file's corners, so an export reads back exactly). */
+export const realExact = (n: number): StepValue => {
+  if (typeof n !== "number" || !Number.isFinite(n)) throw new StepValueError("real", `STEP real must be finite, got ${String(n)}`);
+  return { real: n, exact: true };
 };
 export const int = (n: number): StepValue => {
   if (!Number.isInteger(n)) throw new StepValueError("int", `STEP integer must be whole, got ${String(n)}`);
@@ -183,11 +189,12 @@ export function stepString(s: string): string {
   return `${out}'`;
 }
 
-/** A STEP real: always a decimal point, exponents as `E±dd`, at most 15 significant digits, no negative zero. */
-export function stepReal(n: number): string {
+/** A STEP real: always a decimal point, exponents as `E±dd`, at most 15 significant digits (`exact`: in full), no negative zero. */
+export function stepReal(n: number, exact = false): string {
   if (!Number.isFinite(n)) throw new Error(`STEP real must be finite, got ${n}`);
   if (Object.is(n, -0) || n === 0) return "0.";
-  const rounded = Number(n.toPrecision(15));
+  // `String` gives the shortest digits that read back as the same number (at most 17).
+  const rounded = exact ? n : Number(n.toPrecision(15));
   const text = String(rounded);
   const exp = /^(-?)(\d+)(?:\.(\d+))?e([+-])(\d+)$/.exec(text);
   if (exp) {
@@ -205,7 +212,7 @@ export function stepValue(v: StepValue): string {
     if (!/^[A-Z][A-Z0-9_]*$/.test(v.enum)) throw new Error(`STEP enumeration ".${v.enum}." must be upper case`);
     return `.${v.enum}.`;
   }
-  if ("real" in v) return stepReal(v.real);
+  if ("real" in v) return stepReal(v.real, v.exact === true);
   if ("int" in v) {
     if (!Number.isInteger(v.int)) throw new Error(`STEP integer must be whole, got ${v.int}`);
     return String(v.int);

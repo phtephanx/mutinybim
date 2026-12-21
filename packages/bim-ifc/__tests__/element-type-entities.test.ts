@@ -147,6 +147,8 @@ describe("every type entity the writer makes", () => {
     const wrong = typed.flatMap((el) => {
       const occurrence = byGuid.get(report.globalIds[el.id] ?? "");
       const type = occurrence ? typeOf(file, occurrence) : undefined;
+      // A plain hole is written as the IfcOpeningElement it is, and the schema has no type entity for one.
+      if (occurrence?.type === "IFCOPENINGELEMENT" && type === undefined) return [];
       return occurrence && type?.type === `${occurrence.type}TYPE` ? [] : [`${el.id}: ${occurrence?.type ?? "not in the file"} defined by ${type?.type ?? "no type"}`];
     });
     expect(wrong).toEqual([]);

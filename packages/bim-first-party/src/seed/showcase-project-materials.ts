@@ -220,7 +220,10 @@ export function showcaseProjectMaterialsSheet(model: ModelState): readonly Comma
     const ciR = insulationR(model, set);
     const surface = outer?.solarReflectance !== undefined ? `, surface SR ${fmt(outer.solarReflectance, 2)} / TE ${fmt(outer.thermalEmittance ?? 0.9, 2)}` : "";
     const insulation = ciR > 0 ? `, insulation R-${fmt(ciR, 1)}` : "";
-    rows.push(`${set.name} (${id}): R-${fmt(t.rImperial, 1)} overall, U-${fmt(t.uValueImperial, 3)}${insulation}${surface}, ${Math.round(t.totalThicknessMm)} mm.`);
+    const ratings = t.rImperial === null || t.uValueImperial === null
+      ? `R and U unknown (missing conductivity: ${t.missingThermalMaterials.join(", ")})`
+      : `R-${fmt(t.rImperial, 1)} overall, U-${fmt(t.uValueImperial, 3)}${insulation}`;
+    rows.push(`${set.name} (${id}): ${ratings}${surface}, ${Math.round(t.totalThicknessMm)} mm.`);
   }
   const finishes = MATERIALS.filter((m) => !["insulation", "membrane", "roofing"].includes(m.category)).map((m) => m.name.split(",")[0]).join(", ");
   return [

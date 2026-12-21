@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { prepareDisciplineBrief, projectIntakeBoard, type Command } from "@permitzip/bim-kernel";
+import { blockingInputs, prepareDisciplineBrief, projectIntakeBoard, type Command } from "@permitzip/bim-kernel";
 
 /** Source-based intake and discipline preview using only fictional metadata. */
 export function showcaseIntakeBriefs(): readonly Command[] {
@@ -42,6 +42,19 @@ export function showcaseIntakeBriefs(): readonly Command[] {
     facts: [{ id: "approved-level", field: "Approved level", statement: "Use the level in the reviewed plan.", discipline: "structure", basis: plan, visibility: "discipline" }],
     decisions: [{ id: "which-loads", label: "Confirm the support reactions", ownerRole: "Designer" }],
   });
+  // Same six fictional options as the blocking-input script. Both cases use the
+  // shared counter so the ready count and the next question stay together.
+  const options = ["HP-A", "HP-B", "HP-C", "HP-D", "HP-E", "HP-F"];
+  function readiness(heightKnown: boolean): string {
+    const report = blockingInputs(options.map((id) => ({
+      id,
+      missing: [...(heightKnown ? [] : ["pad height"]), ...(id === "HP-B" || id === "HP-D" ? ["breaker rating"] : [])],
+    })));
+    const ready = `${report.ready} of ${report.results} ready.`;
+    return report.top
+      ? `${ready} Ask for the ${report.top.input}. It blocks ${report.top.blocks} of ${report.results} options.`
+      : ready;
+  }
   const sheetId = "sheet-q005-intake-brief";
   return [
     {
@@ -54,7 +67,7 @@ export function showcaseIntakeBriefs(): readonly Command[] {
       titleBlock: "ansi_b_mutinybim",
     },
     { type: "add_drawing_item", itemId: "q005-frame", ownerId: sheetId, shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
-    { type: "add_drawing_item", itemId: "q005-hdr-rule", ownerId: sheetId, shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "add_drawing_item", itemId: "q005-hdr-rule", ownerId: sheetId, shape: "line", points: [{ x: 20, y: 36 }, { x: 336, y: 36 }] },
     {
       type: "create_text_note",
       itemId: "note-q005-intake-brief",
@@ -72,6 +85,20 @@ export function showcaseIntakeBriefs(): readonly Command[] {
         { runs: [{ text: `Brief: ${brief.discipline} · ${brief.readiness}. Scope: ${brief.scope[0]}.` }] },
         { runs: [{ text: brief.warnings[0] ?? "Instructions read." }] },
         { runs: [{ text: `Next decision: ${brief.decisions[0]?.label ?? "No next decision."}` }] },
+      ],
+    },
+    {
+      type: "create_text_note",
+      itemId: "note-q005-blocking-input",
+      ownerId: sheetId,
+      at: { x: 28, y: 118 },
+      width: 290,
+      textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "EQUIPMENT OPTIONS  ·  SAMPLE AT MODEL CREATION", bold: true }] },
+        { runs: [{ text: `Before measuring the pad  ·  ${readiness(false)}` }] },
+        { runs: [{ text: `After measuring the pad  ·  ${readiness(true)}` }] },
+        { runs: [{ text: "Run the blocking-input script. Toggle pad_height_known to compare both cases." }] },
       ],
     },
   ];

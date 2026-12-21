@@ -190,6 +190,17 @@ describe("core-only-tasks: an agent with only the core tools does each job with 
     expect(elementsOf(m, "run_segment").length).toBeGreaterThan(0);
   }, 120_000);
 
+  it("links a CAD plan and reports the wall drawn off it as a coordination finding", async () => {
+    const source = recipe("CAD link");
+    const modelId = `task-${++n}`;
+    await models.seed(twoLevels(modelId));
+    const preview = bodyOf(await client.callTool({ name: "bim_run_script", arguments: { model_id: modelId, script: { source, reads: declaredReads(source) } } }));
+    expect(preview).toMatchObject({ status: "previewed" });
+    const said = JSON.stringify(preview);
+    expect(said).toContain("1 wall off the drawing");
+    expect(said).toContain("off A-101_Arch_Plan.dwg (A-WALL)");
+  }, 120_000);
+
   it("tags elements in a plan view", async () => {
     const m = await apply(recipe("Tags"));
     const tags = Object.values(m?.elements ?? {}).filter((e) => e.kind === "drawing_item" && "shape" in e && e.shape === "tag");

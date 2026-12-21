@@ -6,11 +6,12 @@
  * Print Proof checks over what the branch changed and attaches them to the
  * proposal. A script reads them on the branch's `proposal` in `branches.list`
  * from Main or a branch of the same model, never from another model. They
- * never block the merge.
+ * do not prevent the server from recording a proposal.
  */
 import { sessionBranchActions, sliceBranchContext } from "../src/branches";
 import type { AgentSession, MergeApprovalSource } from "@permitzip/bim-sync";
 import { resolve } from "node:path";
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -53,6 +54,7 @@ const duct = (prefix: string, kind: "supply_air" | "return_air", from: [number, 
   `ctx.edit({ type: "route_run", idPrefix: "${prefix}", levelId: "level-1", domain: "duct", size: { shape: "rect", width: ${20 * 25.4}, height: ${12 * 25.4} }, elevationMm: ${9 * FT}, system: { id: "sys-${kind}", kind: "${kind}", name: "${kind}" }, points: [{ x: ${from[0] * FT}, y: ${from[1] * FT} }, { x: ${to[0] * FT}, y: ${to[1] * FT} }] });`;
 
 describe("merge proposal checks (script path)", () => {
+  const prompts: string[] = [];
   let revokeDuringRead = false;
   let models: LocalModelServer;
   let client: Client;
@@ -73,7 +75,7 @@ describe("merge proposal checks (script path)", () => {
     models = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });
     await models.seed(starterModel("checks"));
     await models.seed(starterModel("other"));
-    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "ask" });
     const authorize = host.authorize;
     let checked = false;
     host.authorize = async (extra, ask) => {
@@ -84,7 +86,11 @@ describe("merge proposal checks (script path)", () => {
       return authorize(extra, ask);
     };
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
-    client = new Client({ name: "merge-proposal-checks", version: "1.0.0" });
+    client = new Client({ name: "merge-proposal-checks", version: "1.0.0" }, { capabilities: { elicitation: {} } });
+    client.setRequestHandler(ElicitRequestSchema, async request => {
+      prompts.push(request.params.message);
+      return { action: "accept", content: { approve: true } };
+    });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
   }, 120_000);
@@ -117,7 +123,10 @@ describe("merge proposal checks (script path)", () => {
     expect(clashes.every((f) => f.elementIds.some((id) => id.startsWith("sa1") || id.startsWith("ra1")))).toBe(true);
     expect(checks.top.some((f) => f.elementIds.some((id) => id.startsWith("old-")))).toBe(false);
     expect(String(proposed.message)).toContain("Automated checks:");
-    expect(String(proposed.message)).toContain("don't block the merge");
+    expect(prompts.at(-1)).toContain("into Main");
+    expect(proposed.message).toContain("into Main");
+    expect(proposed.message).toContain("No model changes were applied.");
+    expect(proposed.message).toContain("Check the target branch rules");
 
     // Read back on the branch, and from Main: the same proposal and checks.
     const mainBeforeCheckout = await call("bim_run_script", {
@@ -153,6 +162,37 @@ describe("merge proposal checks (script path)", () => {
     const after = await proposals("checks");
     expect(after).toHaveLength(1);
     expect(after[0]).toMatchObject({ id: before[0]?.id, summary: "Second look" });
+  }, 120_000);
+
+  it("asks to record a nested proposal against its named parent and leaves both targets untouched", async () => {
+    const parent = await runAndApply("other", script('branches.create(ctx, { name: "Coordination" });'));
+    const parentModel = "other~" + (parent.branch as Body).id;
+    expect(await runAndApply("other", script('branches.checkout(ctx, { target: "Coordination" });'))).toMatchObject({ branch_result: "checked_out" });
+    const child = await runAndApply("other", script('branches.create(ctx, { name: "Supply" });'));
+    expect(child.branch_result).toBe("started");
+    expect(await runAndApply("other", script('branches.checkout(ctx, { target: "Supply" });'))).toMatchObject({ branch_result: "checked_out" });
+    const edit = script('ctx.edit({ type: "create_level", levelId: "roof", name: "Roof", elevationMm: 9000 });', "{ levels: true }");
+    expect(await runAndApply("other", edit, { levels: true })).toMatchObject({ status: "saved" });
+    const before = await models.head(parentModel);
+    const main = await models.head("other");
+    expect(before).toBeDefined();
+    expect((await models.head("other~" + (child.branch as Body).id))?.elements["roof"]).toBeDefined();
+    expect(before?.elements["roof"]).toBeUndefined();
+    const preview = await call("bim_run_script", { model_id: "other", script: { source: script("branches.proposeMerge(ctx);"), reads: {} } });
+    expect(preview).toMatchObject({
+      status: "previewed", label: "Propose merge for review", approval: "ask_every_time",
+      approval_reasons: [expect.stringContaining("does not approve or apply the merge")],
+    });
+    const saved = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
+    expect(saved.branch_result).toBe("proposed");
+    for (const text of [prompts.at(-1), saved.message]) {
+      expect(text).toContain("into Coordination");
+      expect(text).not.toContain("into Main");
+    }
+    expect(saved.message).toContain("This server recorded a proposal");
+    expect((await proposals("other"))[0]).toMatchObject({ id: saved.proposal_id, branchName: "Supply" });
+    expect(await models.head(parentModel)).toEqual(before);
+    expect(await models.head("other")).toEqual(main);
   }, 120_000);
 });
 

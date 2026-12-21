@@ -153,6 +153,24 @@ export function netConnectionChanges(changes: readonly Changeset[], from: number
   return { added: [...added.values()], removed: [...removed.values()] };
 }
 
+/**
+ * What a target made and cut relative to a fork that is not on its own line
+ * (`mergeTarget` with copies skipped). Both are net changes since the same
+ * target revision: `target` the target's up to its head, `fork` the merged
+ * copies' up to the fork. A connection the fork made that the target doesn't
+ * hold was cut; one the fork cut that the target still holds was made again.
+ */
+export function connectionChangesSinceFork(target: ConnectionChanges, fork: ConnectionChanges): ConnectionChanges {
+  const targetAdded = new Map(target.added.map((c) => [c.id, c]));
+  const targetRemoved = new Set(target.removed.map((c) => c.id));
+  const forkAdded = new Set(fork.added.map((c) => c.id));
+  const forkRemoved = new Set(fork.removed.map((c) => c.id));
+  return {
+    added: [...target.added.filter((c) => !forkAdded.has(c.id)), ...fork.removed.filter((c) => !targetRemoved.has(c.id))],
+    removed: [...target.removed.filter((c) => !forkRemoved.has(c.id)), ...fork.added.filter((c) => !targetAdded.has(c.id))],
+  };
+}
+
 /** Ids touched in (from, to], unsorted: a membership test needs no order. */
 function touchedIn(changes: readonly Changeset[], from: number, to: number): Set<ElementId> {
   const out = new Set<ElementId>();

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, evaluateRoutingZones, isLiveElement, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
+import { MODEL_SETTINGS_MERGE_ID, elementsOfKind, evaluateRoutingZones, isLiveElement, kindRowOf, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
 import { LintEngine } from "./engine";
+import { activeLintRules } from "./rules";
+import { rulesFor } from "./rules/registry";
+import { effectiveLintConfig } from "./settings";
 import { readLintConfig, type Finding, type Severity } from "./types";
 
 /**
@@ -18,9 +21,9 @@ import { readLintConfig, type Finding, type Severity } from "./types";
  *   branch changed: the sheet itself, a view placed on it, or a note or
  *   drawing item it or one of its views owns.
  *
- * A read: it never edits, and it never blocks. A check that can't run says
- * why in its summary and the others still run. Checks inform the review; a
- * merge stays possible whatever they find.
+ * This read never edits the model or prevents recording a proposal. Each
+ * skipped check explains why in its summary. The target's branch rules
+ * determine whether the results allow a merge.
  */
 
 export const MERGE_CHECKS_VERSION = 1;
@@ -58,7 +61,7 @@ export interface MergeProposalChecks {
   readonly version: typeof MERGE_CHECKS_VERSION;
   /** The branch revision checked. */
   readonly revision: number;
-  /** Changed elements still on the branch, which the checks read. */
+  /** Live changes submitted to the checks. See complete and each check's note for limits. */
   readonly checked: number;
   /** Changed elements the branch removed (nothing left to check). */
   readonly removed: number;
@@ -71,7 +74,7 @@ export interface MergeProposalChecks {
   readonly checks: Readonly<Record<MergeCheckKind, MergeCheckSummary>>;
   /** The most severe findings first, at most `top` of them. */
   readonly top: readonly MergeCheckFinding[];
-  /** Checks inform the reviewer; they never block a merge. */
+  /** Findings do not block recording a proposal. The target may require passing checks to merge. */
   readonly blocking: false;
   /** Review summary, including any removals the checks could not inspect. */
   readonly words: string;
@@ -80,9 +83,9 @@ export interface MergeProposalChecks {
 export interface MergeProposalCheckOptions {
   /** How many findings `top` lists (default 10, at most 50). */
   readonly top?: number;
-  /** Most sheets Print Proof reads (default 8). The rest are counted in the sheet check's note. */
+  /** Optional total limit on sheets read. Skipped sheets keep the check incomplete. */
   readonly maxSheets?: number;
-  /** Most affected elements the clash check looks around (default 5000). */
+  /** Most affected elements in the clash check (default 5000). Paper-only changes do not use this budget. */
   readonly maxClashIds?: number;
   /** Printed on the title block for Print Proof. */
   readonly projectName?: string;
@@ -100,6 +103,7 @@ export const SHEET_PROOF_SEVERITY: Readonly<Record<SheetProofKind, Severity>> = 
   unit_leak: "warning",
   viewport_overhang: "warning",
   viewport_overlap: "warning",
+  note_overhang: "warning",
   tight: "info",
 };
 
@@ -120,19 +124,31 @@ function live(model: ModelState, id: string): BimElement | undefined {
 
 function clashFindings(model: ModelState, present: readonly string[], limit: number): { findings: MergeCheckFinding[]; note?: string } {
   if (present.length === 0) return { findings: [] };
+  // Print Proof and validation still see every document. Conserve the coordination
+  // budget for model changes, unless a configured rule also checks or reads documents.
+  const config = readLintConfig({ ruleset: "coordination" });
+  const rules = rulesFor(activeLintRules(), effectiveLintConfig(model, config));
+  const usesDocuments = rules.some(rule => rule.scope === "document" || (rule.scope === "edit" && !rule.kinds));
+  const inputs = new Set<string>(rules.flatMap(rule => [...(rule.kinds ?? []), ...(rule.reads ?? [])]));
+  const candidates = usesDocuments ? present : present.filter(id => {
+    const kind = model.elements[id]?.kind;
+    return !kind || inputs.has(kind) || kindRowOf(kind)?.nature !== "document";
+  });
+  // An empty id list would ask the engine to check the whole model.
+  if (!candidates.length) return { findings: [] };
   const engine = new LintEngine();
   engine.build(model);
   // A type-only edit can move a placed body or its clearance into another element.
   // Use the same indexed expansion as lintEdit, bounded by the proposal budget.
-  const affected = engine.withTypedInstances(present.slice(0, limit), model, model);
+  const affected = engine.withTypedInstances(candidates.slice(0, limit), model, model);
   const ids = affected.slice(0, limit);
   const changed = new Set(ids);
-  const raw: readonly Finding[] = engine.check({ config: readLintConfig({ ruleset: "coordination" }), ids });
+  const raw: readonly Finding[] = engine.check({ config, ids });
   const findings: MergeCheckFinding[] = raw
     .filter((f) => f.elementIds.some((id) => changed.has(id)) || f.dependencyIds?.some((id) => changed.has(id)))
     .map((f) => ({ check: "clash", rule: f.rule, severity: f.severity, message: f.message, elementIds: f.elementIds, ...(f.at.level ? { level: f.at.level } : {}) }));
-  if (present.length > limit) return { findings, note: `Looked around the first ${limit} of ${present.length} changed elements.` };
-  if (affected.length > limit) return { findings, note: `Looked around the first ${limit} of ${affected.length} affected elements, including instances of changed types.` };
+  if (candidates.length > limit) return { findings, note: `Clash checks covered the first ${limit} of ${candidates.length} eligible changes.` };
+  if (affected.length > limit) return { findings, note: `Clash checks covered the first ${limit} of ${affected.length} affected elements, including instances of changed types.` };
   return { findings };
 }
 
@@ -187,13 +203,13 @@ function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 function wordsFor(counts: MergeCheckCounts, by: Readonly<Record<MergeCheckKind, MergeCheckSummary>>, checked: number, sheets: number): string {
-  const scope = `Checked ${plural(checked, "changed element")}${sheets > 0 ? ` and ${plural(sheets, "sheet")}` : ""}`;
   const notRun = MERGE_CHECK_KINDS.filter((k) => !by[k].ran);
   const limited = MERGE_CHECK_KINDS.flatMap((k) => by[k].ran && by[k].note ? [by[k].note] : []);
   const tail = (notRun.length > 0 ? ` The ${notRun.join(" and ")} check${notRun.length === 1 ? "" : "s"} couldn't run.` : "") +
     (limited.length ? ` ${limited.join(" ")}` : "");
+  const scope = `${tail ? "Checks incomplete for" : "Checked"} ${plural(checked, "changed element")}${sheets > 0 ? ` and ${plural(sheets, "sheet")}` : ""}`;
   const total = counts.error + counts.warning + counts.info;
-  if (total === 0) return tail ? `${scope}. Checks incomplete.${tail}` : `${scope}: no findings.`;
+  if (total === 0) return tail ? `${scope}.${tail}` : `${scope}: no findings.`;
   const sev = [counts.error ? plural(counts.error, "error") : "", counts.warning ? plural(counts.warning, "warning") : "", counts.info ? plural(counts.info, "note") : ""].filter(Boolean).join(", ");
   const n = (k: MergeCheckKind) => by[k].error + by[k].warning + by[k].info;
   const kinds = [n("clash") ? plural(n("clash"), "clash", "clashes") : "", n("validation") ? plural(n("validation"), "validation issue") : "", n("sheet") ? plural(n("sheet"), "sheet finding") : ""].filter(Boolean).join(", ");
@@ -206,6 +222,26 @@ function wordsFor(counts: MergeCheckCounts, by: Readonly<Record<MergeCheckKind, 
  * since the branch base). Null means the server couldn't identify changes.
  */
 export function mergeProposalChecks(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions = {}): MergeProposalChecks {
+  const batches = proposalBatches(model, changedIds, options);
+  let step = batches.next();
+  while (!step.done) step = batches.next();
+  return step.value;
+}
+
+/** Hosts can yield between Print Proof batches without rebuilding validation and clash indexes. */
+export async function mergeProposalChecksAsync(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions = {}, signal?: AbortSignal): Promise<MergeProposalChecks> {
+  const batches = proposalBatches(model, changedIds, options);
+  for (;;) {
+    signal?.throwIfAborted();
+    const step = batches.next();
+    if (step.done) return step.value;
+    await new Promise<void>(resume => setTimeout(resume, 0));
+  }
+}
+
+const PROOF_BATCH = 8;
+
+function* proposalBatches(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions): Generator<void, MergeProposalChecks> {
   if (changedIds === null) {
     const note = "The server couldn't identify the branch changes.";
     const counts = { error: 0, warning: 0, info: 0 };
@@ -216,37 +252,59 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
       blocking: false, words: `Checks didn't run. ${note}`,
     };
   }
-  const unique = [...new Set(changedIds)].sort();
+  const unique = [...new Set(changedIds)].filter(id => id !== MODEL_SETTINGS_MERGE_ID).sort();
   const present = unique.filter((id) => live(model, id) !== undefined);
   const changed = new Set(present);
-  const maxClash = Math.max(1, Math.round(options.maxClashIds ?? 5000));
-  const maxSheets = Math.max(0, Math.round(options.maxSheets ?? 8));
+  const maxClash = Math.max(1, Math.round(options.maxClashIds ?? 5000) || 1);
   const topN = Math.max(1, Math.min(50, Math.round(options.top ?? 10)));
 
-  const all: MergeCheckFinding[] = [];
+  const top: MergeCheckFinding[] = [];
   const summary = {} as Record<MergeCheckKind, MergeCheckSummary>;
-  const run = (kind: MergeCheckKind, work: () => { readonly findings: readonly MergeCheckFinding[]; readonly note?: string }) => {
-    try {
-      const { findings, note } = work();
-      for (const finding of findings) all.push(finding);
-      summary[kind] = { ran: true, ...tally(findings), ...(note ? { note } : {}) };
-    } catch (err) {
-      summary[kind] = { ran: false, error: 0, warning: 0, info: 0, note: `Couldn't run: ${why(err)}` };
-    }
+  // Keep only the highest ranked candidates between batches. Counts always
+  // include every finding, including those outside the displayed top list.
+  const collect = (kind: MergeCheckKind, findings: readonly MergeCheckFinding[], note?: string) => {
+    const prev = summary[kind];
+    const n = tally(findings);
+    summary[kind] = {
+      ran: true, error: (prev?.error ?? 0) + n.error, warning: (prev?.warning ?? 0) + n.warning,
+      info: (prev?.info ?? 0) + n.info, ...(note ? { note } : {}),
+    };
+    for (const f of findings) top.push(f);
+    top.sort((a, b) => RANK[a.severity] - RANK[b.severity] || CHECK_ORDER[a.check] - CHECK_ORDER[b.check] || a.rule.localeCompare(b.rule));
+    if (top.length > topN) top.length = topN;
   };
+  const failed = (kind: MergeCheckKind, err: unknown) => {
+    const prior = summary[kind] ?? { error: 0, warning: 0, info: 0 };
+    summary[kind] = { ...prior, ran: false, note: `Couldn't run: ${why(err)}` };
+  };
+  try {
+    const { findings, note } = clashFindings(model, present, maxClash);
+    collect("clash", findings, note);
+  } catch (err) { failed("clash", err); }
+  try {
+    collect("validation", changed.size ? validationFindings(model, changed) : []);
+  } catch (err) { failed("validation", err); }
 
-  run("clash", () => clashFindings(model, present, maxClash));
-  run("validation", () => ({ findings: changed.size ? validationFindings(model, changed) : [] }));
-  let numbers: string[] = [];
-  run("sheet", () => {
-    const sheetIds = present.length ? changedSheets(model, present) : [];
-    const read = sheetFindings(model, sheetIds.slice(0, maxSheets), options.projectName);
-    numbers = read.numbers;
-    return { findings: read.findings, ...(sheetIds.length > maxSheets ? { note: `Proofed ${maxSheets} of ${sheetIds.length} changed sheets.` } : {}) };
-  });
+  const numbers: string[] = [];
+  try {
+    const ids = present.length ? changedSheets(model, present) : [];
+    const limit = options.maxSheets === undefined ? ids.length : Math.max(0, Math.round(options.maxSheets) || 0);
+    const selected = ids.slice(0, limit);
+    for (let start = 0; start < selected.length; start += PROOF_BATCH) {
+      if (start) yield;
+      const read = sheetFindings(model, selected.slice(start, start + PROOF_BATCH), options.projectName);
+      numbers.push(...read.numbers);
+      collect("sheet", read.findings);
+    }
+    collect("sheet", [], numbers.length < ids.length ? `Proofed ${numbers.length} of ${ids.length} changed sheets.` : undefined);
+  } catch (err) { failed("sheet", err); }
 
-  all.sort((a, b) => RANK[a.severity] - RANK[b.severity] || CHECK_ORDER[a.check] - CHECK_ORDER[b.check] || a.rule.localeCompare(b.rule));
-  const counts = tally(all);
+  const counts = { error: 0, warning: 0, info: 0 };
+  for (const kind of MERGE_CHECK_KINDS) {
+    counts.error += summary[kind].error;
+    counts.warning += summary[kind].warning;
+    counts.info += summary[kind].info;
+  }
   const removed = unique.length - present.length;
   let words = wordsFor(counts, summary, present.length, numbers.length);
   if (removed > 0) {
@@ -260,10 +318,10 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
     removed,
     sheets: numbers,
     counts,
-    total: all.length,
+    total: counts.error + counts.warning + counts.info,
     complete: MERGE_CHECK_KINDS.every((kind) => summary[kind].ran && !summary[kind].note),
     checks: summary,
-    top: all.slice(0, topN),
+    top,
     blocking: false,
     words,
   };

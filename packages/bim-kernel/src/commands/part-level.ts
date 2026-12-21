@@ -11,6 +11,7 @@ import { RunPropagator } from "../routing/propagate";
 import { refuseShrunkPieces } from "../routing/shrunk-pieces";
 import { partLabelOf, runLabel } from "../routing/validate";
 import { asElementId, type BimElement, type ElementId, type Level, type ModelState, type PartInstance } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * set_part_level: move placed parts to another level.
@@ -34,7 +35,7 @@ import { asElementId, type BimElement, type ElementId, type Level, type ModelSta
  * a mounting plane leaves the plane (the plane is on the old level).
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const setPartLevelSchema = z
   .object({

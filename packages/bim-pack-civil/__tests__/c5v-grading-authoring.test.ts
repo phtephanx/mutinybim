@@ -455,7 +455,9 @@ describe("Constrained Delaunay TIN builder, compositing, and dirty-region rebuil
   it("composites a proposed pad surface onto existing ground and incrementally rebuilds a dirty region", () => {
     const existing = makeRectTin("gs-eg", "Existing", "existing", "ft", 0, 0, 100, 100, 100);
     const padOverlay = makeRectTin("gs-pad", "Proposed Pad", "proposed", "ft", 30, 30, 70, 70, 104);
-    const comp = compositeSurfaces(existing, padOverlay, { name: "Composite FG", role: "proposed" });
+    const comp = compositeSurfaces({ ...existing, sourceNotice: "Elevation credit" },
+      { ...padOverlay, sourceNotice: "Overlay credit" }, { name: "Composite FG", role: "proposed" });
+    expect(comp.sourceNotice).toBe("Elevation credit\nOverlay credit");
 
     const compEval = gradingSurfaceQuery(gradingSurfaceRecord(asElementId(comp.id), comp))!;
     // Inside pad: exact 104 ft.
@@ -485,7 +487,8 @@ describe("Constrained Delaunay TIN builder, compositing, and dirty-region rebuil
         { xMm: ftMm(25), yMm: ftMm(15), elevationMm: ftMm(97.5) },
       ],
     };
-    const rebuilt = rebuildDirtyRegion(baseTin, editedLine, ftMm(5));
+    const rebuilt = rebuildDirtyRegion({ ...baseTin, sourceNotice: "Original credit" }, editedLine, ftMm(5));
+    expect(rebuilt.surface.sourceNotice).toBe("Original credit");
     expect(rebuilt.untouchedFaceCount).toBeGreaterThan(100);
     expect(rebuilt.rebuiltFaceCount).toBeGreaterThan(0);
     const rebuiltEval = gradingSurfaceQuery(gradingSurfaceRecord(asElementId(rebuilt.surface.id), rebuilt.surface))!;

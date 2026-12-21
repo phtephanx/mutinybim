@@ -1,4 +1,5 @@
 /**
+ * @mutinybim-bare-kernel
  * @jest-environment node
  */
 import fs from 'node:fs'
@@ -39,13 +40,14 @@ function valueImports(source: string): string[] {
 
 function resolve(spec: string, from: string): string | null {
   if (spec.startsWith('.')) return tryFile(path.resolve(path.dirname(from), spec))
+  if (spec.startsWith('@permitzip/bim-viewer-3d/')) return require.resolve(spec)
   if (spec === '@permitzip/bim-editor') return tryFile(path.join(SRC, 'index'))
   if (spec.startsWith('@permitzip/bim-editor/')) return tryFile(path.join(SRC, spec.slice('@permitzip/bim-editor/'.length)))
   return null
 }
 
 /** Engine packages statically reachable from `entry`, each with the file chain that reaches it. */
-function engineReached(entry: string): string[] {
+function engineReached(entry: string, blocked = ENGINE): string[] {
   const parent = new Map<string, string | null>([[entry, null]])
   const queue = [entry]
   const hits: string[] = []
@@ -57,7 +59,7 @@ function engineReached(entry: string): string[] {
   while (queue.length > 0) {
     const file = queue.shift() as string
     for (const spec of valueImports(fs.readFileSync(file, 'utf8'))) {
-      if (ENGINE.some((re) => re.test(spec))) {
+      if (blocked.some((re) => re.test(spec))) {
         hits.push(`${spec} via ${chain(file)}`)
         continue
       }
@@ -91,4 +93,10 @@ describe('the host entries host apps load on every page', () => {
     const src = ["import type { A } from 'a'", "import { type B } from 'b'", "export { C } from './c'", "const D = () => import('d')", "import { E, type F } from 'e'"].join('\n')
     expect(valueImports(src).sort()).toEqual(['./c', 'e'])
   })
+})
+
+it('keeps native solids and live cuts available on light but out of the editor startup graph', () => {
+  const geometry = [/(?:^|\/)(native-geometry|live-view)$/]
+  expect(engineReached(require.resolve('@permitzip/bim-viewer-3d/light'), geometry)).not.toEqual([])
+  expect(engineReached(path.join(SRC, 'editor/BuildingModelSurface.tsx'), geometry)).toEqual([])
 })

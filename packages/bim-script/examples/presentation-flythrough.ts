@@ -40,9 +40,9 @@ export default defineScript({
     ctx.label("Riverside Commons presentation flythrough: five realistic shots, captions, title cards and a soundtrack");
 
     // A 120 x 60 ft block: shops and fitness on the ground floor, homes on two floors above.
-    const ground = building.level(ctx, { name: "Level 1", elevation: ft(0) });
-    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(16) });
-    const l3 = building.level(ctx, { name: "Level 3", elevation: ft(27) });
+    const ground = building.level(ctx, { name: "Riverside Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Riverside Level 2", elevation: ft(16) });
+    const l3 = building.level(ctx, { name: "Riverside Level 3", elevation: ft(27) });
     const box = [at(0, 0), at(120, 0), at(120, 60), at(0, 60)];
     building.walls(ctx, { level: ground, points: box, closed: true, thickness: units.in(10), height: ft(16) });
     building.walls(ctx, { level: l2, points: box, closed: true, thickness: units.in(8), height: ft(11) });
@@ -53,7 +53,13 @@ export default defineScript({
     building.spaceInWalls(ctx, { level: ground, inside: at(20, 30), number: "101", name: "Dry cleaner" });
     building.spaceInWalls(ctx, { level: ground, inside: at(60, 30), number: "102", name: "Sandwich shop" });
     building.spaceInWalls(ctx, { level: ground, inside: at(100, 30), number: "103", name: "Fitness" });
-    building.room(ctx, { level: ground, number: "104", name: "Pool deck", outline: [at(124, 0), at(170, 0), at(170, 60), at(124, 60)] });
+    const deck = building.room(ctx, { level: ground, number: "104", name: "Pool deck", outline: [at(124, 0), at(170, 0), at(170, 60), at(124, 60)] });
+
+    // An interactive low-body alternative to the fixed shots. Probe heights and step are measured from the floor.
+    const deckWalk = rendering.walkthroughPreset(ctx, {
+      roomId: deck, eyeHeight: units.m(1.2), lookDirectionDeg: 180,
+      walkProfile: { bands: [units.mm(50), units.mm(450), units.mm(740), units.m(1.1)], maxStep: units.mm(13) },
+    });
 
     // Five realistic shots. Each is a saved 3D view on its own, too.
     const aerial = rendering.realisticView(ctx, { name: "Shot 1 — Aerial", eye: xyz(-140, -160, 150), target: xyz(70, 30, 10), fovDeg: 40, lightingPreset: "afternoon" });
@@ -84,6 +90,7 @@ export default defineScript({
     const saved = rendering.flythroughs(ctx).find((f) => f.id === flythrough);
     ctx.report("Flythrough", {
       id: flythrough,
+      deckWalk,
       durationSec: saved?.durationSec,
       shots: saved?.shots.map((s) => `${s.label}: ${s.caption}`),
       unitMix: UNIT_MIX,

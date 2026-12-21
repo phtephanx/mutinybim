@@ -50,7 +50,11 @@ function barsOption(opts: Readonly<Record<string, unknown>> | undefined, dir: "x
 function footingFromModel(model: ModelState, footingId: string): { readonly label: string; readonly widthXFt: number; readonly widthYFt: number; readonly thicknessIn: number; readonly thicknessBasis: string; readonly column: { readonly label: string; readonly xIn: number; readonly yIn: number; readonly steel: boolean }; readonly deadKip: number; readonly liveKip: number } | { readonly refused: string } {
   const frame = frameOf(model);
   const footing = frame.footings.find((f) => f.id === footingId);
-  if (!footing) return { refused: "Pick a pad footing: this sheet checks one isolated spread footing." };
+  // Pile caps also carry column reactions, but the spread check assumes uniform soil bearing.
+  const el = model.elements[footingId];
+  if (!footing || el?.kind !== "component" || el.classId !== "struct.footing_pad") {
+    return { refused: "Pick a pad footing: this sheet checks one isolated spread footing." };
+  }
   const loads = loadPathOf(model).footings.find((f) => f.id === footingId);
   // The load path sums all reactions on a pad. This check assumes a single centred reaction.
   if (loads && loads.columnIds.length > 1) return { refused: `${footing.label} supports more than one column. Use a combined footing analysis.` };
@@ -60,8 +64,6 @@ function footingFromModel(model: ModelState, footingId: string): { readonly labe
   if (Math.hypot(column.position.x - footing.position.x, column.position.y - footing.position.y) > 1e-6) {
     return { refused: `The column on ${footing.label} is off centre. Check eccentric bearing before using a uniform soil pressure.` };
   }
-  const el = model.elements[footingId];
-  if (!el) return { refused: "Pick a pad footing in the model." };
   const thicknessMm = footingThicknessMm(model.elements, el);
   const stored = elementValueSource(model.elements, el, "struct.footing_thickness_mm");
   if (stored.from && stored.value !== thicknessMm) return { refused: `Correct the thickness on ${footing.label} or its type before checking it.` };

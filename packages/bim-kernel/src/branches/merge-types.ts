@@ -6,6 +6,7 @@
  * A merge is never a change order and never carries a cost: a part lands on
  * Main as ordinary revisions attributed to the person who pressed Merge.
  */
+import { boundedWords } from "../words";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelSettings } from "../types";
 
 /** Synthetic element id representing `ModelState.settings` in merge parts, conflicts, and resolutions. */
@@ -13,6 +14,14 @@ export const MODEL_SETTINGS_MERGE_ID: ElementId = asElementId("__model_settings_
 
 /** Discipline key for governed `ModelState.settings` changes (routed to the project lead). */
 export const MODEL_SETTINGS_DISCIPLINE = "model_settings";
+
+/** Longest conflict words: the merge contracts store them under this. */
+export const MERGE_CONFLICT_WORDS_MAX = 1000;
+
+/** A conflict whose words fit `MERGE_CONFLICT_WORDS_MAX` (cut at a space, never mid-id). */
+export function boundedConflict<C extends { readonly words: string }>(conflict: C): C {
+  return conflict.words.length <= MERGE_CONFLICT_WORDS_MAX ? conflict : { ...conflict, words: boundedWords(conflict.words, MERGE_CONFLICT_WORDS_MAX) };
+}
 
 /** One discipline's share of a merge, and the responsibilities that approve it. */
 export interface MergePart {
@@ -55,6 +64,10 @@ export interface MergeTargetLock {
 /** An element both sides changed differently, with both plain words and structured field-level details for agents & UIs. */
 export interface MergeConflict {
   readonly elementId: ElementId;
+  /** The element's record kind (`"wall"`, `"level"`, `"view"`), when the merge read its record. */
+  readonly elementKind?: string;
+  /** The element's mark, name or label, when it has one. */
+  readonly elementName?: string;
   readonly words: string;
   readonly kind?: MergeConflictKind;
   /** Structured per-field differences when both sides modified or added the element. */

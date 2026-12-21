@@ -94,7 +94,11 @@ describe("#1226 structure against structure: the precast bay example", () => {
   it("the reference finds the example and the clash type from a reviewer's words", () => {
     const top = (q: string) => searchReference(q).slice(0, 6).map((h) => `${h.kind}:${h.name}`);
     expect(top("precast double tee bearing length on ledge")).toEqual(expect.arrayContaining(["example:precast-bearing-check"]));
+    expect(top("post standing on a beam")).toEqual(expect.arrayContaining(["example:timber-post-and-beam-stages"]));
+    expect(top("what does this upper floor post stand on")).toEqual(expect.arrayContaining(["example:timber-post-and-beam-stages"]));
     expect(top("beam through column clash structure")).toEqual(expect.arrayContaining(["example:precast-bearing-check"]));
+    expect(top("beam through a column")).toContain("example:precast-bearing-check");
+    expect(top("precast beam column clash")).toContain("example:precast-bearing-check");
   });
 });
 

@@ -116,9 +116,12 @@ describe("bim-script reference auto-discovery coverage", () => {
     expect(docsUnderlay?.functions.length).toBeGreaterThan(0);
     expect(docsUnderlay?.functions.every((fn) => "example" in fn && "signature" in fn)).toBe(true);
 
-    const branchesQuery = queryKitNamespace("branches");
-    expect(branchesQuery).not.toBeNull();
-    expect(branchesQuery?.compact).toBe(false);
-    expect(branchesQuery?.functions.every((fn) => "example" in fn)).toBe(true);
+    // A namespace at or under the threshold lists every function in full. (branches grew past it with the
+    // branch approval rule, #1402, and now lists compactly like documents.)
+    const unitsQuery = queryKitNamespace("units");
+    expect(unitsQuery).not.toBeNull();
+    expect(unitsQuery?.total).toBeLessThanOrEqual(COMPACT_NAMESPACE_THRESHOLD);
+    expect(unitsQuery?.compact).toBe(false);
+    expect(unitsQuery?.functions.every((fn) => "example" in fn)).toBe(true);
   });
 });

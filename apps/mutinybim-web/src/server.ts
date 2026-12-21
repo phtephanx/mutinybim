@@ -6,6 +6,9 @@
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import { createLocalWebStorage } from "./web-storage";
 import { createApp } from "./app";
+import { startWebApp } from "./host-adapter";
+import { watchLoopDelay } from "./loop-delay";
+import { prepareStarterTemplates } from "./models";
 import { configuredReviews } from "./review-provider";
 import { parseStorage, readConfig, senderDomain } from "./config";
 
@@ -52,18 +55,20 @@ const timer = hosted && setInterval(() => {
   cleanup ??= hosted.uploads.reap().then(() => hosted.ifc?.reap()).catch(() => console.error("Upload cleanup failed. Will retry."))
     .finally(() => { cleanup = undefined; });
 }, 60_000).unref();
-const app = createApp(config, {
+const app = await startWebApp(createApp, config, {
   storage: (context) => createLocalWebStorage(context, bucket, hosted),
   reviews: configuredReviews(config.origin),
 });
 
 let stopping = false;
+let loopTimer: NodeJS.Timeout | undefined;
 async function stop(signal: string): Promise<void> {
   if (stopping) return;
   stopping = true;
   console.log(`[mutinybim-web] ${signal}: saving open models and stopping`);
   try {
     clearInterval(timer);
+    clearInterval(loopTimer);
     await cleanup;
     await app.close();
     process.exit(0);
@@ -75,9 +80,15 @@ async function stop(signal: string): Promise<void> {
 process.on("SIGINT", () => void stop("SIGINT"));
 process.on("SIGTERM", () => void stop("SIGTERM"));
 
+// Build the sample starter before listening: the first model made from it is
+// then a copy, not a full Showcase build that would hold up every other request.
+// Starter cards never need it (they read the outline the seed declares).
+const starterTemplatesMs = prepareStarterTemplates();
+
 app
   .listen()
   .then(() => {
+    if (!stopping) loopTimer = watchLoopDelay();
     console.log(`[mutinybim-web] MutinyBIM at ${config.origin} (listening on ${config.host}:${config.port})`, {
       data: config.dataDir,
       storage: settings ? { bucket: settings.bucket, host: settings.endpoint.host, downloads: settings.downloads } : "disk",
@@ -87,8 +98,11 @@ app
       trustProxy: Boolean(config.trustProxy),
       quote: config.quote ? config.quote.provider : "off",
       signup: config.signupOpen ? "open" : "closed",
-      scripts: config.scripts?.mode ?? "sealed",
+      scripts: (config.scripts?.mode ?? "sealed") !== "sealed" || !config.scriptMachine ? config.scripts?.mode ?? "sealed"
+        : "issue" in config.scriptMachine ? "refused: the script machine isn't set up" : `sealed, on the script machine at ${new URL(config.scriptMachine.url).host}${config.scriptMachine.fallback === "local" ? ", else this machine" : ""}`,
       mail: config.mail ? { kind: config.mail.kind, from: senderDomain(config.mail) } : "off",
+      renders: !config.render ? "this machine" : "issue" in config.render ? "refused: the render machine isn't set up" : `render machine at ${new URL(config.render.url).host}${config.render.fallback === "local" ? ", else this machine" : ""}`,
+      starterTemplatesMs,
     });
   })
   .catch((err: unknown) => {

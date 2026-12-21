@@ -20,6 +20,7 @@ export function catalogSketchCopy(def: PartTypeDefinition): PartTypeDefinition |
   if (def.model || !def.geometry.length || def.source.kind === 'script' || ('boundingBoxGeometry' in def.source && def.source.boundingBoxGeometry)) {
     return 'Only parts with editable solid geometry can become sketches.'
   }
+  if (def.geometry.some((g) => g.kind === 'oriented_extrusion')) return 'A solid pushed along its own direction can\'t become a sketch yet.'
   try {
     const model: PartModel = {
       id: newElementId('part'), sketches: [], features: [], referencePlanes: [],
@@ -27,6 +28,7 @@ export function catalogSketchCopy(def: PartTypeDefinition): PartTypeDefinition |
       planDisplay: def.symbol.length ? 'both' : 'model',
     }
     for (const [i, g] of def.geometry.entries()) {
+      if (g.kind === 'oriented_extrusion') continue
       const n = i + 1
       const name = (g.kind === 'box' ? 'Box ' : g.kind === 'cylinder' ? 'Cylinder ' : 'Profile ') + n
       const sketch: Sketch = {

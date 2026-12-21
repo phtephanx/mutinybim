@@ -5,6 +5,8 @@ import {
   loadAnchorOf,
   loadPointQuantities,
   pinnedUse,
+  registeredVentilationReader,
+  type ElementId,
   type ModelState,
   type Space,
 } from "@permitzip/bim-kernel";
@@ -16,7 +18,7 @@ import {
   type SpaceUseRateTarget,
   type SpaceUseRateValue,
 } from "@permitzip/bim-pack/runtime";
-import { convert, toSI, unitAllowed } from "@permitzip/bim-units";
+import { convert, to, toSI, unitAllowed } from "@permitzip/bim-units";
 
 type SpaceUseCitation = SpaceUseRateValue["cite"];
 
@@ -232,6 +234,16 @@ export const BUILTIN_SPACE_USE_THERMAL_DEFAULTS: readonly SpaceUseThermalDefault
     plugLoadWPerFt2: 0.6,
     plugLoadCite: ashraePlugLoad("COMNET Classroom"),
   },
+  // The same ASHRAE 90.1 space type and plug-load basis as the row above: no new value is introduced here.
+  ...["classroom_5_8", "lecture_classroom", "lecture_hall"].map(
+    (useId): SpaceUseThermalDefault => ({
+      useId,
+      lpdWPerFt2: 0.71,
+      lpdCite: ashrae901Lpd("Classroom/Lecture/Training"),
+      plugLoadWPerFt2: 0.6,
+      plugLoadCite: ashraePlugLoad("COMNET Classroom"),
+    }),
+  ),
   {
     useId: "corridor",
     lpdWPerFt2: 0.41,
@@ -379,7 +391,7 @@ export const DEFAULT_OA_M3S_PER_PERSON = 0.00236; // 5 CFM / person
 export const DEFAULT_OA_M3S_PER_M2 = 0.000305; // 0.06 CFM / ft²
 export const DEFAULT_INFILTRATION_ACH = 0.35; // ASHRAE 183 / 90.1 commercial perimeter design-day baseline
 
-export type LoadAssumptionSource = "authored" | "space_use" | "load_point" | "ashrae_default";
+export type LoadAssumptionSource = "authored" | "space_use" | "load_point" | "ashrae_default" | "run_override";
 
 export interface ResolvedSpaceInternalLoads {
   readonly occupants: number;
@@ -440,7 +452,7 @@ export function resolveSpaceInternalLoads(
   model: ModelState,
   space: Space,
   floorAreaM2: number,
-  options?: { readonly hasExteriorExposure?: boolean },
+  options?: { readonly hasExteriorExposure?: boolean; readonly infiltrationAch?: number },
 ): ResolvedSpaceInternalLoads {
   const safeArea = Math.max(0.1, floorAreaM2);
   const pinned = pinnedUse(space);
@@ -600,6 +612,12 @@ export function resolveSpaceInternalLoads(
   if (anchoredOaCfm > 0 && convert(anchoredOaCfm, "cfm", "m3/s") > baseOaM3PerS) {
     oaSource = "load_point";
   }
+  // A run-wide envelope sensitivity replaces the space rates for this run only.
+  // Interior zones have no direct exposure. Outdoor air remains independent.
+  if (options?.infiltrationAch !== undefined) {
+    infiltrationAch = options.hasExteriorExposure === false ? 0 : options.infiltrationAch;
+    infiltrationSource = "run_override";
+  }
   const finalInfiltrationAch =
     infiltrationAch !== null
       ? infiltrationAch
@@ -616,7 +634,7 @@ export function resolveSpaceInternalLoads(
     oaPerPersonM3PerS: roundN(oaPerPersonM3PerS, 6),
     oaPerAreaM3PerSM2: roundN(oaPerAreaM3PerSM2, 6),
     totalOutdoorAirM3PerS: roundN(totalOutdoorAirM3PerS, 6),
-    infiltrationAch: roundN(finalInfiltrationAch, 3),
+    infiltrationAch: infiltrationSource === "run_override" ? finalInfiltrationAch : roundN(finalInfiltrationAch, 3),
     ...(coolingSetpointC !== undefined ? { coolingSetpointC } : {}),
     ...(heatingSetpointC !== undefined ? { heatingSetpointC } : {}),
     sources: {
@@ -635,4 +653,56 @@ export function resolveSpaceInternalLoads(
         }
       : {}),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Design outdoor air: one figure for every load path
+// ---------------------------------------------------------------------------
+
+/**
+ * Where a space's design outdoor air came from. `"ventilation_calc"`: the
+ * governing standard's zone outdoor air (Voz) from the registered outdoor-air
+ * reader, the figure the Ventilation panel and schedule print. Otherwise the
+ * source of the space-use rates `resolveSpaceInternalLoads` resolved.
+ */
+export type DesignOutdoorAirSource = LoadAssumptionSource | "ventilation_calc";
+
+export interface SpaceDesignOutdoorAir {
+  readonly m3PerS: number;
+  readonly source: DesignOutdoorAirSource;
+  /** "IMC 2021", "ASHRAE 62.1-2019": the governing standard, when the ventilation calculation set the figure. */
+  readonly standardLabel?: string;
+}
+
+/**
+ * The governing zone outdoor air (Voz) of a space from the registered
+ * outdoor-air reader, in m³/s. `undefined` when no reader is loaded or it
+ * cannot calculate this space (a missing input, or a use that needs none).
+ */
+export function governingOutdoorAirM3PerS(
+  elements: ModelState["elements"],
+  spaceId: ElementId,
+): { readonly m3PerS: number; readonly standardLabel: string } | undefined {
+  const result = registeredVentilationReader()?.space(elements, spaceId);
+  if (!result) return undefined;
+  const governing = result.standards[result.governing.standard];
+  if (governing.voz === null) return undefined;
+  const m3PerS = convert(Math.max(0, to(governing.voz, "cfm")), "cfm", "m3/s");
+  return Number.isFinite(m3PerS) ? { m3PerS, standardLabel: governing.label } : undefined;
+}
+
+/**
+ * The design outdoor air every thermal load path uses for a space: the
+ * governing ventilation result when there is one, else the space-use rates.
+ * The EnergyPlus export, the native design-day receipt and the analytical
+ * solver read it here so their outdoor air cannot drift apart.
+ */
+export function resolveSpaceDesignOutdoorAir(
+  model: Pick<ModelState, "elements">,
+  spaceId: ElementId,
+  loads: Pick<ResolvedSpaceInternalLoads, "totalOutdoorAirM3PerS" | "sources">,
+): SpaceDesignOutdoorAir {
+  const governing = governingOutdoorAirM3PerS(model.elements, spaceId);
+  if (governing) return { m3PerS: governing.m3PerS, source: "ventilation_calc", standardLabel: governing.standardLabel };
+  return { m3PerS: loads.totalOutdoorAirM3PerS, source: loads.sources.outdoorAir };
 }

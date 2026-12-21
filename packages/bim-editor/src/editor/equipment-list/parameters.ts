@@ -1,4 +1,4 @@
-import { baselineParameterFields, EQUIPMENT_LIST_CLASSES, type SharedFieldItem } from '@permitzip/bim-library'
+import { baselineParameterFields, EQUIPMENT_LIST_CLASSES, type SharedFieldItem } from '@permitzip/bim-library/editor'
 import { PARAM_UNIT_BINDINGS, LEGACY_PARAM_UNITS } from '@permitzip/bim-units'
 import { numberIn } from '@permitzip/bim-units'
 import type { Command, ModelState, ParamDef, ParamValue, PartTypeDefinition } from '@permitzip/bim-kernel'

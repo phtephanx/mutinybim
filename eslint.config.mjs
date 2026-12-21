@@ -76,7 +76,7 @@ export default [
     files: ["packages/bim-kernel/src/**/*.ts", "packages/bim-kernel/src/**/*.tsx"],
     plugins: { "@typescript-eslint": tseslint },
     rules: {
-      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/bim-calc", "@permitzip/bim-calc/*", "@permitzip/bim-lint", "@permitzip/bim-sheets", "@permitzip/bim-sync", "@permitzip/bim-sync/*", "@permitzip/bim-library", "@permitzip/bim-library/*", "@permitzip/bim-ui", "@permitzip/bim-viewer", "@permitzip/bim-viewer-3d", "@permitzip/bim-viewer-3d/*", "@permitzip/bim-grid", "@permitzip/bim-schedules-ui", "@permitzip/bim-pack", "@permitzip/bim-pack-*", "@permitzip/bim-first-party"], message: "The kernel imports no package built on it." }] }],
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/bim-ai", "@permitzip/bim-ai/*", "@permitzip/bim-calc", "@permitzip/bim-calc/*", "@permitzip/bim-lint", "@permitzip/bim-sheets", "@permitzip/bim-sync", "@permitzip/bim-sync/*", "@permitzip/bim-library", "@permitzip/bim-library/*", "@permitzip/bim-ui", "@permitzip/bim-viewer", "@permitzip/bim-viewer-3d", "@permitzip/bim-viewer-3d/*", "@permitzip/bim-grid", "@permitzip/bim-schedules-ui", "@permitzip/bim-pack", "@permitzip/bim-pack-*", "@permitzip/bim-first-party"], message: "The kernel imports no package built on it." }] }],
     },
   },
   {

@@ -16,7 +16,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer, type ApprovalGate, type ApprovalProposal } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
-import { mergeIntoFields } from "../src/scripts/tools";
+import { MERGE_INTO_CONFLICTS_SHOWN, mergeConflictFields, mergeIntoFields } from "../src/scripts/tools";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 type Body = Record<string, unknown>;
@@ -40,6 +40,41 @@ it("reports a shortened dependent list even for a single conflict", () => {
     ids_truncated: true, conflicts: [{ dependentIds: dependentIds.slice(0, 50), dependentIdCount: 51 }],
   });
   expect(dependentIds).toHaveLength(51);
+});
+
+it("answers a conflict on a long list with what changed on each side, never three copies of it", () => {
+  // Before: merge_into.conflicts[].fields carried base, ours and theirs in full (three 900-id lists, about 40 KB).
+  const members = Array.from({ length: 900 }, (_, i) => `duct-${String(i).padStart(4, "0")}`);
+  const conflict = {
+    elementId: "view-ducts", elementKind: "view", elementName: "Level 1 ductwork", kind: "both_modified", words: "Both changed it.",
+    fields: [
+      { path: "elementIds", base: members, ours: [...members, "duct-target"], theirs: members.slice(1) },
+      { path: "name", base: "Ductwork", ours: "Level 1 ductwork", theirs: "L1 ducts" },
+    ],
+  };
+  const result = {
+    status: "conflict", source: {}, target: {}, creates: [], edits: [], deletes: [], autoMergedIds: [], conflicts: [conflict],
+  } as unknown as Parameters<typeof mergeIntoFields>[0];
+  const answer = mergeIntoFields(result).merge_into;
+  expect(answer.conflicts).toEqual([{
+    elementId: "view-ducts", elementKind: "view", elementName: "Level 1 ductwork", kind: "both_modified", words: "Both changed it.",
+    fields: [
+      { path: "elementIds", compact: { type: "list", baseSize: 900,
+        ours: { size: 901, added: 1, removed: 0, changed: 0, addedIds: ["duct-target"] },
+        theirs: { size: 899, added: 0, removed: 1, changed: 0, removedIds: ["duct-0000"] } } },
+      // Control: a short value is still answered whole, so a resolution can be chosen from it.
+      { path: "name", base: "Ductwork", ours: "Level 1 ductwork", theirs: "L1 ducts" },
+    ],
+  }]);
+  expect(JSON.stringify(conflict).length).toBeGreaterThan(30_000);
+  expect(JSON.stringify(answer).length).toBeLessThan(1_500);
+  // A rebase answers its conflicts the same way, and counts the ones it leaves out.
+  const many = Array.from({ length: MERGE_INTO_CONFLICTS_SHOWN + 3 }, (_, i) => ({ ...conflict, elementId: `view-${i}` }));
+  const rebase = mergeConflictFields(many as never);
+  expect(rebase.conflicts).toHaveLength(MERGE_INTO_CONFLICTS_SHOWN);
+  expect(rebase.conflicts_count).toBe(MERGE_INTO_CONFLICTS_SHOWN + 3);
+  expect(rebase.conflicts[0]!.fields![0]).toMatchObject({ path: "elementIds", compact: { baseSize: 900 } });
+  expect(mergeConflictFields([conflict] as never)).not.toHaveProperty("conflicts_count");
 });
 
 describe("an approval on a branch names that branch and survives work elsewhere", () => {

@@ -7,7 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
 
 export function Appearance() {
   const studio = useStudioAppearance()
-  if (!studio) return null
+  if (!studio?.allowPaletteSwitch) return null
   return (
     <Popover>
       <PopoverTrigger asChild>

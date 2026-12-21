@@ -5,11 +5,29 @@
  * face against the prism it would store. It never rounds a shape into one: a slanted push is "tilted", and an outline
  * that doubles back, crosses or touches itself, or faces that leave a gap or overlap, give nothing.
  */
-import { LYING_CYLINDER, matchesPrismFaces, OBLIQUE_PRISM, prismFromEvidence, TILTED_PRISM, TOO_MANY_CORNERS, type EvidencePrism } from "../src/import/prism-evidence";
+import { cornersAtTwoEnds, LYING_CYLINDER, matchesPrismFaces, OBLIQUE_PRISM, prismFromEvidence, TILTED_PRISM, TOO_MANY_CORNERS, type EvidencePrism } from "../src/import/prism-evidence";
 import type { ImportExtrusion, ImportGeometry, ImportPoint } from "../src/import/types";
 
 const P = (x: number, y: number, z: number): ImportPoint => ({ x, y, z });
 type Q = readonly [number, number];
+
+describe("prism end planes", () => {
+  it("rejects a third separated projection without scanning the rest of a dense mesh", () => {
+    const face = [P(0, 0, 0), P(1, 0, 500), P(0, 1, 1000)];
+    const mesh = Array.from({ length: 4096 }, () => face);
+    let reads = 0;
+    expect(cornersAtTwoEnds(mesh, (v) => { reads++; return v.z; }, 0.01)).toBe(false);
+    expect(reads).toBe(3);
+  });
+
+  it("checks the final extremes and the span-dependent tolerance on surviving axes", () => {
+    const check = (...z: number[]) => cornersAtTwoEnds([z.map((v) => P(0, 0, v))], (v) => v.z, 0.01);
+    expect(check(100, 0.009, 0, 99.991)).toBe(true);
+    expect(check(0.009, 100, 0, 0.018)).toBe(false);
+    expect(check(0, 0.009, 1)).toBe(false);
+    expect(check(0, 0, 0)).toBe(false);
+  });
+});
 
 function extrusion(outline: readonly Q[], z: number, along: ImportPoint, extra: Partial<ImportExtrusion> = {}): ImportGeometry {
   const solid: ImportExtrusion = { base: outline.map(([x, y]) => P(x, y, z)), along, ...extra };

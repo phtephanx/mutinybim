@@ -11,6 +11,7 @@ import {
   DEFAULT_SETTINGS,
   LEVELS_STARTER_FEATURE,
   STARTER_LEVEL_ID,
+  buildViewScene,
   executeCommand,
   modelLevels,
   needsStarterLevel,
@@ -96,6 +97,43 @@ describe("starter Level 1", () => {
     m = ok(m, { type: "create_level", levelId: "lvl-2", name: "Level 2", elevationMm: 4000 });
     m = ok(m, { type: "delete_elements", ids: [STARTER_LEVEL_ID], policy: "refuse" });
     expect(levelsOf(m).map((l) => l.name)).toEqual(["Level 2"]);
+  });
+
+  it.each(["ground", "lower"])("keeps a buried run on the chosen ground floor (%s), regardless of level id order", (levelId) => {
+    let m = ok(empty(), START);
+    m = ok(m, { type: "create_level", levelId, name: "Ground", elevationMm: 0 });
+    m = ok(m, {
+      type: "route_run", idPrefix: "drain", levelId, domain: "pipe",
+      size: { shape: "pipe", nominalMm: 101.6, material: "pvc" },
+      elevationMm: -500, slopeInPerFt: 0.125, system: { id: "rain", kind: "storm", name: "Storm" },
+      points: [{ x: 0, y: 0 }, { x: 9600, y: 0 }],
+    });
+    m = ok(m, { type: "delete_elements", ids: [STARTER_LEVEL_ID], policy: "refuse" });
+    m = ok(m, {
+      type: "create_view", viewId: "drains", name: "Under slab", viewType: "floor_plan",
+      crop: { min: { x: -500, y: -500 }, max: { x: 10000, y: 500 } },
+      props: { level: "Ground", scale: 48, viewBottomMm: -1000, showLineCodes: false },
+    });
+    expect(m.elements["drain-s1"]).toMatchObject({
+      levelId, partition: { level: "Ground" }, start: { z: -500 }, end: { z: -600 },
+    });
+    const lines = buildViewScene(m, "drains").scene.primitives.filter(p => p.kind === "line" && p.runGroup === "rain");
+    expect(lines).toHaveLength(1);
+  });
+
+  it("still files a duct on a genuinely lower floor and protects its height reference", () => {
+    let m = ok(empty(), START);
+    m = ok(m, { type: "create_level", levelId: "upper", name: "Upper", elevationMm: 3000 });
+    m = ok(m, {
+      type: "route_run", idPrefix: "supply", levelId: "upper", domain: "duct",
+      size: { shape: "round", diameter: 200 }, elevationMm: -500,
+      system: { id: "air", kind: "supply_air", name: "Supply" },
+      points: [{ x: 0, y: 0 }, { x: 5000, y: 0 }],
+    });
+    expect(m.elements["supply-s1"]).toMatchObject({ levelId: "upper", partition: { level: "Level 1" } });
+    expect(commit(m, { type: "delete_elements", ids: ["upper"], policy: "refuse" })).toMatchObject({
+      ok: false, error: { code: "has_dependents" },
+    });
   });
 
   it("the architect's levels replace an empty starter: no level beside it, it takes the storey's name", () => {

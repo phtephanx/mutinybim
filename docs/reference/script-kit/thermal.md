@@ -6,11 +6,13 @@ Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`thermal.compileEpJson`](#thermalcompileepjson): Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: "auto" | "detailed"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`).
+- [`thermal.compileEpJson`](#thermalcompileepjson): Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values.
 - [`thermal.exportEpJson`](#thermalexportepjson): Queue a downloadable EnergyPlus 26.1 `.epjson` file export via `EXPORT_TARGET_POINT` (`target: "epjson"`) for the whole model or a single level.
-- [`thermal.runEnergyPlus`](#thermalrunenergyplus): Queue a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`) with optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: "energyplus_native"`).
+- [`thermal.runEnergyPlus`](#thermalrunenergyplus): Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones.
 - [`thermal.verifyEquipmentCutSheet`](#thermalverifyequipmentcutsheet): Synchronously verify every `PerformanceCurve` authored on a `part_type` and its composable `sections` (structural validity, physical bounds, monotonicity, and optional manufacturer cut-sheet operating points).
 - [`thermal.listWeatherStations`](#thermallistweatherstations): Return the 8 built-in offline ASHRAE 169 climate-zone EPW starter weather station descriptors (`ref`, `climateZone`, `city`, `region`, `wmoStation`, `latitudeDeg`, `longitudeDeg`).
+- [`thermal.siteClimate`](#thermalsiteclimate): The climate zone every thermal read uses for this model's site, and where it came from: `authored` (site.climate.climateZone), `weather_station` (the pinned built-in station), `nearest_reference_station` (estimated from the site's latitude/longitude, within 150 km), or `assumed_default` (4A, with a loud CLIMATE ZONE NOT SET warning).
+- [`thermal.envelopeCodeLimits`](#thermalenvelopecodelimits): The prescriptive envelope limits a code basis gives for a climate zone: `codeBasis: "iecc_2021"` reads IECC 2021 Table C402.1.4 (walls by mass / metal building / metal-framed / wood-framed and other, roofs, floors, slab F-factor, doors), Table C402.4 (fenestration U and SHGC) and C402.4.1 (30 % WWR, 40 % with daylight controls in zones 0 to 6), in the `group_r` or `all_other` column, with the C402.1.3 R-value words; `"ashrae_90_1_2019"` gives the 90.1 nonresidential row in the same shape. `clauses` names the tables.
 - [`thermal.compareScenarios`](#thermalcomparescenarios): Purely compare the working baseline model against N `ScenarioOverlay` design alternatives (envelope UA/WWR, peak cooling/heating loads, annual EUI, energy cost savings, quantity deltas, and optional simple payback) without mutating the model.
 - [`thermal.applyScenario`](#thermalapplyscenario): Translate a chosen `ScenarioOverlay` into undoable kernel edits via `buildApplyScenarioCommands` and queue every step onto `ctx.edit(...)`.
 - [`thermal.upsertSchedule`](#thermalupsertschedule): Save or update a project-embedded `OperatingSchedule` on `organizationOf(model)` via `upsert_operating_schedule` through `ctx.edit(...)`.
@@ -19,13 +21,15 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## thermal.compileEpJson
 
-Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: "auto" | "detailed"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`).
+Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values. Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: "auto" | "detailed"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A ducted DX unit serving several zones (a split, an RTU) is ONE `AirLoopHVAC` with one `AirLoopHVAC:UnitarySystem` and a constant-volume terminal per zone; a packaged terminal unit (PTAC, VPAK) is `ZoneHVAC:PackagedTerminalHeatPump` only when its data says heat pump, else `ZoneHVAC:PackagedTerminalAirConditioner` with its stated heat. Each row has `systemObject`, `terminals`, `controlZone` (and why), `heating`, and `sizing`: whether capacity, airflow and efficiency are hard-sized from product data (`PartBuilder.hvacRatings`) or autosized. A unit it can't map, or whose heating is unknown, has `unmapped` with why. A window across a room line is written once per room, the part on each room's wall; one reaching past its wall surface (above a ceiling) is cut to fit. Each such part is a row of `summary.openingFits` and a warning: none is dropped. A room split into sub-rooms is written as its sub-rooms' zones only, never as a zone beside them: `summary.splitRooms` lists each with the zones that hold it, and `counts.zones` leaves it out. Each zone's design outdoor air is the governing ventilation result (Voz) when the ventilation calculation has one: `summary.designOutdoorAir` lists the flow and its `source` per zone. `summary.nativeLoadBasis` says what a native run of the document returns: `"coil_with_ventilation"` (a design-day run in `ideal_loads` mode: coil loads with outdoor air and a latent load solved at `indoorRelativeHumidity`, default 0.5) or `"zone"` (the room's sensible load only).
 
 ```ts
 compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult
 ```
 
-Topics: thermal, energyplus, epjson, compile, envelope, hvac, airloop, plantloop, hvacMode, annual, epw, weather, loads, thermal mass, true north
+Topics: thermal, energyplus, epjson, compile, envelope, hvac, airloop, plantloop, hvacMode, annual, epw, weather, loads, thermal mass, true north, zone mapping, vpak, ptac, pthp, unitary system, air loop, hard-sized, autosize, unmapped equipment, outdoor air, ventilation, voz, loadBasis, indoor humidity
+
+Search phrases: interzone wall, interzone walls, infiltration, air changes per hour, infiltration ACH, zero infiltration, window larger than wall, window across two rooms, opening too much area for base surface, split room zones, room split into sub-rooms energy model, parent room counted twice, outdoor air in the energy model, DesignSpecification:OutdoorAir
 
 <details><summary>Example script</summary>
 
@@ -37,7 +41,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });
-    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod });
+    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod, openingFits: compiled.summary.openingFits, zones: compiled.summary.counts.zones, splitRooms: compiled.summary.splitRooms });
   },
 });
 ```
@@ -46,7 +50,7 @@ export default defineScript({
 
 ## thermal.exportEpJson
 
-Queue a downloadable EnergyPlus 26.1 `.epjson` file export via `EXPORT_TARGET_POINT` (`target: "epjson"`) for the whole model or a single level.
+Queue a downloadable EnergyPlus 26.1 `.epjson` file export via `EXPORT_TARGET_POINT` (`target: "epjson"`) for the whole model or a single level. Set `indoorRelativeHumidity` to the same dehumidification fraction used for compilation and simulation (default 0.5).
 
 ```ts
 exportEpJson(ctx: ScriptContext, spec?: ExportEpJsonSpec): ScriptExportRequest
@@ -72,13 +76,15 @@ export default defineScript({
 
 ## thermal.runEnergyPlus
 
-Queue a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`) with optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: "energyplus_native"`).
+Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`) with optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: "energyplus_native"`). The result's summary says what each space's loads cover: `loadBasis: "coil_with_ventilation"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `"zone"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example.
 
 ```ts
 runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest
 ```
 
-Topics: thermal, energyplus, run, simulate, hvac, hvacMode, annual, loads, cooling, heating, writeback, design day, epw, weather
+Topics: thermal, energyplus, run, simulate, hvac, hvacMode, annual, loads, cooling, heating, writeback, design day, epw, weather, latent, outdoor air, loadBasis, coil load, unavailable
+
+Search phrases: infiltration, air changes per hour, ACH, run energyplus, energyplus infiltration, envelope infiltration, latent load from energyplus, native loads zone or coil, outdoor air in energyplus loads, writeback skipped
 
 <details><summary>Example script</summary>
 
@@ -89,7 +95,7 @@ export default defineScript({
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    thermal.runEnergyPlus(ctx, { label: "Annual detailed HVAC simulation", hvacMode: "auto", annual: true, writeback: false });
+    thermal.runEnergyPlus(ctx, { label: "Zero infiltration trial", infiltrationAch: 0, hvacMode: "auto", annual: true, writeback: false });
   },
 });
 ```
@@ -144,6 +150,60 @@ export default defineScript({
   run(ctx) {
     const stations = thermal.listWeatherStations();
     ctx.report("Built-in EPW stations", { count: stations.length, zones: stations.map((s) => s.climateZone) });
+  },
+});
+```
+
+</details>
+
+## thermal.siteClimate
+
+The climate zone every thermal read uses for this model's site, and where it came from: `authored` (site.climate.climateZone), `weather_station` (the pinned built-in station), `nearest_reference_station` (estimated from the site's latitude/longitude, within 150 km), or `assumed_default` (4A, with a loud CLIMATE ZONE NOT SET warning). Show `warning` beside any number that uses the zone.
+
+```ts
+siteClimate(ctx: ScriptContext): ResolvedSiteClimate
+```
+
+Topics: thermal, climate zone, climate, latitude, longitude, weather, station, assumed, warning, ashrae 169, iecc
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, thermal } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const climate = thermal.siteClimate(ctx);
+    ctx.report("Site climate", { zone: climate.climateZone, source: climate.source, warning: climate.warning ?? null });
+  },
+});
+```
+
+</details>
+
+## thermal.envelopeCodeLimits
+
+The prescriptive envelope limits a code basis gives for a climate zone: `codeBasis: "iecc_2021"` reads IECC 2021 Table C402.1.4 (walls by mass / metal building / metal-framed / wood-framed and other, roofs, floors, slab F-factor, doors), Table C402.4 (fenestration U and SHGC) and C402.4.1 (30 % WWR, 40 % with daylight controls in zones 0 to 6), in the `group_r` or `all_other` column, with the C402.1.3 R-value words; `"ashrae_90_1_2019"` gives the 90.1 nonresidential row in the same shape. `clauses` names the tables. Values are for licensed review against the adopted edition and its amendments; the Florida Building Code, Energy Conservation is not encoded.
+
+```ts
+envelopeCodeLimits(spec: { readonly codeBasis: EnvelopeCodeBasis; readonly climateZone: string; readonly occupancy?: EnvelopeOccupancy }): EnvelopeCodeLimitSet
+```
+
+Topics: thermal, envelope, iecc, iecc 2021, c402, c402.1.4, c402.1.3, c402.4, group r, multifamily, climate zone, ashrae 90.1, u-factor, shgc, wwr, mass wall, code limits, energy code
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, thermal } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const iecc = thermal.envelopeCodeLimits({ codeBasis: "iecc_2021", climateZone: "1A", occupancy: "group_r" });
+    ctx.report("IECC 2021 CZ 1A Group R", { massWall: iecc.wallMaxUIp.mass, roof: iecc.roofMaxUIp.insulation_above_deck, windowU: iecc.windowMaxUIp, shgc: iecc.windowMaxShgc, wwr: iecc.maxWwrPct, clauses: iecc.clauses });
   },
 });
 ```

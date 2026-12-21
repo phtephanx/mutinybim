@@ -1,3 +1,4 @@
+import { notTheRecordedCode } from "@permitzip/bim-calc";
 import { electricalNodeDisplayReport } from "../fields/rules-registry";
 import { pushTo, elementValues, type ElementId, type ModelState, connectionTypeOf, linkServing } from "@permitzip/bim-kernel";
 import type { ElectricalLoadEngine, FindingKind } from "./engine";
@@ -12,7 +13,7 @@ import { distributionOf, electricalConnectorIds, electricalName, isElectricalCir
  * a connection type the catalog doesn't have.
  */
 
-export type CheckKind = FindingKind | "demand_unavailable" | "uncircuited" | "missing_connection_type";
+export type CheckKind = FindingKind | "demand_override" | "demand_unavailable" | "uncircuited" | "missing_connection_type";
 
 export interface CheckItem {
   readonly kind: CheckKind;
@@ -109,8 +110,12 @@ export function electricalCheck(engine: ElectricalLoadEngine, model: Pick<ModelS
   const items: CheckItem[] = [];
   const nodes = options.panelId ? nodesBelow(engine, model, options.panelId) : engine.distribution(model);
   for (const nodeId of nodes) {
-    const { report, refused } = electricalNodeDisplayReport(model, nodeId, engine, options.followNodes);
+    const { report, refused, override } = electricalNodeDisplayReport(model, nodeId, engine, options.followNodes);
     if (!report) continue;
+    if (engine.rules.outsideNec && override?.used) {
+      items.push({ kind: "demand_override", severity: "info", elementIds: [nodeId], panelId: nodeId,
+        message: `Advisory comparison for ${report.name} under ${report.rules.label}. ${override.says}. ${notTheRecordedCode(engine.rules.outsideNec)}` });
+    }
     if (refused) {
       items.push({ kind: "demand_unavailable", severity: "error", message: `${report.name}: ${refused}`, elementIds: [nodeId], panelId: nodeId });
     }

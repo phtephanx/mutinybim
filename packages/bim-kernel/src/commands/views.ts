@@ -41,6 +41,7 @@ import {
   VIEW_CATEGORIES,
   VIEW_FLOOR_UNDERLAY_FEATURE,
   VIEW_SITE_IMAGERY_FEATURE,
+  VIEW_3D_ANNOTATIONS_FEATURE,
   VIEW_HIDDEN_ELEMENTS_FEATURE,
   VIEW_PROFILE_FEATURE,
   VIEW_RANGE_AND_BROWSER_FEATURE,
@@ -98,8 +99,9 @@ import { DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_CAT
 import { carryOrganization, organizationOf, viewOrganizationProblem } from "../organization/model";
 import { carryClassIndexes } from "../registry/recognition";
 import { carryRevision } from "../revision-carry";
-import { referenceDisplaySchema } from "../reference-display";
+import { LINKED_HIDDEN_ELEMENTS_UNREAD, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, hidesLinkedElements, referenceDisplaySchema } from "../reference-display";
 import { boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, withDefault3d, withoutWorking } from "../view3d";
+import { MIN_MEASURABLE_RATIO, dimension3d, lockedViewWords, unmeasurableWords, view3dAnnotationProblem, view3dDimensionProblem } from "../annotation/view3d-anchors";
 import { executeView3dCommand, isView3dCommand, view3dCommandSchemas } from "./view3d";
 import { formScheduleSchema } from "../schedules/forms/types";
 import { sheetTableGraphicsSchema } from "../drawing/table-graphics";
@@ -108,9 +110,10 @@ import { diagramDefinitionSchema, diagramHintsSchema } from "../diagrams/definit
 import { SYSTEM_LINE_PATTERNS } from "../routing/system-graphics";
 import { categoryOverridesWritable } from "../categories/feature";
 import { VIEW_SCHEMATIC_DETAIL_FEATURE, VIEW_SYMBOL_SCALE_FEATURE } from "../categories/types";
-import { isRegistryIdShape } from "../ids";
+import { DETAIL_GROUP_MAX_LENGTH, ELEMENT_ID_MAX_LENGTH, isRegistryIdShape } from "../ids";
 import { diagramItemsOf } from "../diagrams/evaluate";
 import { diagramKindStoreRefusal } from "../diagrams/kinds";
+import { derivedId } from "../derived-id";
 
 /**
  * Views and sheets commands: create and change plan, ceiling, section, 3D and
@@ -132,7 +135,7 @@ export const PROJECT_DOCUMENT_LEVEL = "project";
 const MIN_SECTION_MM = 300;
 const MIN_VIEWPORT_PAPER_MM = 10;
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() });
 /** Longest view name (plans, sections, schedules and static tables, drafting views), characters after trimming. */
 export const VIEW_NAME_MAX_CHARS = 120;
@@ -276,7 +279,7 @@ export const scheduleV2ObjectSchema = z
       z
         .object({
           kind: z.literal("classes"),
-          classes: z.array(z.string().trim().min(1).max(80)).min(1).max(50).readonly(),
+          classes: z.array(z.string().trim().min(1).max(80)).min(1).max(100).readonly(),
           includeSubclasses: z.boolean(),
           scope: z
             .object({
@@ -448,6 +451,8 @@ const viewPropsPatchObject = z
     /** This view's own working angle; null goes back to the model's. */
     workingAngleDeg: z.number().finite().min(-3600).max(3600).nullable(),
     projection: z.enum(VIEW_PROJECTIONS),
+    /** Saved 3D views: freeze the camera, projection and crop box so the view can take notes, tags and dimensions. */
+    locked: z.boolean(),
     schedule: scheduleSchema,
     formSchedule: formScheduleSchema,
     /** A v2 schedule: classes, typed columns (fields, formulas, aggregates, expand), groups, list or form. */
@@ -556,7 +561,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     component: componentPlacementSchema.optional(),
     batt: battSpecSchema.optional(),
     category: z.enum(DRAFTING_CATEGORIES).optional(),
-    detailGroup: z.string().min(1).max(120).optional(),
+    detailGroup: z.string().min(1).max(DETAIL_GROUP_MAX_LENGTH).optional(),
     pinned: z.boolean().optional(),
     figure: sheetFigureSchema.optional(),
     block: fieldBlockSpecSchema.optional(),
@@ -712,7 +717,7 @@ export const viewCommandSchemas = [
     component: componentPlacementSchema.optional(),
     batt: battSpecSchema.optional(),
     category: z.enum(DRAFTING_CATEGORIES).optional(),
-    detailGroup: z.string().min(1).max(120).optional(),
+    detailGroup: z.string().min(1).max(DETAIL_GROUP_MAX_LENGTH).optional(),
     pinned: z.boolean().optional(),
     /** Figures (shape "figure", sheets only): a live chart or a picture in the frame the two points span. */
     figure: sheetFigureSchema.optional(),
@@ -738,7 +743,7 @@ export const viewCommandSchemas = [
     component: componentPlacementSchema.optional(),
     batt: battSpecSchema.optional(),
     category: z.enum(DRAFTING_CATEGORIES).optional(),
-    detailGroup: z.string().min(1).max(120).nullable().optional(),
+    detailGroup: z.string().min(1).max(DETAIL_GROUP_MAX_LENGTH).nullable().optional(),
     /** Pin (Move, trims and Delete refuse it) or unpin. */
     pinned: z.boolean().optional(),
     /** Replace a figure's chart or picture. */
@@ -1307,6 +1312,7 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   if (props.symbolScale !== undefined && !peerReads(VIEW_SYMBOL_SCALE_FEATURE)) fail("View symbol scale can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   refuseUngatedCallouts(viewId, props.hiddenDraftingCategories);
   if (props.hiddenElementIds && props.hiddenElementIds.length > 0 && !peerReads(VIEW_HIDDEN_ELEMENTS_FEATURE)) fail("Hiding individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  if (hidesLinkedElements(props.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [viewId]);
   if ((props.viewTopRef !== undefined || props.browserGroup !== undefined || props.sortOrder !== undefined) && !peerReads(VIEW_RANGE_AND_BROWSER_FEATURE)) {
     fail("Level-relative view range and browser view organization can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   }
@@ -1354,6 +1360,12 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
     if (viewType !== "detail") fail("A live diagram is a drafting view; create it as a detail view.", [viewId]);
     if (props.scale !== undefined && props.scale !== 1) fail("A live diagram prints at its own size, like a schedule; it has no drawing scale.", [viewId]);
     if (props.cropView === true) fail(DIAGRAM_NO_CROP, [viewId]);
+  }
+  if (props.locked !== undefined) {
+    if (viewType !== "three_d") fail("Only saved 3D views lock. A plan, section or detail already holds its notes in place.", [viewId]);
+    if (props.locked && props.workingFor) fail("A working 3D view follows its person as they look around, so it can't be locked. Duplicate it to make a saved 3D view, then lock that.", [viewId]);
+    if (props.locked && !props.camera3d) fail("This 3D view has no saved camera to lock. Save a camera for it first.", [viewId]);
+    if (!peerReads(VIEW_3D_ANNOTATIONS_FEATURE)) fail("Locking a 3D view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   }
   if (viewType !== "three_d" && props.projection) fail("Only 3D views switch between perspective and orthographic. Plans, sections and details are always orthographic.", [viewId]);
   const problem3d = view3dPropsProblem(viewType, props);
@@ -1582,6 +1594,43 @@ function checkPoints(shape: DrawingItem["shape"], points: readonly Vec2[], text:
 }
 
 const MODEL_VIEW_TYPES: ReadonlySet<string> = new Set(["floor_plan", "ceiling_plan", "section", "elevation"]);
+
+/** A locked 3D view's picture is frozen: the notes, tags and dimensions it holds were placed for it. */
+function refuseLockedView(docs: DocumentIndex, view: ViewElement, what: string): void {
+  if (view.viewType === "three_d" && view.props?.locked === true) fail(lockedViewWords(view.name, what, (docs.itemsByOwner.get(view.id) ?? []).length), [view.id], "in_use");
+}
+
+/**
+ * What a drawing item on a saved 3D view may be, and what only one may store.
+ * A 3D view takes notes, tags and dimensions; each is tied to the model
+ * (`annotation/view3d-anchors.ts`), so the view has to be locked and every
+ * peer has to read the fields. Model points are refused everywhere else.
+ */
+function checkOn3dView(reader: TrackedReader, owner: BimElement, itemId: string, shape: DrawingItem["shape"], dim: DimSpec | undefined, tag: TagSpec | undefined): void {
+  const in3d = owner.kind === "view" && owner.viewType === "three_d";
+  if (!in3d) {
+    if (dim?.anchors3d || dim?.axis3d || tag?.anchor3d) fail("Only a dimension or tag on a locked 3D view is tied to points in the model. In a plan or a section, give it points on the drawing or elements to follow.", [itemId]);
+    return;
+  }
+  if (shape !== "text" && shape !== "tag" && shape !== "dimension") fail("Lines and shapes go on a sheet, a detail view, a plan or a section. A locked 3D view takes notes, tags and dimensions.", [owner.id], "wrong_kind");
+  const problem = view3dAnnotationProblem(owner);
+  if (problem) fail(problem, [owner.id]);
+  if (!peerReads(VIEW_3D_ANNOTATIONS_FEATURE)) fail("Notes, tags and dimensions on a 3D view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [itemId]);
+  if (shape !== "dimension") return;
+  const dimProblem = view3dDimensionProblem(owner);
+  if (dimProblem) fail(dimProblem, [owner.id]);
+  if (!dim) fail("A dimension on a 3D view needs the two model points it measures between.", [itemId]);
+  if (dim.kind !== "aligned" || dim.chain || dim.refs) fail("A dimension on a 3D view measures the true distance between two points in the model, one at a time. Chains, angles and radii go in a plan or a section.", [itemId]);
+  if (!dim.anchors3d) fail("A dimension on a 3D view needs the two model points it measures between: paper points would measure the picture, not the model.", [itemId]);
+  for (const a of dim.anchors3d) {
+    if (!a.elementId) continue;
+    const el = reader.find(asElementId(a.elementId));
+    if (!el || ("deleted" in el && el.deleted)) fail(`The element ${a.elementId} this dimension measures to doesn't exist.`, [itemId, a.elementId], "element_not_found");
+  }
+  const measured = dimension3d(reader.model, owner, { dim });
+  if (!measured) fail("This dimension's two points are in the same place, or one is on an element a 3D view draws no body for. Pick two points apart, on elements the view shows.", [itemId]);
+  if (measured.ratio < MIN_MEASURABLE_RATIO) fail(unmeasurableWords(owner.name), [itemId]);
+}
 
 /** A callout names a live plan, section or detail view other than the one it is drawn in, and its box has some size. */
 function checkCallout(reader: TrackedReader, shape: DrawingItem["shape"], spec: DrawingItem["callout"], ownerId: string, itemId: string, points: readonly Vec2[]): void {
@@ -1907,7 +1956,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const copy: ViewElement = { ...view, ...NEW_META, id: asElementId(command.newViewId), name: newName, props: withoutWorking(view.props) };
         write(copy);
         for (const item of docs().itemsByOwner.get(view.id) ?? []) {
-          const itemId = `${command.newViewId}~${item.id}`.slice(0, 200);
+          const itemId = derivedId(`${command.newViewId}~${item.id}`);
           mustBeNew(model, itemId);
           reader.find(item.id);
           write({ ...item, ...NEW_META, id: asElementId(itemId), ownerId: copy.id });
@@ -1959,6 +2008,11 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             : mergedProps;
         checkProps(view.viewType, props, view.id, unitSystemOf(model));
         if (props.viewTemplateId) checkProps(view.viewType, bakeResolvedTemplateProps(model.elements, { viewType: view.viewType, props }), view.id, unitSystemOf(model));
+        // A view that stays locked keeps its picture. Its scale is free: its annotation is paper-sized at any scale.
+        if (view.props?.locked === true && props.locked === true) {
+          if (command.props.projection !== undefined && command.props.projection !== (view.props.projection ?? "perspective")) refuseLockedView(docs(), view, "projection");
+          if (command.crop || (command.props.cropView !== undefined && command.props.cropView !== (view.props.cropView !== false))) refuseLockedView(docs(), view, "crop box");
+        }
         const organizationProblem = viewOrganizationProblem(model, command.props);
         if (organizationProblem) fail(organizationProblem, [view.id], "element_not_found");
         let cropMin = view.cropMin;
@@ -2003,6 +2057,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (view.viewType === "schedule") fail("A schedule is always as big as its rows; it has no crop box. Change its columns or filters instead.", [view.id]);
         if (command.crop && command.fit) fail("Send a crop box or ask to fit it to the content, not both.", [view.id]);
         if (command.farClipMm !== undefined && view.viewType !== "section" && view.viewType !== "elevation") fail("Only sections and elevations have a far clip depth.", [view.id]);
+        if (command.crop || command.fit || command.cropPolygon !== undefined || (command.cropView !== undefined && command.cropView !== (view.props?.cropView !== false))) refuseLockedView(docs(), view, "crop box");
         const items = viewContentItems(model, view);
         let props: ViewProps = view.props ?? {};
         const setProp = <K extends "cropView" | "showCropBox" | "annotationCrop" | "annotationCropOffsetMm" | "levelLeftExtMm" | "levelRightExtMm">(key: K, value: ViewProps[K] | undefined) => {
@@ -2072,6 +2127,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
               authored,
               uniqueName: (wanted, except) => uniqueViewName(docs(), wanted, except === null ? null : asElementId(except)),
               partition: () => documentPartition(undefined, undefined),
+              annotations: (viewId) => (docs().itemsByOwner.get(asElementId(viewId)) ?? []).length,
               follow: (before, after) => {
                 const items = docs().itemsByOwner.get(after.id) ?? [];
                 followCrop(reader, docs(), viewWindow(before, effectiveCrop(model, before, items), model), viewWindow(after, effectiveCrop(model, after, items), model), after, write, authored);
@@ -2370,10 +2426,12 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (!owner || ("deleted" in owner && owner.deleted)) fail("The sheet or detail view you're drawing in no longer exists.", [command.ownerId], "element_not_found");
         const onSheet = owner.kind === "sheet";
         const inDetail = owner.kind === "view" && owner.viewType === "detail";
+        const in3dView = owner.kind === "view" && owner.viewType === "three_d";
         const inModelView = owner.kind === "view" && MODEL_VIEW_TYPES.has(owner.viewType);
-        if (!onSheet && !inDetail && !inModelView) fail("Lines, notes, dimensions and tags go on a sheet, a detail view, a plan or a section.", [command.ownerId], "wrong_kind");
+        if (!onSheet && !inDetail && !inModelView && !in3dView) fail("Lines, notes, dimensions and tags go on a sheet, a detail view, a plan or a section. Notes, tags and dimensions also go on a locked 3D view.", [command.ownerId], "wrong_kind");
         if (onSheet && command.shape === "dimension") fail("Dimensions on a sheet measure a view; draw them in the view.", [command.ownerId]);
-        if (command.shape === "tag" && !inModelView) fail("Tags label the model, so they go in a plan or a section.", [command.ownerId]);
+        if (command.shape === "tag" && !inModelView && !in3dView) fail("Tags label the model, so they go in a plan, a section or a locked 3D view.", [command.ownerId]);
+        checkOn3dView(reader, owner, command.itemId, command.shape, command.dim, command.tag);
         if (command.lengthLabel && (command.shape !== "text" || command.text !== lengthLabelText(command.lengthLabel))) fail("A measured note needs its matching caption.", [command.itemId]);
         if (command.dim && command.shape !== "dimension") fail("Only a dimension takes a dimension spec.", [command.itemId]);
         if (command.tag && command.shape !== "tag") fail("Only a tag takes a tag spec.", [command.itemId]);
@@ -2446,6 +2504,10 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (!item.note) checkPoints(item.shape, points, text, item.id, dim, tag);
         if (command.callout || command.points) checkCallout(reader, item.shape, callout, item.ownerId, item.id, points);
         if (command.dim || command.tag) checkReferences(reader, item.ownerId, item.id, command.dim, command.tag);
+        if (command.dim || command.tag) {
+          const itemOwner = reader.find(item.ownerId);
+          if (itemOwner) checkOn3dView(reader, itemOwner, item.id, item.shape, command.dim ?? item.dim, command.tag);
+        }
         checkTagStored(item.id, command.tag);
         refuseUngatedCallouts(item.id, command.category);
         const { detailGroup: _group, ...kept } = item;
@@ -2481,7 +2543,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         for (const it of sources) refuseUngatedCallouts(it.id, it.category);
         const fromOwner = sources[0]?.ownerId;
         if (sources.some((it) => it.ownerId !== fromOwner)) fail("Copy items from one sheet or view at a time.", command.itemIds);
-        const newId = (old: string) => `${command.idPrefix}-${old}`.slice(0, 200);
+        const fromView = fromOwner ? reader.find(fromOwner) : undefined;
+        if (fromView?.kind === "view" && fromView.viewType === "three_d") fail("Notes, tags and dimensions on a 3D view are placed for its camera, so they don't copy to another drawing. Add them in the other view; to repeat the whole view with them, duplicate the view.", command.itemIds, "wrong_kind");
+        const newId = (old: string) => derivedId(`${command.idPrefix}-${old}`);
         const copied = new Set(sources.map((it) => it.id as string));
         const d = command.offset ?? { x: 0, y: 0 };
         const shift = (p: Vec2) => roundVec({ x: p.x + d.x, y: p.y + d.y });
@@ -2503,7 +2567,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             ...(tag ? { tag } : {}),
             ...(it.dim ? { dim: { ...it.dim, ...(refs ? { refs } : {}) } } : {}),
             ...(note ? { note } : {}),
-            ...(detailGroup ? { detailGroup: `${command.idPrefix}-${detailGroup}`.slice(0, 120) } : {}),
+            ...(detailGroup ? { detailGroup: derivedId(`${command.idPrefix}-${detailGroup}`, DETAIL_GROUP_MAX_LENGTH) } : {}),
             partition: target.partition,
           });
         }

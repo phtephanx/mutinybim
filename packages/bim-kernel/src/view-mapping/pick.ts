@@ -1,5 +1,6 @@
 import type { Rect } from "../crop";
-import { otherLevelElementsInRange, planViewRangeExcludes, viewCropAndWindow } from "../drawing/views";
+import { ceilingsOfSpace } from "../ceilings/ceiling-index";
+import { ceilingSectionCuts, otherLevelElementsInRange, planViewRangeExcludes, viewCropAndWindow } from "../drawing/views";
 import { planGraphicsContext, planGraphicsOf } from "../drawing/plan-graphics";
 import { resolveViewProps } from "../documents";
 import { columnVerticalSpan } from "../placement/top-tie";
@@ -36,7 +37,7 @@ import { kindRowOf } from "../kinds/rows";
 /** Kinds a person can select in a drawing (annotations belong to the drafting tools). */
 const PICKABLE = new Set<BimElement["kind"]>(["run_segment", "run_fitting", "part", "wall", "column", "beam", "component", "opening", "room", "space", "zone", "ceiling", "grid"]);
 /** Drawn only in plans (a section draws their cut through solids, which these don't have). */
-const PLAN_ONLY = new Set<BimElement["kind"]>(["opening", "room", "space", "zone", "ceiling", "grid"]);
+const PLAN_ONLY = new Set<BimElement["kind"]>(["opening", "room", "space", "zone", "grid"]);
 /** Picked only when nothing else is under the pointer (they cover whole rooms, zones, and floors). */
 const BACKGROUND = new Set<BimElement["kind"]>(["room", "space", "zone", "ceiling", "grid"]);
 /** Changes to these never change what a drawing can pick. */
@@ -63,6 +64,8 @@ export interface Footprint {
   readonly poly: readonly Vec2[];
   /** Cutout polygons inside `poly` (e.g. stairwell holes in a ceiling) excluded from interior hits. */
   readonly holes?: ReadonlyArray<readonly Vec2[]>;
+  /** Horizontal section cuts at one elevation. Gaps between spans remain empty. */
+  readonly cuts?: readonly { readonly a: Vec2; readonly b: Vec2 }[];
   /** A straight run's centreline and half-width; picks by distance to the line. */
   readonly strip: { readonly a: Vec2; readonly b: Vec2; readonly half: number } | null;
   readonly min: Vec2;
@@ -300,6 +303,11 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
       );
     }
     case "ceiling": {
+      if (section) {
+        const cuts = ceilingSectionCuts(b.model, b.view, el, mapping.look);
+        if (!cuts.length) return null;
+        return { ...make(cuts.flatMap(({ a, b }) => [a, b]), 0, 0, null, false), cuts };
+      }
       if (b.view.viewType !== "ceiling_plan" || el.outline.length < 3) return null;
       const z = (b.levelZ.get(el.levelId) ?? mapping.floorMm) + (el.heightMm ?? 2700);
       const pts = el.outline.map((q) => at(q.x, q.y, z));
@@ -400,7 +408,7 @@ function shownFilter(model: ModelState, view: ViewElement): (el: BimElement) => 
       if (el.bounds?.kind !== "outline" || el.bounds.outline.length < 3) return false;
       if (level && el.bounds.levelId !== level.id) return false;
       if (String(el.purpose).startsWith("civil.") && !isSiteOrCivilPlan) return false;
-    } else if (el.kind === "ceiling") {
+    } else if (el.kind === "ceiling" && view.viewType !== "section") {
       if (view.viewType !== "ceiling_plan") return false;
       if (level && el.levelId !== level.id) return false;
     } else if (names && !names.has((el.partition ?? DEFAULT_PARTITION).level) && !reached?.has(el.id)) {
@@ -515,6 +523,10 @@ export function buildViewPickIndex(model: ModelState, view: ViewElement, previou
       const withLegs = new Set(changed);
       const roomToSpaces = previous.roomToSpaces;
       for (const id of changed) {
+        if (view.viewType === "section") {
+          const host = model.elements[id] ?? previous.model.elements[id];
+          if (host?.kind === "space") for (const c of ceilingsOfSpace(model.elements, host.id)) withLegs.add(c.id);
+        }
         const depSpaces = roomToSpaces.get(id);
         if (depSpaces) for (const sid of depSpaces) withLegs.add(sid);
         for (const el of [model.elements[id], previous.model.elements[id]]) {
@@ -589,6 +601,7 @@ function insidePoly(p: Vec2, poly: readonly Vec2[]): boolean {
 
 /** Distance from a drawing point to the footprint (0 inside, excluding any interior cutout holes). */
 export function footprintDistance(f: Footprint, p: Vec2): number {
+  if (f.cuts) return Math.min(...f.cuts.map(({ a, b }) => distToSegment(p, a, b)));
   if (f.strip) return Math.max(0, distToSegment(p, f.strip.a, f.strip.b) - f.strip.half);
   if (insidePoly(p, f.poly)) {
     const hole = f.holes?.find((h) => insidePoly(p, h));
@@ -647,6 +660,7 @@ function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
 
 function touchesRect(f: Footprint, r: Rect): boolean {
   if (!(f.max.x >= r.min.x && f.min.x <= r.max.x && f.max.y >= r.min.y && f.min.y <= r.max.y)) return false;
+  if (f.cuts) return f.cuts.some(({ a, b }) => a.x <= r.max.x && b.x >= r.min.x);
   const inR = (q: Vec2) => q.x >= r.min.x && q.x <= r.max.x && q.y >= r.min.y && q.y <= r.max.y;
   if (f.poly.some(inR)) return true;
   const corners = [r.min, { x: r.max.x, y: r.min.y }, r.max, { x: r.min.x, y: r.max.y }];

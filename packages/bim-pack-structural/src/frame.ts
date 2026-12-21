@@ -2,7 +2,7 @@ import { elementsOfKind, kindsWrittenSince, paramValue } from "@permitzip/bim-ke
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
 import type { BimElement, ElementId, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, qty, type Quantity } from "@permitzip/bim-units";
-import { memberSectionById, type MemberSection } from "./sections";
+import { memberSectionById, sectionById, type MemberSection } from "./sections";
 import { withFlangeWidth } from "./sections-precast";
 
 /**
@@ -22,6 +22,8 @@ export const STRUCT_KEYS = {
   section: "struct.section",
   /** A double tee's flange width, mm, where it isn't its section's nominal width. */
   flangeWidth: "struct.flange_width",
+  /** A precast beam's blockouts: compact JSON in mm on the beam itself (`blockouts.ts`). */
+  blockouts: "struct.blockouts",
   elasticModulus: "struct.elastic_modulus",
   occupancy: "struct.occupancy",
   /** The baseline Structural set's operating weight (bim-library parameter-sets.ts), stored on the part as `weight` in pounds. */
@@ -142,11 +144,19 @@ const textValue = (el: { readonly values?: Readonly<Record<string, unknown>> }, 
   return typeof v === "string" && v.trim() ? v.trim() : null;
 };
 
-/** A text value on the element, else on its element type (`typeId`): a shared section. */
-const typedText = (elements: Elements, el: BimElement, key: string): string | null => {
-  const v = elementTypeValue(elements, el, key);
-  return typeof v === "string" && v.trim() ? v.trim() : null;
-};
+/** An explicit section wins even when unknown. Only an absent or blank value permits a legacy beam name. */
+export function sectionNameOf(elements: Elements, el: BimElement): string | null {
+  const value = elementTypeValue(elements, el, STRUCT_KEYS.section);
+  // Stored values can be any scalar, even though new section choices must be text.
+  if (value !== undefined && typeof value !== "string") return null;
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (el.kind !== "beam") return null;
+  const label = el.sectionName?.trim() || null;
+  // On a plain rectangular beam a free label does not select a steel profile.
+  // Classified steel and validated outlines can retain their legacy section names.
+  if (label && !el.sectionOutline && el.classId !== "struct.beam_steel" && sectionById(label)) return null;
+  return label;
+}
 
 const nameOf = (el: BimElement & { readonly values?: Readonly<Record<string, unknown>> }, fallback: string) => textValue(el, "mark") ?? fallback;
 
@@ -230,7 +240,7 @@ function read(elements: Elements): Frame {
       unplaced.push(b.id);
       continue;
     }
-    const sectionName = typedText(elements, b, STRUCT_KEYS.section) ?? b.sectionName;
+    const sectionName = sectionNameOf(elements, b) ?? "";
     const rawE = elementTypeValue(elements, b, STRUCT_KEYS.elasticModulus);
     const elasticModulus = typeof rawE === "number" && Number.isFinite(rawE) && rawE > 0 ? qty("stress", rawE, "ksi") : null;
     beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: sectionAt(memberSectionById(sectionName), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)), elasticModulus });
@@ -242,7 +252,7 @@ function read(elements: Elements): Frame {
       unplaced.push(c.id);
       continue;
     }
-    const sectionName = typedText(elements, c, STRUCT_KEYS.section) ?? "";
+    const sectionName = sectionNameOf(elements, c) ?? "";
     columns.push({ ...column, sectionName, section: memberSectionById(sectionName) });
   }
 

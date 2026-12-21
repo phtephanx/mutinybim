@@ -11,7 +11,7 @@
  * Fails on round 8b's code: there was no import command, no server path to
  * land one and no proposal owner.
  */
-import { DEFAULT_SETTINGS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, IMPORT_SERVER_ONLY_REFUSAL, asRevision, executeCommand, gatedRecordFeatures, type Actor, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, IMPORT_SERVER_ONLY_REFUSAL, asRevision, executeCommand, gatedRecordFeatures, hostVoidsOf, type Actor, type ModelState } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost, PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
 import { runScript, sliceModel } from "@permitzip/bim-script";
@@ -229,12 +229,17 @@ it.each([
   const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
   const wall = result.report.objectEvidence?.rows.find((item) => item.sourceId === wallGuid);
   if (variant === "unread-placement" || variant === "unfilled-void") {
-    // A 900 × 1,200 mm cut is too large to omit. No solid wall may land without its door.
+    // An unreadable door leaves a cut too large to omit. Removing only the fill link
+    // leaves both the empty cut and a door inferred at that same spot (#859).
     const cut = variant === "unread-placement" ? "unplaced" : "empty";
     expect(ordinary.products.find((p) => p.sourceId === wallGuid)?.features).toMatchObject([{ kind: cut }]);
     expect(result.status).toBe("nothing");
     expect(await host.registry.list("site-1")).toHaveLength(0);
-    expect(wall).toMatchObject({ outcome: "linked", reason: expect.stringContaining("would come in solid") });
+    expect(wall).toMatchObject({
+      outcome: "linked",
+      reason: variant === "unread-placement" ? expect.stringContaining("would come in solid")
+        : "an opening with nothing in it overlaps another opening in it, and a wall here keeps its openings apart",
+    });
     expect(row).toMatchObject({ outcome: "linked", reason: expect.stringContaining(variant === "unread-placement" ? "placement that is missing" : "wall it is in stays") });
     return;
   }
@@ -265,6 +270,35 @@ it.each([
     expect.objectContaining({ label: "Bottom elevation", outcome: unreadGeometry ? "unread" : "preserved", sourceValue: unreadGeometry ? null : mm(variant === "raised-bottom" ? 75 : bottom), branchValue: mm(variant === "raised-bottom" ? 75 : bottom) }),
     expect.objectContaining({ label: "Width axis in plan", outcome: axisUnread ? "unread" : variant === "rotated-body" ? "changed" : "preserved", sourceValue: axisUnread ? null : deg(variant === "rotated-body" ? 45 : nativeAngle), branchValue: deg(nativeAngle) }),
   ]);
+});
+
+it("lands a genuinely empty through-opening as one cut on the proposal wall", async () => {
+  const native = twoLevels("empty-opening");
+  native.ok({ type: "create_element", elementId: "w1", levelId: "L1", kind: "wall", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  native.ok({ type: "create_hosted", elementId: "pass", kind: "opening", openingType: "opening", mark: "O-1", hostId: "w1", s: 1500, side: 1, size: { widthMm: 900, heightMm: 1200 }, values: { "opening.sill_mm": 450 } });
+  const exported = exportIfc({ model: native.head, project: { id: "empty-opening", name: "Synthetic opening" }, timeStamp: "2026-11-25T00:00:00" });
+  const source = readIfcSource(exported.text, { sourceId: "ver-opening", label: "Synthetic opening", disciplines: ["architecture"], collectObjectEvidence: true });
+  const host = await InMemoryBranchHost.start(main());
+  const before = await host.main.store.head();
+  const result = await landImportOnBranch(depsFor(host), { main: before, source, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: empty opening", actor: rao });
+  if (result.status !== "done") throw new Error("expected a proposal");
+  expect(await host.main.store.head()).toEqual(before);
+  const wall = result.report.objectEvidence?.rows.find((item) => item.sourceId === exported.report.globalIds.w1);
+  if (wall?.outcome !== "converted") throw new Error("expected a converted wall");
+  const branch = await host.open(result.branch.modelId);
+  const head = await branch?.store.head();
+  if (!head) throw new Error("expected a landed branch");
+  const cuts = hostVoidsOf(head.elements, wall.elementId);
+  expect(cuts).toHaveLength(1);
+  const [cut] = cuts;
+  if (!cut) throw new Error("missing wall cut");
+  expect(head.elements[cut.elementId]).toMatchObject({
+    kind: "opening", openingType: "opening", hostId: wall.elementId,
+    provenance: { ifcGlobalId: exported.report.globalIds.pass },
+  });
+  const xs = cut.profile.map((p) => p.x);
+  const ys = cut.profile.map((p) => p.y);
+  expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]).toEqual([1050, 1950, 450, 1650]);
 });
 
 describe("i9-import-is-server-only", () => {

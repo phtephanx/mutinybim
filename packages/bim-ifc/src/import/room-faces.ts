@@ -1,5 +1,5 @@
 import type { ImportExtrusion, ImportPoint } from "@permitzip/bim-kernel";
-import type { MeshFace } from "./mesh-faces";
+import { BODY_OF, type MeshFace } from "./mesh-faces";
 
 /**
  * A room's faces (a faceted brep, a surface model or a face set), checked against the prism read from them, and when
@@ -203,7 +203,8 @@ export function roomPrismProblem(faces: readonly MeshFace[] | string, prism: Imp
  * shape is right).
  */
 export function roomFacesWhy(faces: readonly MeshFace[] | string, fitted: string): string {
-  if (typeof faces === "string") return `faces that couldn't be read as one solid (${faces})`;
+  // Over a reader's limit: the count and the limit are the reason, since the faces may well be one prism.
+  if (typeof faces === "string") return faces.startsWith(BODY_OF) ? faces : `faces that couldn't be read as one solid (${faces})`;
   const seen = new Set<string>();
   for (const f of faces) {
     const k = f.loops.flat().map(keyOf).sort().join(";");
@@ -239,5 +240,6 @@ export function roomFacesWhy(faces: readonly MeshFace[] | string, fitted: string
   if (heights.length > 2) return "faces with a ceiling or floor at more than one height";
   // Closed and otherwise a prism: what still blocks it is faces that don't all face the same way.
   if (!windsOneWay(edges)) return WOUND_BOTH_WAYS;
+  if (fitted.startsWith(BODY_OF)) return fitted;
   return `faces that aren't one upright prism (${fitted || "not read as one"})`;
 }

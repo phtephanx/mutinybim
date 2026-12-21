@@ -387,5 +387,68 @@ describe("extensible 5D costing, bid leveling, pricing integrity lint & pinned c
       unitRate: usd(9_000),
       amount: usd(27_000),
     });
+    // Its $270 for 3 walls isn't the low bid for 5; between the two whole bids, A is.
+    expect(line.lowestSourceId).toBe("bid-a");
+    expect(line.spread).toEqual(usd(17_000));
+  });
+
+  describe("a bid for part of a code", () => {
+    const reader = "org-reader";
+    const system = "firm:test_bid_codes";
+    const prov = { ownedBy: { party: reader }, source: "bids", date: "2026-12-01" };
+    const walls = ["W-11", "W-12", "W-13", "W-14", "W-15"];
+    const mixedWalls = () => {
+      const base = threeOffices();
+      let m: typeof base = { ...base, elements: { ...base.elements, "t-2hr": typeRecord("t-2hr", "2-Hr Partition") } };
+      m = commit(m, { type: "set_element_type", elementIds: ["W-14", "W-15"], typeId: "t-2hr" });
+      return commit(m, { type: "set_classification", elementIds: walls, system, code: "PART-01" });
+    };
+    const rate = (minor: number, extra: Partial<CostRate> = {}): CostRate => ({
+      classification: { system, code: "PART-01" }, measure: "qto.count", per: "ea", unitRate: usd(minor), provenance: prov, ...extra,
+    });
+    const whole = makeSource("whole", "Whole", [rate(10_000)]);
+    // Dearer per wall, but $450 for three walls is less than $500 for five.
+    const part = makeSource("part", "Part", [rate(15_000, { typeId: "t-1hr" })]);
+
+    it.each([["whole", "part"], ["part", "whole"]])("is a gap and never the low bid, comparing %s then %s", (first, second) => {
+      const result = compareCostSources(mixedWalls(), [first, second], reader, { sources: [whole, part] });
+      expect(result.lines).toHaveLength(1);
+      expect(result.lines[0]).toMatchObject({ quantity: 5, lowestSourceId: null, spread: null, missingInSources: [] });
+      expect(result.lines[0]!.bySource["part"]).toMatchObject({ quantity: 3, amount: usd(45_000) });
+      expect(result.scopeGaps).toEqual([{ system, code: "PART-01", stageId: null, missingInSources: [], partialInSources: ["part"] }]);
+      const column = (id: string) => result.sources.find((s) => s.sourceId === id);
+      expect(column("part")).toMatchObject({ missingScopeCodes: [], partialScopeCodes: [`${system}:PART-01`] });
+      expect(column("whole")).toMatchObject({ missingScopeCodes: [], partialScopeCodes: [] });
+    });
+
+    it("keeps the model's quantity when every bid prices the same part", () => {
+      const alsoPart = makeSource("also-part", "Also part", [rate(12_000, { typeId: "t-1hr" })]);
+      const result = compareCostSources(mixedWalls(), ["part", "also-part"], reader, { sources: [part, alsoPart] });
+      expect(result.lines[0]).toMatchObject({ quantity: 5, lowestSourceId: null, spread: null });
+      expect(result.scopeGaps[0]?.partialInSources).toEqual(["also-part", "part"]);
+    });
+
+    it("flags a class price book that rates only one type", () => {
+      const byClass = makeSource("by-class", "By class", [{ classId: "arch.wall", measure: "qto.count", per: "ea", unitRate: usd(10_000), provenance: prov }]);
+      const oneType = makeSource("one-type", "One type", [{ classId: "arch.wall", typeId: "t-2hr", measure: "qto.count", per: "ea", unitRate: usd(20_000), provenance: prov }]);
+      const result = compareCostSources(mixedWalls(), ["by-class", "one-type"], reader, { sources: [byClass, oneType] });
+      const row = result.lines.find((l) => l.code === "arch.wall");
+      expect(row).toMatchObject({ lowestSourceId: null });
+      expect(row!.bySource["one-type"]!.quantity).toBe(2);
+      expect(result.scopeGaps.find((g) => g.code === "arch.wall")?.partialInSources).toEqual(["one-type"]);
+    });
+
+    it("still ranks whole bids priced in different units or by type", () => {
+      const perFoot = makeSource("per-foot", "Per foot", [rate(1_000, { measure: "qto.length", per: "ft" })]);
+      const perMetre = makeSource("per-metre", "Per metre", [
+        rate(3_000, { measure: "qto.length", per: "m", typeId: "t-1hr" }),
+        rate(3_100, { measure: "qto.length", per: "m", typeId: "t-2hr" }),
+      ]);
+      const result = compareCostSources(mixedWalls(), ["per-foot", "per-metre"], reader, { sources: [perFoot, perMetre] });
+      expect(result.lines).toHaveLength(1);
+      expect(result.lines[0]!.lowestSourceId).toBe("per-metre");
+      expect(result.lines[0]!.spread!.minor).toBeGreaterThan(0);
+      expect(result.scopeGaps).toEqual([]);
+    });
   });
 });

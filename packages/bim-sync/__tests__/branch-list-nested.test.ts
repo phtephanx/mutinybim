@@ -60,6 +60,18 @@ describe("a branch of a branch is listed and addressable", () => {
     expect(await listOf(service, caller(id => id !== unified.branchId))).toEqual([]);
   });
 
+  it("does not copy an unreadable destination into a directly shared child after its parent merged", async () => {
+    const { registry, unified, plumbing } = await unifiedSet();
+    const child = await registry.createChild({ parent: plumbing, name: "Fixtures", baseRevision: 6, createdBy: "u-avery" });
+    registry.markMerged(plumbing.modelId);
+    const rebase = jest.fn(async (): Promise<never> => { throw new Error("Cannot read or rebase onto a private copy."); });
+    const service = new BranchService({ modelId: child.modelId, registry, history, branch: child, rebase, rebaseReparents: true });
+    const reply = await service.handle({ type: "branch_rebase", requestId: "r1" },
+      { actorId: "u-avery", canWrite: true, lineage: caller(id => id !== unified.branchId) });
+    expect(rebase).not.toHaveBeenCalled();
+    expect(reply).toMatchObject({ type: "request_refused", reason: expect.stringContaining("shared only") });
+  });
+
   it("requires both peers to support nested branches before returning child lineages", async () => {
     const { service } = await unifiedSet();
     const legacy = await unifiedSet(false);

@@ -10,7 +10,7 @@ import { proposalReview } from '../src/contracts/bim/merge/model'
 import { BranchBanner } from '../src/editor/branches/BranchBanner'
 import { BranchHeader } from '../src/editor/branches/BranchHeader'
 import { BranchPicker, branchStatusWords } from '../src/editor/branches/BranchPicker'
-import { MERGE_PROPOSED_WORDS, pendingProposalsByBranch } from '../src/editor/branches/useBranchProposals'
+import { MERGE_PROPOSED_WORDS, pendingProposalsByBranch, proposalWords, pullProposalsByBranch } from '../src/editor/branches/useBranchProposals'
 import { useBranches, type BranchChannel } from '../src/editor/branches/useBranches'
 
 /**
@@ -334,4 +334,19 @@ describe('branch list ownership and live state', () => {
       onOpen={() => {}} onNewBranch={() => {}} onRetry={() => {}} cantStartReason={null} />)
     expect(screen.getByRole('button', { name: /Branch: Single loop study/ })).not.toHaveAccessibleName(/awaiting approval/)
   })
+})
+
+test('the branch badge links to the stable discussion and never calls a blocked request ready', () => {
+  const open = { branchId: 'east', id: 'discussion', number: 7, status: 'open' as const, blockers: [], reviewers: [] }
+  const badges = pullProposalsByBranch([
+    open,
+    { ...open, branchId: 'west', number: 8, blockers: ['Review changed'] },
+    { ...open, branchId: 'study', number: 9, status: 'draft' },
+    { ...open, branchId: 'archived', status: 'closed' },
+  ])
+  expect(badges.get('east')?.id).toBe('discussion')
+  expect(proposalWords(badges.get('east'))).toBe('#7 · Ready to merge')
+  expect(proposalWords(badges.get('west'))).toBe('Open pull request #8')
+  expect(proposalWords(badges.get('study'))).toBe('Draft #9')
+  expect(badges.has('archived')).toBe(false)
 })

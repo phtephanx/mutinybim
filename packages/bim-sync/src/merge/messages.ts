@@ -44,6 +44,8 @@ export interface PreviewPart extends MergePart {
 }
 
 export interface MergePreview {
+  /** Hosted proposals pin the nested destination as well as both revisions. Absent for Main. */
+  readonly targetId?: string;
   readonly branchId: string;
   readonly branchName: string;
   readonly baseRevision: number;

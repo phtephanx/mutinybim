@@ -3,12 +3,11 @@
 import { z } from "zod";
 import { defineCalc, type CalcIssue, type CalcStep, type CalcValue } from "@permitzip/bim-calc";
 import { siteOf, spacesOfZone, zonesServedBy, type ElementId } from "@permitzip/bim-kernel";
-import { convert, to } from "@permitzip/bim-units";
+import { convert } from "@permitzip/bim-units";
 import {
   evaluateAnalyticalDesignDaySpaces,
   extractThermalEnvelopeAndAssumptions,
 } from "@permitzip/bim-pack-thermal";
-import { registeredVentilationReader } from "./ventilation/kernel-seam";
 
 function round2(v: number): number {
   const r = Math.round(v * 100) / 100;
@@ -81,7 +80,7 @@ const input = z.object({
 
 export const thermalDesignDayLoadsCalc = defineCalc({
   id: "mech.thermal_design_day_loads",
-  version: "1.0.0",
+  version: "1.0.1",
   domain: "mechanical",
   title: "Design-day HVAC heating & cooling loads (ASHRAE heat-balance reference)",
   summary:
@@ -97,7 +96,6 @@ export const thermalDesignDayLoadsCalc = defineCalc({
     }
     const site = siteOf(model);
     const allConds = site.designConditions ?? [];
-    const ventReader = registeredVentilationReader();
 
     let allowedIds: Set<string> | null = null;
     if (args.space_ids && args.space_ids.length > 0) {
@@ -123,13 +121,8 @@ export const thermalDesignDayLoadsCalc = defineCalc({
       ...(args.indoor_rh_pct !== undefined ? { indoorRelativeHumidity: args.indoor_rh_pct / 100 } : {}),
       ...(args.supply_delta_t_f !== undefined ? { supplyAirDeltaTC: (args.supply_delta_t_f * 5) / 9 } : {}),
       ...(args.infiltration_ach !== undefined ? { infiltrationAch: args.infiltration_ach } : {}),
-      outdoorAirM3PerSForSpace: (spaceId) => {
-        const sv = ventReader?.space(model.elements, spaceId);
-        const gov = sv ? sv.standards[sv.governing.standard] : null;
-        return gov?.voz !== null && gov?.voz !== undefined
-          ? convert(Math.max(0, to(gov.voz, "cfm")), "cfm", "m3/s")
-          : undefined;
-      },
+      // Design outdoor air is the evaluator's default: the governing ventilation result (Voz) from the
+      // registered outdoor-air reader, the same figure the EnergyPlus export writes for each zone.
     });
 
     const boundariesBySpace = new Map(evaluated.boundaries.spaces.map((s) => [s.spaceId, s]));
@@ -239,15 +232,21 @@ const envelopeSummaryInput = z.object({
   unit_id: z.string().min(1).optional().describe("Restrict summary to spaces served by a mechanical unit."),
   indoor_cooling_f: z.number().optional().describe("Default indoor cooling setpoint (°F). Defaults to 75 °F."),
   indoor_heating_f: z.number().optional().describe("Default indoor heating setpoint (°F). Defaults to 70 °F."),
+  code_basis: z.enum(["ashrae_90_1_2019", "iecc_2021"]).optional().describe("Code the compliance column checks against. Defaults to ASHRAE 90.1-2019; iecc_2021 uses IECC 2021 Tables C402.1.4 and C402.4."),
+  occupancy: z.enum(["group_r", "all_other"]).optional().describe("IECC column: residential Group R or all other occupancies (default all_other)."),
+  climate_zone: z.string().min(1).optional().describe("Check against this climate zone instead of the site's (reported as an override)."),
+  framed_wall_class: z.enum(["metal_building", "metal_framed", "wood_framed_and_other"]).optional().describe("IECC wall row for walls that are not mass walls (default wood_framed_and_other)."),
+  roof_class: z.enum(["insulation_above_deck", "metal_building", "attic_and_other"]).optional().describe("IECC roof row (default insulation_above_deck)."),
+  daylight_responsive_controls: z.boolean().optional().describe("The building has daylight-responsive controls (IECC C402.4.1.1: 40 % WWR in climate zones 0 to 6)."),
 });
 
 export const buildingEnvelopeSummaryCalc = defineCalc({
   id: "mech.building_envelope_summary",
-  version: "1.0.0",
+  version: "1.1.0",
   domain: "mechanical",
-  title: "Building envelope & HVAC load basis summary (ASHRAE 90.1 / 183 + EnergyPlus 26.1)",
+  title: "Building envelope & HVAC load basis summary (ASHRAE 90.1 / IECC 2021 + EnergyPlus 26.1)",
   summary:
-    "Extracts the complete EnergyPlus 26.1-synced building envelope assembly schedule (walls, roofs, slabs, windows, doors, U-factor, R-eff, SHGC, ASHRAE 90.1-2019 Climate Zone prescriptive checks), cardinal orientation WWR breakdown, and per-space internal load/infiltration/ventilation assumptions.",
+    "Extracts the complete EnergyPlus 26.1-synced building envelope assembly schedule (walls, roofs, slabs, windows, doors, U-factor, R-eff, SHGC, prescriptive checks against ASHRAE 90.1-2019 or IECC 2021 C402 by climate zone), cardinal orientation WWR breakdown, and per-space internal load/infiltration/ventilation assumptions. Reports the climate zone's source and warns when it is estimated or assumed.",
   codeFamily: null,
   needsModel: true,
   input: envelopeSummaryInput,
@@ -269,7 +268,14 @@ export const buildingEnvelopeSummaryCalc = defineCalc({
       ...(spaceIds ? { spaceIds } : {}),
       ...(args.indoor_cooling_f !== undefined ? { coolingSetpointC: ((args.indoor_cooling_f - 32) * 5) / 9 } : {}),
       ...(args.indoor_heating_f !== undefined ? { heatingSetpointC: ((args.indoor_heating_f - 32) * 5) / 9 } : {}),
+      ...(args.code_basis !== undefined ? { codeBasis: args.code_basis } : {}),
+      ...(args.occupancy !== undefined ? { occupancy: args.occupancy } : {}),
+      ...(args.climate_zone !== undefined ? { climateZone: args.climate_zone } : {}),
+      ...(args.framed_wall_class !== undefined ? { framedWallClass: args.framed_wall_class } : {}),
+      ...(args.roof_class !== undefined ? { roofClass: args.roof_class } : {}),
+      ...(args.daylight_responsive_controls !== undefined ? { daylightResponsiveControls: args.daylight_responsive_controls } : {}),
     });
+    const basis = report.simulationBasis.codeLimits;
 
     const values: CalcValue[] = [
       { key: "gross_ext_wall_ft2", label: "Gross exterior wall area", value: report.totals.grossExteriorWallFt2, unit: "ft2", cite: [] },
@@ -283,22 +289,35 @@ export const buildingEnvelopeSummaryCalc = defineCalc({
 
     const steps: CalcStep[] = report.assemblies.map((a) => ({
       label: `${a.category}: ${a.assemblyName}`,
-      detail: `${Math.round(a.grossAreaFt2)} ft² gross (${Math.round(a.netAreaFt2)} ft² net), U=${a.uValueIp.toFixed(3)}, R-${a.rValueIp.toFixed(1)}${a.shgc !== undefined ? `, SHGC=${a.shgc.toFixed(2)}` : ""} [${a.epConstructionName}] — ${a.compliance} (${a.ashrae901Limit})`,
+      detail: `${Math.round(a.grossAreaFt2)} ft² gross (${Math.round(a.netAreaFt2)} ft² net), U=${a.uValueIp.toFixed(3)}, R-${a.rValueIp.toFixed(1)}${a.shgc !== undefined ? `, SHGC=${a.shgc.toFixed(2)}` : ""} [${a.epConstructionName}] — ${a.compliance} (${a.codeLimit}, ${basis.label})`,
       cite: [],
     }));
 
     const issues: CalcIssue[] = [];
+    if (report.simulationBasis.climateZoneWarning) {
+      issues.push({ severity: "warning", message: report.simulationBasis.climateZoneWarning, cite: [] });
+    }
+    if (report.compiled.defaultDesignDays) {
+      issues.push({
+        severity: "warning",
+        message: `The site has no design conditions: loads use the generic design days (winter -10 °C / 14 °F), not climate zone ${report.simulationBasis.climateZone}. Add site.designConditions before trusting heating or cooling loads.`,
+        cite: [],
+      });
+    }
+    for (const w of report.warnings) {
+      if (w.startsWith("IECC 2021") || w.startsWith("ASHRAE 90.1 has no row")) issues.push({ severity: "warning", message: w, cite: [] });
+    }
     if (!report.totals.wwrCompliant) {
       issues.push({
         severity: "warning",
-        message: `Overall vertical fenestration WWR (${report.totals.overallWwrPct.toFixed(1)}%) exceeds ASHRAE 90.1-2019 prescriptive 40% limit.`,
+        message: `Overall vertical fenestration WWR (${report.totals.overallWwrPct.toFixed(1)}%) exceeds the ${basis.label} prescriptive ${report.totals.maxWwrPct}% limit (${basis.clauses.wwr}).`,
         cite: [],
       });
     }
     if (report.totals.exceedsCount > 0) {
       issues.push({
         severity: "warning",
-        message: `${report.totals.exceedsCount} envelope assembly row(s) exceed ASHRAE 90.1-2019 Climate Zone ${report.simulationBasis.climateZone} prescriptive limits.`,
+        message: `${report.totals.exceedsCount} envelope assembly row(s) exceed ${basis.label} Climate Zone ${report.simulationBasis.climateZone} prescriptive limits.`,
         cite: [],
       });
     }

@@ -1,6 +1,7 @@
 export * from "./adapters";
 export * from "./codes";
 export * from "./dimension";
+export * from "./duration-text";
 export * from "./errors";
 export * from "./format";
 export * from "./kinds";

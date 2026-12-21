@@ -35,6 +35,35 @@ describe('camera placement gate', () => {
     expect(placing.inFlight).toBe(false)
   })
 
+  it('a cancelled saved-view download cannot block remembering the new 3D camera', () => {
+    const placing = new CameraPlacement()
+    const saved = placing.startView()
+    expect(placing.inFlight).toBe(true)
+    saved.cancel()
+    expect(saved.cancelled).toBe(true)
+    const model = placing.startView()
+    model.beginMove()
+    model.finish()
+    expect(placing.inFlight).toBe(false)
+
+    // A late download finishing must not release a different view.
+    const next = placing.startView()
+    saved.finish()
+    expect(placing.inFlight).toBe(true)
+    next.finish()
+  })
+
+  it('a cancelled move still blocks camera memory until its last viewer call settles', () => {
+    const placing = new CameraPlacement()
+    const saved = placing.startView()
+    saved.beginMove()
+    saved.cancel()
+    expect(saved.cancelled).toBe(true)
+    expect(placing.inFlight).toBe(true)
+    saved.finish()
+    expect(placing.inFlight).toBe(false)
+  })
+
   it('finishing an unknown token changes nothing', () => {
     const placing = new CameraPlacement()
     placing.start()

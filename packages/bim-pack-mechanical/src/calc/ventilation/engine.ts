@@ -16,7 +16,7 @@ import {
   type ZoneStandardVentilation,
   type ZoneVentilation,
 } from "./kernel-seam";
-import { ventilateUnderStandard, type SpaceVentilationOverrides, type VentilationUseRow, type VentilationUseSource } from "./space";
+import { useRowCite, ventilateUnderStandard, type SpaceVentilationOverrides, type VentilationUseRow, type VentilationUseSource } from "./space";
 import { DEFAULT_EZ, resolveGoverningStandard, standardCite, VENTILATION_PACK_VERSION, VENTILATION_STANDARDS } from "./standards";
 
 /**
@@ -73,6 +73,15 @@ export class VentilationEngine implements VentilationReader {
     return new VentilationEngine({ uses: this.uses, governing, overrides: this.overrides }, { kept: this.kept, counter: this.counter });
   }
 
+  /** The library row a space's use reads now, or null when it has none here (no use, another library, or a row that changed since it was pinned). */
+  useRowOf(space: Space): VentilationUseRow | null {
+    if (!space.use || space.use.libraryId !== this.uses.libraryId) return null;
+    const row = this.uses.get(space.use.useId) ?? null;
+    const pinned = pinnedUse(space);
+    if (!row || (pinned?.revision !== undefined && pinned.revision !== row.revision)) return null;
+    return row;
+  }
+
   private fingerprint(space: Space, areaM2: number | null): string {
     const hit = this.fingerprints.get(space);
     if (hit && hit.areaM2 === areaM2) return hit.key;
@@ -102,6 +111,10 @@ export class VentilationEngine implements VentilationReader {
       }
     }
     if (row) inputs.push(`use ${row.name} (${this.uses.libraryId}, revision ${row.revision})`);
+    if (row?.recirculation) {
+      const limit = row.recirculation;
+      inputs.push(`recirculation: ${limit.maxSupplyFraction === 0 ? "none of its air may be recirculated to other rooms" : `at most ${Math.round(limit.maxSupplyFraction * 1000) / 10}% of a supply airstream shared with other rooms may be its air`} (${useRowCite(limit.cite).text})`);
+    }
     if (basis.occupants === null) inputs.push("occupants: none typed and no default density");
     else if (basis.occupantsBasis === "typed") inputs.push(`occupants ${basis.occupants} (typed)`);
     else inputs.push(`occupants ${basis.occupants} from the use's default density${row?.occupantsPer1000Ft2 ? ` of ${row.occupantsPer1000Ft2.value} per 1,000 ft² (${row.occupantsPer1000Ft2.cite.code}${row.occupantsPer1000Ft2.cite.edition ? ` ${row.occupantsPer1000Ft2.cite.edition}` : ""} ${row.occupantsPer1000Ft2.cite.clause})` : ""}`);

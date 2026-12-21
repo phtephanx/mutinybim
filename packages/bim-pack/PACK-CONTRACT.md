@@ -57,6 +57,7 @@ Agent tool names can't hold dots: they are `<pack>_<verb>` (`struct_size_beam`).
 | `kernel.service` | `SERVICE_POINT` | `ServiceRow` | What flows. `adapter` names a network adapter id. Unsupported regimes or connectors are listed only. Optional `routeProfile` selects an open or enclosed rectangular path without a load solver, with optional IFC product hints on `ifc.routeProfile`. |
 | `kernel.network_adapter` | `NETWORK_ADAPTER_POINT` | `{ id, adapter?: TradeAdapter, aggregation?: NetworkAggregation }` | One face or both. `adapter` is the served-from link rules (`source`, `connectors`, `positionsNeeded`, `refusal`, `positionsRefusal`, optional typed `solve(model, ctx)`); its `trade` is the stored link trade its links carry, one of `electrical`, `plumbing`, `mechanical`. `aggregation` is a network the kernel walks and totals for any service: `quantities` (parameter keys that add up), `direction` (`toward_source`, `downstream`, `downward`), `over` (`served_from`, `physical`) and `network(model, { serviceId })` giving roots, children and each node's own quantities; a node id is an element id or `<elementId>@<port>` (a beam's `@start` / `@end`); a child listed under two parents reaches both, and the network's optional `across(child, parent, total)` says what share reaches each (applied after `edgeFactor`; `IncrementalTotals.build` takes several parents per node and honours it). Optional `solve(model, ctx)` gives a looped problem to `solveNetwork` when the item has no link rules. `serviceNetworkTotals(model, serviceId)` totals it (each key summed, `networkTotals`). Adapter ids: the three built-ins, else `<pack>.<name>`; no other bare word is reserved. Built-in adapters are asked first. |
 | `kernel.parameter_set` | `PARAMETER_SET_POINT` | `PackParameterSet` (`{ id, label, parameters: PackParameter[] }`) | Every key `<pack>.<name>`; quantities name a bim-units kind and a unit of it. They join the field registry (`fieldProviderRegistry()` in scope) so the Inspector, schedules, agent tools and IFC export (`ifc`) read them; values live in the element's `values[key]` in the parameter's unit, written with `set_element_values`. |
+| `kernel.section_parameter` | `SECTION_PARAMETER_POINT` | `SectionParameterRow` (`key` of a pack parameter, `label`, `resolve({ kind, classId, value, values, name })` → `{ name, widthMm, depthMm }` or words) | 1.14.0, code only. A parameter that names the cross-section a column or beam is drawn with (`struct.section`). `set_element_values` setting it on a column or beam stores the designation `resolve` returns and redraws the member in the same edit: a column's plan size, a beam's width, depth and (where it shows the section) section name; id, placement, mark, phase and stage stay. Words refuse the value. A cleared value and an element type's value redraw nothing. |
 | `kernel.derived_zone_rule` | `DERIVED_ZONE_RULE_POINT` | `DerivedZoneRuleDef` | `takes` (from a part's clearances) or `derive` (from any host), with `dependsOn` for caching. |
 | `kernel.pipe_material` | `PIPE_MATERIAL_POINT` | `PipeMaterialRow` (`{ id, label, fallback }`) | A pack's pipe material (`civil.rcp`); its label prints in size labels; `fallback` is the built-in material older readers size it as. |
 | `kernel.zone_purpose` | `ZONE_PURPOSE_POINT` | `{ id, label, ifc? }` | Writable by zone commands in a model bound to the pack; `ifc: { entity: "IfcZone" \| "IfcSpatialZone", predefinedType?, objectType? }` is read by the IFC exporter. |
@@ -344,7 +345,8 @@ recognises.
 - `order`: lower runs first (hosts before what they host; default 10);
 - `convert(product, ctx)`: the records the product becomes, or why it stays
   on the linked model. `ctx` (`ImportRuleContext`) gives the class, its
-  recognition fields and options, stable ids, levels and partitions,
+  recognition fields and options, stable ids, levels, partitions,
+  the destination model’s display units for reports (`units`),
   already-converted hosts, what the file joins a connection point to
   (`joinedTo`), the products that share a product's type (`sameType`),
   shared records, mapped property-set values, the provenance every record
@@ -1036,6 +1038,43 @@ own words. Every name is trade-neutral.
   members; `withoutDropped` takes a dropped member off a link and a dropped link's name off the
   parts, and drops a link whose source is dropped (`linksLostWith` gives the reason for the report).
 
+- 1.14.0 (Dec 19 2026), additive: `kernel.section_parameter` (`SECTION_PARAMETER_POINT`). A pack
+  parameter that names a column's or beam's section is authoritative: `set_element_values` setting
+  it asks the row what the section is, stores its designation and redraws the member from it in the
+  same edit (a column's `size`, a beam's `widthMm`, `depthMm` and, where it showed the section,
+  `sectionName`), keeping the member's id, placement, mark, phase and stage; the row's words refuse a
+  section the member can't take. Before, the value changed and the drawn member stayed at the old
+  size. Structural contributes `struct.section` (both catalogues; a precast member takes a precast
+  section, a steel member a wide flange). Element types, create commands and cleared values are as
+  before. No stored record changes shape.
+- 1.14.0 (Dec 19 2026), additive. An element kind's `create` face may declare the values `make`
+  reads that need more than 400 characters: `values: { [key]: { maxLength } }`
+  (`KindCreateValueDef`), `maxLength` a whole number from 1 to `PARAM_TEXT_LONG_MAX` (65,536, the
+  ceiling a part parameter's `maxLength` has). `create_element` and `create_elements` then hold that
+  value to its own `maxLength` instead of 400, and refuse one character over in words; every value a
+  face doesn't declare, every kernel kind's value and every `create_hosted` value still holds 400.
+  A value over 400 characters goes only to a peer advertising `elements:create_long_values`; an older
+  peer is refused in words. Conformance checks each declaration. `architecture.sweep` declares
+  `architecture.sweep_section` `SWEEP_SECTION_MAX_LENGTH` (2,321) long: 128 corners
+  (`SWEEP_SECTION_MAX_CORNERS`) and a repeated first one, each as wide as a corner within 20 m is
+  written at 0.1 mm, so a round section of 96 to 128 corners travels whole. Its legacy
+  `architecture.sweep_path` and `architecture.railing_path` stay at 400 (the `polyline` placement
+  carries a long path). No other add-on kind's create value needs more. No stored record changes.
+- 1.14.0 (Dec 19 2026), additive. `architecture.railing` takes the `polyline` placement too (up to
+  `RAILING_PATH_MAX_POINTS`, 512), beside its `line` placement and `architecture.railing_path`
+  value, which still work for older peers and saved commands; giving the path both ways is refused.
+  A guard along a curved balcony or a rail round a round basin is one railing. A closed loop's
+  length, not the gap between its first corner and its last different one, must reach 100 mm.
+  No stored record changes.
+- 1.14.0 (Dec 19 2026), additive. An element kind's `create` face may list a `polyline` placement
+  (`KIND_CREATE_PLACEMENTS`): `create_element` then hands `make` the plan path as geometry,
+  `{ kind: "polyline", points, closed }`, up to 2000 points rounded to 0.1 mm, no two neighbours the
+  same, a loop's first point not repeated. A path through many points (a swept cornice round a ring of
+  40 corners) no longer travels as text in a value, which holds at most 400 characters. Sent only to a
+  peer advertising `elements:create_polyline`; an older peer is refused in words. `architecture.sweep`
+  takes it (up to `SWEEP_PATH_MAX_POINTS`, 512) beside its `line` placement and
+  `architecture.sweep_path` value, which still work. Clash checks now test an add-on kind's `mesh` body
+  by its `convex` pieces (see the next entry). No stored record changes.
 - 1.14.0 (Dec 18 2026), additive. A line-only kind can supply
   `shape.polyline3d(el, elements)` in project millimetres. Repeat the first point
   to close a path. Return null when unresolved. IFC writes the path as a 3D

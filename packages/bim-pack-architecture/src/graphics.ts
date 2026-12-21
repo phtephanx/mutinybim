@@ -1,4 +1,4 @@
-import { hostLineOf, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
+import { hostLineOf, openingCutOf, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
 import { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
 import { valueOf } from "./values";
 
@@ -113,6 +113,9 @@ interface OpeningFrame {
   readonly face: number;
   readonly width: number;
   readonly mark: string;
+  /** How far the hole reaches past it toward the wall's start (before `a`) and end (past `b`), mm: the frame fills that. */
+  readonly pastA: number;
+  readonly pastB: number;
 }
 
 function frameOf(el: BimElement, elements: Elements): OpeningFrame | null {
@@ -128,7 +131,8 @@ function frameOf(el: BimElement, elements: Elements): OpeningFrame | null {
   const side = resolveDoorSide(el, elements);
   const n = { x: -u.y * side, y: u.x * side };
   const centre = el.position;
-  return { a: add(centre, mul(u, -el.width / 2)), b: add(centre, mul(u, el.width / 2)), centre, u, n, face: line.widthMm / 2, width: el.width, mark: el.mark };
+  const cut = openingCutOf(el, elements);
+  return { a: add(centre, mul(u, -el.width / 2)), b: add(centre, mul(u, el.width / 2)), centre, u, n, face: line.widthMm / 2, width: el.width, mark: el.mark, pastA: cut.start, pastB: cut.end };
 }
 
 /** Build a closed rectangle in opening-local (along `u`, across `n`) coordinates relative to `origin`. */
@@ -251,7 +255,7 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     // White opening mask across wall thickness so wall fill never bleeds into the doorway.
     out.push({
       form: "polyline",
-      points: boxPoly(f.centre, f.u, f.n, -f.width / 2, f.width / 2, -f.face, f.face),
+      points: boxPoly(f.centre, f.u, f.n, -f.width / 2 - f.pastA, f.width / 2 + f.pastB, -f.face, f.face),
       closed: true,
       pen: "none",
       fill: "#ffffff",
@@ -261,14 +265,14 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const jambDepth = Math.max(f.face - 4, 36);
     out.push({
       form: "polyline",
-      points: boxPoly(f.a, f.u, f.n, 0, jamb, -jambDepth, jambDepth),
+      points: boxPoly(f.a, f.u, f.n, -f.pastA, jamb, -jambDepth, jambDepth),
       closed: true,
       pen: "thin",
       fill: "#ffffff",
     });
     out.push({
       form: "polyline",
-      points: boxPoly(f.b, f.u, f.n, -jamb, 0, -jambDepth, jambDepth),
+      points: boxPoly(f.b, f.u, f.n, -jamb, f.pastB, -jambDepth, jambDepth),
       closed: true,
       pen: "thin",
       fill: "#ffffff",
@@ -367,27 +371,29 @@ export const WINDOW_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     // White opening mask across wall thickness.
     out.push({
       form: "polyline",
-      points: boxPoly(f.centre, f.u, f.n, -f.width / 2, f.width / 2, -f.face, f.face),
+      points: boxPoly(f.centre, f.u, f.n, -f.width / 2 - f.pastA, f.width / 2 + f.pastB, -f.face, f.face),
       closed: true,
       pen: "none",
       fill: "#ffffff",
     });
 
     // Continuous outer and inner wall-face sill lines.
-    out.push({ form: "line", a: add(f.a, mul(f.n, f.face)), b: add(f.b, mul(f.n, f.face)), pen: "thin" });
-    out.push({ form: "line", a: add(f.a, mul(f.n, -f.face)), b: add(f.b, mul(f.n, -f.face)), pen: "thin" });
+    const holeA = add(f.a, mul(f.u, -f.pastA));
+    const holeB = add(f.b, mul(f.u, f.pastB));
+    out.push({ form: "line", a: add(holeA, mul(f.n, f.face)), b: add(holeB, mul(f.n, f.face)), pen: "thin" });
+    out.push({ form: "line", a: add(holeA, mul(f.n, -f.face)), b: add(holeB, mul(f.n, -f.face)), pen: "thin" });
 
     // Frame jamb rectangles at both ends of the opening.
     out.push({
       form: "polyline",
-      points: boxPoly(f.a, f.u, f.n, 0, jamb, -frameHalf, frameHalf),
+      points: boxPoly(f.a, f.u, f.n, -f.pastA, jamb, -frameHalf, frameHalf),
       closed: true,
       pen: "medium",
       fill: "#e6e4df",
     });
     out.push({
       form: "polyline",
-      points: boxPoly(f.b, f.u, f.n, -jamb, 0, -frameHalf, frameHalf),
+      points: boxPoly(f.b, f.u, f.n, -jamb, f.pastB, -frameHalf, frameHalf),
       closed: true,
       pen: "medium",
       fill: "#e6e4df",

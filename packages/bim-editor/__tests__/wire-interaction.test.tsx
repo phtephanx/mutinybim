@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import {
   buildViewScene,
+  executeCommand,
+  withUpgradePolicy,
   modelToPaperPoint,
   viewLevelElements,
   viewOnPaper,
@@ -11,10 +13,11 @@ import {
   type Viewport,
 } from '@permitzip/bim-kernel'
 import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
-import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, type CircuitGraphicsProps } from '@permitzip/bim-pack-electrical'
+import { collectPlacedLuminaires, circuitHomeRunsOnPaper, circuitJoinsOnPaper, type CircuitGraphicsProps } from '@permitzip/bim-pack-electrical'
 import { InMemoryCommitStore, SERVER_FEATURES, Sequencer, SyncClient, SyncHub, type CommitOutcome } from '@permitzip/bim-sync'
 import { createElectricalDemoModel } from '@permitzip/bim-devserver/src/electrical-demo'
 import { ModelDrawingLayer } from '../src/editor/view-input/ModelDrawingLayer'
+import { syncLuminaireEmergencyEdits } from '../src/editor/electrical/emergency-sync'
 import { EditControlsDialog } from '../src/editor/electrical/EditControlsDialog'
 import type { ModelEditBridge } from '../src/editor/view-input/bridge'
 
@@ -217,8 +220,42 @@ describe('ModelDrawingLayer electrical wire and home-run interactions inside roo
     expect(submitted[1]?.command).toEqual({
       type: 'set_element_values',
       elementIds: ['lt-d1'],
-      values: { 'electrical.emergency_mode': 'battery_pack', 'electrical.egress_fixture': true },
+      values: { 'electrical.emergency_mode': null, 'electrical.egress_fixture': true },
     })
+  })
+
+  it('keeps Controls and Inspector in sync with the connected lighting inverter', () => {
+    const demo = createElectricalDemoModel()
+    const panel = demo.elements['pnl-hp1']
+    const lamp = demo.elements['lt-d1']
+    if (panel?.kind !== 'part' || lamp?.kind !== 'part') throw new Error('missing fixture or source')
+    const sourceType = demo.elements[panel.typeId]
+    const lampType = demo.elements[lamp.typeId]
+    if (sourceType?.kind !== 'part_type' || lampType?.kind !== 'part_type') throw new Error('missing types')
+    const inverter = { ...sourceType, definition: { ...sourceType.definition, familyName: 'Lighting inverter' } }
+    const model = { ...demo, elements: { ...demo.elements, [panel.typeId]: inverter } }
+    const submitted: Command[] = []
+    render(
+      <EditControlsDialog
+        model={model}
+        selectedIds={[lamp.id]}
+        submit={(command) => { submitted.push(command); return null }}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    fireEvent.click(screen.getByRole('radio', { name: 'Switched EM (UL 924)' }))
+    fireEvent.click(screen.getByTestId('edit-controls-apply'))
+    const inspector = syncLuminaireEmergencyEdits(lamp, lampType.definition, { emergency_mode: 'switched' }, {}, model.elements)
+    expect(submitted).toContainEqual({ type: 'set_element_values', elementIds: [lamp.id], values: inspector.packValues })
+    const saved = withUpgradePolicy(() => true, () =>
+      executeCommand(model, { type: 'set_element_values', elementIds: [lamp.id], values: inspector.packValues }),
+    )
+    if (!saved.ok) throw new Error(saved.error.message)
+    const photo = collectPlacedLuminaires(saved.model).find((l) => l.id === lamp.id)?.photo
+    expect(photo?.emergencyMode).toBe('inverter')
+    expect(photo?.endOfDischargeFactor).toBe(1)
+    expect(inspector.packValues['electrical.emergency_mode']).toBeNull()
   })
 
   it('drags Circuit LP-1-3 on Sheet E101 in-place editing and commits cleanly through SyncHub + SyncClient', async () => {

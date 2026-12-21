@@ -86,9 +86,13 @@ export function MarkupBar({ brush, onChange, onDone, openCount, totalCount, canE
                   aria-pressed={active}
                   data-testid={`markup-color-${swatch.color.slice(1)}`}
                   onClick={() => onChange({ ...brush, color: swatch.color, eraser: false })}
-                  className={`size-4.5 rounded-full border p-0 transition-transform hover:bg-transparent ${active ? 'scale-110 ring-2 ring-foreground ring-offset-1 ring-offset-background' : 'border-black/20 hover:scale-105'}`}
-                  style={{ backgroundColor: swatch.color }}
-                />
+                  className="group/swatch size-6 rounded-full p-0 hover:bg-transparent dark:hover:bg-transparent"
+                >
+                  <span
+                    className={`size-4.5 rounded-full border transition-transform ${active ? 'scale-110 ring-2 ring-foreground ring-offset-1 ring-offset-background' : 'border-black/20 group-hover/swatch:scale-105'}`}
+                    style={{ backgroundColor: swatch.color }}
+                  />
+                </Button>
               </TooltipTrigger>
               <TooltipContent>{swatch.label} ({idx + 1})</TooltipContent>
             </Tooltip>

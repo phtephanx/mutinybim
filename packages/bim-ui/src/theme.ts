@@ -24,7 +24,10 @@ export interface MutinyColors {
   readonly subtle: string;
   /** Input fields, menus and popovers. */
   readonly field: string;
+  /** Dividers and panel outlines. Decoration only: too faint to mark a control. */
   readonly border: string;
+  /** Edges that show where a control is: fields, checkboxes, switches, outlined buttons. At least 3:1 on every surface. */
+  readonly controlBorder: string;
   /** Primary action fill. Never text on a light surface: it is a fill with `accentForeground` on it. */
   readonly accent: string;
   /** Text on `accent`. */
@@ -120,6 +123,7 @@ export const mutinyDefaultTheme: MutinyTheme = {
     subtle: "#E9ECEE",
     field: MUTINY_PALETTE.white,
     border: MUTINY_PALETTE.paleGray,
+    controlBorder: "#7D858B",
     accent: MUTINY_PALETTE.lime,
     accentForeground: MUTINY_PALETTE.charcoal,
     accentSubtle: MUTINY_PALETTE.paleLime,

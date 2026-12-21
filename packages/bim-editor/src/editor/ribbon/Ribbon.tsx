@@ -302,7 +302,7 @@ function SplitCommand({ command, compact }: { readonly command: RibbonCommand; r
       <DropdownMenu>
         <TooltipHint text={command.disabledReason ?? `Choose another kind of ${command.label.toLowerCase()}`}>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="w-5" aria-label={`${command.label}: choose another`} data-testid={command.testId ? `${command.testId}-menu` : undefined}>
+            <Button variant="ghost" size="icon-sm" className="w-6" aria-label={`${command.label}: choose another`} data-testid={command.testId ? `${command.testId}-menu` : undefined}>
               <ChevronDown />
             </Button>
           </DropdownMenuTrigger>

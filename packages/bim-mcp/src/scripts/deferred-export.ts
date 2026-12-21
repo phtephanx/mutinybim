@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { BRANCH_SEPARATOR, DEFAULT_SETTINGS, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
-import type { ScriptExportRequest } from "@permitzip/bim-script";
-import type { ModelAccess, ModelArgs, ScriptExportedFile, ScriptToolHost } from "../host";
+import { RENDER_QUALITY_TIER, flythroughFrameCount, type PresentationRenderJob, type ScriptExportRequest } from "@permitzip/bim-script";
+import type { ModelAccess, ModelArgs, PinnedSheetAccess, ScriptExportedFile, ScriptToolHost } from "../host";
 import { exportScriptRequests } from "./export-files";
 
 type ExportTarget = { readonly project_id: string; readonly model_id?: string };
@@ -29,16 +29,38 @@ export function scriptExportManifest(
         ...(r.unit === undefined ? {} : { unit: r.unit }),
         ...(r.upAxis === undefined ? {} : { up_axis: r.upAxis }),
       },
+      ...(r.render ? { render: renderSettings(r.render) } : {}),
     })),
+  };
+}
+
+/** What an approval names of a render: its size and cost, never its camera path's keyframes. */
+function renderSettings(job: PresentationRenderJob) {
+  return {
+    kind: job.kind,
+    width: job.width,
+    height: job.height,
+    samples: job.samples,
+    bounces: job.bounces,
+    ...(job.kind === "flythrough" ? { fps: job.fps, frames: flythroughFrameCount(job.path, job.fps) } : {}),
+    quality_tier: RENDER_QUALITY_TIER,
   };
 }
 
 /** Plain settings on the approval card. Do not copy a large list of element IDs into MCP elicitation. */
 export function describeScriptExports(requests: readonly ScriptExportRequest[]): string[] {
   return requests.map((r) => {
+    if (r.render) {
+      const where = r.scope.kind === "view" ? `view ${r.scope.viewId}` : "whole model";
+      const size = r.render.kind === "still"
+        ? `${r.render.width} × ${r.render.height} PNG`
+        : `${flythroughFrameCount(r.render.path, r.render.fps)} PNG frames of ${r.render.width} × ${r.render.height} in a ZIP, ${r.render.fps} fps`;
+      return `Render ${JSON.stringify(r.label)} on the server, path traced (${where}, ${size}, ${r.render.samples} samples)${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
+    }
     const scope = r.scope.kind === "model" ? "whole model"
       : r.scope.kind === "level" ? `level ${r.scope.levelId}`
       : r.scope.kind === "view" ? `view ${r.scope.viewId}`
+      : r.scope.kind === "sheets" ? `sheets in order: ${r.scope.sheetIds.join(", ")}`
       : r.scope.kind === "sheet" ? `sheet ${r.scope.sheetId}`
       : `${r.scope.ids.length} named element(s)`;
     const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred")].filter(Boolean);
@@ -60,6 +82,7 @@ export function exportedFileFields(files: readonly ScriptExportedFile[]): Record
       revision: f.revision,
       scope: f.scope,
       ...(f.downloadUrl ? { download_url: f.downloadUrl } : {}),
+      ...(f.downloadAuth ? { download_auth: f.downloadAuth } : {}),
       ...(f.filePath ? { file_path: f.filePath } : {}),
       ...(f.metadata ? { metadata: f.metadata } : {}),
     })),
@@ -115,6 +138,7 @@ export async function writeScriptExports(
   model: ModelState,
   requests: readonly ScriptExportRequest[],
   approvedWrite: boolean,
+  pinnedSheet?: PinnedSheetAccess,
 ): Promise<readonly ScriptExportedFile[]> {
   // Name the exact model the files come from: a branch copy, not the base id the caller passed.
   const source = exportSourceArgs(args, model.modelId);
@@ -122,7 +146,7 @@ export async function writeScriptExports(
   const issue = helpers.exportDestinationIssue?.(target);
   if (issue) throw new Error(issue);
   return helpers.exportFiles
-    ? helpers.exportFiles(extra, target, model, requests, { approvedWrite })
+    ? helpers.exportFiles(extra, target, model, requests, { approvedWrite, ...(pinnedSheet ? { pinnedSheet } : {}) })
     : exportScriptRequests(model, requests);
 }
 

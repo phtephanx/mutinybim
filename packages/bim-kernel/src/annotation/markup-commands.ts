@@ -22,6 +22,7 @@ import {
   sheetMarkupSpecSchema,
   type SheetMarkupSpec,
 } from "./markups";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Sheet review markup commands: add, update (colour/width/status/yellow-line
@@ -30,7 +31,7 @@ import {
  * keeping the same sync, conflict and undo spine as every other sheet object.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const paperPoint = z.object({ x: z.number().finite(), y: z.number().finite() });
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 

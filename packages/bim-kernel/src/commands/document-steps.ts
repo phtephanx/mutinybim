@@ -7,6 +7,7 @@ import { textReplaceOpsSchema } from "../annotation/text-patch";
 import { executeViewCommand, scheduleV2ObjectSchema, scheduleV2Schema } from "./views";
 import { peerReads } from "../elements/feature";
 import { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM } from "../schedules/view";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Document edits as steps (contract 1.13.0), beside the views and sheets
@@ -33,7 +34,7 @@ export const SCHEDULES_COLUMN_WIDTHS_FEATURE = "schedules:column_widths";
 export const EDIT_SCHEDULE_NOT_BUILT = "Editing a schedule step by step isn't built yet";
 export const INSERT_LIBRARY_VIEW_NOT_BUILT = "Inserting a view from the library isn't built yet";
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const columnId = z.string().trim().min(1).max(80);
 const position = z.number().int().min(0).max(200);
 
@@ -90,7 +91,7 @@ export type ScheduleEditStep = z.infer<typeof scheduleEditStepSchema>;
 /** A firm library item as the host pins it into a command. */
 export const libraryViewPinSchema = z
   .object({
-    itemId: z.string().min(1).max(200),
+    itemId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH),
     revision: z.number().int().min(1),
     contentHash: z.string().min(1).max(100),
     /** The drafting view as the library stores it; its shape is checked when the copy is made. */

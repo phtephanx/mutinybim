@@ -16,6 +16,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`units.formatBearingDms`](#unitsformatbearingdms): Formats an azimuth in degrees clockwise from north as a quadrant DMS survey bearing (`N 88°14'22" E`).
 - [`units.of`](#unitsof): A quantity of any kind in any unit the unit library knows (an airflow, a load, a pressure).
 - [`units.parse`](#unitsparse): Read a displayed quantity as a measure.
+- [`units.duration`](#unitsduration): Reads a written duration ("60 min", "1 h", "1-hour", "1-1/2 hr") as minutes and keeps the text.
 - [`units.in_`](#unitsin_): A measure's value in a unit (`units.in_(width, "in")` is 24 for a 24 in width).
 
 ## units.mm
@@ -276,6 +277,32 @@ export default defineScript({
   run(ctx) {
     const width = units.parse("1 524 mm", "length", "metric");
     ctx.report("Width in feet", units.in_(width, "ft"));
+  },
+});
+```
+
+</details>
+
+## units.duration
+
+Reads a written duration ("60 min", "1 h", "1-hour", "1-1/2 hr") as minutes and keeps the text. A bare number reads as no_unit, never guessed; blank and unreadable text say so. Compare two ratings by their minutes, only when both read as minutes.
+
+```ts
+duration(value: unknown): DurationReading
+```
+
+Topics: units, duration, fire rating, minutes, hours, rating text
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Rating", units.duration("1-hour"));
   },
 });
 ```

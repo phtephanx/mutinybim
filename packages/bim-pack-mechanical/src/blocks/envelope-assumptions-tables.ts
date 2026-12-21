@@ -114,6 +114,8 @@ function shortSourceTag(s: LoadAssumptionSource): string {
       return "Use";
     case "load_point":
       return "LP";
+    case "run_override":
+      return "Run";
     case "ashrae_default":
       return "Def";
   }
@@ -191,7 +193,7 @@ export function renderBuildingEnvelopeTable(
     lines.push(
       [
         row.category,
-        row.assemblyName,
+        metric ? row.metricAssemblyName ?? row.assemblyName : row.assemblyName,
         row.epConstructionName,
         orientCell,
         String(row.count),

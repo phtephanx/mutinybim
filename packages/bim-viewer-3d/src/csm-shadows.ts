@@ -39,6 +39,16 @@ export interface SunCsmSyncOptions {
   readonly maxFarM: number;
   readonly shadowMapSize: number;
   readonly enabled: boolean;
+  /**
+   * Directional lights the cascades stand in for (the scene's single sun).
+   * Three's CSM shader reads `CSM_cascades[i]` for every shadow-casting
+   * directional light, and that array holds exactly `CSM_CASCADES` entries,
+   * so while CSM is on only its own cascade lights may cast directional
+   * shadows. The controller keeps these lights shadowless and dark on every
+   * sync and before every frame; whoever owns them restores them once CSM is
+   * off.
+   */
+  readonly replacesLights?: readonly THREE.DirectionalLight[];
 }
 
 export type CsmFactory = (params: CSMParameters) => CSM;
@@ -119,6 +129,7 @@ export class SunCsmController {
   private lastCamNear = Number.NaN;
   private lastCamFar = Number.NaN;
   private readonly scratchLightDir = new THREE.Vector3(-0.5, -0.75, -0.4).normalize();
+  private replacedLights: readonly THREE.DirectionalLight[] = [];
   private failed = false;
   private disposed = false;
 
@@ -178,6 +189,7 @@ export class SunCsmController {
     this.lastCamNear = Number.NaN;
     this.lastCamFar = Number.NaN;
     this.patchedMaterials = new WeakSet<THREE.Material>();
+    this.replacedLights = [];
 
     if (!csm) return;
 
@@ -235,6 +247,7 @@ export class SunCsmController {
       Math.min(4096, Math.round(Number.isFinite(opts.shadowMapSize) ? opts.shadowMapSize : 1024)),
     );
     const lightDir = this.computeLightDirection(opts.sunDirection);
+    const replacesLights = opts.replacesLights ?? [];
 
     const needsRebuild =
       this.csm === null ||
@@ -269,6 +282,8 @@ export class SunCsmController {
         this.cascades = cascades;
         this.maxFarM = maxFarM;
         this.shadowMapSize = shadowMapSize;
+        this.replacedLights = replacesLights;
+        this.suppressReplacedLights();
         this.snapshotCamera(opts.camera);
         csm.update();
         return true;
@@ -297,6 +312,7 @@ export class SunCsmController {
 
       csm.lightDirection.copy(lightDir);
       this.configureLights(csm, opts.sunColorHex, opts.sunIntensity);
+      this.replacedLights = replacesLights;
 
       if (frustumsDirty) {
         this.snapshotCamera(opts.camera);
@@ -314,6 +330,9 @@ export class SunCsmController {
   /**
    * Patch `material` for CSM cascade lookup at most once in O(1) time via
    * `WeakSet` tracking so repeated frames never trigger shader recompiles.
+   * A cascade-count change rebuilds CSM and clears the set (the old CSM's
+   * `dispose` strips its defines), so every material is patched again with
+   * the live `CSM_CASCADES` and flagged for recompile.
    */
   setupMaterial(material: THREE.Material): void {
     if (this.disposed || !this.csm) return;
@@ -336,6 +355,7 @@ export class SunCsmController {
     const csm = this.csm;
     const cam = this.camera;
     if (this.disposed || !csm || !cam) return;
+    this.suppressReplacedLights();
 
     try {
       if (
@@ -350,6 +370,21 @@ export class SunCsmController {
       csm.update();
     } catch {
       // Never throw inside animation loop.
+    }
+  }
+
+  /**
+   * O(k) for the k replaced lights (one sun): another caller may have turned
+   * the sun's shadow back on since the last sync (a shadows toggle, a lighting
+   * preset, a camera moving into a room). Without this, the next compile sees
+   * `CSM_CASCADES + 1` shadow-casting directional lights.
+   */
+  private suppressReplacedLights(): void {
+    const lights = this.replacedLights;
+    for (let i = 0; i < lights.length; i++) {
+      const light = lights[i]!;
+      if (light.castShadow) light.castShadow = false;
+      if (light.intensity !== 0) light.intensity = 0;
     }
   }
 

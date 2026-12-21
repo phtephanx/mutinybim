@@ -31,6 +31,7 @@ export * from "./utility-checks";
 export * from "./landxml-networks";
 export * from "./materials";
 export * from "./site-layout";
+export * from "./landscape-library";
 export * from "./site-zoning";
 export * from "./esc";
 export * from "./landscaping";

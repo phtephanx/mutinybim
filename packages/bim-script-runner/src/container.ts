@@ -35,9 +35,9 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
-import { RUNNER_CONTRACT, sliceAsModel, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
-import { SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE, type ScriptRunnerRequestFile } from "./protocol";
-import { RUNNER_RESULT_SCHEMA, toScriptRunResult } from "./result";
+import { RUNNER_CONTRACT, sliceAsModel, type DiscoveryRequest, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
+import { SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE } from "./protocol";
+import { requestFileFor, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "./result";
 
 /** The image's tag when it is built as the README says. */
 export const DEFAULT_SCRIPT_RUNNER_IMAGE = "mutinybim-script-runner";
@@ -464,11 +464,11 @@ export class ContainerScriptRunner implements ScriptRunner {
   }
 
   /** Runs node in a fresh container with these arguments; the first line it prints, or why there wasn't one. */
-  private container(settings: RunnerSettings, image: string, requestFile: string, nodeArgs: readonly string[], waitMs: number): Promise<Answer> {
+  private container(settings: RunnerSettings, image: string, requestFile: string, nodeArgs: readonly string[], waitMs: number, limits = this.limits): Promise<Answer> {
     const name = `mutinybim-script-${randomUUID()}`;
-    const args = [...containerArgs({ image, requestFile, name, limits: this.limits, pidsLimit: settings.pidsLimit }), ...nodeArgs];
+    const args = [...containerArgs({ image, requestFile, name, limits, pidsLimit: settings.pidsLimit }), ...nodeArgs];
     // The supervisor prints one line; anything much bigger is not a result.
-    const maxAnswer = this.limits.outputBytes + 64 * 1024;
+    const maxAnswer = limits.outputBytes + 64 * 1024;
     return new Promise((resolve) => {
       // The container command's own environment (DOCKER_HOST, its config); the container gets none of it.
       const started = startCommand(settings.cli, args, ["ignore", "pipe", "pipe"]);
@@ -528,7 +528,15 @@ export class ContainerScriptRunner implements ScriptRunner {
   }
 
   /** Runs one script in a fresh container; refused in words when the container isn't sealed. */
-  async run(request: ScriptRunRequest): Promise<ScriptRunResult> {
+  run(request: ScriptRunRequest): Promise<ScriptRunResult> {
+    return this.runJob(request);
+  }
+
+  discover(request: DiscoveryRequest): Promise<ScriptRunResult> {
+    return this.runJob(request);
+  }
+
+  private async runJob(request: ScriptRunRequest | DiscoveryRequest): Promise<ScriptRunResult> {
     const started = performance.now();
     const ms = () => Math.round(performance.now() - started);
     const ready = await this.availability();
@@ -538,11 +546,11 @@ export class ContainerScriptRunner implements ScriptRunner {
     const imageId = this.imageId;
     // The check this run went by: a late failure resets only that one, never a newer check another run has made since.
     const checked = this.probed;
-    const file: ScriptRunnerRequestFile = { v: 1, limits: this.limits, run: { source: request.source, scriptHash: request.scriptHash, values: request.values, slice: request.slice } };
+    const file = requestFileFor(request, this.limits);
     const written = this.writeRequest(settings, () => JSON.stringify(file));
     if (!written.ok) return { ok: false, code: "runner_error", message: written.reason, ms: ms() };
     try {
-      const answer = await this.container(settings, imageId, written.file, [`${CONTAINER_RUNNER_DIR}/${SCRIPT_RUNNER_FILE}`, CONTAINER_REQUEST], this.limits.wallMs + START_ALLOWANCE_MS);
+      const answer = await this.container(settings, imageId, written.file, [`${CONTAINER_RUNNER_DIR}/${SCRIPT_RUNNER_FILE}`, CONTAINER_REQUEST], file.limits.wallMs + START_ALLOWANCE_MS, file.limits);
       if (answer.kind !== "line") {
         // 137: the supervisor was killed (128 + SIGKILL). Most often the kernel, for the container's memory cap; `docker kill` and a daemon restart
         // exit the same way, and telling them apart would take another call to the daemon.
@@ -571,6 +579,7 @@ export class ContainerScriptRunner implements ScriptRunner {
       if (!line.success) return { ok: false, code: "runner_error", message: "the script container's answer isn't a run result", ms: ms() };
       // The supervisor reports its child's out-of-memory kill as an exit by SIGKILL.
       if (!line.data.ok && line.data.code === "runner_error" && /exited SIGKILL/.test(line.data.message)) return { ok: false, code: "cap_memory", message: "the script used more memory than this container allows", ms: line.data.ms };
+      if ("discover" in request) return toDiscoveryResult(line.data);
       return toScriptRunResult(line.data, ms, modelStatePackSet(sliceAsModel(request.slice)));
     } finally {
       this.removeRequest(written.folder);

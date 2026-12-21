@@ -9,6 +9,7 @@ import {
   landImport,
   listDisciplines,
   OPENING_VOID_ROW,
+  openingCutOf,
   planIfcImport,
   wallBaseAtMm,
   withUpgradePolicy,
@@ -381,6 +382,16 @@ interface DoorHole {
   /** Our hole along the wall, relative to its centre, and its bottom and top. */
   readonly along: readonly [number, number];
   readonly z: readonly [number, number];
+  /**
+   * The bottom of our door or window itself: the hole can reach below it (`OPENING_CUT_KEYS`, the floor's build-up
+   * running through a doorway), where our body leaves it open.
+   */
+  readonly bottom: number;
+  /**
+   * Our door or window itself, without the hole's reach past it: along the wall relative to `centre`, and its bottom
+   * and top. What the file's body is compared with (the file draws the leaf or frame, not the hole).
+   */
+  readonly door: { readonly along: readonly [number, number]; readonly z: readonly [number, number] };
   readonly wallMm: number;
   /** Whether the file states an overall width and height. */
   readonly statesWidth: boolean;
@@ -425,6 +436,7 @@ function doorHoles(
     const u = [(line.end.x - line.start.x) / length, (line.end.y - line.start.y) / length] as const;
     const xs = hole.profile.map((q) => q.x), ys = hole.profile.map((q) => q.y);
     const a = Math.min(...xs), b = Math.max(...xs), mid = (a + b) / 2;
+    const cut = openingCutOf(el, model.elements);
     const base = (elementLevel(model.elements, host)?.elevationMm ?? 0) + wallBaseAtMm(host, el.offset);
     const guid = str(step.entities.get(stepId)?.args[0]);
     const says = guid ? overall.get(guid) : undefined;
@@ -437,6 +449,8 @@ function doorHoles(
       u,
       along: [a - mid, b - mid],
       z: [base + Math.min(...ys), base + Math.max(...ys)],
+      bottom: base + Math.min(...ys) + cut.below,
+      door: { along: [a + cut.start - mid, b - cut.end - mid], z: [base + Math.min(...ys) + cut.below, base + Math.max(...ys) - cut.above] },
       wallMm: line.widthMm,
       statesWidth,
       statesHeight,
@@ -504,8 +518,9 @@ type DoorFields = Pick<IfcImportScoreObject, "judgedBy" | "statedWidthMm" | "sta
  * - the hole against the opening the file's door fills, when one was drawn: the distance between their centres along
  *   the wall, how far the opening falls short of going through our wall's whole thickness, the bottom, the height,
  *   and the width when it can be read along the wall;
- * - the file's body against our hole: past `trimMm` on any side, or its centre outside our wall, it is not trim or a
- *   gap, so it is off; inside that but more than `offMm` away, it is reported as `bodyDiffers`.
+ * - the file's body against our door or window itself (the hole less its reach, `OPENING_CUT_KEYS`): past `trimMm`
+ *   on any side, or its centre outside our wall, it is not trim or a gap, so it is off; inside that but more than
+ *   `offMm` away, it is reported as `bodyDiffers`.
  *
  * A width or height no opening confirms is confirmed by the file's body when that matches within `offMm`. One the file
  * states that nothing confirms can't be told (not checked, `sizeNotCompared`); one it doesn't state is compared with
@@ -523,7 +538,7 @@ function judgeDoor(h: DoorHole, a: IfcShapeMeasure, n: IfcShapeMeasure): { reado
   const nc = rel(n);
   const own = Math.max(
     nAlong ? Math.max(Math.abs(nAlong[0] - h.along[0]), Math.abs(nAlong[1] - h.along[1])) : Math.abs(nc[0]),
-    Math.abs(n.minMm[2] - h.z[0]), Math.abs(n.maxMm[2] - h.z[1]), Math.abs(nc[1]),
+    Math.abs(n.minMm[2] - h.bottom), Math.abs(n.maxMm[2] - h.z[1]), Math.abs(nc[1]),
   );
   const fields: { -readonly [K in keyof DoorFields]: DoorFields[K] } = { judgedBy: "stated", statedWidthMm: h.statedWidthMm, statedHeightMm: h.statedHeightMm, ownBodyOffMm: round(own) };
   let off = Math.max(h.statedWidthMm ?? 0, h.statedHeightMm ?? 0, fields.ownBodyOffMm!) > limit;
@@ -544,13 +559,14 @@ function judgeDoor(h: DoorHole, a: IfcShapeMeasure, n: IfcShapeMeasure): { reado
     widthSeen = oAlong !== null;
     heightSeen = true;
   }
-  // The file's body against our hole.
+  // The file's body against our door or window itself.
   const ac = rel(a);
   const aAlong = alongFrom(a, h.u, h.centre);
-  const sides = aAlong ? [Math.abs(aAlong[0] - h.along[0]), Math.abs(aAlong[1] - h.along[1])] : null;
-  const ends = [Math.abs(a.minMm[2] - h.z[0]), Math.abs(a.maxMm[2] - h.z[1])];
-  const beyond = (sides ? Math.max(...sides) : Math.abs(ac[0])) > trimMm || Math.max(...ends) > trimMm || Math.abs(ac[1]) > h.wallMm / 2 + limit;
-  const gap = Math.max(...(sides ?? [Math.abs(ac[0])]), ...ends);
+  const doorMid = (h.door.along[0] + h.door.along[1]) / 2;
+  const sides = aAlong ? [Math.abs(aAlong[0] - h.door.along[0]), Math.abs(aAlong[1] - h.door.along[1])] : null;
+  const ends = [Math.abs(a.minMm[2] - h.door.z[0]), Math.abs(a.maxMm[2] - h.door.z[1])];
+  const beyond = (sides ? Math.max(...sides) : Math.abs(ac[0] - doorMid)) > trimMm || Math.max(...ends) > trimMm || Math.abs(ac[1]) > h.wallMm / 2 + limit;
+  const gap = Math.max(...(sides ?? [Math.abs(ac[0] - doorMid)]), ...ends);
   if (beyond) {
     fields.bodyBeyondTrim = true;
     off = true;
@@ -568,7 +584,7 @@ function judgeDoor(h: DoorHole, a: IfcShapeMeasure, n: IfcShapeMeasure): { reado
     else unknown = true;
   }
   // No opening: the body's centre along the wall and its bottom give the place.
-  if (!h.opening) off ||= Math.max(Math.abs(ac[0]), ends[0]!) > limit;
+  if (!h.opening) off ||= Math.max(Math.abs(ac[0] - doorMid), Math.abs(a.minMm[2] - h.bottom)) > limit;
   if (!off && unknown) fields.sizeNotCompared = true;
   return { fit: off ? "off" : unknown ? "not_checked" : "within", fields };
 }

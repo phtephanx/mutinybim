@@ -4,3 +4,6 @@ export * from "./envelope";
 export * from "./linked-anchors";
 export * from "./linked-copies";
 export * from "./linked-copy-feature";
+export * from "./analytical-stand-in";
+export * from "./analytical-shell";
+export * from "./mesh-outline";

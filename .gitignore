@@ -13,3 +13,6 @@ dist/
 .fixtures-cache/
 mutinybim-examples/
 .mutinybench/
+
+# Local steel shapes catalogue produced by tools/steel-shapes (never committed)
+/.steel-catalogue/

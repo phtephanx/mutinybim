@@ -213,6 +213,26 @@ describe("merge a branch into another branch (#1339)", () => {
     expect(merged).toMatchObject({ status: "merged", sourceClosed: true, source: { branchId: bId, state: "closed", parentBranchId: aId } });
   });
 
+  it("requires edit access on the source before a merge that closes it", async () => {
+    const { host, aId, bId, aModel, bModel } = await unifiedSet();
+    const history = storeHistory(host.main.store);
+    const before = await headOf(host, aModel);
+    const line = jest.fn(async (): Promise<never> => { throw new Error("must refuse before planning writes"); });
+    const service = new BranchService({
+      modelId: "site-1", registry: host.registry, history, mergeInto: { line, land: jest.fn() },
+      historyOfBranch: async () => ({ branch: (await host.registry.get(bModel))!, history }),
+    });
+    const rights = new Map([[aId, new Set(["read", "edit"])], [bId, new Set(["read"])]]);
+    const reply = await service.handle(
+      { type: "branch_merge_into", requestId: "r1", source: bId, target: aId, closeSource: true },
+      { actorId: avery.id, canWrite: true, lineage: { lineageId: aId, rights, rightsOf: () => rights } },
+    );
+    expect(reply).toMatchObject({ type: "request_refused", reason: expect.stringContaining("edit") });
+    expect(line).not.toHaveBeenCalled();
+    expect((await host.registry.get(bModel))?.state).toBe("open");
+    expect((await headOf(host, aModel)).revision).toBe(before.revision);
+  });
+
   it("needs edit access: a read-only caller is refused", async () => {
     const { host, b, aId, bId } = await unifiedSet();
     b.client.submit({ type: "set_terminal_cfm", terminalId: "sd-2", cfm: 430 });

@@ -50,11 +50,21 @@ export { useMutinyPortalContainer };
 
 const noAdapter: MutinyThemeAdapter = () => undefined;
 
-interface StudioAppearance {
-  preset: StudioPreset;
-  headerVars: CSSProperties;
-  resolved: MutinyResolvedScheme;
-  choose: (preset: StudioPreset) => void;
+export interface StudioAppearance {
+  readonly preset: StudioPreset;
+  /**
+   * CSS variables for the Studio header and tool dock when standalone paints an
+   * independent dark chrome (`studioTheme(preset, "dark")`). Undefined when
+   * embedded so Studio chrome inherits the host's resolved theme and light/dark
+   * scheme directly from the provider root.
+   */
+  readonly headerVars?: CSSProperties;
+  /** True when Studio chrome pins dark mode independently of the page scheme (standalone). */
+  readonly darkChrome: boolean;
+  /** True when the in-editor palette switcher should be shown (standalone only; embedded hosts own Appearance). */
+  readonly allowPaletteSwitch: boolean;
+  readonly resolved: MutinyResolvedScheme;
+  readonly choose: (preset: StudioPreset) => void;
 }
 
 const StudioContext = createContext<StudioAppearance | null>(null);
@@ -130,16 +140,21 @@ export function MutinyThemeProvider({
   const adapted = useAdapter();
   const scheme = useColorSchemeState({ presentation, controlledScheme, colorSchemeAdapter, initialColorScheme, initialSystemScheme });
   const [preset, choose] = useState(initialStudioPreset);
-  const studio = useMemo(() => {
+  const studio = useMemo<StudioAppearance | null>(() => {
     if (!preset) return null;
+    if (presentation === "embedded") {
+      return { preset, choose, darkChrome: false, allowPaletteSwitch: false, resolved: scheme.resolved };
+    }
     const header = studioTheme(preset, "dark");
     const headerVars = { ...themeToCssVars(header), ...hostVars?.(header) } as CSSProperties;
-    return { preset, choose, headerVars, resolved: scheme.resolved };
-  }, [preset, hostVars, scheme.resolved]);
+    return { preset, choose, headerVars, darkChrome: true, allowPaletteSwitch: true, resolved: scheme.resolved };
+  }, [preset, presentation, hostVars, scheme.resolved]);
   const theme = useMemo(() => {
-    const base = preset ? studioTheme(preset, scheme.resolved) : baseThemeFor(scheme.resolved);
+    const base = preset && presentation === "standalone"
+      ? studioTheme(preset, scheme.resolved)
+      : baseThemeFor(scheme.resolved);
     return mergeTheme(mergeTheme(base, adapted), overrides);
-  }, [scheme.resolved, preset, adapted, overrides]);
+  }, [scheme.resolved, preset, presentation, adapted, overrides]);
   const vars = useMemo(() => ({ ...themeToCssVars(theme), ...(hostVars ? hostVars(theme) : {}) }), [theme, hostVars]);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
 

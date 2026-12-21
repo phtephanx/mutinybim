@@ -27,6 +27,7 @@ import { Item, ItemActions } from '../../ui/item'
 import { Tooltip, TooltipContent, TooltipHint, TooltipTrigger } from '../../ui/tooltip'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { drawingSetsUnavailableReason } from '../host-capability-reasons'
+import { startsGameWalk } from './view-camera-memory'
 import { VIEW_DRAG_TYPE, VIEW_TYPE_LABEL, sameOpen, type CreatableViewType, type OpenItem } from './types'
 import { SHEET_DISCIPLINE_NONE, disciplineDisplayLabel, sheetDisciplineChoices, sheetGroupLabel, suggestSheetDiscipline } from './sheet-category'
 import { availableDiagramKinds } from '../diagrams/diagram-commands'
@@ -445,7 +446,11 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                 const sheet = results.sheets[0]
                 const view = results.views[0]
                 if (sheet) onOpen({ kind: 'sheet', id: sheet.id })
-                else if (view) onOpen({ kind: 'view', id: view.id })
+                else if (view) {
+                  // Walk keys intentionally ignore inputs. Release search before the controller starts.
+                  if (startsGameWalk(view)) e.currentTarget.blur()
+                  onOpen({ kind: 'view', id: view.id })
+                }
               } else if (e.key === 'Escape' && query) {
                 e.preventDefault()
                 e.stopPropagation()

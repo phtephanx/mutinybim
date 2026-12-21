@@ -16,6 +16,7 @@ import { blockTableInputSchema, blockTableProblem, blockTableSpec } from "./tabl
 import type { CalcBlockSpec, FieldBlockSpec } from "./types";
 import { cleanSheetTableGraphics, sheetTableGraphicsSchema } from "../drawing/table-graphics";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 const keynoteEntrySchema = z
   .object({
@@ -47,7 +48,7 @@ export const keynotePatchSchema = z
  * and undo `restore_document_elements`, the same as every sheet item.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const paperPoint = z.object({ x: z.number().finite(), y: z.number().finite() });
 /** A block as a command sends it (`FieldBlockSpec`, ids as plain strings). */
 const blockInput = z.object({

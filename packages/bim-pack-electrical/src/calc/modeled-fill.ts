@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { parseConductorSize, resolveNecEdition, type NecEdition } from "@permitzip/bim-calc";
+import { necNameOnly, noTablesForCode, parseConductorSize, resolveNecEdition, type NecEdition } from "@permitzip/bim-calc";
 import { isKnownServiceRole, linkAdapterId, readRecordedCode, segmentLength3, serviceLinksByRun, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
 import type { PackReadDef, PackReadScope } from "@permitzip/bim-kernel/packs";
+import { modelCodeOutsideNec } from "../connections/recorded-code";
 import { linkConstruction } from "../catalog/feeder-types";
 import { conduitProduct, conduitTradeSize } from "../conduit/products";
 import { installedConduitFill, type FillConductor } from "./nec";
@@ -16,18 +17,17 @@ function recordedNec(elements: Elements): NecEdition | null {
   // the base code, and both the label and structured inputs must agree.
   if (!record || record.code?.amendment) return null;
   const { label: name, edition, code } = record;
-  const family = /^(?:NEC|NFPA\s*70|National Electrical Code)(?:\s+((?:19|20)\d{2}))?$/i;
   const years = new Set<string>();
   for (const instrument of [name, code?.instrument]) {
     if (instrument === undefined) continue;
-    const match = family.exec(instrument);
-    if (!match) return null;
-    if (match[1]) years.add(match[1]);
+    const nec = necNameOnly(instrument);
+    if (!nec) return null;
+    if (nec.year) years.add(nec.year);
   }
   for (const text of [edition, code?.edition]) {
     if (text === undefined) continue;
     const label = text.trim();
-    const year = /^(?:19|20)\d{2}$/.test(label) ? label : family.exec(label)?.[1];
+    const year = /^(?:19|20)\d{2}$/.test(label) ? label : necNameOnly(label)?.year;
     if (!year) return null;
     years.add(year);
   }
@@ -70,6 +70,7 @@ export function conduitFillReader(model: Pick<ModelState, "elements">) {
   const { elements } = model;
   const assignments = serviceLinksByRun(elements);
   const nec = recordedNec(elements);
+  const outsideNec = modelCodeOutsideNec(model);
   return (segmentId: string) => {
     const segment = elements[segmentId];
     const links = segment?.kind === "run_segment" ? assignments.get(segment.id) ?? [] : [];
@@ -83,6 +84,7 @@ export function conduitFillReader(model: Pick<ModelState, "elements">) {
     const trade = conduitTradeSize(tradeSizeMm);
     if (!trade) return unknown("Unlisted trade size.");
     if (!links.length) return unknown("No circuits or feeders assigned to this segment.");
+    if (outsideNec) return unknown(noTablesForCode(outsideNec));
     if (!nec) return unknown("Confirm one supported NEC edition in the Code Study. Check local amendments separately.");
     const lengthMm = segmentLength3(segment);
     if (!Number.isFinite(lengthMm) || lengthMm <= 0) return unknown("Confirm the modeled segment length.");

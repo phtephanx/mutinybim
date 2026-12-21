@@ -38,10 +38,14 @@
     "./intake": "./src/propose/intake.ts",
     "./rated-routes": "./src/routing/rated-routes.ts",
     "./typicals": "./src/organization/typicals-extras.ts",
-    "./schedules": "./src/schedules/engine/index.ts"
+    "./schedules": "./src/schedules/engine/index.ts",
+    "./mesh-outline": "./src/reference-geometry/mesh-outline.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"
+  },
+  "dependencies": {
+    "@noble/hashes": "1.8.2"
   },
   "peerDependencies": {
     "zod": "^4.0.0",

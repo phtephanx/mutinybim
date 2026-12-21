@@ -141,7 +141,7 @@ function partDiscipline(part: PartInstance, partType: PartTypeElement): string |
     if (clsDisc && clsDisc !== "general") return clsDisc;
   }
   const viewCat = viewCategoryOfPartCategory(partType.definition.category);
-  const catDisc = activeCategoryRegistry().get(viewCat)?.discipline;
+  const catDisc = viewCat === null ? undefined : activeCategoryRegistry().get(viewCat)?.discipline;
   if (catDisc && catDisc !== "general") return catDisc;
   return own;
 }
@@ -151,7 +151,7 @@ function partCategoryTokens(part: PartInstance, partType: PartTypeElement): Read
   const defCat = partType.definition.category;
   if (defCat) tokens.add(defCat.toLowerCase());
   const viewCat = viewCategoryOfPartCategory(defCat);
-  if (viewCat) tokens.add(viewCat.toLowerCase());
+  if (viewCat !== null) tokens.add(viewCat.toLowerCase());
   if (part.classId) tokens.add(part.classId.toLowerCase());
   const clsId = PART_CATEGORY_CLASSES[defCat];
   if (clsId) tokens.add(clsId.toLowerCase());
@@ -168,7 +168,8 @@ function partCategoryLabel(part: PartInstance, partType: PartTypeElement): strin
     if (label) return label;
   }
   const viewCat = viewCategoryOfPartCategory(partType.definition.category);
-  const catLabel = activeCategoryRegistry().get(viewCat)?.label;
+  const clsId = PART_CATEGORY_CLASSES[partType.definition.category];
+  const catLabel = viewCat === null ? (clsId ? activeClassRegistry().getClass(clsId)?.label : undefined) : activeCategoryRegistry().get(viewCat)?.label;
   if (catLabel) return catLabel;
   return partType.definition.category.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }

@@ -60,6 +60,7 @@ export * from "./calc/plumbing/insulation";
 export * from "./calc/plumbing/hunter-chart";
 export * from "./calc/plumbing/friction-chart";
 export * from "./calc/plumbing/drainage-checks";
+export * from "./calc/plumbing/service-demand";
 export * from "./calc/packs/hunter/curves";
 export { greaseFixturesPipedTo, type PipedGreaseFixture, type PipedGreaseFixtures } from "./calc/plumbing/grease-fixtures";
 export * from "./lint";

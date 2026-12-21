@@ -534,6 +534,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
                 mainHead: computed.mainHead,
                 autoMergedIds: computed.autoMergedIds,
                 conflicts: [],
+                ...(computed.warnings ? { warnings: computed.warnings } : {}),
                 message: computed.message,
               };
             }),

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import type { ModelState } from '@permitzip/bim-kernel'
-import { mergeProposalChecks, MERGE_CHECK_KINDS, type MergeCheckKind, type MergeProposalChecks } from '@permitzip/bim-lint'
+import { mergeProposalChecksAsync, MERGE_CHECK_KINDS, type MergeCheckKind, type MergeProposalChecks } from '@permitzip/bim-lint'
 import { Badge, Spinner } from '@permitzip/bim-ui'
 
 /**
@@ -11,8 +11,8 @@ import { Badge, Spinner } from '@permitzip/bim-ui'
  * tools attach to a proposal (a branch's `proposal` in `branches.list`), run here over the
  * branch head this dialog shows and what the merge preview says changed:
  * clashes around the changed elements, validation issues naming them, and
- * Print Proof on the sheets the branch changed. They inform the review and
- * never block the merge.
+ * Print Proof on the sheets the branch changed. Branch rules determine
+ * whether the merge requires passing checks.
  */
 
 const CHECK_LABEL: Readonly<Record<MergeCheckKind, string>> = {
@@ -42,15 +42,18 @@ export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecks
 
   useEffect(() => {
     // After the dialog paints: the clash check reads the whole branch.
-    const timer = setTimeout(() => {
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
       try {
-        setRun({ key, checks: mergeProposalChecks(model, changedIds, projectName !== undefined ? { projectName } : {}) })
+        const checks = await mergeProposalChecksAsync(model, changedIds, projectName !== undefined ? { projectName } : {}, controller.signal)
+        if (!controller.signal.aborted) setRun({ key, checks })
       } catch (err) {
+        if (controller.signal.aborted) return
         console.error('[ProposeMerge] the automated checks failed', err)
         setRun({ key, checks: null, error: err instanceof Error ? err.message : 'The checks did not run.' })
       }
     }, 0)
-    return () => clearTimeout(timer)
+    return () => { clearTimeout(timer); controller.abort() }
     // `key` covers the model's revision and the changed ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
@@ -124,7 +127,7 @@ export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecks
           ) : null}
         </>
       ) : null}
-      <p className="text-xs text-(--mutiny-muted)">Checks inform the review. They don’t block the merge.</p>
+      <p className="text-xs text-(--mutiny-muted)">Checks don’t prevent a proposal. If the target branch requires checks, fix errors and refresh the proposal before merging.</p>
     </section>
   )
 }

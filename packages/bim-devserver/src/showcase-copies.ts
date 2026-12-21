@@ -26,15 +26,19 @@
  *   CRAH-1 and adds a sheet whose client line can't fit its title block.
  *   Sheet G-711 proposes it: the automated checks attach a clash and a Print
  *   Proof error to the proposal before anyone reviews it.
+ * - "Access panels (stored material name)" stores a part type whose body names
+ *   its material by a display name, as an older model server stored it before
+ *   material ids were checked. Sheet G-712 rebases it after an unrelated Main
+ *   change: the rebase keeps the record as stored and warns, never refuses.
  *
  * Every copy pins its parent's revision. Notes, privacy and access rules are
  * the same as on a hosted model: the copies carry the Campus's party-scoped
  * notes, and the audience projection decides who reads them.
  */
 import { forkLineage, lineageModelId, ROOT_LINEAGE_ID, type LineageRoleId } from "@permitzip/bim-kernel/lineages";
-import { asRevision, type Command } from "@permitzip/bim-kernel";
+import { asRevision, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import type { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { SHOWCASE_CANOPY_WALL, SHOWCASE_CHECKS_BRANCH, SHOWCASE_CHECKS_PART, SHOWCASE_CHECKS_SHEET, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_FACADE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_STOREFRONT_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
+import { SHOWCASE_CANOPY_WALL, SHOWCASE_CHECKS_BRANCH, SHOWCASE_CHECKS_PART, SHOWCASE_CHECKS_SHEET, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_FACADE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_STOREFRONT_WALL, SHOWCASE_STORED_BRANCH, SHOWCASE_STORED_MATERIAL, SHOWCASE_STORED_TYPE, SHOWCASE_STORED_TYPE_DEFINITION, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
 
 export interface ShowcaseCopy {
   readonly name: string;
@@ -45,6 +49,18 @@ export interface ShowcaseCopy {
   readonly parent?: string;
   /** Edits the parent makes after this copy starts (so they are on the parent only). */
   readonly parentEditsAfterFork?: readonly Command[];
+  /**
+   * Records as an older model server stored them, written after `edits` (read from the copy's head).
+   * The model server lands them as stored records; no client command can.
+   */
+  readonly storedRecords?: (head: ModelState) => readonly BimElement[];
+}
+
+/** The access panel type with its body naming a display name, as an older server stored it (G-712). */
+function storedAccessPanel(head: ModelState): readonly BimElement[] {
+  const saved = head.elements[SHOWCASE_STORED_TYPE];
+  if (saved?.kind !== "part_type") throw new Error(`showcase copies: ${SHOWCASE_STORED_TYPE} was not saved`);
+  return [{ ...saved, definition: { ...saved.definition, geometry: saved.definition.geometry.map((g) => ({ ...g, material: SHOWCASE_STORED_MATERIAL })) } }];
 }
 
 export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
@@ -152,6 +168,16 @@ export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
         mark: "CRAH-1R",
         values: { serves: "Data Hall 01 (relocation study)", chw_loop: "Primary CHW" },
       } as Command,
+      // Revise eight existing sheets on this copy. The overflow on M-711
+      // sorts after them, so the demo also exercises the second proof batch.
+      ...[
+        "sheet-g704-publication-review", "sheet-g706-action-review", "sheet-g707-branch-close",
+        "sheet-g708-branch-merge-into", "sheet-g709-branch-proposals", "sheet-g710-source-intake",
+        "sheet-g711-merge-checks", "sheet-g712-rebase-stored",
+      ].map((sheetId): Command => ({
+        type: "set_sheet_properties", sheetId,
+        revisionPatch: { upsert: [{ number: "R1", date: "2026-12-05", description: "Relocation review" }] },
+      })),
       {
         type: "create_sheet",
         sheetId: SHOWCASE_CHECKS_SHEET,
@@ -162,6 +188,13 @@ export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
         fields: { client: "Regional Data Center Operations, Mechanical Infrastructure and Facilities Planning Division" },
       } as Command,
     ],
+  },
+  {
+    name: SHOWCASE_STORED_BRANCH,
+    role: "proposal",
+    party: "firm:architect",
+    edits: [{ type: "save_part_types", types: [{ typeId: SHOWCASE_STORED_TYPE, definition: SHOWCASE_STORED_TYPE_DEFINITION }] } as Command],
+    storedRecords: storedAccessPanel,
   },
 ];
 
@@ -209,6 +242,21 @@ export async function seedShowcaseCopies(host: InMemoryBranchHost, now: () => st
         command,
       });
       if (outcome.status !== "committed") throw new Error(`showcase copies: ${spec.name} edit ${i + 1} was not saved (${outcome.error.message})`);
+      revision = outcome.revision;
+    }
+    if (spec.storedRecords) {
+      const records = spec.storedRecords(await served.sequencer.head());
+      const outcome = await served.sequencer.submit(
+        {
+          idempotencyKey: `showcase-copy-${row.lineage.id}-stored`,
+          baseRevision: asRevision(revision),
+          actor: { id: spec.party, name: spec.party, kind: "human" },
+          clientSessionId: "showcase-seed",
+          command: { type: "merge_branch_part", branchModelId: modelId, discipline: "showcase", label: "Records as an older model server stored them" },
+        },
+        { mergeLanding: { writes: records.map((record) => ({ elementId: record.id, record })), add: [], remove: [], asStored: records.map((r) => r.id) } },
+      );
+      if (outcome.status !== "committed") throw new Error(`showcase copies: ${spec.name} stored records were not saved (${outcome.error.message})`);
       revision = outcome.revision;
     }
     made.push({ name: spec.name, modelId, revision });

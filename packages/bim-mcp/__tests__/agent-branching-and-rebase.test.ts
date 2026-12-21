@@ -253,6 +253,8 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       "branches.proposeMerge",
       "branches.rebaseFromMain",
       "branches.mergeInto",
+      "branches.setApprovals",
+      "branches.approvals",
       "branches.rebase",
       "branches.close",
       "branches.discardChanges",
@@ -675,6 +677,11 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       base_revision: mainHeadAfter,
     });
     expect((conflictResult.conflicts as { elementId: string }[]).some((c) => c.elementId === "level-shared-676")).toBe(true);
+    // The conflict says which element and field, with both sides' short values (ours: Main, theirs: the branch).
+    expect(conflictResult.conflicts).toEqual([expect.objectContaining({
+      elementId: "level-shared-676", elementKind: "level", elementName: "Shared (Branch)", kind: "both_modified",
+      fields: [expect.objectContaining({ path: "name", ours: "Shared (Main)", theirs: "Shared (Branch)" })],
+    })]);
     const branchAfterConflict = await models.head(`demo~${branchId}`);
     expect((branchAfterConflict?.elements["level-shared-676"] as { name?: string } | undefined)?.name).toBe("Shared (Branch)");
 

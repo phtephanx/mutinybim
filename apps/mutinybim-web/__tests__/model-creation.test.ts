@@ -94,3 +94,30 @@ test("a live reservation holds its slot, survives a second writer, and can be ca
   expect(await creator.create("bea", row.creation_key, "Plant", "blank", 1)).toMatchObject({ state: "abandoned" });
   expect(await creator.create("bea", randomUUID(), "Plant", "blank", 1)).toMatchObject({ state: "ready" });
 });
+
+test.each(["stage", "publication"])("a failed %s flush keeps the reservation recoverable", async (phase) => {
+  const fs = jest.requireActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const openFile = fs.open;
+  const fault = Object.assign(new Error("flush failed"), { code: "EPERM" });
+  const flushPath = phase === "stage" ? stage : process.platform === "win32" ? target : dir;
+  const intercepted = jest.spyOn(fs, "open").mockImplementation(async (file, flags, mode) => {
+    const handle = await openFile(file, flags, mode);
+    if (file === flushPath) jest.spyOn(handle, "sync").mockRejectedValue(fault);
+    return handle;
+  });
+  try {
+    await expect(creator.create("bea", row.creation_key, row.name, "blank", 1)).rejects.toBe(fault);
+  } finally {
+    intercepted.mockRestore();
+  }
+  expect(await db.modelsOf("bea")).toHaveLength(0);
+  expect(await db.pendingCreations("bea")).toEqual([row]);
+  expect(await readFile(stage, "utf8")).toBe(bytes);
+  if (phase === "stage") await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+  else expect((await stat(target, { bigint: true })).ino).toBe((await stat(stage, { bigint: true })).ino);
+
+  await new ModelCreator(db, dir).recover("bea");
+  expect(await db.pendingCreations("bea")).toEqual([]);
+  expect(await readFile(target, "utf8")).toBe(bytes);
+  expect((await db.modelsOf("bea")).map((model) => model.id)).toEqual([row.model_id]);
+});

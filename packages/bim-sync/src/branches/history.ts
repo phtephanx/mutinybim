@@ -10,10 +10,12 @@ import {
   type BranchRef,
   type Changeset,
   type Connection,
+  type ConnectionChanges,
   type ElementId,
   type ModelSettings,
   type ModelState,
 } from "@permitzip/bim-kernel";
+import { connectionChangesSinceFork, netConnectionChanges } from "@permitzip/bim-kernel/lineages";
 import { lineageHistory } from "../lineages/history";
 
 /**
@@ -99,6 +101,29 @@ export function branchHistory(branch: Pick<BranchRef, "baseRevision"> | (() => n
   };
 }
 
+/**
+ * A history read through `get` on every call: a copy whose parent line can
+ * change while it is served (a rebase across a merged parent moves it under
+ * the line its parent merged into) reads the line it has now.
+ */
+export function lazyHistory(get: () => Promise<HistoryReader>): HistoryReader {
+  return {
+    headRevision: async () => (await get()).headRevision(),
+    elementsAt: async (revision, ids) => (await get()).elementsAt(revision, ids),
+    changesBetween: async (from, to) => (await get()).changesBetween(from, to),
+    settingsAt: async (revision) => {
+      const reader = await get();
+      if (!reader.settingsAt) throw new ForkHistoryError("This model server can't read model settings at a past revision yet.");
+      return reader.settingsAt(revision);
+    },
+    connectionsAt: async (revision, ids) => {
+      const reader = await get();
+      if (!reader.connectionsAt) throw new ForkHistoryError("This model server can't read connections at a past revision yet.");
+      return reader.connectionsAt(revision, ids);
+    },
+  };
+}
+
 /** Ids touched in (from, to] on this history. */
 export async function idsChangedBetween(history: HistoryReader, from: number, to: number): Promise<ElementId[]> {
   return changedBetween(await history.changesBetween(from, to), from, to);
@@ -111,4 +136,50 @@ export async function idsChangedMainVsBranch(branch: Pick<BranchRef, "baseRevisi
   const branchHead = await own.headRevision();
   const [mainChangesets, branchChangesets] = await Promise.all([main.changesBetween(lo, hi), own.changesBetween(branch.baseRevision, branchHead)]);
   return changedMainVsBranch({ baseRevision: branch.baseRevision, mainRevision, mainChangesets, branchHead, branchChangesets });
+}
+
+/**
+ * A branch compared with a target its own line doesn't reach directly: its
+ * parent (and maybe the parent's parent) already merged into the target
+ * (`mergeTarget` in the kernel, "re-parent on merge"). The three-way base is
+ * the branch's own line at its base revision; the target pinned that line at
+ * `targetPin` (the revision the merged copies forked from).
+ */
+export interface MergeFork {
+  readonly targetPin: number;
+}
+
+/** What may differ between a branch's start and the target's head when the branch's parent merged into the target first. */
+export interface TargetSinceFork {
+  /** The target's changesets in (targetPin, targetHead]. */
+  readonly targetChanges: readonly Changeset[];
+  /** The merged copies' changesets in (targetPin, base], read on the branch's line. */
+  readonly forkChanges: readonly Changeset[];
+  /** Ids the target may hold differently from the base: touched on either. A record that is the same on both is no change. */
+  readonly touched: ReadonlySet<ElementId>;
+  /** What the target made and cut relative to the base. */
+  readonly connections: ConnectionChanges;
+}
+
+/**
+ * The target side of a three-way compare across a merged parent. Everything
+ * the merged copies did up to the branch's base is on the target already (it
+ * landed there), so the target's changes since the pin and theirs up to the
+ * base cover every record that may differ; the base values come from the
+ * branch's line (`line.elementsAt(base, …)`).
+ */
+export async function targetSinceFork(input: { readonly fork: MergeFork; readonly base: number; readonly line: HistoryReader; readonly target: HistoryReader; readonly targetHead: number }): Promise<TargetSinceFork> {
+  const { fork, base, line, target, targetHead } = input;
+  const [targetChanges, forkChanges] = await Promise.all([target.changesBetween(fork.targetPin, targetHead), line.changesBetween(fork.targetPin, base)]);
+  const touched = new Set<ElementId>();
+  for (const cs of [...targetChanges, ...forkChanges]) {
+    for (const el of cs.elements) touched.add(el.id);
+    for (const id of cs.removedIds ?? []) touched.add(id);
+  }
+  return {
+    targetChanges,
+    forkChanges,
+    touched,
+    connections: connectionChangesSinceFork(netConnectionChanges(targetChanges, fork.targetPin, targetHead), netConnectionChanges(forkChanges, fork.targetPin, base)),
+  };
 }

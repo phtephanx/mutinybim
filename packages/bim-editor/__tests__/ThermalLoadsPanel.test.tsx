@@ -391,6 +391,59 @@ describe('ThermalLoadsPanel UI', () => {
     expect(screen.getByTestId('thermal-action-status')).toHaveTextContent('Applied design-day loads to 1 space.')
   })
 
+  it('keeps the design-day preview for a room-only solver result and adopts a coil-side one', async () => {
+    const space = makeRectangularSpace('sp-101', '101', 'CONFERENCE', 0, 0, 6096, 6096)
+    const model = modelWith(LEVEL_1, RICHMOND_SITE, space, ...makePerimeterWalls('w1', 0, 0, 6096, 6096))
+    const solved = (row: Record<string, unknown>) => ({
+      ok: true,
+      json: async () => ({
+        mode: 'http_worker',
+        engineVersion: '26.1.0',
+        result: { durationMs: 12, spaces: [{ spaceId: 'sp-101', coolingSensibleW: 20_000, heatingTotalW: 5_000, supplyAirflowM3PerS: 0.5, ...row }] },
+      }),
+    })
+    const fetchMock = jest.fn()
+    const realFetch = globalThis.fetch
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    try {
+      render(<ThermalLoadsPanel model={model} canEdit={true} onCommand={jest.fn()} onClose={jest.fn()} />)
+
+      // EnergyPlus returned sizing tables only: the room's sensible load, the latent load unknown.
+      fetchMock.mockResolvedValueOnce(solved({ coolingLatentW: null, coolingTotalW: null, loadBasis: 'zone' }))
+      fireEvent.click(screen.getByTestId('thermal-run-loads-btn'))
+      await waitFor(() => {
+        expect(screen.getByTestId('thermal-action-status')).toHaveTextContent(
+          '1 space lacked complete coil loads or outdoor air data.',
+        )
+      })
+      const previewTotal = screen.getByTestId('thermal-total-cooling').textContent
+      expect(previewTotal).toMatch(/Btu\/h/)
+      expect(previewTotal).not.toMatch(/NaN/)
+      // 20,000 W sensible alone would be 68,243 Btu/h: the room-only number is not shown as the total.
+      expect(previewTotal).not.toContain('68,243')
+
+      expect(screen.getByTestId('thermal-apply-loads-btn')).toBeDisabled()
+
+      // The same room solved as a coil load with outdoor air: 20,000 + 8,000 W.
+      fetchMock.mockResolvedValueOnce(solved({ coolingLatentW: 8_000, coolingTotalW: 28_000, outdoorAirM3PerS: 0.05, loadBasis: 'coil_with_ventilation' }))
+      fireEvent.click(screen.getByTestId('thermal-run-loads-btn'))
+      await waitFor(() => {
+        expect(screen.getByTestId('thermal-total-cooling')).toHaveTextContent('95,540 Btu/h')
+      })
+      expect(screen.getByTestId('thermal-totals-card')).toHaveTextContent('individual space peaks')
+      expect(screen.getByTestId('thermal-apply-loads-btn')).toBeEnabled()
+
+      // A later incomplete result must not retain the previous solved load.
+      fetchMock.mockResolvedValueOnce(solved({ coolingLatentW: 8_000, coolingTotalW: 28_000, outdoorAirM3PerS: null, loadBasis: 'coil_with_ventilation' }))
+      fireEvent.click(screen.getByTestId('thermal-run-loads-btn'))
+      await waitFor(() => expect(screen.getByTestId('thermal-action-status')).toHaveTextContent('lacked complete coil loads or outdoor air data'))
+      expect(screen.getByTestId('thermal-total-cooling').textContent).toBe(previewTotal)
+      expect(screen.getByTestId('thermal-apply-loads-btn')).toBeDisabled()
+    } finally {
+      globalThis.fetch = realFetch
+    }
+  })
+
   it('renders Multi-Zone ASHRAE 62.1 Ev, critical zone, and Vot when ventilation zones served by a unit exist', () => {
     const diningUse = BUILTIN_SPACE_USES.find((u) => u.id === 'restaurant_dining')!
     const kitchenUse = BUILTIN_SPACE_USES.find((u) => u.id === 'kitchen_cooking')!

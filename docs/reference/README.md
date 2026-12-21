@@ -26,11 +26,15 @@ Generated from the code on every change, for people and for agents. For guides a
   - [plumbing](script-kit/plumbing.md): Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical stacks, combustion vents, schedules, risers, and calc sheets.
   - [mechanical](script-kit/mechanical.md): Pack-decoupled HVAC & mechanical design, duct/hydronic sizing, dampers, diffusers, balance reports, and mechanical schedules.
   - [acoustics](script-kit/acoustics.md): Mount acoustic treatment, schedule panels and compare cut sizes with source applicability.
+  - [anchorage](script-kit/anchorage.md): Model base plates with anchor rods from stated sizes: a rectangular or custom rod layout, plan, section and 3D bodies, an Anchor Rod Schedule and a Base Plate Schedule, and geometric checks. Nothing is designed or sized from a load.
   - [thermal](script-kit/thermal.md): Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host-executed native thermal simulation with approval-gated per-space load writeback.
+  - [structural](script-kit/structural.md): Read project-level Structural Load Criteria by stable model level ID through the existing Structural pack read; these stored criteria are not applied to model loads or analysis.
   - [civil](script-kit/civil.md): Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constrained Delaunay TIN building, topsoil/shrink-swell earthwork, Kirpich/TR-55 hydrology, FHWA HEC-22 HGL/EGL backwater, inlet capacity & curves, and Modified Puls detention routing.
   - [rendering](script-kit/rendering.md): Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries.
   - [sightlines](script-kit/sightlines.md): Line-of-sight studies: from eye-level viewpoints, whether rooftop equipment or exhaust discharges are hidden behind parapets or screens, with eye-level views, sightline sections and a verdict table for a sheet.
+  - [ifc](script-kit/ifc.md): Data an imported IFC object kept when it became a native element: every property set and quantity set its file gave, with lists, ranges, enumerations and tables as the file wrote them, and whether its quantities still describe the element.
   - [branches](script-kit/branches.md): Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, propose merges back to Main, and close finished branches (read-only, history kept).
+  - [pullRequests](script-kit/pull-requests.md): Read hosted model reviews and preview comments, replies, findings or requests for human review. A person confirms each assistant post. Only people can approve or merge.
   - [defineScript](script-kit/define-script.md): The one top-level function: a script's kind, what it reads, its parameters and its `run`.
 - [Edit commands](commands.md): every command `ctx.edit` takes
 - [Calcs](calcs.md): every calculation `ctx.calc` runs

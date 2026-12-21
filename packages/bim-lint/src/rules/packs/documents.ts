@@ -1,4 +1,5 @@
 import {
+  annotation3dState,
   buildSheetSceneFor,
   documentIndex,
   evaluateSchedule,
@@ -7,6 +8,7 @@ import {
   scheduleEmptyRow,
   sheetPaper,
   sheetProof,
+  view3dShows,
   viewLevelNames,
   type BimElement,
   type ModelState,
@@ -17,6 +19,7 @@ import {
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { p3 } from "../../geometry/convex";
 import { clip } from "../format";
+import { elementName } from "../../shapes";
 import type { RuleDef } from "../registry";
 
 /**
@@ -290,6 +293,47 @@ export const documentRules: readonly RuleDef[] = [
         message: clip(stale.message),
         fix: { tool: "bim_run_script", hint: "review the linked detail and update lastReviewedRevision once verified" },
       });
+    },
+  },
+  {
+    id: "annotation-lost-anchor",
+    version: 1,
+    pack: "documents",
+    severity: "warning",
+    title: "A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true",
+    scope: "document",
+    kinds: ["view"],
+    run: (ctx, el: BimElement) => {
+      if (el.kind !== "view" || el.deleted || el.viewType !== "three_d" || !el.props?.camera3d) return;
+      const items = (documentIndex(ctx.model).itemsByOwner.get(el.id) ?? []).filter((it) => !it.deleted);
+      if (items.length === 0) return;
+      const shows = view3dShows(ctx.model, el);
+      const what = (shape: string) => (shape === "text" ? "note" : shape);
+      const named = (ids: readonly string[]) =>
+        ids
+          .map((id) => {
+            const e = ctx.model.elements[id];
+            return e ? elementName(ctx.model.elements, e) || id : id;
+          })
+          .join(", ");
+      for (const item of items) {
+        const state = annotation3dState(ctx.model, el, item, shows);
+        if (state.state === "ok") continue;
+        const why =
+          state.state === "orphaned"
+            ? `${named(state.elementIds)}, which it points at, was deleted`
+            : state.state === "hidden"
+              ? `the view does not draw ${named(state.elementIds)}, which it points at`
+              : "it no longer reads true there (perspective, or it runs at the viewer)";
+        ctx.emit({
+          rule: "annotation-lost-anchor",
+          severity: "warning",
+          elementIds: [item.id, el.id, ...(state.state === "hidden" ? state.elementIds : [])],
+          at: noAt(),
+          message: clip(`A ${what(item.shape)} on 3D view ${el.name} does not print: ${why}`),
+          fix: { tool: "bim_run_script", hint: state.state === "hidden" ? "show the element in the view (it may be hidden, filtered out or outside the crop box), or delete the annotation" : "delete the annotation, or add it again on what replaced the element" },
+        });
+      }
     },
   },
 ];

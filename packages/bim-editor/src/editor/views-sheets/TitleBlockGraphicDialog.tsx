@@ -755,7 +755,7 @@ export function TitleBlockGraphicDialog({
                               onChange={(e) =>
                                 setDraft((prev) => ({ ...prev, colors: { ...prev.colors, [key]: e.target.value.toUpperCase() } }))
                               }
-                              className="h-9 w-9 shrink-0 cursor-pointer rounded-(--mutiny-radius) border border-(--mutiny-border) bg-transparent p-0.5"
+                              className="h-9 w-9 shrink-0 cursor-pointer rounded-(--mutiny-radius) border border-(--mutiny-control-border) bg-transparent p-0.5"
                             />
                           )}
                         </div>

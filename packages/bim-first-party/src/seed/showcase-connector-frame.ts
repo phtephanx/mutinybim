@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { partConnector, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
+import { reviewIndirectWaste } from "@permitzip/bim-pack-plumbing";
+import { measure, measureIn } from "@permitzip/bim-units";
+import { builtinPartType, partConnector, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 const pt = (x: number, y: number) => ({ x, y });
 const FT = 304.8;
@@ -85,8 +88,30 @@ export function showcaseConnectorFrameRuns(model: ModelState): readonly Command[
   });
 }
 
-/** The group, a plan of both units, the sheet and its note. Run after `showcaseConnectorFrameRuns`. */
+const receptor = "m210-fs-a";
+const outlet = "m210-fcu-a-cd-s4";
+const mm = (n: number) => measure("length", n, "mm");
+
+/** FCU-A has a trial receptor. Leave FCU-B open without one for comparison. */
+export function showcaseConnectorFrameReceptor(model: ModelState): readonly Command[] {
+  const stub = model.elements[outlet];
+  const sink = builtinPartType("builtin:plumbing-floor-sink@1");
+  if (stub?.kind !== "run_segment" || !sink) throw new Error("showcase: missing FCU-A drop or floor sink");
+  return [{
+    type: "place_part", partId: receptor, typeId: sink.id, partType: sink.definition,
+    levelId: stub.levelId, mark: "FS-A", position: pt(stub.end.x, stub.end.y), offsetMm: -8 * IN,
+  }];
+}
+
+/** Calculate the gap and margin once for the seed note, with an explicitly supplied demo OD. */
 export function showcaseConnectorFrameSheet(model: ModelState): readonly Command[] {
+  const result = reviewIndirectWaste(model, {
+    segment: outlet, end: "end", receptor, outsideDiameter: mm(27),
+    opening: { width: mm(250), depth: mm(250), rimOffset: mm(8 * IN) },
+  }, WHOLE_MODEL_READ_SCOPE);
+  if (!("edgeMargin" in result) || !result.edgeMargin || !result.gap) throw new Error("showcase: missing FCU-A projection");
+  const gap = measureIn(result.gap, "mm").toFixed(0);
+  const margin = measureIn(result.edgeMargin, "mm").toFixed(1);
   const groupId = CONNECTOR_FRAME_GROUP;
   const ids = Object.values(model.elements)
     .filter((el) => (el.kind === "part" || el.kind === "run_segment" || el.kind === "run_fitting") && /^m210-/.test(el.id))
@@ -114,7 +139,9 @@ export function showcaseConnectorFrameSheet(model: ModelState): readonly Command
         { runs: [{ text: "SHOWCASE: CONDENSATE PIPED SQUARE TO A TURNED UNIT (PLAN BELOW)", bold: true }] },
         { runs: [{ text: "Two synthetic fan coil units on 8'-0\" stands: FCU-A turned 6°, FCU-B turned 0.41° (a building set a fraction of a degree off the model's axes). Each 3/4\" condensate drain leaves its unit straight out of the connector, turns 90° square to the unit, runs on and drops to an indirect drain stub." }] },
         { runs: [{ text: "Pipe legs may sit square to what the run joins (the unit's connector, the open end it continues) as well as to east-west and the working angle, so no leg here is on a world 22½° step. A leg square to neither is still refused, with the heading to line it up on." }] },
+        { runs: [{ text: "The catalog has no outside diameter for these 3/4 inch PVC drains. Clash messages flag the nominal pipe diameter as approximate. Confirm the outside diameter before sizing openings. See clashes-near-ids." }] },
         { runs: [{ text: "Script: const drain = parts.connectorAt(ctx, unit.id, \"condensate\") gives the connector's plan x and y, z above the level, elevation, facing and heading, size and the unit's base height; routes.along({ from: unit.connector(\"condensate\"), points: [drain.ahead(units.ft(2)), drain.ahead(units.ft(2), units.ft(-4)), …] }). parts.placement reads a part's base height. Example: connector-square-route." }] },
+        { runs: [{ text: `FCU-A drops over FS-A. With a supplied 27 mm bare OD and a trial 250 mm square opening, plumbing.reviewIndirectWaste gives a ${gap} mm gap and ${margin} mm edge margin. FCU-B has no receptor and remains unverified. See indirect-waste-review.` }] },
         { runs: [{ text: "SYNTHETIC DEMO: NOT FOR CONSTRUCTION.", bold: true }] },
       ],
     },

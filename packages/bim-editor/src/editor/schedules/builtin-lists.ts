@@ -1,4 +1,4 @@
-import { equipmentListDefinition } from '@permitzip/bim-library'
+import { equipmentListDefinition } from '@permitzip/bim-library/editor'
 import { elementsOfKind, fieldProviderRegistry, takeoffScheduleDefinition, TAKEOFF_SCHEDULE_DESCRIPTION, TAKEOFF_SCHEDULE_NAME, type Command, type ModelState, type Registry, type ScheduleColumnDef, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
 import { validateScheduleDefinition } from '@permitzip/bim-kernel/schedules'
 

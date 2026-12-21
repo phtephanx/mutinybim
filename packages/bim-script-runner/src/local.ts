@@ -1,11 +1,12 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
-import { RUNNER_CONTRACT, sliceAsModel, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
+import { RUNNER_CONTRACT, sliceAsModel, type DiscoveryRequest, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
 import { buildScriptRunner } from "./build";
-import { superviseRun } from "./supervisor";
-import { RUNNER_RESULT_SCHEMA, toScriptRunResult } from "./result";
+import { prepareRun, superviseRun } from "./supervisor";
+import { discoveryLimits, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "./result";
+import { createRunnerTempDir, removeRunnerTempDir } from "./temp-dir";
+
+export { RUNNER_TEMP_PREFIX, STALE_RUNNER_DIR_MS, runnerTempDirPrefix, sweepStaleRunnerDirs } from "./temp-dir";
 
 /**
  * The script runner on this computer, for one person running their own
@@ -23,7 +24,7 @@ import { RUNNER_RESULT_SCHEMA, toScriptRunResult } from "./result";
 export interface LocalScriptRunnerOptions {
   /** Source checkout or installed package root from which the runner's sources resolve. */
   readonly repoRoot: string;
-  /** Where the two bundled files go; default a fresh temporary directory. */
+  /** Where the two bundled files go; default a fresh temporary directory, removed when the runner is disposed or this process ends, however it ends (`temp-dir.ts`). */
   readonly outDir?: string;
   readonly tsconfig?: string | null;
   /** The opt-in add-ons the child carries (`buildScriptRunner`); default: `MUTINYBIM_OPT_IN_ADDONS`. */
@@ -38,32 +39,11 @@ export type LocalRunnerAvailability = { readonly ok: true } | { readonly ok: fal
 /** Node 22 or later: the permission model the child is started with. */
 const MIN_NODE_MAJOR = 22;
 
-const ownedTempDirs = new Set<string>();
-let exitHookRegistered = false;
-
-function removeTempDir(dir: string): void {
-  ownedTempDirs.delete(dir);
-  try {
-    rmSync(dir, { recursive: true, force: true });
-  } catch {
-    // Best-effort cleanup on exit or dispose; ignore already-removed or locked files.
-  }
-}
-
-function registerTempDir(dir: string): void {
-  ownedTempDirs.add(dir);
-  if (!exitHookRegistered) {
-    exitHookRegistered = true;
-    process.once("exit", () => {
-      for (const d of [...ownedTempDirs]) removeTempDir(d);
-    });
-  }
-}
-
 export class LocalScriptRunner implements ScriptRunner {
   readonly id = "local-process";
   readonly limits: RunnerLimits;
   private built: Promise<{ readonly runner: string; readonly child: string }> | null = null;
+  private standby: ReturnType<typeof prepareRun> | undefined;
   private ownedTempDir: string | null = null;
 
   constructor(private readonly options: LocalScriptRunnerOptions) {
@@ -72,11 +52,13 @@ export class LocalScriptRunner implements ScriptRunner {
 
   /** Remove the runner's temporary bundle directory (no-op when `outDir` was supplied by the caller). */
   dispose(): void {
+    this.standby?.dispose();
+    this.standby = undefined;
     this.built = null;
     if (this.ownedTempDir) {
       const dir = this.ownedTempDir;
       this.ownedTempDir = null;
-      removeTempDir(dir);
+      removeRunnerTempDir(dir);
     }
   }
 
@@ -96,9 +78,8 @@ export class LocalScriptRunner implements ScriptRunner {
     if (!this.built) {
       let tempRoot: string | null = null;
       const out = this.options.outDir ?? (() => {
-        tempRoot = realpathSync(mkdtempSync(join(tmpdir(), "mutinybim-script-runner-")));
+        tempRoot = createRunnerTempDir(this.options.nodePath ?? process.execPath);
         this.ownedTempDir = tempRoot;
-        registerTempDir(tempRoot);
         return join(tempRoot, "lib");
       })();
       const { tsconfig, optInAddOns } = this.options;
@@ -106,12 +87,26 @@ export class LocalScriptRunner implements ScriptRunner {
         this.built = null;
         if (tempRoot) {
           if (this.ownedTempDir === tempRoot) this.ownedTempDir = null;
-          removeTempDir(tempRoot);
+          removeRunnerTempDir(tempRoot);
         }
         throw err;
       });
     }
     return this.built;
+  }
+
+  private prepareDiscovery(childFile: string) {
+    return prepareRun({ nodePath: this.options.nodePath ?? process.execPath, childFile, limits: discoveryLimits(this.limits) }, true);
+  }
+
+  async discover(request: DiscoveryRequest): Promise<ScriptRunResult> {
+    const files = this.files();
+    const { child } = await files;
+    if (files !== this.built) return { ok: false, code: "runner_error", message: "The script runner was closed.", ms: 0 };
+    const ready = this.standby ?? this.prepareDiscovery(child);
+    this.standby = this.prepareDiscovery(child);
+    const { discover, offset, addOns } = request;
+    return toDiscoveryResult(RUNNER_RESULT_SCHEMA.parse(await ready.run({ discover, offset, addOns })));
   }
 
   async run(request: ScriptRunRequest): Promise<ScriptRunResult> {

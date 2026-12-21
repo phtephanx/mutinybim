@@ -1,4 +1,4 @@
-import { pushTo, type BimElement, type ElementId, type ModelState, type PartInstance, type Room, type Vec2, executeCommand, type Command, catalogKey, type ServiceLinkCommand, linkServing, serviceLinkName, type ServiceBatchCommand } from "@permitzip/bim-kernel";
+import { derivedId, pushTo, type BimElement, type ElementId, type ModelState, type PartInstance, type Room, type Vec2, executeCommand, type Command, catalogKey, type ServiceLinkCommand, linkServing, serviceLinkName, type ServiceBatchCommand } from "@permitzip/bim-kernel";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 import { electricalAdapter } from "./adapter";
 import type { CircuitTemplateEntry, TemplateRule } from "../catalog/circuit-templates";
@@ -105,7 +105,7 @@ function onLevel(room: Room, part: PartInstance): boolean {
 
 function linkIdFor(panelId: string, template: string, unit: TemplateUnit, key: string): string {
   const first = [...unit.roomIds].sort()[0] ?? "";
-  return `ckt:${panelId}:${catalogKey(template).replace(/[^A-Z0-9]+/g, "-")}:${first}:${key}`.slice(0, 200);
+  return derivedId(`ckt:${panelId}:${catalogKey(template).replace(/[^A-Z0-9]+/g, "-")}:${first}:${key}`);
 }
 
 /**

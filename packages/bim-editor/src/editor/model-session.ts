@@ -6,7 +6,7 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { CommitOutcome, ConnectionStatus, Presence, SaveState, ScheduleClientPort, ServerMessage, SyncClient } from '@permitzip/bim-sync'
@@ -171,6 +171,10 @@ export type Selection =
   | {
       readonly kind: 'reference'
       readonly referenceLabel: string
+      /** The linked model (link id) the element is in. */
+      readonly referenceId?: string
+      /** The element's IFC GlobalId, once its properties are read; null when the file gives none (an unplaced marker has none either). */
+      readonly globalId?: string | null
       /** What the IFC file says (null for a device the IFC left out, or when it couldn't be read). */
       readonly properties: ReferenceItemProperties | null
       /** Plain-language reason when the properties could not be read. */
@@ -280,6 +284,8 @@ export function describeCommand(view: ModelState | null, command: Command): stri
       return `${command.domain} route`
     case 'connect_runs':
       return 'connect'
+    case 'attach_run_face':
+      return 'mount on run'
     case 'join_parts':
       return 'join end to end'
     case 'disconnect_run':
@@ -385,7 +391,7 @@ export { angleLock } from './route-axis'
 export function moveCommandFor(view: { readonly elements: ModelState['elements'] }, ids: readonly string[], delta: Vec2, dzMm = 0): Extract<Command, { type: 'move_elements' }> | string {
   let movable = ids.filter((id) => {
     const k = view.elements[id]?.kind
-    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component'
+    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'opening' || k === 'component'
   })
   if (movable.length === 0) {
     const hasLegacyDuct = ids.some((id) => {
@@ -1400,6 +1406,28 @@ export class ModelSession {
     return this.copyCanManage === false ? MANAGER_ONLY : null
   }
 
+  /** Require an explicit host grant. A host that says nothing about roles cannot offer this choice. */
+  canSetBranchApprovals(): boolean {
+    const head = this.confirmedModel()
+    return this.actor.kind === 'human' && this.status === 'live' && !this.halted && !this.disposed && !this.deviceOffline &&
+      this.copyCanManage === true && this.copyCanWrite === true && !!head && this.authority?.modelId === head.modelId &&
+      !parseBranchModelId(head.modelId) && this.client?.branch() === null && !!this.syncModule &&
+      this.serverFeatures()?.includes(this.syncModule.PROTOCOL_FEATURES.scriptExactReview) === true
+  }
+
+  setBranchApprovals(reviewed: ModelState, approvals: BranchApprovals): string | null {
+    const head = this.confirmedModel()
+    if (!head || !this.canSetBranchApprovals()) return 'Only a connected model manager can change branch approvals on Main.'
+    if (head.modelId !== reviewed.modelId || head.revision !== reviewed.revision || this.client?.saveState().pending !== 0)
+      return 'Main changed or has edits waiting to save. Review the saved rule and choose again.'
+    const expected = branchApprovalsOf(reviewed.settings)
+    return this.submitCommand({
+      type: 'batch_edits', expectedHeadRevision: reviewed.revision,
+      label: approvals === 'none' ? 'Allow unattended agent work on development branches' : 'Require approval at each agent step',
+      commands: [{ type: 'set_branch_approvals', expected, approvals }],
+    })
+  }
+
   /** Why Move, Place, Route, Split, drags and nudges are off right now; null while the line is up (or before the model first arrives, which `canEdit` covers). */
   editPausedReason(): string | null {
     if (this.capabilities?.requireWriteGrant) {
@@ -1626,8 +1654,49 @@ export class ModelSession {
       )
   }
 
+  /** The elements whose mesh files were last looked for, so a redraw asks again only after the model changes. */
+  private meshFilesFor: ModelState['elements'] | null = null
+
+  /**
+   * Fetch the mesh files the model names that this tab hasn't yet (an imported object's exact shape), each checked
+   * against its digest; redraw once any arrive. One that can't be had is said once: its parts draw nothing, never a box.
+   */
+  private loadMeshFiles(elements: ModelState['elements']) {
+    if (this.meshFilesFor === elements || !this.kernel) return
+    this.meshFilesFor = elements
+    const kernel = this.kernel
+    const port = this.references?.meshFile
+    const wanted = kernel.meshFileDigestsOf(elements).filter((d) => !kernel.meshFileBodies.has(d) && !this.meshFilesTried.has(d))
+    if (wanted.length === 0) return
+    for (const d of wanted) this.meshFilesTried.add(d)
+    const asking = new Set(wanted)
+    const store = {
+      get: async (digest: string): Promise<Uint8Array | null> => {
+        // One already asked for and not had isn't asked again until the tab reloads.
+        if (!port || !asking.has(digest)) return null
+        const answer = await port({ digest })
+        return answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null
+      },
+    }
+    void kernel.loadMeshFiles(elements, store).then(
+      ({ loaded, missing: all }) => {
+        if (this.disposed) return
+        const missing = all.filter((m) => asking.has(m.digest))
+        if (loaded > 0) this.redraw()
+        if (missing.length > 0) {
+          console.error('[model-session] mesh files missing', missing)
+          this.events.onActivity(`${missing.length === 1 ? '1 imported shape' : `${missing.length} imported shapes`} couldn't be loaded (${missing[0]?.why ?? 'missing'}), so ${missing.length === 1 ? 'its parts are' : 'their parts are'} not drawn.`)
+        }
+      },
+      (err: unknown) => console.error('[model-session] mesh files failed to load', err),
+    )
+  }
+
+  private readonly meshFilesTried = new Set<string>()
+
   private redraw() {
     if (!this.accepted || !this.view) return
+    this.loadMeshFiles(this.accepted.elements)
     const shown = this.preview ?? this.view
     if (!this.is2dDrawingActive) {
       this.viewer?.setAuthored(this.accepted, shown)
@@ -1838,7 +1907,7 @@ export class ModelSession {
     const hasRevit = !!(ref?.parametersSource && this.revitParametersUrl)
     if (pick.source === 'marker') {
       const unplaced = this.unplaced.get(pick.referenceId)?.get(pick.markerId) ?? null
-      const base = { kind: 'reference', referenceLabel, properties: null, problem: null, unplaced } as const
+      const base = { kind: 'reference', referenceLabel, referenceId: pick.referenceId, globalId: null, properties: null, problem: null, unplaced } as const
       this.events.onSelection({ ...base, revit: hasRevit && unplaced ? { status: 'loading' } : null })
       if (ref && unplaced) void this.loadRevit(ref, { elementId: unplaced.elementId }, token, (revit) => this.events.onSelection({ ...base, revit }))
       return pick
@@ -1852,8 +1921,8 @@ export class ModelSession {
       problem = "This element's properties couldn't be read. Select it again; if it keeps happening, reload the page."
     }
     if (token !== this.selectionToken) return pick
-    const base = { kind: 'reference', referenceLabel, properties, problem, unplaced: null } as const
     const globalId = properties?.attributes.find((a) => a.name === 'GlobalId')?.value ?? null
+    const base = { kind: 'reference', referenceLabel, referenceId: pick.referenceId, globalId, properties, problem, unplaced: null } as const
     if (!hasRevit || !ref || !properties) {
       this.events.onSelection({ ...base, revit: null })
     } else if (!globalId) {
@@ -2873,6 +2942,8 @@ export class ModelSession {
     }
     if (!mine) return
     if (recovered) this.events.onActivity(`Saved to ${copyName} at revision ${outcome.revision}.`)
+    // A shortcut must never re-enable unattended work. Change the rule explicitly on Main.
+    if (request.command.type === 'batch_edits' && request.command.commands.some(step => step.type === 'set_branch_approvals')) return
     // Views/sheets edits are on the document undo stack already (taken when sent).
     if (this.kernel && isDocumentCommand(this.kernel, request.command)) return
     if (undo?.direction === 'undo') this.redoStack.push({ revision: outcome.revision, label: undo.label, seq: ++this.undoSeq })

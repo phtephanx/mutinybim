@@ -9,7 +9,8 @@
  * Fails on main: every such space stayed linked as "its outline is a mesh".
  */
 import type { Level, Room } from "@permitzip/bim-kernel";
-import { importIfc } from "../src";
+import { GeometryReader, importIfc, readStep } from "../src";
+import { IDENTITY } from "../src/import/geometry";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 type P3 = readonly [number, number, number];
@@ -118,6 +119,17 @@ function extruded(outline: readonly P2[], at: P3 = [0, 0, 0]): Room | undefined 
 
 /** Corners sorted, so loops that start at different corners compare equal. */
 const corners = (loop: readonly { readonly x: number; readonly y: number }[]): string[] => loop.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).sort();
+
+it("reports the configured face and corner limits without treating a truncated mesh as malformed", () => {
+  const f = start();
+  const id = triangles(f, prismFaces([[0, 0], [1000, 0], [1000, 1000], [0, 1000]]));
+  const file = readStep(f.text());
+  const reader = new GeometryReader(file, 1);
+  const set = file.entities.get(id)!;
+  expect(reader.faceSetFaces(set, IDENTITY, 11, 36)).toBe("a body of 12 faces, more than the 11 read as faces");
+  expect(reader.faceSetFaces(set, IDENTITY, 12, 5)).toBe("a body of at least 6 face corners, more than the 5 read as faces");
+  expect(reader.faceSetFaces(set, IDENTITY, 12, 36)).toHaveLength(12);
+});
 
 describe("a space drawn as faces that close round one upright prism", () => {
   it("a faceted brep converts exactly as the same room extruded: number, name, outline and area", () => {
@@ -384,12 +396,12 @@ describe("what a room keeps of the file", () => {
     expect(linkedReasons(plan)).toEqual(["its outline crosses itself", "its outline crosses itself"]);
   });
 
-  it("a floor 1.2 m above its level comes in on the level, with a note", () => {
+  it("a floor 1.2 m above its level comes in 1.2 m above it, its faces' height kept, with no note", () => {
     const f = start();
     space(f, "M1", brep(f, prismFaces(SQ, 1200, 2000)));
     const plan = importIfc(f.text(), opts);
-    expect(rooms(plan).map((r) => r.areaSqM)).toEqual([12]);
-    expect(plan.report.notes.filter((n) => n.startsWith("M1:"))).toEqual([expect.stringMatching(/^M1: its floor is .+ above its level in the file, and a room here sits on its level$/)]);
+    expect(rooms(plan).map((r) => [r.areaSqM, r.heightMm, r.placement?.kind === "area" ? r.placement.offsetMm : 0])).toEqual([[12, 2000, 1200]]);
+    expect(plan.report.notes.filter((n) => n.startsWith("M1:"))).toEqual([]);
   });
 
   it("keeps a room linked when a separate opening makes its net area uncertain", () => {

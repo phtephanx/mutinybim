@@ -102,6 +102,9 @@ export default defineScript({
     const wall = building.assemblyThermal(ctx, wallSet);
     const roofR = building.assemblyThermal(ctx, roofSet);
     const ci = building.assemblyThermal(ctx, [{ materialId: xps, thickness: inch(1.5) }], { includeAirFilms: false });
+    if (ci.rImperial === null) {
+      throw new Error(`Cannot check continuous insulation until conductivity is supplied for ${ci.missingThermalMaterials.join(", ")}.`);
+    }
     const cool = rendering.material(ctx, membrane);
     const checks = {
       wallContinuousInsulation: { rImperial: ci.rImperial, target: TARGETS.wallContinuousInsulationR, meets: ci.rImperial >= TARGETS.wallContinuousInsulationR },
@@ -121,7 +124,8 @@ export default defineScript({
     // 5. What "Save to my library" sends for the stucco: the definition, credit and licence, never this project.
     ctx.report("Library entry", rendering.libraryEntry(ctx, stucco));
 
-    ctx.label(`Project assemblies: stucco ci wall R-${wall.rImperial}, cool roof R-${roofR.rImperial}`);
+    const rating = (r: number | null) => r === null ? "R-value unknown" : `R-${r}`;
+    ctx.label(`Project assemblies: stucco ci wall ${rating(wall.rImperial)}, cool roof ${rating(roofR.rImperial)}`);
     ctx.note({ publicNote: "Saves five project materials and two project assemblies, and draws a sample pavilion that uses them." });
   },
 });

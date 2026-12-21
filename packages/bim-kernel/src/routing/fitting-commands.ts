@@ -7,17 +7,18 @@ import { asElementId, type BimElement, type ElementId, type ModelState } from ".
 import { workingAngleOf } from "../work-frame";
 import { chooseFitting, roomForFittings } from "./commands";
 import { coefficientTableSchema, entryIssue } from "./fittings/coefficients";
-import { ogeeLength, straightPiece } from "./fittings/geometry";
+import { ogeeLength, straightPiece, transitionSeat } from "./fittings/geometry";
 import { familyMismatch, fittingFamily, missingFittingFamilyWords, paramIssue, resolveFitting, resolveParams } from "./fittings/library";
 import { add3, dir3, dot3, len3, p3, round3, scale3, segmentAxis, sub3, unit3, withLink } from "./geometry";
 import { lastResortFittingWords } from "./last-resort";
-import { RunPropagator } from "./propagate";
+import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
 import { branchClearance, runLabel } from "./validate";
 import { executePipeCommand, pipeCommandSchemas } from "./pipe/commands";
 import { pipeDesignSchema, serviceOf } from "./pipe/design";
 import { jointIssue, pipeFittingLabel, pipeParams } from "./pipe/families";
 import { runInsulationSchema, runSizingCriteriaSchema } from "./run-insulation";
 import { DUCT_MATERIALS, FITTING_SLOTS, type CoefficientTable, type FittingChoice, type FittingSlot, type MepSystem, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize, type SystemDesign } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Fitting types, coefficients, system fitting choices, offsets and height changes.
@@ -25,7 +26,9 @@ import { DUCT_MATERIALS, FITTING_SLOTS, type CoefficientTable, type FittingChoic
  * - `swap_fitting` changes a fitting's family (and parameters) in place: same
  *   id, same connections, same ports. Refused when the family can't be that
  *   fitting (a gored elbow on rectangular duct, a rect-to-round on two round
- *   ends) or its body doesn't fit the straight duct beside it.
+ *   ends) or its body doesn't fit the straight duct beside it. A transition
+ *   swapped to or from eccentric, or to another flat side, carries the run
+ *   beyond its far end onto the new centreline (`settleTransitionShifts`).
  * - `set_fitting_coefficient` records an engineer's C on one fitting, with who and when.
  * - `set_system_design` sets a system's fitting choices, design air, duct
  *   material and coefficient table.
@@ -34,7 +37,7 @@ import { DUCT_MATERIALS, FITTING_SLOTS, type CoefficientTable, type FittingChoic
  * - `change_elevation` is the same jog, given as a new height for a stretch.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const paramsSchema = z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)]));
 const choiceSchema = z.object({ family: z.string().min(1).max(80), params: paramsSchema.optional() });
 
@@ -160,18 +163,26 @@ function swapFitting(model: ModelState, cmd: Extract<FittingCommand, { type: "sw
   if (paramWhy) refuse("profile_incompatible", `The ${name} can't be a ${family.name}: ${paramWhy}`, [f.id]);
   const joint = jointIssue(family, params, sizes[0]);
   if (joint) refuse("profile_incompatible", `The ${name} can't be a ${family.name}: ${joint}`, [f.id]);
-  if (f.family === family.id && JSON.stringify(resolveParams(family, f.params)) === JSON.stringify(params)) refuse("invalid_value", `The ${name} is already a ${family.name} with those settings`, [f.id]);
+  // The same type again is how a transition whose run isn't on its centreline is put right (`transitionSeatIssue`).
+  const seatNow = transitionSeat(working, f);
+  const unseated = seatNow !== null && len3(seatNow.offBy) > model.settings.connectorToleranceMm;
+  if (f.family === family.id && JSON.stringify(resolveParams(family, f.params)) === JSON.stringify(params) && !unseated) refuse("invalid_value", `The ${name} is already a ${family.name} with those settings`, [f.id]);
   const isBranch = f.fittingType === "tap" || f.fittingType === "tee" || f.fittingType === "wye";
   const { coefficientOverride: cleared, ...rest } = f;
   const label = f.domain === "pipe" ? { label: pipeFittingLabel(family, sizes, main) } : isBranch ? { label: family.name } : {};
   const next: RunFitting = { ...rest, family: family.id, ...(Object.keys(params).length > 0 ? { params } : { params: {} }), ...label };
   working[f.id] = next;
-  requireRoom(model.elements, working, next, family.name, unitSystemOf(model));
-  const summary = [`Now a ${family.name}; its connections are unchanged`];
+  const touched = new Set<ElementId>([f.id]);
+  // An eccentric transition keeps one side flat: the run beyond its far end goes onto the shifted centreline with it.
+  for (const p of next.ports) if (p.link) reader.get(p.link.elementId);
+  const moved = settledShiftWords(reader, working, settleTransitionShifts(reader, working, touched, [f.id]));
+  const seated = working[f.id];
+  if (seated?.kind === "run_fitting") requireRoom(model.elements, working, seated, family.name, unitSystemOf(model));
+  const summary = moved.length > 0 ? [`Now a ${family.name}; it joins the same runs on both sides`, ...moved] : [`Now a ${family.name}; its connections are unchanged`];
   if (cleared) summary.push(`The engineer's coefficient (${cleared.c}) was for the old type and was cleared`);
   summary.push(...lastResortFittingWords(model.elements, working, [f.id]));
   const authored: AuthoredWrite[] = [{ elementId: f.id, field: "family", value: family.id }];
-  return finish(reader, working, [f.id], authored, () => [{ kind: "field_equals", elementId: f.id, field: "family", value: family.id }], { summary });
+  return finish(reader, working, touched, authored, () => [{ kind: "field_equals", elementId: f.id, field: "family", value: family.id }], { summary });
 }
 
 // ------------------------------------------------------------------ coefficient override

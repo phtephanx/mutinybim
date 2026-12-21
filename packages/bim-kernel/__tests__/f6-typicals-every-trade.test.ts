@@ -113,7 +113,7 @@ function unitModel(): Model {
     m.ok({ type: "place_part", partId, typeId, ...(m.head.elements[typeId] ? {} : { partType: t.definition }), levelId: "lvl-1", position: { x, y }, values: { panel_name: panel } });
   };
   place("hp", "builtin:panelboard-225@1", -5000, 0, "HP");
-  place("a001", "builtin:panelboard-125-208-1ph@2", 2500, 2500, "A001");
+  place("a001", "builtin:panelboard-125-208-1ph@3", 2500, 2500, "A001");
   const at = (x: number, y = 1000) => ({ kind: "point" as const, levelId: "lvl-1", position: { x, y } });
   m.ok({
     type: "create_load",

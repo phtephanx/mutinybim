@@ -1233,12 +1233,14 @@ export function compositeSurfaces(
     }
   }
 
+  const sourceNotice = [...new Set([baseSurface.sourceNotice, overlaySurface.sourceNotice].filter(Boolean))].join("\n");
   return {
     id,
     name,
     role,
     linearUnit,
     sourceLinearUnit: linearUnit,
+    ...(sourceNotice ? { sourceNotice } : {}),
     points: combinedPts,
     faces: combinedFaces,
   };
@@ -1450,11 +1452,8 @@ export function rebuildDirtyRegion(
 
   return {
     surface: {
-      id: existingTin.id,
-      name: existingTin.name,
-      role: existingTin.role,
+      ...existingTin,
       linearUnit,
-      sourceLinearUnit: existingTin.sourceLinearUnit,
       points: outPts,
       faces: outFaces,
     },
@@ -1480,6 +1479,7 @@ const spotPointSchema = z
 export const buildGradingSurfaceCommandSchema = z
   .object({
     type: z.literal(BUILD_GRADING_SURFACE),
+    sourceNotice: z.string().trim().min(1).max(2048).optional(),
     id: z.string().trim().min(1).max(120).optional(),
     name: z.string().trim().min(1).max(120),
     role: z.enum(["existing", "proposed", "unassigned"]).optional(),
@@ -1606,7 +1606,7 @@ function executeBuildGradingSurface(model: ModelState, command: PackCommand): Ex
       })()
     : undefined;
 
-  working[id] = gradingSurfaceRecord(id, built, levelInfo);
+  working[id] = gradingSurfaceRecord(id, data.sourceNotice ? { ...built, sourceNotice: data.sourceNotice } : built, levelInfo);
 
   return finish(reader, working, [id], [], () => [], {
     summary: [

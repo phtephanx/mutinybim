@@ -69,15 +69,22 @@ function selfIntersectsDirectly(outline: readonly Vec2[]): boolean {
   for (let i = 0; i < n; i++) {
     const a = outline[i] as Vec2;
     const b = outline[(i + 1) % n] as Vec2;
+    const minX = Math.min(a.x, b.x), maxX = Math.max(a.x, b.x);
+    const minY = Math.min(a.y, b.y), maxY = Math.max(a.y, b.y);
     for (let j = i + 2; j < n; j++) {
       if (i === 0 && j === n - 1) continue;
-      if (segmentsCross(a, b, outline[j] as Vec2, outline[(j + 1) % n] as Vec2)) return true;
+      const c = outline[j] as Vec2;
+      const d = outline[(j + 1) % n] as Vec2;
+      // Rounding can flip orientation signs for nearly collinear edges with disjoint bounds.
+      if (Math.min(c.x, d.x) > maxX || Math.max(c.x, d.x) < minX) continue;
+      if (Math.min(c.y, d.y) > maxY || Math.max(c.y, d.y) < minY) continue;
+      if (segmentsCross(a, b, c, d)) return true;
     }
   }
   return false;
 }
 
-/** True when two non-adjacent edges cross strictly. Large outlines only test pairs with overlapping bounds. */
+/** True when two non-adjacent edges cross strictly. Only pairs with overlapping bounds need an orientation test. */
 export function selfIntersects(outline: readonly Vec2[]): boolean {
   const n = outline.length;
   // Avoid allocating and sorting on the usual small room outlines, or sorting without finite bounds.
@@ -106,11 +113,11 @@ export function selfIntersects(outline: readonly Vec2[]): boolean {
 export type OutlineFault = "too_few_corners" | "not_a_number" | "crosses_itself" | "too_small";
 
 /** The first thing that stops an outline from enclosing an area, or null when nothing does. */
-export function outlineFault(outline: readonly Vec2[]): OutlineFault | null {
+export function outlineFault(outline: readonly Vec2[], minAreaMm2 = MIN_SPACE_AREA_MM2): OutlineFault | null {
   if (outline.length < 3) return "too_few_corners";
   if (outline.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return "not_a_number";
   if (selfIntersects(outline)) return "crosses_itself";
-  if (outlineAreaMm2(outline) < MIN_SPACE_AREA_MM2) return "too_small";
+  if (outlineAreaMm2(outline) < minAreaMm2) return "too_small";
   return null;
 }
 

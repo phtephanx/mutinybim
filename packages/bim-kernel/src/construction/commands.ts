@@ -13,6 +13,7 @@ import { constructionStageIdOf } from "../qto/group";
 import type { ConstructionStageBody, ConstructionStageElement } from "../qto/types";
 import { constructionStages, isConstructionStage, stageMembersOf } from "./members";
 import { nativeStageDateRebaseInput, nativeStageDateReviewDigest, reviewNativeStageDateRebase } from "./date-rebase";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Construction stages (KERNEL-FOUNDATION §3.9): add, edit, reorder and delete
@@ -21,7 +22,7 @@ import { nativeStageDateRebaseInput, nativeStageDateReviewDigest, reviewNativeSt
  * one undo step. Refused while the model server doesn't store stages yet.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const name = z.string().trim().min(1).max(80);
 const isoDate = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}(T[0-9:.+\-Z]{0,30})?$/, "a date as YYYY-MM-DD");
 const stageKind = z.enum(["task", "milestone"]);

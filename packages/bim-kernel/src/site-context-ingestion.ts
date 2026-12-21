@@ -49,6 +49,8 @@ export interface GeoBoundingBoxWgs84 {
 
 /** Row-major (north-to-south, west-to-east) gridded elevation raster in metres. */
 export interface DemElevationGrid {
+  /** Tagged grids are complete. Source resolution can differ from the sampling interval. */
+  readonly demSource?: { readonly kind: "live" | "synthetic"; readonly provider: string; readonly resolutionM: number; readonly spacingM: number; readonly surface?: "DSM" | "DTM"; readonly notice?: string };
   readonly cols: number;
   readonly rows: number;
   readonly boundsWgs84: GeoBoundingBoxWgs84;
@@ -58,6 +60,20 @@ export interface DemElevationGrid {
   readonly datumOffsetM?: number;
   /** Optional sentinel value indicating missing elevation samples (e.g. `-9999`). */
   readonly nodataValue?: number;
+}
+
+/** Preserve live provenance on the native surface through editor, kit and pack imports. */
+export function demSurfaceProperties(grid: DemElevationGrid, name?: string): { name: string; sourceNotice?: string } {
+  const source = grid.demSource;
+  if (!source) return { name: name ?? "Existing Ground (DEM)" };
+  const spacing = `${source.spacingM.toFixed(1)} m spacing`;
+  const provider = source.provider.trim().slice(0, 42);
+  const warning = source.kind === "live" ? " · approximate, not survey" : "";
+  const label = source.kind === "live"
+    ? `Live DEM · ${provider} ≈${source.resolutionM} m${source.surface ? " " + source.surface : ""} · ${spacing}`
+    : `Synthetic DEM · ${provider} ${source.resolutionM} m · ${spacing}${name ? " · " + name : ""}`;
+  // The name is a short display string. Keep the provider's entire credit separately.
+  return { name: label.slice(0, 120 - warning.length) + warning, ...(source.notice ? { sourceNotice: source.notice } : {}) };
 }
 
 /** Local model-space elevation sample point ready for TIN surface builders. */
@@ -81,6 +97,16 @@ export interface SiteContextProviderBundle {
   readonly previewOnly?: boolean;
   readonly buildingsGeoJson?: unknown;
   readonly demGrid?: DemElevationGrid;
+  /** Included even when incomplete coverage prevents returning a grid. */
+  readonly demCoverage?: {
+    readonly dimension: number;
+    readonly spacingM: number;
+    readonly requested: number;
+    readonly attempted: number;
+    readonly received: number;
+    readonly batches: number;
+    readonly status: "complete" | "partial" | "unavailable" | "timeout" | "quota" | "denied";
+  };
   readonly imagery?: SiteContextImageryPayload;
   readonly attribution?: string;
   readonly provider?: string;
@@ -184,7 +210,7 @@ export interface IngestMassingGeoJsonOptions {
 
 /** Options controlling DEM grid sampling to local TIN input points. */
 export interface IngestDemGridOptions {
-  /** Maximum samples along either axis (default 24 -> up to 576 vertices / ~1058 triangles). */
+  /** Maximum samples per axis on untagged grids (default 24). Tagged grids keep every sample. */
   readonly maxGridDim?: number;
   /** Optional ID prefix for generated sample points (default `"dem"`). */
   readonly idPrefix?: string;
@@ -358,7 +384,7 @@ function drapeFromCentre(
       maxY: roundMm(centre.y + h / 2),
     },
     ...(opacity !== undefined ? { opacity } : {}),
-    ...(turn !== 0 && turn !== -0 ? { rotationDeg: turn } : {}),
+    ...(turn !== 0 ? { rotationDeg: turn } : {}),
     ...credit("attribution"),
     ...credit("provider"),
     ...credit("capturedOn"),
@@ -730,6 +756,16 @@ export function ingestDemGridToLocalPoints(
 } {
   const cols = Math.floor(grid.cols);
   const rows = Math.floor(grid.rows);
+  const { south, west, north, east } = grid.boundsWgs84;
+  // Never silently decimate a complete live grid or triangulate across a missing live sample.
+  if (grid.demSource && (cols !== grid.cols || rows !== grid.rows || cols < 2 || rows < 2 || cols > 64 || rows > 64 ||
+      !(south >= -90 && north <= 90 && south < north && west >= -180 && east <= 180 && west < east) ||
+      !Number.isFinite(grid.datumOffsetM ?? 0) || !grid.demSource.provider?.trim() ||
+      !Number.isFinite(grid.demSource.spacingM) || grid.demSource.spacingM <= 0 ||
+      !Number.isFinite(grid.demSource.resolutionM) || grid.demSource.resolutionM <= 0 ||
+      grid.elevationsM.length !== cols * rows)) {
+    throw new Error("A tagged DEM requires a complete grid up to 64 by 64 and positive resolution and spacing.");
+  }
   if (cols < 2 || rows < 2 || grid.elevationsM.length < cols * rows) {
     return {
       points: [],
@@ -738,14 +774,13 @@ export function ingestDemGridToLocalPoints(
       sampledRows: 0,
     };
   }
-  const maxDim = Math.max(2, Math.min(64, Math.floor(opts?.maxGridDim ?? 24)));
+  const maxDim = grid.demSource ? 64 : Math.max(2, Math.min(64, Math.floor(opts?.maxGridDim ?? 24)));
   const sampledCols = Math.min(cols, maxDim);
   const sampledRows = Math.min(rows, maxDim);
   const idPrefix = opts?.idPrefix ?? "dem";
   const siteElevMm = origin.elevationMm ?? 0;
   const datumOffsetM = grid.datumOffsetM ?? 0;
 
-  const { south, west, north, east } = grid.boundsWgs84;
   const points: LocalDemSamplePoint[] = [];
   let minX = Infinity;
   let minY = Infinity;
@@ -761,8 +796,11 @@ export function ingestDemGridToLocalPoints(
       const srcCol = Math.min(cols - 1, Math.round(vc * (cols - 1)));
       const lon = west + vc * (east - west);
       const elevM = grid.elevationsM[srcRow * cols + srcCol];
-      if (typeof elevM !== "number" || !Number.isFinite(elevM)) continue;
-      if (grid.nodataValue !== undefined && Math.abs(elevM - grid.nodataValue) < 1e-6) continue;
+      if (typeof elevM !== "number" || !Number.isFinite(elevM) ||
+          (grid.nodataValue !== undefined && Math.abs(elevM - grid.nodataValue) < 1e-6)) {
+        if (grid.demSource) throw new Error("A tagged DEM requires a complete grid without missing elevations.");
+        continue;
+      }
       const local = wgs84ToLocalSiteMm(lat, lon, origin);
       const elevMm = roundMm((elevM + datumOffsetM) * 1000 - siteElevMm);
       if (local.x < minX) minX = local.x;

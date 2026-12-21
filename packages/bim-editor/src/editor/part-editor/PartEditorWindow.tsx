@@ -444,7 +444,7 @@ export default function PartEditorWindow({ backLabel, initial, freshCopy, sketch
         }
       }}
     >
-        <header className="dark flex min-h-12 shrink-0 items-center gap-2 border-b bg-(--mutiny-panel) px-3 text-(--mutiny-text)" style={studio?.headerVars}>
+        <header className={cn(studio?.darkChrome && 'dark', 'flex min-h-12 shrink-0 items-center gap-2 border-b bg-(--mutiny-panel) px-3 text-(--mutiny-text)')} style={studio?.headerVars}>
           {studio && <MutinyIcon className="mr-2 size-6 max-sm:hidden" />}
           <Button autoFocus onClick={requestClose} aria-label="Close" title={backLabel ? 'Back to ' + backLabel : 'Close part editor'} variant="ghost" size="sm" className="min-w-0 shrink px-2">
             <ArrowLeft /><span className="max-w-40 truncate max-sm:hidden">{backLabel ?? 'Close'}</span>

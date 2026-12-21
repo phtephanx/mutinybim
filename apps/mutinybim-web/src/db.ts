@@ -490,6 +490,8 @@ export interface WebStore {
 
   accessTo(userId: string, modelId: string): Promise<{ readonly model: ModelRow; readonly access: ModelAccess } | null>;
   sharedWith(userId: string): Promise<readonly SharedModelRow[]>;
+  /** Editor grants on this model, including team grants. Never a directory or a handover grant. */
+  modelEditors(modelId: string): Promise<readonly Pick<UserRow, "id" | "display_name">[]>;
   /** Personal grants only. A model handover offer binds to one of these grants. */
   sharesOf(modelId: string): Promise<readonly ShareRow[]>;
   changeShareRole(modelId: string, userId: string, ownerId: string, grantId: string, role: ShareRole): Promise<boolean>;
@@ -1125,6 +1127,11 @@ export function openDb(file: string): WebStore {
     },
     async sharedWith(userId) {
       return db.prepare(SQLITE_SHARED_MODELS).all(userId, userId).flatMap((r) => toSharedModel(r) ?? []);
+    },
+    async modelEditors(modelId) {
+      return db.prepare(`SELECT DISTINCT u.id, u.display_name FROM model_share_sources s
+        JOIN users u ON u.id = s.user_id WHERE s.model_id = ? AND s.role = 'edit' ORDER BY u.id`)
+        .all(modelId).map(r => ({ id: str(r, "id"), display_name: str(r, "display_name") }));
     },
     async sharesOf(modelId) {
       return db

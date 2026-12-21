@@ -4,7 +4,8 @@
  * Changing a placed part's type keeps the part: its place, its mark and its
  * feeder. The new type supplies the parameters and the single-line symbol.
  */
-import { applyChangeset, builtinPartTypes, canonicalJson, planCommit, type BimElement, type Changeset, type Command, type CommandRequest, type LibraryEntry, type ModelState } from "../src";
+import { commandSchema, withUpgradePolicy, applyChangeset, builtinPartTypes, canonicalJson, planCommit, type BimElement, type Changeset, type Command, type CommandRequest, type LibraryEntry, type ModelState } from "../src";
+import { convertRevitType } from "../src/library/revit-convert";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { electricalDiagramGraph } from "@permitzip/bim-pack-electrical";
 import type { DiagramNode } from "../src/diagrams/graph";
@@ -27,7 +28,7 @@ function libraryType(pred: (t: LibraryEntry) => boolean): LibraryEntry {
 }
 
 const DISCONNECT = libraryType((t) => t.id === "builtin:disconnect-fused-60-480@1");
-const PANEL = libraryType((t) => t.id === "builtin:panelboard-225-mcb@2");
+const PANEL = libraryType((t) => t.id === "builtin:panelboard-225-mcb@3");
 const TRANSFORMER = libraryType((t) => t.id === "builtin:transformer-75kva@1");
 const DIFFUSER = libraryType((t) => t.definition.category === "air_terminal");
 
@@ -163,5 +164,56 @@ describe("set_part_type", () => {
       code: "undo_refused", elementIds: ["other-panel"], message: expect.stringMatching(/1 other part now uses/),
     } });
     expect(canonicalJson(m.head)).toBe(before);
+  });
+});
+
+describe("connector capacity across type changes and import", () => {
+  function connectedPanel() {
+    const m = placed();
+    m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
+    return m;
+  }
+
+  function cabinet(count: number) {
+    const definition = PANEL.definition;
+    const entries = Array.from({ length: count - definition.connectors.length }, (_, i) => ({
+      id: "entry" + i, label: "Entry " + i, domain: "electrical", systemKind: "power",
+      position: [(i % 12 - 5.5) * 35, (Math.floor(i / 12) - 3.5) * 15, 0],
+      direction: [0, 0, -1], shape: "round", diameter: 12, role: "passthrough",
+    } as const));
+    return { type: "set_part_type", partIds: ["p2"], typeId: "wide", partType: {
+      ...definition, connectors: [...definition.connectors, ...entries],
+    } };
+  }
+
+  it("accepts a 96-port type, keeps the service link and rejects a 97th port", () => {
+    const m = connectedPanel();
+    withUpgradePolicy((feature) => feature === "parts:extended_connectors", () => m.ok(commandSchema.parse(cabinet(96))));
+    const t = m.el("wide");
+    expect(t.kind === "part_type" && t.definition.connectors.length).toBe(96);
+    expect(m.el("feed-p2")).toMatchObject({ members: [{ elementId: "p2", connector: "feeder" }] });
+    expect(commandSchema.safeParse(cabinet(97)).success).toBe(false);
+  });
+
+  it("retains the 24-port write limit on older connections", () => {
+    const m = connectedPanel();
+    const edit = (n: number) => withUpgradePolicy((feature) => feature !== "parts:extended_connectors",
+      () => planCommit(m.head, [], request(m.head.revision, commandSchema.parse(cabinet(n))), NOW));
+    expect(edit(24).ok).toBe(true);
+    const refused = edit(25);
+    expect(refused.ok ? "" : refused.error.message).toContain("24 connectors");
+    expect(m.head.elements.wide).toBeUndefined();
+  });
+
+  it("retains a dense pipe manifold on Revit import and reports overflow", () => {
+    const converted = convertRevitType({ id: 1, family: "Manifold", category: "Pipe Accessories", typeName: "Test", parameters: [] }, {
+      point: [0, 0, 0], connectors: Array.from({ length: 97 }, (_, i) => ({
+        domain: "Piping", shape: "Round", radius: 0.05, origin: [i / 4, 0, 0], direction: [0, 0, 1],
+      })),
+    });
+    if (!converted.ok) throw new Error("Manifold import refused");
+    expect(converted.definition.connectors).toHaveLength(96);
+    expect(converted.definition.connectors.at(-1)?.id).toBe("c96");
+    expect(converted.warnings.join(" ")).toContain("96 connectors");
   });
 });

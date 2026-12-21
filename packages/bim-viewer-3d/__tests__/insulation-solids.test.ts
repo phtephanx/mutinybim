@@ -64,6 +64,21 @@ describe("insulation in 3D", () => {
     expect(elementSolids(elbow, undefined, m).filter((s) => s.group === "insulation")).toHaveLength(1);
   });
 
+  it("the translucent skin follows the flex bend beyond the straight chord", () => {
+    const m = routed({ kind: "wrap", thicknessMm: 2 * IN });
+    const trunk = m.elements["r-s2"];
+    if (trunk?.kind !== "run_segment") throw new Error("Missing duct");
+    const start = { x: 0, y: 0, z: 3000 };
+    const end = { x: 1600, y: 0, z: 3000 };
+    const flex = { ...trunk, start, end, size: { shape: "round" as const, diameter: 6 * IN },
+      flex: { path: [{ x: 800, y: 500, z: 3000 }] } };
+    const solids = elementSolids(flex, undefined, { ...m, elements: { ...m.elements, [flex.id]: flex } });
+    const skin = solids.find(s => s.group === "insulation");
+    expect(skin?.shape).toBe("mesh");
+    expect(skin?.size[1]).toBeCloseTo(10 * IN / 1000, 3);
+    expect(skin?.size[2]).toBeGreaterThan(0.6);
+  });
+
   it("a liner is inside the metal: nothing extra draws", () => {
     const m = routed({ kind: "liner", thicknessMm: 1 * IN });
     const seg = m.elements["r-s2"];

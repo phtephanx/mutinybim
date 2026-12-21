@@ -67,16 +67,34 @@ export function layerSetOf(
 /** ISO 6946 / ASHRAE steady-state thermal summary for a layered building-envelope assembly. */
 export interface AssemblyThermalSummary {
   readonly totalThicknessMm: number;
-  /** Total thermal resistance including indoor (0.13) and outdoor (0.04) air films, m²·K/W. */
-  readonly rSiM2KPerW: number;
-  /** Imperial R-value, hr·ft²·°F/Btu. */
-  readonly rImperial: number;
-  /** Overall thermal transmittance U-value, W/(m²·K). */
-  readonly uValueWPerM2K: number;
-  /** Imperial U-factor, Btu/(hr·ft²·°F). */
-  readonly uValueImperial: number;
-  /** Layer material ids missing thermal conductivity data. */
+  /**
+   * True when every layer thicker than 0 mm names a registered material with a
+   * thermal conductivity. When false the resistances below are null: a sum
+   * over the layers that do have one would understate R and is never reported.
+   */
+  readonly complete: boolean;
+  /** Total thermal resistance including indoor (0.13) and outdoor (0.04) air films, m²·K/W. Null when `complete` is false. */
+  readonly rSiM2KPerW: number | null;
+  /** Imperial R-value, hr·ft²·°F/Btu. Null when `complete` is false. */
+  readonly rImperial: number | null;
+  /** Overall thermal transmittance U-value, W/(m²·K). Null when `complete` is false. */
+  readonly uValueWPerM2K: number | null;
+  /** Imperial U-factor, Btu/(hr·ft²·°F). Null when `complete` is false. */
+  readonly uValueImperial: number | null;
+  /** Layer material ids missing thermal conductivity data (or not registered at all). */
   readonly missingThermalMaterials: readonly string[];
+  /** Each layer that stops the sum, in layer order, with what it lacks. */
+  readonly missingLayers: readonly AssemblyMissingLayer[];
+}
+
+/** One layer of an assembly whose thermal data is not there. */
+export interface AssemblyMissingLayer {
+  /** 1-based position from the exterior face. */
+  readonly layer: number;
+  readonly materialId: string;
+  readonly thicknessMm: number;
+  /** `"material"` when the id is not a registered material, else the missing property. */
+  readonly missing: "material" | "thermalConductivityWPerMK";
 }
 
 const R_SI_INTERIOR = 0.13;
@@ -84,10 +102,11 @@ const R_SE_EXTERIOR = 0.04;
 
 /**
  * Compute steady-state R-value and U-value of a material layer set from
- * `kernel.material` conductivities, converting via `@permitzip/bim-units`
- * (`thermal_resistance_area`). Pass `elements` (a model's records) so layers
- * naming the model's own project materials are read too; without them only
- * the add-ons' materials count and a project material is listed as missing.
+ * registered `kernel.material` conductivities, converting via
+ * `@permitzip/bim-units` (`thermal_resistance_area`). A layer with no
+ * conductivity makes the result incomplete: R and U are null and the layer is
+ * listed, so no caller reports a resistance the layers do not support.
+ * Pass elements to include the project materials alongside registered materials.
  */
 export function assemblyThermalSummary(
   set: MaterialLayerSet,
@@ -97,26 +116,39 @@ export function assemblyThermalSummary(
   let rSi = includeFilms ? R_SI_INTERIOR + R_SE_EXTERIOR : 0;
   let totalThicknessMm = 0;
   const missingThermalMaterials: string[] = [];
-  for (const layer of set.layers) {
+  const missingLayers: AssemblyMissingLayer[] = [];
+  set.layers.forEach((layer, i) => {
     totalThicknessMm += layer.thicknessMm;
-    if (layer.thicknessMm <= 0) continue;
+    if (layer.thicknessMm <= 0) return;
     const mat = materialIn(opts?.elements, layer.materialId);
     const k = mat?.thermalConductivityWPerMK;
-    if (typeof k === "number" && k > 0) {
+    if (typeof k === "number" && Number.isFinite(k) && k > 0) {
       rSi += (layer.thicknessMm / 1000) / k;
     } else {
-      missingThermalMaterials.push(layer.materialId);
+      if (!missingThermalMaterials.includes(layer.materialId)) missingThermalMaterials.push(layer.materialId);
+      missingLayers.push({ layer: i + 1, materialId: layer.materialId, thicknessMm: layer.thicknessMm, missing: mat ? "thermalConductivityWPerMK" : "material" });
     }
+  });
+  if (missingLayers.length > 0 || rSi <= 0) {
+    return { totalThicknessMm, complete: false, rSiM2KPerW: null, rImperial: null, uValueWPerM2K: null, uValueImperial: null, missingThermalMaterials, missingLayers };
   }
   const rImp = convert(rSi, "m2.K/W", "h.ft2.degF/Btu");
-  const uSi = rSi > 0 ? 1 / rSi : 0;
-  const uImp = uSi > 0 ? convert(uSi, "W/m2.K", "Btu/h.ft2.degF") : 0;
+  const uSi = 1 / rSi;
+  const uImp = convert(uSi, "W/m2.K", "Btu/h.ft2.degF");
   return {
     totalThicknessMm,
+    complete: true,
     rSiM2KPerW: Math.round(rSi * 1000) / 1000,
     rImperial: Math.round(rImp * 100) / 100,
     uValueWPerM2K: Math.round(uSi * 1000) / 1000,
     uValueImperial: Math.round(uImp * 1000) / 1000,
     missingThermalMaterials,
+    missingLayers,
   };
+}
+
+/** Words for an incomplete assembly: "layer 3 <material id> has no thermal conductivity" (its thickness is in `thicknessMm`). */
+export function assemblyMissingLayerWords(m: AssemblyMissingLayer): string {
+  const what = m.missing === "material" ? "is not a registered material" : "has no thermal conductivity";
+  return `layer ${m.layer} ${m.materialId} ${what}`;
 }

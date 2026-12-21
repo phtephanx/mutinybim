@@ -40,6 +40,7 @@ export interface BranchPickerProps {
   /** Open a branch, or Main (null). */
   readonly onOpen: (branch: BranchRef | null) => void
   readonly onNewBranch: () => void
+  readonly onApprovals?: () => void
   readonly onRetry: () => void
   /** Null when the person can start branches; otherwise why they can't (shown on the disabled item). */
   readonly cantStartReason: string | null
@@ -76,7 +77,7 @@ function BranchStatusBadge({ words }: { readonly words: string | null }) {
  * "No branches yet" are shown in the menu. A server without branches shows
  * nothing (`unavailable`).
  */
-export function BranchPicker({ current, currentActions, state, onOpen, onNewBranch, onRetry, cantStartReason, proposals, onReviewProposal, onOpenChange }: BranchPickerProps) {
+export function BranchPicker({ current, currentActions, state, onOpen, onNewBranch, onApprovals, onRetry, cantStartReason, proposals, onReviewProposal, onOpenChange }: BranchPickerProps) {
   if (state.status === 'unavailable') return null
   const others = state.status === 'ready' ? state.branches.filter((b) => !currentActions || b.modelId !== current?.modelId) : []
   const open = others.filter(isOpenBranch)
@@ -131,6 +132,7 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
             {current === null ? <CheckIcon aria-hidden /> : <span aria-hidden className="size-4 shrink-0" />}
             {currentActions ? 'Back to Main' : 'Main'}
           </DropdownMenuItem>
+          {current === null && onApprovals && <DropdownMenuItem onSelect={onApprovals}>Branch approvals…</DropdownMenuItem>}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="flex items-center gap-2">

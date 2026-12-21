@@ -6,6 +6,8 @@
  * edit spine behind an approval. Names, titles, descriptions and argument
  * schemas are frozen.
  */
+import { reviewIndirectWaste } from "./drainage/discharge-review";
+import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { z } from "zod";
 import { IFGC_EDITIONS, IPC_EDITIONS } from "@permitzip/bim-calc";
 import type { AgentToolDescriptor, JsonSchemaObject } from "@permitzip/bim-pack/runtime";
@@ -30,7 +32,7 @@ import { projectPipeTypes, projectPlumbingSettings } from "./routing/pipe/plumbi
 export interface PlumbingPackRead {
   readonly id: string;
   readonly label: string;
-  run(model: ModelState, input: unknown): unknown;
+  run(model: ModelState, input: unknown, scope?: PackReadScope): unknown;
 }
 
 function objectInput(shape: z.ZodRawShape): JsonSchemaObject {
@@ -190,7 +192,10 @@ export function plumbingCatalog(model: ModelState) {
   };
 }
 
-export const PLUMBING_PACK_READS: readonly PlumbingPackRead[] = [{ id: "bim_plumbing_catalog", label: "Pipe types, pipe systems' looks and sizing", run: (model) => ({ ...plumbingCatalog(model), ...stacksRead(model) }) }];
+export const PLUMBING_PACK_READS: readonly PlumbingPackRead[] = [
+  { id: "plumbing.review_indirect_waste", label: "Review indirect waste discharge", run: reviewIndirectWaste },
+  { id: "bim_plumbing_catalog", label: "Pipe types, pipe systems' looks and sizing", run: (model) => ({ ...plumbingCatalog(model), ...stacksRead(model) }) },
+];
 
 /**
  * The pipe systems' command families a host tool advertises in short form

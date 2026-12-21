@@ -73,7 +73,7 @@ export function fetchMergesFrom(port: ResponsibilitiesPort, projectId: string, s
 export function proposeMergeFrom(port: ResponsibilitiesPort, projectId: string, preview: MergePreview): Promise<{ id: string; refreshed: boolean }> {
   const { branchId, branchName, baseRevision, branchHead, mainHead, conflicts } = preview
   const parts = preview.parts.map((p) => ({ discipline: p.discipline, responsibilityIds: [...p.responsibilityIds], elementIds: [...p.elementIds], deltaDigest: p.deltaDigest, lastChangedRevision: p.lastChangedRevision, ...suggestedScopeFields(p) }))
-  return call(port, (p) => p.proposeMerge({ projectId, body: { branchId, branchName, baseRevision, branchHead, mainHead, parts, conflicts } }), "propose the merge")
+  return call(port, (p) => p.proposeMerge({ projectId, body: { branchId, branchName, baseRevision, branchHead, mainHead, ...(preview.targetId ? { targetId: preview.targetId } : {}), parts, conflicts } }), "propose the merge")
 }
 
 export function decideMergePartFrom(

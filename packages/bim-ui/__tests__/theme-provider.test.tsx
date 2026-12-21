@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { render, screen } from "@testing-library/react";
-import { MutinyMark, MutinySplash, MutinyThemeProvider, useMutinyTheme, type MutinyThemeAdapter } from "../src";
+import { MutinyMark, MutinySplash, MutinyThemeProvider, useMutinyTheme, useStudioAppearance, type MutinyThemeAdapter } from "../src";
 
 function rootOf(container: HTMLElement): HTMLElement {
   const root = container.querySelector<HTMLElement>("[data-mutiny-root]");
@@ -105,5 +105,87 @@ describe("MutinyThemeProvider", () => {
     expect(screen.queryByAltText("MutinyBIM logo")).toBeNull();
     expect(screen.queryByTestId("mutiny-wordmark")).toBeNull();
     expect(screen.getAllByTestId("mutiny-mark")[0]).toHaveTextContent("MutinyBIM");
+  });
+
+  it("lets embedded Studio chrome inherit the host theme and hides palette switching, while standalone keeps dark Studio chrome", () => {
+    const crimsonHost: MutinyThemeAdapter = () => ({
+      id: "host-crimson",
+      colors: { surface: "#111622", panel: "#161d2c", accent: "#e11d48", accentForeground: "#ffffff" },
+    });
+    const cobaltHost: MutinyThemeAdapter = () => ({
+      id: "host-cobalt",
+      colors: { surface: "#f8fafc", panel: "#ffffff", accent: "#2563eb", accentForeground: "#ffffff" },
+    });
+
+    function StudioProbe() {
+      const studio = useStudioAppearance();
+      const theme = useMutinyTheme();
+      const headerAccent = (studio?.headerVars as Record<string, string> | undefined)?.["--mutiny-accent"] ?? "";
+      return (
+        <div
+          data-testid="studio-probe"
+          data-preset={studio?.preset ?? ""}
+          data-dark-chrome={String(studio?.darkChrome)}
+          data-allow-palette={String(studio?.allowPaletteSwitch)}
+          data-header-accent={headerAccent}
+          data-header-panel={(studio?.headerVars as Record<string, string> | undefined)?.["--mutiny-panel"] ?? ""}
+          data-icon-url={theme.brand.iconUrl ?? ""}
+          data-accent={theme.colors.accent}
+        />
+      );
+    }
+
+    const darkEmbedded = render(
+      <MutinyThemeProvider presentation="embedded" initialStudioPreset="mutiny" adapter={crimsonHost} colorScheme="dark">
+        <StudioProbe />
+      </MutinyThemeProvider>,
+    );
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-preset", "mutiny");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-dark-chrome", "false");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-allow-palette", "false");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-header-accent", "");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-icon-url", "");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-accent", "#e11d48");
+    expect(rootOf(darkEmbedded.container).style.getPropertyValue("--mutiny-panel")).toBe("#161d2c");
+    darkEmbedded.unmount();
+
+    const lightEmbedded = render(
+      <MutinyThemeProvider presentation="embedded" initialStudioPreset="mutiny" adapter={cobaltHost} colorScheme="light">
+        <StudioProbe />
+      </MutinyThemeProvider>,
+    );
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-dark-chrome", "false");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-allow-palette", "false");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-header-accent", "");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-accent", "#2563eb");
+    expect(rootOf(lightEmbedded.container)).not.toHaveClass("dark");
+    lightEmbedded.unmount();
+
+    const direct = render(
+      <MutinyThemeProvider presentation="embedded" initialStudioPreset="mutiny" theme={{ colors: { accent: "#2563eb" } }}>
+        <StudioProbe />
+      </MutinyThemeProvider>,
+    );
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-icon-url", "");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-accent", "#2563eb");
+    direct.rerender(
+      <MutinyThemeProvider presentation="embedded" initialStudioPreset="mutiny" theme={{ brand: { iconUrl: "/host.svg" } }}>
+        <StudioProbe />
+      </MutinyThemeProvider>,
+    );
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-icon-url", "/host.svg");
+    direct.unmount();
+
+    const standalone = render(
+      <MutinyThemeProvider presentation="standalone" initialStudioPreset="mutiny" colorScheme="light" theme={{ colors: { panel: "#ffffff" } }}>
+        <StudioProbe />
+      </MutinyThemeProvider>,
+    );
+    expect(rootOf(standalone.container).style.getPropertyValue("--mutiny-panel")).toBe("#ffffff");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-header-panel", "#171B1C");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-dark-chrome", "true");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-allow-palette", "true");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-header-accent", "#D7E620");
+    expect(screen.getByTestId("studio-probe")).toHaveAttribute("data-icon-url", "/assets/bim-ui/mutiny-icon.svg");
   });
 });

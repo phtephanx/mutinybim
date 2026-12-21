@@ -1,14 +1,14 @@
 import { MARKUP_LABEL_COLOR, MARKUP_LABEL_FRAME_MM, smoothStrokeSvgPath } from "../annotation/markups";
 import { textBlockToSvg } from "../annotation/text-note";
 import { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot } from "./plan-graphics";
-import { TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
+import { TEXT_TONE_GREY, TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
 
 export { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot };
 
-function stroke(tone: Tone | undefined, color?: string): string {
+function stroke(tone: Tone | undefined, color?: string, greys: Record<Tone, number> = TONE_GREY): string {
   if (color && (!tone || tone === "ink")) return color;
   if (!tone || tone === "ink") return "#000";
-  const v = Math.round(TONE_GREY[tone] * 255).toString(16).padStart(2, "0");
+  const v = Math.round(greys[tone] * 255).toString(16).padStart(2, "0");
   return `#${v}${v}${v}`;
 }
 
@@ -159,7 +159,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       const weight = face ? ` font-weight="${face.weight}"` : p.bold ? ' font-weight="bold"' : "";
       const styleAttr = p.italic ? ' font-style="italic"' : "";
       const safeHref = p.href && /^https?:\/\//i.test(p.href.trim()) ? p.href.trim() : null;
-      const fill = safeHref && !opts.monochrome ? ' fill="#1d4ed8"' : p.tone && p.tone !== "ink" ? ` fill="${stroke(p.tone)}"` : ink(p.color) ? ` fill="${ink(p.color)}"` : "";
+      const fill = safeHref && !opts.monochrome ? ' fill="#1d4ed8"' : p.tone && p.tone !== "ink" ? ` fill="${stroke(p.tone, undefined, TEXT_TONE_GREY)}"` : ink(p.color) ? ` fill="${ink(p.color)}"` : "";
       const baselineY = p.vAlign === "middle" ? p.at.y + p.size * 0.35 : p.at.y;
       const transform = p.rotate ? ` transform="rotate(${p.rotate.toFixed(2)} ${p.at.x.toFixed(2)} ${p.at.y.toFixed(2)})"` : "";
       if (p.mask && p.text.length > 0) {

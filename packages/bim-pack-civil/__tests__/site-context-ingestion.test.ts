@@ -439,3 +439,20 @@ describe("site-context geodetic transforms and civil TIN ingestion", () => {
     expect(imageryPreview.imagery).toBeDefined();
   });
 });
+
+it("keeps every tagged live height, preserves provenance and refuses holes before triangulation", () => {
+  const origin = { latitudeDeg: 43, longitudeDeg: -80 };
+  const grid: DemElevationGrid = {
+    demSource: { kind: "live", provider: "Copernicus GLO-30", resolutionM: 30, surface: "DSM", notice: "Fixture credit", spacingM: 50000 / 20 },
+    boundsWgs84: siteBoundingBoxWgs84(origin, 25000), rows: 21, cols: 21,
+    elevationsM: Array.from({ length: 441 }, (_, i) => i),
+  };
+  const tin = ingestDemGridToGradingSurface(grid, origin)!;
+  expect(tin.points).toHaveLength(441);
+  expect(tin.faces).toHaveLength(800);
+  expect(tin.name).toContain("Live DEM · Copernicus GLO-30 ≈30 m DSM · 2500.0 m spacing");
+  expect(tin.role).toBe("existing");
+  expect(tin.sourceNotice).toBe("Fixture credit");
+  expect(ingestDemGridToLocalPoints(grid, origin).points.at(-1)?.elevationMm).toBe(440000);
+  expect(() => ingestDemGridToGradingSurface({ ...grid, nodataValue: 330 }, origin)).toThrow(/complete grid/);
+});

@@ -7,6 +7,8 @@
  * reached route_run's capEnd. Each case fails on the reference before this
  * change; no tool is added.
  */
+import { FEATURED_EXAMPLES } from "../src/scripts/example-index";
+import { assertBudget, indexBudget } from "../scripts/budgets";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -38,7 +40,7 @@ describe("reference-did-you-mean", () => {
   });
   afterEach(() => models.close());
 
-  async function reference(args: Body, ready: boolean | "off" = true): Promise<Body> {
+  async function referenceText(args: Body, ready: boolean | "off" = true): Promise<string> {
     const runner = ready ? idleRunner : { ...idleRunner, availability: async () => ({ ok: false as const, reason: "Synthetic runner not installed" }) };
     const server = createBimToolServer({ host: createLocalHost({ server: models, repoRoot: REPO_ROOT, runner, scripts: ready !== "off", approve: "auto" }), schemas: LOCAL_SCHEMAS });
     const c = new Client({ name: "did-you-mean", version: "1.0.0" });
@@ -46,7 +48,11 @@ describe("reference-did-you-mean", () => {
     await Promise.all([server.connect(b), c.connect(a)]);
     const res = (await c.callTool({ name: "bim_script_reference", arguments: args })) as { content?: { text?: string }[] };
     await c.close();
-    const text = res.content?.[0]?.text ?? "{}";
+    return res.content?.[0]?.text ?? "{}";
+  }
+
+  async function reference(args: Body, ready: boolean | "off" = true): Promise<Body> {
+    const text = await referenceText(args, ready);
     return text.trimStart().startsWith("{") ? (JSON.parse(text) as Body) : { refused: text };
   }
 
@@ -136,18 +142,20 @@ describe("reference-did-you-mean", () => {
       const unavailable = await reference(scoped, false);
       expect(unavailable.script_machine).toMatchObject({ ready: false, message: expect.stringContaining("Synthetic runner not installed") });
       expect(unavailable.addon_reads).toEqual([read, expect.objectContaining({ name: "optintest.showcase_commands" })]);
-      expect(JSON.stringify(unavailable).length).toBeLessThan(7_000);
+      assertBudget("Reference index", indexBudget(unavailable));
       const disabled = await reference(scoped, "off");
       expect(disabled.script_machine).toMatchObject({ ready: false, message: expect.stringContaining("--no-scripts") });
       expect(disabled.addon_reads).toEqual(unavailable.addon_reads);
-      expect(JSON.stringify(disabled).length).toBeLessThan(7_000);
+      assertBudget("Reference index", indexBudget(disabled));
       const recipes = Object.fromEntries(allKitRecipes().map((r) => [r.task, r.name]));
       const standard = await reference({});
       const guide = await reference({ topic: "BIMScript rules" });
       expect(guide.rules).toMatchObject({ levels: "ctx.model.levels()", units: expect.stringContaining("ctx.edit:mm") });
       for (const reply of [enabled, unavailable, disabled, standard, await reference({}, false), await reference({}, "off")]) {
         expect(JSON.stringify(reply).length).toBeLessThan(7_000);
-        expect((reply.examples as string[]).map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
+        const examples = reply.examples as { count: number; featured: string[] };
+        expect(examples.count).toBe(KIT_EXAMPLES.length);
+        expect(examples.featured.map(row => row.split(": ", 1)[0])).toEqual(FEATURED_EXAMPLES);
         const rules = reply.rules as Record<string, string>;
         expect(rules.provenance).toContain("strictProvenance");
         if (rules.topic) expect(rules.topic).toBe(guide.name);
@@ -175,6 +183,14 @@ describe("reference-did-you-mean", () => {
       expect((await reference({ target_add_ons: ["elsewhere"] })).refused).toBe('This server has no opt-in add-on "elsewhere". It has: optintest. List each at most once.');
       expect((await reference({ ...scoped, library: "list" })).refused).toBe("target_add_ons lists add-on reads in the index and lookups; saved scripts don't take it.");
     });
+  });
+
+  it("looks up active first-party reads without adding them to the opt-in index", async () => {
+    expect((await reference({})).addon_reads).toBeUndefined();
+    expect(await reference({ topic: "struct.load_path" })).toMatchObject({
+      kind: "read", name: "struct.load_path", example: expect.stringContaining('ctx.read<LoadPath>("struct.load_path")'),
+    });
+    expect(await reference({ topic: "electrical.loads" })).toMatchObject({ kind: "recipe", addon_read: { kind: "read", name: "electrical.loads" } });
   });
 
   it("a server with no opt-in list refuses target_add_ons outside a stage, and says so", async () => {
@@ -212,27 +228,125 @@ describe("reference-did-you-mean", () => {
     });
   });
 
-  // An add-on with many reads stands in for a catalog whose example names have outgrown the index.
-  it("counts the examples it can't list once the names alone outgrow the index, and each still reads by name", async () => {
+  it.each(["default", "programmable"])("pages the %s host inventory without exposing its reads", async mode => {
+    // The compact inventory alone takes 7,001 characters before the guide and hints.
+    const inventory = Array.from({ length: 200 }, (_, i) => ({ id: "pack" + String(i).padStart(3, "0"), version: "0.1.0" }));
+    const packs = inventory.map(({ id, version }) => definePack({ id, name: id, version, kernel: "^1.14.0" }, [
+      contribute(PACK_READ_POINT, [{ id: id + ".answer", label: "Answer", run: () => null }]),
+    ]));
+    const env = jest.replaceProperty(process, "env", { ...process.env, MUTINYBIM_REFERENCE_INDEX: mode });
+    try {
+      await withHostList(packs, async () => {
+        const seen: typeof inventory = [];
+        for (;;) {
+          const text = await referenceText(seen.length ? { target_add_ons: [], offset: seen.length } : {});
+          expect(text.length).toBeLessThan(7000);
+          const page = JSON.parse(text);
+          if (!seen.length) {
+            expect(page.module).toContain("@permitzip/bim-script");
+            expect(page.next_offset).toBeGreaterThan(0);
+          }
+          expect(page.over_by).toBeGreaterThan(0);
+          expect(page.opt_in_add_ons).toContain("next_offset");
+          expect(page.addon_reads).toBeUndefined();
+          expect(page.addon_read_names).toBeUndefined();
+          expect(page.carried_add_ons.length).toBeGreaterThan(0);
+          seen.push(...page.carried_add_ons);
+          if (page.next_offset === null) break;
+          expect(page.next_offset).toBe(seen.length);
+          expect(page.next_offset).toBeLessThan(inventory.length);
+        }
+        expect(seen).toEqual(inventory);
+        expect(await reference({ target_add_ons: [], offset: inventory.length })).toHaveProperty("refused");
+        const topic = "pack199.answer";
+        expect(await reference({ topic })).toMatchObject({ found: false });
+        expect(await reference({ target_add_ons: ["pack199"], topic })).toMatchObject({ kind: "read", name: topic });
+      });
+    } finally {
+      env.restore();
+    }
+  });
+
+  it.each(["default", "programmable"])("bounds the %s index at 6,999 characters and keeps every opt-in read reachable", async mode => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, MUTINYBIM_REFERENCE_INDEX: mode });
+    const scoped = { target_add_ons: ["crowd"] };
+    const pack = (ids: string[], label: string) => definePack({ id: "crowd", name: "Crowd", version: "0.1.0", kernel: "^1.14.0" }, [
+      contribute(PACK_READ_POINT, ids.map(id => ({ id, label, run: () => null }))),
+    ]);
+    try {
+      // Calibrate against the live catalog after all optional hints have been shortened.
+      const id = "crowd.first";
+      let padding = 7000;
+      await withHostList([pack([id], "x".repeat(padding))], async () => {
+        const text = await referenceText(scoped);
+        expect(text.length).toBeLessThan(7000);
+        padding -= JSON.parse(text).over_by;
+      });
+      await withHostList([pack([id], "x".repeat(padding))], async () => {
+        const text = await referenceText(scoped);
+        expect(text.length).toBe(6999);
+        expect(JSON.parse(text).addon_reads).toMatchObject([{ name: id }]);
+      });
+      await withHostList([pack([id], "x".repeat(padding + 1))], async () => {
+        const text = await referenceText(scoped);
+        expect(text.length).toBeLessThan(7000);
+        expect(JSON.parse(text)).toMatchObject({ over_by: 1, addon_read_names: [id], next_offset: null });
+        expect(await reference({ ...scoped, topic: id })).toMatchObject({ name: id, label: "x".repeat(padding + 1) });
+      });
+
+      const ids = Array.from({ length: 80 }, (_, i) => "crowd." + String(i).padStart(2, "0") + "a".repeat(80));
+      await withHostList([pack(ids, "y".repeat(100))], async () => {
+        const first = await reference(scoped);
+        expect(first.next_offset).toBeGreaterThan(0);
+        const second = await reference({ ...scoped, offset: first.next_offset });
+        for (const page of [first, second]) assertBudget("Read names", indexBudget(page));
+        expect(second.next_offset).toBeNull();
+        expect([first.addon_read_names, second.addon_read_names].flat()).toEqual(ids);
+        expect(await reference({ ...scoped, topic: ids.at(-1) })).toMatchObject({ name: ids.at(-1) });
+      });
+    } finally {
+      env.restore();
+    }
+  });
+
+  it.each(["standard", "programmable"])("lists all names in %s mode with a selected opt-in pack and scripts off", async mode => {
+    const env = jest.replaceProperty(process, "env", { ...process.env, MUTINYBIM_REFERENCE_INDEX: mode });
     const ids = Array.from({ length: 8 }, (_, i) => `crowd.read_${i}`);
     const crowd = definePack({ id: "crowd", name: "Crowded reads", version: "0.1.0", kernel: "^1.14.0" }, [
       contribute(PACK_READ_POINT, ids.map((id) => ({ id, label: `A synthetic read with a long label, ${id}`, run: () => null }))),
     ]);
-    await withHostList([crowd], async () => {
-      const index = await reference({ target_add_ons: ["crowd"] });
-      expect(JSON.stringify(index).length).toBeLessThan(7_000);
-      expect((index.addon_reads as { name: string }[]).map((r) => r.name)).toEqual(ids);
-      const names = KIT_EXAMPLES.map(({ name }) => name);
-      const listed = (index.examples as string[]).map((row) => row.split(": ", 1)[0]);
-      expect(listed).toEqual(names.slice(0, listed.length));
-      const rest = names.slice(listed.length);
-      expect(rest.length).toBeGreaterThan(0);
-      expect(index.examples_more).toBe(`${rest.length} more; {example:"<name>"} reads any, and an unknown name lists all`);
-      for (const name of rest) {
-        expect(await reference({ example: name })).toMatchObject({ example: name, source: expect.stringContaining("defineScript") });
-      }
-      expect(await reference({ example: "?" })).toMatchObject({ found: false, examples: names });
-    });
+    try {
+      await withHostList([crowd], async () => {
+        const scope = { target_add_ons: ["crowd"] };
+        const index = await reference(scope, "off");
+        assertBudget("Scoped index", indexBudget(index));
+        expect((index.addon_reads as { name: string }[]).map(r => r.name)).toEqual(ids);
+        const names = KIT_EXAMPLES.map(({ name }) => name);
+        const seen: string[] = [];
+        for (;;) {
+          const text = await referenceText({ ...scope, examples: "list", offset: seen.length }, "off");
+          expect(text.length).toBeLessThan(7000);
+          const page = JSON.parse(text);
+          expect(page.count).toBe(names.length);
+          expect(page.examples.length).toBeGreaterThan(0);
+          seen.push(...page.examples);
+          if (page.next_offset === null) break;
+          expect(page.next_offset).toBe(seen.length);
+          expect(seen.length).toBeLessThan(names.length);
+        }
+        expect(seen).toEqual(names);
+        expect((await reference({ examples: "list", target_add_ons: ["unknown"] })).refused).toContain("unknown");
+        const missing = await reference({ example: "?" });
+        expect(missing).toMatchObject({ found: false, examples: names.slice(0, (missing.examples as string[]).length) });
+        if (mode === "standard") {
+          for (const name of seen) {
+            expect(await reference({ example: name })).toMatchObject({ example: name, source: expect.stringContaining("defineScript") });
+          }
+        }
+      });
+    } finally {
+      env.restore();
+    }
   });
 
   it.each([

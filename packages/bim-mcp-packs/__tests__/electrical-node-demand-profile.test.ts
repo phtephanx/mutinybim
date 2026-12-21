@@ -7,7 +7,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { builtinFormTemplate, evaluateFormSchedule, withUpgradePolicy } from "@permitzip/bim-kernel";
-import { necElectricalRules } from "@permitzip/bim-pack-electrical";
+import { connectedLoadsOnly, necElectricalRules } from "@permitzip/bim-pack-electrical";
 import { referenceBuilding, type Building } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { describeElectrical } from "../src/trades/electrical";
 import { formScheduleReport } from "../src/library/schedules";
@@ -44,6 +44,11 @@ describe("legacy electrical tools follow a panel's own demand profile", () => {
     const report = formScheduleReport(b.head, form());
     expect(report.rules).toBe("H1 lab demand");
     expect(report.footer).toContain("H1 lab demand");
+
+    const rules = connectedLoadsOnly("I.S. 10101 2020");
+    const advisory = describeElectrical(b.head, rules, rules.label, "H1", false);
+    expect(advisory.code).toMatch(/^Default/);
+    expect(advisory.nodes?.[0]?.code_note).toMatch(/Advisory comparison.*H1 lab demand.*I.S. 10101/);
   });
 
   it("says why when the panel's profile can't be used", () => {

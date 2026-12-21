@@ -30,13 +30,16 @@ import { describeObjectStore } from "../../../packages/bim-object-store/__tests_
 import { parseStorage, type WebConfig } from "../src/config";
 import { openBucket } from "../src/s3-object-store";
 import { openDb, type WebStore } from "../src/db";
-import { openSupabaseStore } from "../src/db-supabase";
+import { createUploads } from "../src/uploads";
+import { ifcReferences } from "../src/ifc-references";
+import { managedFiles } from "../src/managed-files";
+import { webRest, openSupabaseStore } from "../src/db-supabase";
 import { createModelFileStore } from "../src/model-file-store";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import { ok, valueOrThrow } from "@permitzip/bim-object-store/result";
 import { readAll } from "@permitzip/bim-object-store/streams";
 import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
-import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, modelFileId, type ModelFile, type NewModelFile } from "../src/model-files";
+import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, isBearerExport, modelExportKind, modelFileId, type ModelFile, type NewModelFile } from "../src/model-files";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
 import type { Fetch } from "../src/oauth";
 
@@ -49,9 +52,9 @@ const BUILDING = `projects/${HOSTED_PROJECT_ID}/building-model`;
 /** A model file store's disk folder, linked as the app links it. */
 const onDisk = (root: string) => ({ store: diskObjectStore(root), localFileUrl: (key: string) => valueOrThrow(diskFileUrl(root, key)) });
 
-async function start(bucket?: ObjectStore): Promise<App> {
+async function start(bucket?: ObjectStore, hosted?: Parameters<typeof createLocalWebStorage>[2]): Promise<App> {
   const config = (port: number): WebConfig => ({ port, host: "127.0.0.1", origin: `http://127.0.0.1:${port}`, dataDir, modelLimit: 5, signupOpen: true, providers: [], quote: null, secure: false });
-  const storage = (context: WebStorageContext) => createLocalWebStorage(context, bucket);
+  const storage = (context: WebStorageContext) => createLocalWebStorage(context, bucket, hosted);
   const probe = createApp(config(0), { editor: false, storage });
   await probe.listen();
   const port = (probe.server.address() as AddressInfo).port;
@@ -169,6 +172,98 @@ afterEach(async () => {
   await stop();
   await rm(dataDir, { recursive: true, force: true });
 });
+
+test("a reader gets the exact active IFC upload and a stale panel cannot select another version", async () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const versionId = "00000000-0000-4000-8000-000000000002";
+  const fileId = "00000000-0000-4000-8000-000000000003";
+  const newer = "00000000-0000-4000-8000-000000000004";
+  const otherFile = "00000000-0000-4000-8000-000000000005";
+  const bytes = await readFile(new URL("../../../scripts/bim/studio.ifc", import.meta.url), "utf8");
+  const name = "L'entrée (A).ifc";
+  const version = { id: versionId, fileId, number: 1, bytes: bytes.length, fragBytes: 8, originalFileName: name,
+    createdAt: "2026-01-01", suppliedBy: { name: "Test", organization: null } };
+  const reference = { id, label: "Entry", disciplines: ["architecture"], contributor: null, currentVersionId: versionId,
+    adjustment: { x: 2, y: 0, z: 0, rotationDeg: 90 }, adjustedAt: null,
+    versions: [{ ...version, id: newer, fileId: otherFile, number: 2 }, version] };
+  let modelId = "";
+  let linked = true;
+  let onRead: (() => Promise<void>) | undefined;
+  const fetchImpl: Fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 1000, used: bytes.length, reserved: 0, categories: { ifc: bytes.length } });
+    if (url.pathname.endsWith("/uploads/" + fileId + "/0")) {
+      await onRead?.();
+      return new Response(bytes);
+    }
+    if (url.searchParams.get("model_id") !== "eq." + modelId) return Response.json([]);
+    if (url.pathname.endsWith("/web_ifc_references")) return Response.json(linked ? [{ revision: 2, data: reference }] : []);
+    if (url.pathname.endsWith("/storage_uploads") && url.searchParams.get("committed") === "is.true" && url.searchParams.get("id") === "eq." + fileId) {
+      return Response.json([{ id: fileId, model_id: modelId, size_bytes: bytes.length, name, category: "ifc", committed: true, storage_backend_id: "test" }]);
+    }
+    return Response.json([]);
+  };
+  const config = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const db = webRest(config), managed = managedFiles(config);
+  const uploads = createUploads(db, { id: "test", managed });
+  await start(undefined, { uploads, ifc: ifcReferences(db, uploads, managed) });
+  const owner = await signUp("owner@example.com", "Owner");
+  const viewer = await signUp("reader@example.com", "Reader");
+  const stranger = await signUp("other@example.com", "Other");
+  modelId = await makeModel(owner, "Demo");
+  await shareByInvitation(base, dataDir, { owner, recipient: viewer, modelId, email: "reader@example.com", role: "view" });
+  const root = `/api/models/${modelId}/uploads`;
+  const panel = await (await get(root + "/ifc", viewer)).json();
+  expect(panel.canEdit).toBe(false);
+  const session = await (await get(root + "/ifc?session", viewer)).json();
+  expect(session[0].url).toBe(root + "/ifc/" + versionId);
+  expect(session[0].sourceIfcDownloadPath).toBeUndefined();
+  const plan = (cookie: string, extra = {}) => fetch(base + root + "/ifc?plan", {
+    method: "POST", headers: { cookie, origin: base, "content-type": "application/json" },
+    body: JSON.stringify({ kind: "plan", level: "Level 1", cutHeightMm: 1200, ...extra }),
+  });
+  expect((await plan(stranger)).status).toBe(404);
+  expect((await plan(viewer, { fileId: otherFile })).status).toBe(409);
+  expect((await (await plan(viewer, { excludeReferenceIds: [id] })).json()).backgrounds).toEqual([]);
+  const cut = await plan(viewer);
+  expect(cut.status).toBe(200);
+  expect(cut.headers.get("cache-control")).toContain("no-store");
+  const background = (await cut.json()).backgrounds[0].plan;
+  expect(background.id).toBe(id);
+  // Studio IFC wall spans x=-2134..-2007 and y=5182..7315 mm. Rotate once and translate +2 m.
+  expect(background.bounds).toEqual({ min: { x: -5315, y: -2134 }, max: { x: -3182, y: -2007 } });
+  expect(background.layers[0].segments.length).toBeGreaterThan(0);
+  const url = panel.references[0].sourceIfcDownloadPath;
+  expect(url).toBe(`${root}/${fileId}?download&referenceId=${id}&versionId=${versionId}`);
+  expect((await get(url)).status).toBe(401);
+  expect((await get(url, stranger)).status).toBe(404);
+  const file = await get(url, viewer);
+  expect(file.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''L%27entr%C3%A9e%20%28A%29.ifc");
+  expect(file.headers.get("cache-control")).toContain("no-store");
+  expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from(bytes));
+  expect((await get(url + "&versionId=" + newer, viewer)).status).toBe(404);
+  // Switch while the storage provider is opening the file.
+  onRead = async () => { reference.currentVersionId = newer; };
+  expect((await get(url, viewer)).status).toBe(404);
+  onRead = undefined;
+  expect((await get(url, viewer)).status).toBe(404);
+  expect((await get(url.replace(versionId, newer), viewer)).status).toBe(404);
+  reference.currentVersionId = versionId;
+  linked = false;
+  expect((await get(url, viewer)).status).toBe(404);
+  expect(await (await get(root + "/" + fileId + "?download", viewer)).text()).toBe(bytes);
+
+  // Revoking either the viewer's share or the owner's session during storage I/O withholds the response.
+  linked = true;
+  onRead = async () => {
+    const removed = await post(`/models/${modelId}/share/${userId("reader@example.com")}/delete`, {}, owner);
+    expect(removed.status).toBe(200);
+  };
+  expect((await plan(viewer)).status).toBe(409);
+  expect((await get(url, viewer)).status).toBe(404);
+  onRead = async () => { expect((await post("/logout", {}, owner)).status).toBe(303); };
+  expect((await get(url, owner)).status).toBe(404);
+}, 120_000);
 
 async function checkSetDownloads(bucket?: ObjectStore) {
   await start(bucket);
@@ -423,11 +518,26 @@ test("deleting a model deletes its files' rows and contents and leaves another m
   expect((await get(`/files/${modelFileId(keptIssue)}`, owner)).status).toBe(200);
 
   // A file the disk refuses to read is a 503 that says to try again, not a crash or a missing file.
-  await chmod(path.join(files, keptIssue), 0o000);
-  const refused = await get(`/files/${modelFileId(keptIssue)}`, owner);
-  expect(refused.status).toBe(503);
-  expect(await refused.text()).toContain("answering right now. Try the download again in a minute.");
-  await chmod(path.join(files, keptIssue), 0o644);
+  const unreadable = path.join(files, keptIssue);
+  // Windows chmod changes the read-only attribute, and root can read mode 000.
+  // Inject the same open failure only where a mode change cannot deny the read.
+  const fs = jest.requireActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const openFile = fs.open;
+  const denied = process.platform === "win32" || process.getuid?.() === 0
+    ? jest.spyOn(fs, "open").mockImplementation(async (file, flags, mode) => {
+        if (file === unreadable) throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+        return openFile(file, flags, mode);
+      })
+    : null;
+  if (!denied) await chmod(unreadable, 0o000);
+  try {
+    const refused = await get(`/files/${modelFileId(keptIssue)}`, owner);
+    expect(refused.status).toBe(503);
+    expect(await refused.text()).toContain("answering right now. Try the download again in a minute.");
+  } finally {
+    if (denied) denied.mockRestore();
+    else await chmod(unreadable, 0o644);
+  }
 
   // A listed file whose contents went missing says so instead of failing.
   await rm(path.join(files, keptPrint));
@@ -609,6 +719,14 @@ test("a download's name, a size and a kind read plainly", () => {
   expect(downloadName("Sample Warehouse", { name: "RTU-1.obj", revision: 4, content_type: "model/obj" })).toBe("Sample-Warehouse-RTU-1-rev4.obj");
   expect([fileKindLabel("export_3d"), fileKindLabel("export_ifc")]).toEqual(["3D export", "IFC export"]);
   expect(fileGroups([of("a", "export_3d"), of("b", "issued_set")]).map((g) => g.title)).toEqual(["Issued sets", "3D exports"]);
+  // A script's renders: their own kind and group, saved as PNG or ZIP, and never released to a model token.
+  expect([modelExportKind("still"), modelExportKind("flythrough"), modelExportKind("glb"), modelExportKind("ifc")]).toEqual(["export_render", "export_render", "export_3d", "export_ifc"]);
+  expect(fileKindLabel("export_render")).toBe("Render");
+  expect(fileKindHint({ kind: "export_render", revision: 7 })).toBe("Render: a path-traced still (PNG) or flythrough frames (ZIP of PNG) made from the saved model at Rev 7.");
+  expect(fileGroups([of("a", "export_render"), of("b", "export_3d")]).map((g) => g.title)).toEqual(["3D exports", "Renders"]);
+  expect(downloadName("Sample Pavilion", { name: "entry.png", revision: 5, content_type: "image/png" })).toBe("Sample-Pavilion-entry-rev5.png");
+  expect(downloadName("Sample Pavilion", { name: "approach.zip", revision: 5, content_type: "application/zip" })).toBe("Sample-Pavilion-approach-rev5.zip");
+  expect([isBearerExport("export_render", "image/png"), isBearerExport("export_render", "application/zip"), isBearerExport("export_3d", "model/gltf-binary")]).toEqual([false, false, true]);
 });
 
 test("the base model file store refuses private-copy exports and drawing PDFs before writing bytes", async () => {
@@ -635,6 +753,29 @@ test("the base model file store refuses private-copy exports and drawing PDFs be
   expect(sources).toEqual([copy]);
   expect(rows("SELECT count(*) AS n FROM model_files")).toEqual([{ n: 0 }]);
   await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("sheet exports have their own review grouping, authenticated PDF link and original bytes", async () => {
+  await start();
+  const owner = await signUp("print@example.com", "Alex");
+  const other = await signUp("elsewhere@example.com", "Dee");
+  const modelId = await makeModel(owner, "Plan print");
+  const db = openDb(path.join(dataDir, "accounts.sqlite"));
+  const store = createModelFileStore({ ...onDisk(path.join(dataDir, "assistant-files")), files: db.files, origin: base });
+  const bytes = Buffer.from("%PDF-1.7\nreview fixture\n");
+  const saved = await store.saveExport({
+    personId: userId("print@example.com"), modelId, target: "pdf",
+    label: "M-101", fileName: "M-101.pdf", mime: "application/pdf", bytes, sha256: sha(bytes), revision: 2,
+  });
+  await db.close();
+  const pathName = new URL(saved.downloadUrl).pathname;
+  expect((await get(pathName, other)).status).toBe(404);
+  const page = await (await get(`/models/${modelId}/files`, owner)).text();
+  expect(page).toContain("Sheet PDFs");
+  const file = await get(pathName, owner);
+  expect(file.headers.get("content-type")).toBe("application/pdf");
+  expect(file.headers.get("content-disposition")).toContain(".pdf");
+  expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
 });
 
 test("3D exports saved via saveExport appear in model files and download exact bytes", async () => {

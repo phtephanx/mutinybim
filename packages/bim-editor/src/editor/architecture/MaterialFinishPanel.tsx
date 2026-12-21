@@ -3,6 +3,7 @@
 import {
   allMaterialLayerSets,
   allMaterials,
+  assemblyMissingLayerWords,
   assemblyThermalSummary,
   layerSetOf,
   layerSetThicknessMm,
@@ -769,9 +770,21 @@ export function MaterialFinishPanel({
                   Total: <strong className="font-medium text-foreground">{Math.round(layerSetTotalMm)} mm</strong> (
                   {activeLayerSet.layers.length} layers)
                 </span>
-                <Badge variant="secondary" data-testid="material-layer-rvalue" className="px-1.5 py-0 text-[10px]">
-                  R-{layerSetThermal.rImperial.toFixed(1)}
-                </Badge>
+                {layerSetThermal.rImperial !== null ? (
+                  <Badge variant="secondary" data-testid="material-layer-rvalue" className="px-1.5 py-0 text-[10px]">
+                    R-{layerSetThermal.rImperial.toFixed(1)}
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    data-testid="material-layer-rvalue"
+                    className="px-1.5 py-0 text-[10px]"
+                    title={layerSetThermal.missingLayers.map(assemblyMissingLayerWords).join("; ")}
+                  >
+                    R not known: {layerSetThermal.missingThermalMaterials.length} material
+                    {layerSetThermal.missingThermalMaterials.length === 1 ? "" : "s"} without conductivity
+                  </Badge>
+                )}
               </div>
               <ul className="space-y-0.5 text-[10px] text-muted-foreground">
                 {activeLayerSet.layers.map((layer, idx) => {

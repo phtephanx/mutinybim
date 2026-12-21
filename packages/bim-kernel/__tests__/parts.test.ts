@@ -2,6 +2,8 @@
  * @jest-environment node
  */
 import {
+  CONNECTOR_END_TYPES_FEATURE,
+  withUpgradePolicy,
   builtinPartTypes,
   applyChangeset,
   asElementId,
@@ -324,6 +326,40 @@ describe("delete_elements dependency policy", () => {
 });
 
 describe("collaborative undo", () => {
+  it("drops only explicitly retired instance values and restores them with the type on undo", () => {
+    // Use one connector schema throughout placement, library reload and undo.
+    withUpgradePolicy((feature) => feature === CONNECTOR_END_TYPES_FEATURE, () => {
+      const m = withLevel();
+      const def = {
+        ...DIFFUSER.definition,
+        instanceParams: [
+          ...DIFFUSER.definition.instanceParams,
+          { name: "owner_note", label: "Owner note", kind: "text" as const },
+          { name: "connection_type", label: "Connection", kind: "text" as const },
+        ],
+      };
+      for (const [partId, typeId] of [["a", "primary"], ["b", "primary"], ["c", "ancillary"]] as const) {
+        m.ok(PRIYA, {
+          type: "place_part", partId, typeId, partType: def, levelId: "lvl-1", position: { x: 1000, y: 2000 },
+          values: { airflow: 180, connection_type: "A", ...(partId === "b" ? {} : { owner_note: partId }) },
+        });
+      }
+      const types = [{ typeId: "primary", definition: DIFFUSER.definition }];
+      const blocked = m.submit(PRIYA, { type: "save_part_types", types });
+      expect(!blocked.ok && blocked.error.code).toBe("has_dependents");
+      const before = m.head;
+      const cs = m.ok(PRIYA, { type: "save_part_types", types, allowDropInstanceParams: true });
+      expect(m.el("a")).toMatchObject({ values: { airflow: 180, connection_type: "A" } });
+      expect(m.el("a")).not.toHaveProperty("values.owner_note");
+      expect(m.el("b")).toEqual(before.elements.b);
+      expect(m.el("c")).toEqual(before.elements.c);
+      expect(validateModel(m.head)).toEqual([]);
+      m.ok(PRIYA, { type: "undo", revision: cs.revision });
+      expect(m.el("a")).toMatchObject({ values: { airflow: 180, connection_type: "A", owner_note: "a" } });
+      expect(m.el("primary")).toMatchObject({ definition: def });
+    });
+  });
+
   it("undo removes a placed part and its newly pinned type; undoing the undo puts them back", () => {
     const m = withLevel();
     const placed = placeDiffuser(m);

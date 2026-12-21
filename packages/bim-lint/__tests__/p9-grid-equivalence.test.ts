@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 9 P9: the broad-phase grid keeps boxes wider than 16 cells in a
  * coarse grid (not one list every query walks) and its cell lists in typed

@@ -7,8 +7,9 @@
  * `IfcRelVoidsElement` named a hole with no shape, and the wall stayed whole.
  * It is now the void the kernel states for the hosted record: its width and
  * height, through the wall's thickness, at its sill. A cased opening, which
- * no class takes and so is written as a proxy, also gets the Name the schema
- * asks every proxy to have.
+ * nothing fills and no class takes, is written as the opening element itself
+ * (never a solid proxy box standing in its own hole), named its mark or what
+ * it is.
  */
 import { landImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { danglingReferences, exportIfc, importIfc, readStep, type ReadEntity, type StepFile } from "../src";
@@ -53,10 +54,10 @@ const coords = (file: StepFile, pointId: number): number[] => {
   return c?.kind === "list" ? c.items.map((t) => (t.kind === "number" ? t.value : NaN)) : [];
 };
 
-/** The opening element that voids `host` and belongs to `filler` (the door, window or cased opening record it was written for). */
+/** The opening element that voids `host` and belongs to `filler` (the door or window record it was written for, or the cased opening it is). */
 function openingFor(file: StepFile, host: ReadEntity, filler: ReadEntity): ReadEntity {
   const voids = ofType(file, "IFCRELVOIDSELEMENT").filter((r) => ref(r, 4) === host.id).map((r) => get(file, ref(r, 5)));
-  const found = voids.find((o) => ref(get(file, ref(o, 5)), 0) === ref(filler, 5));
+  const found = voids.find((o) => o.id === filler.id || ref(get(file, ref(o, 5)), 0) === ref(filler, 5));
   if (!found) throw new Error("no opening element for it");
   return found;
 }
@@ -97,7 +98,10 @@ describe("openings in the exported file", () => {
 
   it("the hole sits where the door, window or cased opening does: at its point on the wall, turned with the wall, at its sill", () => {
     const { file, entityOf } = exported(building());
-    for (const [id, wallId, origin, turned] of [["d1", "w1", [1500, 0, 0], false], ["o1", "w1", [5000, 0, 900], false], ["win1", "w2", [8000, 3000, 900], true]] as const) {
+    // The cased opening is the opening element itself, placed at its own point and sill.
+    const cased = get(file, ref(get(file, ref(entityOf("o1"), 5)), 1));
+    expect([openingFor(file, entityOf("w1"), entityOf("o1")).id, coords(file, ref(cased, 0))]).toEqual([entityOf("o1").id, [5000, 0, 900]]);
+    for (const [id, wallId, origin, turned] of [["d1", "w1", [1500, 0, 0], false], ["win1", "w2", [8000, 3000, 900], true]] as const) {
       const filler = entityOf(id);
       const placement = get(file, ref(openingFor(file, entityOf(wallId), filler), 5));
       // Placed on the record's own placement with no shift, so the two can never drift apart.
@@ -168,12 +172,15 @@ describe("openings in the exported file", () => {
     expect(openings.filter((o) => contained.includes(o.id))).toEqual([]);
   });
 
-  it("a cased opening written as a proxy has a Name: its mark when it has one, else what it is", () => {
+  it("a cased opening is written as the opening element itself, named its mark when it has one, else what it is", () => {
     const model = building();
-    const { entityOf, warnings } = exported(model);
+    const { file, entityOf, warnings } = exported(model);
     const proxy = entityOf("o1");
-    expect(proxy.type).toBe("IFCBUILDINGELEMENTPROXY");
+    expect(proxy.type).toBe("IFCOPENINGELEMENT");
+    expect(ofType(file, "IFCBUILDINGELEMENTPROXY")).toEqual([]);
     expect(text(proxy, 2)).toBe("Cased opening");
+    // Its kind goes in ObjectType, so a reader here brings it back as a cased opening.
+    expect(text(proxy, 4)).toBe("cased_opening");
     // The tag stays the mark alone, so a made-up name is never read back as a mark.
     expect(proxy.args[7]?.kind).toBe("null");
     expect(warnings.filter((w) => w.includes("hole"))).toEqual([]);
@@ -193,18 +200,19 @@ describe("openings in the exported file", () => {
     expect(openingFor(file, entityOf("w1"), entityOf("d1")).args[6]?.kind).toBe("ref");
   });
 
-  it("the window comes back as it was; the wall with the cased opening stays linked with its door, and says why", () => {
+  it("the wall comes back with its door and its cased opening, and the window as it was", () => {
     const { text: ifc } = exported(building());
     const plan = importIfc(ifc, { model: hostModel([{ id: "L1", name: "Level 1", elevationMm: 0 }, { id: "L2", name: "Level 2", elevationMm: 4000 }]), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Round trip", disciplines: ["architecture"] });
     const openings = plan.records.flatMap((r) => (r.kind === "opening" ? [{ openingType: r.openingType, mark: r.mark, offset: r.offset, width: r.width, height: r.height }] : []));
-    expect(openings).toEqual([{ openingType: "window", mark: "W1", offset: 3000, width: 1200, height: 1200 }]);
-    // The cased opening is written as an opening nothing fills. A wall read here can't hold one yet, so brought in, w1
-    // would be solid there: it stays on the linked model, and its door with it.
-    expect(plan.records.filter((r) => r.kind === "wall")).toHaveLength(1);
-    const linked = Object.fromEntries(plan.report.classes.map((c) => [c.classId, c.linked]));
-    expect(linked["arch.wall"]).toEqual([{ reason: "the file gives it 1 opening with nothing in it, and a wall here only holds a hole a door or window fills, so it would come in solid there", count: 1 }]);
-    expect(linked["arch.door"]).toEqual([{ reason: "the wall it is in stays on the linked model", count: 1 }]);
-    // No class takes a cased opening yet, so it is read as a generic model, as before; it now carries its name.
-    expect(plan.records.flatMap((r) => (r.kind === "part" ? [r.mark] : []))).toEqual(["Cased opening"]);
+    expect(openings.sort((a, b) => a.offset - b.offset)).toEqual([
+      { openingType: "door", mark: "D1", offset: 1500, width: 900, height: 2100 },
+      { openingType: "window", mark: "W1", offset: 3000, width: 1200, height: 1200 },
+      { openingType: "cased_opening", mark: "", offset: 5000, width: 1000, height: 2100 },
+    ]);
+    // The cased opening is the opening element nothing fills: w1 comes in with it as its own opening, and nothing
+    // stays linked. No solid box stands in the hole, so no generic model comes in there.
+    expect(plan.records.filter((r) => r.kind === "wall")).toHaveLength(2);
+    expect(plan.report.classes.flatMap((c) => c.linked)).toEqual([]);
+    expect(plan.records.filter((r) => r.kind === "part")).toEqual([]);
   });
 });

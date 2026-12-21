@@ -1,4 +1,5 @@
 import { fromCanonical, to, type Quantity } from "@permitzip/bim-units";
+import { lookupTableSchema } from "@permitzip/bim-kernel/policy";
 import { z } from "zod";
 
 /**
@@ -18,7 +19,7 @@ import { z } from "zod";
  */
 
 export const SIMPLE_BEAM_CALC_ID = "struct.simple_beam";
-export const SIMPLE_BEAM_CALC_VERSION = 1;
+export const SIMPLE_BEAM_CALC_VERSION = "2.3.0";
 
 export interface PointLoad {
   readonly load: Quantity<"force">;
@@ -265,6 +266,11 @@ export const simpleBeamCalcInputSchema = z
     elastic_modulus_ksi: z.number().finite().positive().max(100_000).optional(),
     /** Moment of inertia about the bending axis, I, constant over the span. Give with `elastic_modulus_ksi`, or neither. */
     moment_inertia_in4: z.number().finite().positive().max(10_000_000).optional(),
+    /** A selected structural lookup_table; only a verified Ix is used. E remains an explicit input. */
+    steel_section: z.object({
+      designation: z.string().trim().min(1).max(120),
+      catalogue: lookupTableSchema,
+    }).strict().optional(),
   })
   .strict();
 export type SimpleBeamCalcInput = z.input<typeof simpleBeamCalcInputSchema>;

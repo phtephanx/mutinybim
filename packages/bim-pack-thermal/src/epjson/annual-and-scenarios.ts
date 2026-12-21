@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { resolveSiteClimate } from "../climate";
 import {
   MATERIAL_LAYER_SET_KEY,
   applyScenarioOverlay,
@@ -1029,10 +1030,12 @@ export function compareScenarios(
 ): ScenarioComparisonReport {
   const warnings: string[] = [];
   const site = siteOf(model);
-  const climateZone = site.climate?.climateZone?.trim() || "4A";
+  const climate = resolveSiteClimate(model);
+  if (climate.warning) warnings.push(climate.warning);
   const station =
+    (climate.stationRef ? findBuiltInWeatherStation(climate.stationRef) : null) ??
     (site.climate?.weatherAssetRef ? findBuiltInWeatherStation(site.climate.weatherAssetRef) : null) ??
-    findBuiltInWeatherStation(climateZone);
+    findBuiltInWeatherStation(climate.climateZone);
 
   const baseline = evaluateOneModelState(model, "baseline", "Baseline", station, options);
   const display = unitSystemOf(model) === "metric" ? "metric" : "us";
@@ -1121,7 +1124,7 @@ export function compareScenarios(
     .map((e) => e.id);
 
   return {
-    climateZone,
+    climateZone: climate.climateZone,
     baseline,
     scenarios: rows,
     rankedByEui,

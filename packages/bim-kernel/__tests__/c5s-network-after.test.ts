@@ -51,13 +51,18 @@ function expectSame(got: NetworkIndex, fresh: NetworkIndex, model: Pick<ModelSta
   expect(got.order).toBe(fresh.order);
   expect(got.size).toBe(fresh.size);
   expect(got.disconnected()).toEqual(fresh.disconnected());
+  // Most probed ends are absent. Reuse only the matcher for that fixed value.
+  const absent = expect(undefined);
   for (const id of probe) {
     expect([id, got.children(id)]).toEqual([id, fresh.children(id)]);
     expect([id, got.parent(id)]).toEqual([id, fresh.parent(id)]);
     expect([id, got.hostedTaps(id)]).toEqual([id, fresh.hostedTaps(id)]);
     expect([id, got.dependents(id)]).toEqual([id, fresh.dependents(id)]);
     expect([id, got.connectionPositionsOf(id)]).toEqual([id, fresh.connectionPositionsOf(id)]);
-    for (const end of ENDS) expect(got.connectionAt(id, end)).toBe(fresh.connectionAt(id, end));
+    for (const end of ENDS) {
+      const actual = got.connectionAt(id, end);
+      (actual === undefined ? absent : expect(actual)).toBe(fresh.connectionAt(id, end));
+    }
     expect([id, got.airflowRank(id)]).toEqual([id, fresh.airflowRank(id)]);
   }
   const risers = new Set<string>();
@@ -116,9 +121,11 @@ describe("c5s topology index derived after an edit", () => {
     ["full-BIM XS", () => createFullBimModel(FULL_BIM_TIERS.XS), 8],
     ["demo", () => createDemoModel(), 3],
   ] as const) {
-    it(`${name}: chains of edits answer exactly as a fresh build`, () => {
-      const start = make();
-      for (const seed of [1, 9, 77]) {
+    // Time each independent edit chain. Build the shared fixture inside the first test that runs.
+    let start: ModelState | undefined;
+    for (const seed of [1, 9, 77]) {
+      it(`${name}: chains of edits answer exactly as a fresh build (seed ${seed})`, () => {
+        start ??= make();
         const r = rng(seed);
         let m: ModelState = { ...start, elements: freezeElements(start.elements) };
         let index = new NetworkIndex(m.connections, m.elements);
@@ -139,8 +146,8 @@ describe("c5s topology index derived after an edit", () => {
           index = after ?? fresh;
         }
         expect(derived).toBeGreaterThan(least);
-      }
-    });
+      });
+    }
   }
 
   it("refuses an edit that adds an element (a fresh build serves it)", () => {

@@ -204,6 +204,8 @@ export type BranchServerMessage =
       readonly mainHead: number;
       readonly autoMergedIds: readonly string[];
       readonly conflicts: readonly MergeConflict[];
+      /** Rebased only: records kept as the branch stores them, each with the problem it already had (a newer server sends them). */
+      readonly warnings?: readonly { readonly elementIds: readonly string[]; readonly words: string }[];
       readonly message: string;
     }
   | BranchMergeIntoResult

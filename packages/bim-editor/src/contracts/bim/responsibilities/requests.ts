@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { MERGE_CONFLICT_WORDS_MAX, SCOPE_WORDS_MAX } from "@permitzip/bim-kernel"
 import { responsibilityScopeSchema } from "./model"
 
 /** Request bodies for lane M's routes (shared with the screens' tests). */
@@ -15,7 +16,7 @@ export const nameResponsibilitySchema = z.discriminatedUnion("kind", [
       personId: z.string().uuid("Pick a person."),
       discipline: disciplineSchema,
       scope: responsibilityScopeSchema.optional(),
-      scopeWords: z.string().trim().min(1).max(300).optional(),
+      scopeWords: z.string().trim().min(1).max(SCOPE_WORDS_MAX).optional(),
     })
     .strict(),
   z
@@ -25,7 +26,7 @@ export const nameResponsibilitySchema = z.discriminatedUnion("kind", [
       discipline: disciplineSchema,
       approvalRule: z.enum(["each", "any_one"]),
       scope: responsibilityScopeSchema.optional(),
-      scopeWords: z.string().trim().min(1).max(300).optional(),
+      scopeWords: z.string().trim().min(1).max(SCOPE_WORDS_MAX).optional(),
     })
     .strict(),
   z
@@ -42,7 +43,7 @@ export const takeResponsibilitySchema = z
   .object({
     discipline: disciplineSchema,
     scope: responsibilityScopeSchema.optional(),
-    scopeWords: z.string().trim().min(1).max(300).optional(),
+    scopeWords: z.string().trim().min(1).max(SCOPE_WORDS_MAX).optional(),
   })
   .strict()
 
@@ -55,7 +56,7 @@ export const changeResponsibilitySchema = z
   .object({
     discipline: disciplineSchema.optional(),
     scope: responsibilityScopeSchema.optional(),
-    scopeWords: z.string().trim().max(300).nullable().optional(),
+    scopeWords: z.string().trim().max(SCOPE_WORDS_MAX).nullable().optional(),
   })
   .strict()
   .refine((v) => v.discipline !== undefined || v.scope !== undefined || v.scopeWords !== undefined, { message: "Say what changed: the discipline or the part." })
@@ -79,7 +80,7 @@ const partSchema = z.object({
   lastChangedRevision: z.number().int().min(0).optional(),
   /** Round 9: no one covers it; the levels and systems its changes sit on, for "Take responsibility for this". */
   suggestedScope: responsibilityScopeSchema.optional(),
-  suggestedScopeWords: z.string().trim().min(1).max(300).optional(),
+  suggestedScopeWords: z.string().trim().min(1).max(SCOPE_WORDS_MAX).optional(),
 })
 
 /** A previewed part's suggested scope as the proposal stores it (the kernel suggests levels and systems only). */
@@ -89,8 +90,9 @@ export function suggestedScopeFields(p: { readonly suggestedScope?: { readonly l
   return { suggestedScope: { ...(s.levels ? { levels: [...s.levels] } : {}), ...(s.systems ? { systems: [...s.systems] } : {}) }, suggestedScopeWords: p.suggestedScopeWords }
 }
 
-/** A merge preview from the model server, saved as a proposal (or refreshing the open one). */
-export const proposeSchema = z
+/** A model-server comparison across a merged parent. Its fork revision belongs
+ * to the source line and can be higher than the target's revision. */
+export const forkProposalSchema = z
   .object({
     branchId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "That branch id isn't one the model server makes."),
     branchName: z.string().trim().min(1).max(200),
@@ -98,10 +100,14 @@ export const proposeSchema = z
     branchHead: z.number().int().min(0),
     mainHead: z.number().int().min(0),
     parts: z.array(partSchema).max(2000),
-    conflicts: z.array(z.object({ elementId: z.string().min(1).max(200), words: z.string().min(1).max(1000) })).max(5000),
+    conflicts: z.array(z.object({ elementId: z.string().min(1).max(200), words: z.string().min(1).max(MERGE_CONFLICT_WORDS_MAX) })).max(5000),
   })
   .strict()
-  .refine((v) => v.branchHead >= v.baseRevision && v.mainHead >= v.baseRevision, { message: "The branch and Main must be at or after the version the branch started from." })
+  .refine((v) => v.branchHead >= v.baseRevision, { message: "The branch must be at or after the version it started from." })
+
+/** A direct fork shares its base revision with the target. */
+export const proposeSchema = forkProposalSchema
+  .refine((v) => v.mainHead >= v.baseRevision, { message: "The branch and Main must be at or after the version the branch started from." })
 
 export const landedSchema = z
   .object({

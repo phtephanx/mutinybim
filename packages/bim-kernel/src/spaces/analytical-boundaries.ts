@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { convert } from "@permitzip/bim-units";
-import { isCoreElement } from "../elements/feature";
 import { assemblyThermalSummary, MATERIAL_LAYER_SET_KEY, type AssemblyThermalSummary } from "../elements/material-layers";
 import { elementTypeValue } from "../elements/types";
 import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
-import { projectLayerSetOf } from "../materials/project";
 import { hostVoidsOf } from "../hosting/voids";
+import { MATERIAL_ID_KEY } from "../materials/contract";
+import { layerSetIn, materialLayerSetCatalogue, materialIn } from "../materials/registry";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { Vec3 } from "../parts";
@@ -31,7 +31,7 @@ import {
   type VerticalVoidLink,
   type WallEdgeAdjacency,
 } from "./boundary-semantics";
-import { ancestorsOf } from "./nesting";
+import { ancestorsOf, childrenOf, leafSpaces } from "./nesting";
 import { boxOf, cleanOutline, containsPoint, MM2_PER_M2, outlineAreaMm2, spaceOutlines } from "./space-geometry";
 import { spaceAt, spaceMeasure, spacesOnLevel } from "./space-index";
 import type { BoundaryRef, Space } from "./types";
@@ -199,6 +199,12 @@ export interface AnalyticalSubSurface {
   /** Horizontal span along the host edge from edge start (mm). */
   readonly alongStartMm: number;
   readonly alongEndMm: number;
+  /**
+   * Set when this sub-surface is only the part of a wider opening that lies on
+   * its host surface (the opening crosses into the next room's or wall's face):
+   * the whole opening's width, mm. `widthMm` and `grossAreaM2` are the part's.
+   */
+  readonly openingWidthMm?: number;
   readonly withinHostBounds: boolean;
   readonly overlapsSiblingIds: readonly ElementId[];
   readonly uValue: ParsedThermalValue;
@@ -227,8 +233,17 @@ export interface AnalyticalSurface {
   readonly assemblyThermal?: AssemblyThermalSummary;
   readonly uValue?: ParsedThermalValue;
   readonly rValue?: ParsedThermalValue;
+  /**
+   * Set on a wall surface that is glass, not an opaque wall: a curtain-wall
+   * function, a glazing material or layer set, or an SHGC authored on the
+   * wall. Its net area is vertical fenestration (counted in `windowAreaM2`).
+   */
+  readonly glazedWall?: GlazedWallReason;
   readonly subSurfaces: readonly AnalyticalSubSurface[];
 }
+
+/** Why a wall counts as fenestration rather than opaque wall. */
+export type GlazedWallReason = "curtain_function" | "glazing_material" | "glazing_layer_set" | "authored_shgc";
 
 export type AnalyticalSpaceSurface = AnalyticalSurface;
 
@@ -281,7 +296,12 @@ export interface ModelAnalyticalBoundaries {
 export interface AnalyticalBoundaryOptions {
   /** Optional linked surface sources forwarded to `surfacesAt`. */
   readonly linked?: readonly LinkedSurfaceSource[];
-  /** Optional material layer set catalogue used to enrich surfaces with `assemblyThermalSummary`. */
+  /**
+   * Material layer set catalogue used to enrich surfaces with
+   * `assemblyThermalSummary`. Default: every set the active add-ons register
+   * (`materialLayerSetCatalogue()`), so a wall's `material.layer_set` is read
+   * without the caller having to pass anything.
+   */
   readonly materialLayerSets?: ReadonlyMap<string, MaterialLayerSet>;
 }
 
@@ -910,22 +930,50 @@ function readFirstValue(elements: Elements, el: BimElement, keys: readonly strin
   return undefined;
 }
 
-/**
- * The layer set an element names: the caller's catalogue first, else the
- * model's own project layer set (`project.…`), so a project assembly reaches
- * analytical surfaces and the EnergyPlus compiler with no catalogue passed.
- * An add-on's registered set still needs the caller's catalogue, as before:
- * authored R/U values on those types keep deciding the default compile.
- */
+/** Prefer the supplied catalogue, otherwise resolve active and project materials together. */
 function layerSetFor(elements: Elements, id: string | undefined, opts?: AnalyticalBoundaryOptions): MaterialLayerSet | undefined {
-  if (!id) return undefined;
-  return opts?.materialLayerSets?.get(id) ?? projectLayerSetOf(elements, id) ?? undefined;
+  return id ? layerSetIn(elements, id, undefined, opts?.materialLayerSets) ?? undefined : undefined;
 }
 
 function materialLayerSetIdOf(elements: Elements, el: BimElement | undefined): string | undefined {
-  if (!el || !isCoreElement(el)) return undefined;
-  const v = elementTypeValue(elements, el, MATERIAL_LAYER_SET_KEY);
+  if (!el) return undefined;
+  // Add-on elements (a roof from an add-on) keep `values` too and declare a layer set the same way core walls and slabs do.
+  let v: unknown = elementTypeValue(elements, el, MATERIAL_LAYER_SET_KEY);
+  if (v === undefined && "values" in el) {
+    v = (el.values as Readonly<Record<string, unknown>> | undefined)?.[MATERIAL_LAYER_SET_KEY];
+    const typeId = "typeId" in el && typeof el.typeId === "string" ? el.typeId : undefined;
+    const typeEl = typeId ? elements[typeId] : undefined;
+    if (v === undefined && typeEl && "values" in typeEl) v = (typeEl.values as Readonly<Record<string, unknown>> | undefined)?.[MATERIAL_LAYER_SET_KEY];
+  }
   return typeof v === "string" && v.trim().length > 0 ? v : undefined;
+}
+
+const GLAZING_CATEGORY = "glazing";
+
+/**
+ * Whether a wall is glass rather than an opaque wall, and why: its function
+ * is a curtain wall, its material (or every layer of its layer set) is a
+ * glazing material, or an SHGC is authored on it. Null for an opaque wall.
+ */
+export function glazedWallReason(
+  elements: Elements,
+  el: BimElement | undefined,
+  catalogue: ReadonlyMap<string, MaterialLayerSet> = materialLayerSetCatalogue(),
+): GlazedWallReason | null {
+  if (!el || el.kind !== "wall") return null;
+  const fn = readFirstValue(elements, el, ["wall_function"], [".wall_function"]);
+  if (typeof fn === "string" && fn.trim().toUpperCase().replace(/[^A-Z]/g, "").startsWith("CURTAIN")) return "curtain_function";
+  const matId = elementTypeValue(elements, el, MATERIAL_ID_KEY);
+  if (typeof matId === "string" && materialIn(elements, matId)?.category === GLAZING_CATEGORY) return "glazing_material";
+  const set = layerSetIn(elements, materialLayerSetIdOf(elements, el), undefined, catalogue);
+  const thick = set?.layers.filter((l) => l.thicknessMm > 0) ?? [];
+  if (thick.length > 0 && thick.every((l) => materialIn(elements, l.materialId)?.category === GLAZING_CATEGORY)) return "glazing_layer_set";
+  const rawShgc = readFirstValue(elements, el, SHGC_KEYS, SHGC_SUFFIXES);
+  if (rawShgc !== undefined) {
+    const parsed = parseThermalTextValue(rawShgc, "shgc").parsedNumericSi;
+    if (parsed !== undefined && parsed > 0 && parsed <= 1) return "authored_shgc";
+  }
+  return null;
 }
 
 function wallNominalHeightMm(el: BimElement): number | null {
@@ -1158,6 +1206,8 @@ interface RawSubSurfaceCandidate {
   readonly vHi: number;
   readonly sillMm: number;
   readonly widthMm: number;
+  /** The whole opening's width when only part of it (vLo..vHi) lies on this edge. */
+  readonly openingWidthMm?: number;
   readonly heightMm: number;
   readonly zSill: number;
   readonly zHead: number;
@@ -1222,29 +1272,40 @@ function extractSubSurfacesForWallEdge(
   ): void => {
     if (seenIds.has(el.id)) return;
     const centre = (vLo + vHi) / 2;
+    // A wall can bound several rooms (a room split by a line, partitions meeting it): each
+    // face takes the part of the opening that lies on it, so no part is counted twice.
+    const overlapsSegment = Math.min(vHi, edgeHi) - Math.max(vLo, edgeLo) > SUB_SURFACE_TOL_MM;
     const onThisSegment =
-      (centre >= edgeLo - SUB_SURFACE_TOL_MM && centre <= edgeHi + SUB_SURFACE_TOL_MM) ||
+      overlapsSegment ||
       (centre < 0 && edgeLo <= SUB_SURFACE_TOL_MM) ||
       (centre > wallLen && edgeHi >= wallLen - SUB_SURFACE_TOL_MM);
     if (!onThisSegment) return;
     seenIds.add(el.id);
 
+    // The sill stays measured at the whole opening's centre, so every part shares one sill and head.
     const midBaseZ = wallBaseAt(centre);
     const zSill = midBaseZ + sillMm;
     const zHead = zSill + heightMm;
 
+    // Cut at an edge end inside the wall, where the next face takes over. Past the wall's own
+    // ends nothing does: that overhang stays, flagged by withinHostBounds.
+    const lo = vLo < edgeLo - SUB_SURFACE_TOL_MM && edgeLo > SUB_SURFACE_TOL_MM ? edgeLo : vLo;
+    const hi = vHi > edgeHi + SUB_SURFACE_TOL_MM && edgeHi < wallLen - SUB_SURFACE_TOL_MM ? edgeHi : vHi;
+    const cut = lo !== vLo || hi !== vHi;
+    const width = cut ? Math.max(0, hi - lo) : widthMm;
+
     const horizOk =
-      vLo >= edgeLo - SUB_SURFACE_TOL_MM &&
-      vHi <= edgeHi + SUB_SURFACE_TOL_MM &&
-      vLo >= -SUB_SURFACE_TOL_MM &&
-      vHi <= wallLen + SUB_SURFACE_TOL_MM;
+      lo >= edgeLo - SUB_SURFACE_TOL_MM &&
+      hi <= edgeHi + SUB_SURFACE_TOL_MM &&
+      lo >= -SUB_SURFACE_TOL_MM &&
+      hi <= wallLen + SUB_SURFACE_TOL_MM;
 
     const checkStations = [
-      vLo,
-      vHi,
-      ...profileStationsAlongWall.filter((s) => s > vLo + SUB_SURFACE_TOL_MM && s < vHi - SUB_SURFACE_TOL_MM),
+      lo,
+      hi,
+      ...profileStationsAlongWall.filter((s) => s > lo + SUB_SURFACE_TOL_MM && s < hi - SUB_SURFACE_TOL_MM),
     ];
-    let vertOk = widthMm > 0 && heightMm > 0 && sillMm >= -SUB_SURFACE_TOL_MM;
+    let vertOk = width > 0 && heightMm > 0 && sillMm >= -SUB_SURFACE_TOL_MM;
     for (const s of checkStations) {
       if (zSill < wallBaseAt(s) - SUB_SURFACE_TOL_MM || zHead > wallTopAt(s) + SUB_SURFACE_TOL_MM) {
         vertOk = false;
@@ -1259,13 +1320,14 @@ function extractSubSurfacesForWallEdge(
       elementId: el.id,
       openingType,
       role,
-      vLo,
-      vHi,
+      vLo: lo,
+      vHi: hi,
       sillMm,
-      widthMm,
+      widthMm: width,
       heightMm,
       zSill,
       zHead,
+      ...(cut ? { openingWidthMm: widthMm } : {}),
       withinHostBounds: horizOk && vertOk,
       uValue,
       shgc,
@@ -1355,6 +1417,7 @@ function extractSubSurfacesForWallEdge(
       sillMm: c.sillMm,
       alongStartMm: roundCoord(alongStartMm),
       alongEndMm: roundCoord(alongEndMm),
+      ...(c.openingWidthMm !== undefined ? { openingWidthMm: c.openingWidthMm } : {}),
       withinHostBounds: c.withinHostBounds,
       overlapsSiblingIds: overlaps,
       uValue: c.uValue,
@@ -1419,6 +1482,45 @@ export function polygonOverlapAreaMm2(polyA: readonly Vec2[], polyB: readonly Ve
   return totalMm2;
 }
 
+/**
+ * Compare outward-facing 3D polygons in a shared local frame. A separation
+ * along the normal (e.g. a wall's thickness) is independent of alignment in
+ * the plane. The caller establishes adjacency and allowed separation.
+ * Return null for degenerate, same-facing or nonparallel faces. An overlap
+ * says nothing about which boundary condition applies to the remainder.
+ */
+export function opposingFaceOverlap(
+  a: readonly Vec3[], b: readonly Vec3[],
+): { readonly areaM2: number; readonly coversSmaller: boolean } | null {
+  const av = polygonVectorAreaMm2(a);
+  const bv = polygonVectorAreaMm2(b);
+  if (!(dot3(av, bv) < 0)) return null;
+  const unit = (v: Vec3): Vec3 => {
+    const length = len3(v);
+    return [v[0] / length, v[1] / length, v[2] / length];
+  };
+  // Use unrounded vector areas, so a long rotated face stays in its plane.
+  const n = unit(sub3(unit(av), unit(bv)));
+  for (const face of [a, b]) {
+    const from = face[0]!;
+    if (face.some((v) => Math.abs(dot3(sub3(v, from), n)) > COPLANAR_TOL_MM)) return null;
+  }
+  const x = unit(cross3(n, Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
+  const y = cross3(n, x);
+  const project = (v: Vec3): Vec2 => {
+    const delta = sub3(v, a[0]!);
+    return { x: dot3(delta, x), y: dot3(delta, y) };
+  };
+  const pa = a.map(project);
+  const pb = b.map(project);
+  const smaller = Math.min(outlineAreaMm2(pa), outlineAreaMm2(pb));
+  if (!(smaller > 0)) return null;
+  const overlap = Math.min(smaller, polygonOverlapAreaMm2(pa, pb));
+  // Allow only geometric precision at the edge, not a share of the area.
+  const edgeLoss = LEN_EPS_MM * Math.sqrt(smaller);
+  return { areaM2: overlap / MM2_PER_M2, coversSmaller: overlap > 0 && smaller - overlap <= edgeLoss };
+}
+
 function horizontalOverlapAreaM2(outlineA: readonly Vec2[], outlinesB: ReadonlyArray<readonly Vec2[]>): number {
   let sumMm2 = 0;
   for (const oB of outlinesB) {
@@ -1431,6 +1533,7 @@ function wallSourceProps(elements: Elements, host: BimElement | undefined, opts?
   const layerSetId = materialLayerSetIdOf(elements, host);
   const layerSet = layerSetFor(elements, layerSetId, opts);
   const assemblyThermal = layerSet ? assemblyThermalSummary(layerSet, { elements }) : undefined;
+  const glazedWall = glazedWallReason(elements, host, opts?.materialLayerSets);
   const rawU = host ? readFirstValue(elements, host, U_VALUE_KEYS, U_VALUE_SUFFIXES) : undefined;
   const rawR = host ? readFirstValue(elements, host, R_VALUE_KEYS, R_VALUE_SUFFIXES) : undefined;
   return {
@@ -1439,6 +1542,7 @@ function wallSourceProps(elements: Elements, host: BimElement | undefined, opts?
     ...(assemblyThermal ? { assemblyThermal } : {}),
     ...(rawU !== undefined ? { uValue: parseThermalTextValue(rawU, "u_value") } : {}),
     ...(rawR !== undefined ? { rValue: parseThermalTextValue(rawR, "r_value") } : {}),
+    ...(glazedWall ? { glazedWall } : {}),
   };
 }
 
@@ -2272,6 +2376,7 @@ function subdivideWallRun(
       p.openings.push({ ...sub, id: `${id}:sub:${sub.elementId}`, hostSurfaceId: id,
         verticesMm: cleanPoly3([[x0, y0, sill], [x1, y1, sill], [x1, y1, head], [x0, y0, head]]),
         widthMm: sub.widthMm * fraction, grossAreaM2: sub.grossAreaM2 * fraction,
+        ...(clip || sub.openingWidthMm !== undefined ? { openingWidthMm: sub.openingWidthMm ?? sub.widthMm } : {}),
         alongStartMm: roundCoord(lo - p.lo), alongEndMm: roundCoord(hi - p.lo),
         withinHostBounds: sub.withinHostBounds && covered && !crowded,
       });
@@ -2411,6 +2516,8 @@ function extractSpaceBoundariesInternal(
   for (const s of allSurfaces) {
     if (s.category === "exterior_wall") {
       exteriorWallNetAreaM2 += s.netAreaM2;
+      // A glass wall is vertical fenestration over its net area (its own openings count below).
+      if (s.glazedWall) windowAreaM2 += s.netAreaM2;
       for (const sub of s.subSurfaces) {
         const t = sub.openingType.toLowerCase();
         if (t === "window" || t === "glazing" || t === "curtain_wall") {
@@ -2646,7 +2753,9 @@ export function extractSpaceAnalyticalBoundaries(
   if (isDefaultOptions(opts)) {
     const cached = modelBoundariesCache.get(model.elements);
     if (cached && cached.packSet === activePackSet()) {
-      return cached.result.bySpaceId.get(spaceId) ?? null;
+      const hit = cached.result.bySpaceId.get(spaceId);
+      // The model-wide read leaves out a room split into sub-rooms: read that one on its own below.
+      if (hit || childrenOf(model.elements, spaceId).length === 0) return hit ?? null;
     }
   }
   const el = model.elements[spaceId];
@@ -2659,6 +2768,9 @@ export function extractSpaceAnalyticalBoundaries(
 /**
  * Extract 3D analytical boundaries for every geometric space in `model`, plus
  * exterior shading surfaces, vertical void opening links, and model-wide totals.
+ * A room split into sub-rooms is represented by its sub-rooms only (`leafSpaces`),
+ * so energy models, design-day loads and envelope totals count it once; read the
+ * parent on its own with `extractSpaceAnalyticalBoundaries`.
  * Memoized per `model.elements` identity in a `WeakMap` when called with default options.
  */
 export function extractModelAnalyticalBoundaries(
@@ -2674,7 +2786,7 @@ export function extractModelAnalyticalBoundaries(
 
   const allLevels = elementsOfKind(model.elements, "level");
   const lowestStoryZ = lowestBuildingStoryElevation(allLevels);
-  const rawSpaces = elementsOfKind(model.elements, "space").sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const rawSpaces = leafSpaces(model.elements);
 
   const spaces: SpaceAnalyticalBoundaries[] = [];
   const bySpaceId = new Map<ElementId, SpaceAnalyticalBoundaries>();

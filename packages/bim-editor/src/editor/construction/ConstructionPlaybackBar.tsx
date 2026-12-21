@@ -38,7 +38,7 @@ export function ConstructionPlaybackBar({ model, date, onDate, followPhase, righ
   const next = valid ? dates.find((d) => d > date) : dates[0]
   const previous = valid ? dates.findLast((d) => d < date) : undefined
 
-  // Live presence and panel updates replace the callback between dates.
+  // A re-render between playback steps can replace onDate.
   // Use its latest value without restarting the clock on every render.
   const advance = useRef(onDate)
   useEffect(() => { advance.current = onDate }, [onDate])

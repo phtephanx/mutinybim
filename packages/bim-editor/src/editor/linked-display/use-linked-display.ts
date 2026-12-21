@@ -11,6 +11,7 @@ import {
   resolveReferenceDisplay,
   resolveViewProps,
   withCategoryDisplay,
+  withHiddenLinkedElements,
   withReferenceDisplay,
   workingViewOf,
   type BimElement,
@@ -25,7 +26,7 @@ import {
   type ViewElement,
 } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
-import { referenceTone } from '@permitzip/bim-viewer-3d/light'
+import { referenceTone } from '@permitzip/bim-viewer-3d/startup'
 import { workingViewName } from '../views-sheets/use-crop-3d'
 import { newId, type SubmitCommand } from '../views-sheets/types'
 
@@ -54,6 +55,8 @@ export interface LinkedDisplay {
   readonly setCategory: (referenceId: string, label: string, category: string, next: ReferenceCategoryDisplay | null) => void
   /** Drawings: the pen for the model's cut or beyond lines; null goes back to the drawing default. */
   readonly setPen: (referenceId: string, label: string, kind: 'cut' | 'beyond', pen: LineWeight | null) => void
+  /** Hide (or show again) linked elements one by one, by IFC GlobalId; `'all'` with `hidden: false` shows every one. The rest of their category stays. */
+  readonly setElementsHidden: (referenceId: string, label: string, globalIds: readonly string[] | 'all', hidden: boolean) => void
 }
 
 export interface LinkedDisplayReference {
@@ -298,6 +301,11 @@ export function makeLinkedDisplay({ targetLabel, surface, stored, discipline, sa
       const key = kind === 'cut' ? 'cutPen' : 'beyondPen'
       const { [key]: _old, ...rest } = base(id)
       save(id, pen ? { ...rest, [key]: pen } : rest, `change ${label}'s ${kind === 'cut' ? 'cut' : 'beyond'} line weight`)
+    },
+    setElementsHidden: (id, label, globalIds, hidden) => {
+      const count = globalIds === 'all' ? null : globalIds.length
+      const what = count === null ? `every hidden element of ${label}` : count === 1 ? `an element of ${label}` : `${count} elements of ${label}`
+      save(id, withHiddenLinkedElements(stored(id), globalIds, hidden, { surface, discipline: discipline(id) }), `${hidden ? 'hide' : 'show'} ${what} in ${targetLabel}`)
     },
   }
 }

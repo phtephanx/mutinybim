@@ -39,6 +39,7 @@ import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/b
 import { InMemoryBranchHost, kernelScheduleEvaluator, type SyncHub } from "@permitzip/bim-sync";
 import { LocalMerges, proposeLocalBranch } from "./local-merges";
 import { seedShowcaseCopies } from "./showcase-copies";
+import { seedShowcaseMergedParent } from "./showcase-merged-parent";
 import { seedShowcaseHistory } from "./showcase-history";
 import { DevProposalQueue, seedShowcaseProposals, type EnqueueProposalInput } from "./showcase-proposals";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -136,10 +137,14 @@ const startingModel =
                     : createDemoModel("f-a-demo");
 // Main plus branches, versions and copies, all in memory (bim-sync's in-memory branch host).
 const localMerges = process.env.BIM_DEV_AUTHORITY_URL ? null : new LocalMerges(startingModel.modelId);
+/** The model's mesh files on this computer (`mesh-files.ts`), once the editor is served. */
+let meshFiles: import("./mesh-files").LocalMeshFiles | null = null;
 const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator() }, localMerges);
 // The Showcase Campus opens with working copies (a private MEP option, a contractor coordination copy, an owner review copy).
 if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_COPIES !== "0") {
   const copies = await seedShowcaseCopies(models);
+  // G-708 step 11: an open branch whose parent already merged into Main.
+  await seedShowcaseMergedParent(models);
   if (localMerges && process.env.BIM_DEV_SHOWCASE_HISTORY !== "0") {
     await seedShowcaseHistory(models);
     // Showcase G-709: one seeded branch waits for merge approval, so the Branch menu shows its badge.
@@ -354,6 +359,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     req.pipe(forward);
     return;
   }
+  if (meshFiles && (await meshFiles.handle(req, res, url))) return;
   if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null, linkedModels !== null);
   if (localMerges && url.pathname === "/api/dev/merges" && req.method === "POST") {
     const answer = (status: number, data: unknown) => send(res, status, "application/json", JSON.stringify(data));
@@ -693,6 +699,8 @@ async function main() {
   // A folder that can't be set up turns linking off (the store logs why); the rest of the demo runs.
   const linkedModels = linkedStore && await linkedStore.available() ? linkedStore.handler() : null;
   if (linkedModels) console.log(`[bim-devserver] linked IFC files are kept in ${linkedDir} (unlinking keeps them and nothing there is deleted automatically; delete the folder to free the space)`);
+  // Mesh files (an imported object's exact shape) beside the linked files, served to the editor by digest.
+  meshFiles = editor && !externalAuthority ? (await import("./mesh-files")).localMeshFiles(linkedDir) : null;
   // Propose changes from a linked file: read it, then land what converts on a new branch of Main (as the model server does).
   const proposeChanges = linkedStore && linkedModels
     ? new (await import("./local-proposals")).LocalProposals({
@@ -707,6 +715,7 @@ async function main() {
           if (!served) throw new Error(`branch ${id} isn't served`);
           return served.sequencer;
         },
+        ...(meshFiles ? { meshFiles } : {}),
       }),
     }).handler()
     : null;

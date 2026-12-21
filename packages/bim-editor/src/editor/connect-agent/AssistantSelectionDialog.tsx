@@ -37,7 +37,7 @@ export function AssistantSelectionDialog({ context, blocked, onClose, draft }: {
       <DialogContent data-testid="assistant-selection-dialog">
         <DialogHeader>
           <DialogTitle>Ask assistant about selection</DialogTitle>
-          <DialogDescription>Review what you’re sharing. The draft carries IDs and a saved revision, not geometry. Nothing is sent or changed here.</DialogDescription>
+          <DialogDescription>The draft includes the project, model, branch, revision, view and selected IDs. It omits geometry and properties. A connected assistant can read records within its existing access. Nothing is sent or changed here.</DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap gap-2">
           <Badge variant="secondary">{context.element_ids.length} selected</Badge>

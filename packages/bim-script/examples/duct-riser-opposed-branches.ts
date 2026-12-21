@@ -29,6 +29,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Compare opposed exhaust takeoffs on a riser and a level main, including the round corridor bellmouth." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
     const ea = { id: "ea-shaft", kind: "exhaust_air", name: "Unit Exhaust" } as const;
     const branchHeight = ft(8.5);
@@ -66,13 +67,14 @@ export default defineScript({
       points: [at(20, 20), at(20, 14)],
     });
 
-    // 3. A corridor branch off the east face at the same height: 4" wide on an 8" face clears the corner.
+    // 3. A corridor branch off the east face at the same height: 8" bellmouth entry to a 4" round neck.
     const corridor = routes.branch(ctx, {
       id: "ea-corridor",
       trunk: riser.segment(1),
       level,
       domain: "duct",
-      size: routes.rect(inch(4), inch(4)),
+      size: routes.round(inch(4)),
+      fittings: { branch_round: { family: "duct.tap.bellmouth" } },
       system: ea,
       height: branchHeight,
       points: [at(20, 20), at(26, 20)],
