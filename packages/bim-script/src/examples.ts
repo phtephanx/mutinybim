@@ -1223,6 +1223,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["pedestal", "pier", "foundation pedestal", "concrete pier", "footing", "foundation", "round pier", "structure", "concrete volume"],
   },
   {
+    name: "structural-tag-styles",
+    title: "Structural tag styles: beam section and camber",
+    builds: "Draws two steel beams, one with a 3/4 in. camber, starts a tag style from the structural preset \"Beam size and camber\", and tags both beams with it. The cambered beam reads W14X22 C=3/4\"; the other reads W16X26, with no gap or dash where the camber would be. Only these two tags take the style.",
+    topics: ["tag style", "structural tag", "beam tag", "beam size", "camber", "conditional field", "optional field", "documents.tagStyle", "documents.tagStylePresets", "documents.assignTagStyle", "struct.section", "struct.camber", "preset", "structure"],
+  },
+  {
+    name: "structural-annotation",
+    title: "Compact structural annotation: reactions, studs, moment ends, reference TOS",
+    builds: "Two steel beams and a column on a framing plan set to compact notation with a reference top of steel. G-1 prints W18X35 24 ST C=3/4\" with reactions 15 and 12.5 at its two ends, a [65 KSI] grade note and a moment triangle at both ends; G-2 sits 6 in. below the reference, prints [-6\"], has stored camber 0 (nothing printed) and a moment triangle at its end only. The column prints its mark, section and base plate. Everything printed was entered; nothing is calculated.",
+    topics: ["structural annotation", "compact beam key", "reaction", "stud count", "grade note", "moment connection", "moment triangle", "reference TOS", "top of steel", "relative offset", "base plate", "column annotation", "building.annotateBeam", "building.annotateColumn", "documents.structuralAnnotation", "struct.reaction_start", "struct.connection_start", "camber", "structure"],
+  },
+  {
     name: "sleeve-openings",
     title: "Wall sleeve and floor openings",
     builds: "Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.",

@@ -1,4 +1,6 @@
 import type { UnitSystem } from "../display-units";
+import { LIBRARY_ROWS_POINT } from "../library/rows-point";
+import type { Registry } from "../registry/types";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { BimElement, ElementId } from "../types";
@@ -42,12 +44,34 @@ export interface FieldOptions {
   readonly supplyFrom?: string;
 }
 
-export interface FieldPathInfo {
+export type FieldPathInfo = {
   readonly path: string;
   readonly label: string;
-  /** What the path starts from. */
-  readonly on: "device" | "panel" | "circuit" | "feeder" | "any" | "load_point" | "pipe";
   readonly example: string;
+} & (
+  | { readonly on: "device" | "panel" | "circuit" | "feeder" | "any" | "load_point" | "pipe" }
+  /** Pack-owned fields only apply to the stated classes. A formatted tag can name its underlying field. */
+  | { readonly on: "class"; readonly classes: readonly [string, ...string[]]; readonly sourcePath?: string }
+);
+
+/**
+ * Tags can format a provider field or a field contributed to the built-in
+ * library. The picker also runs before the library layers are loaded. Index
+ * their declared targets once per pack set, without creating shadow fields.
+ */
+export function hasFieldSource(registry: Registry, classId: string, path: string): boolean {
+  if (registry.field(classId, path)) return true;
+  const targets = activePackSet().memo("kernel.field_resolver#libraryTargets", (set) => {
+    const byPath = new Map<string, Set<string>>();
+    for (const { section, item } of set.items(LIBRARY_ROWS_POINT)) {
+      if (section !== "fields" || typeof item.key !== "string" || !Array.isArray(item.appliesTo)) continue;
+      const classes = byPath.get(item.key) ?? new Set<string>();
+      for (const id of item.appliesTo) if (typeof id === "string") classes.add(id);
+      byPath.set(item.key, classes);
+    }
+    return byPath;
+  }).get(path);
+  return !!targets && registry.ancestors(classId).some((id) => targets.has(id));
 }
 
 /**
@@ -131,6 +155,11 @@ export function resolveField(elements: Elements, elementId: string, path: string
 /** `resolveField(...).text`. */
 export function fieldText(elements: Elements, elementId: string, path: string, opts: FieldOptions = {}): string {
   return resolveFieldAt(elements, elementId, path, opts, 0).text;
+}
+
+/** Whether a pack lists this path, so its resolver owns the answer: an empty one is final, not a cue to read a stored value of the same name. */
+export function isListedFieldPath(path: string): boolean {
+  return table().listed.has(path);
 }
 
 /** Whether a tag or column field name is a relationship or computed field a resolver answers (not a plain parameter). */

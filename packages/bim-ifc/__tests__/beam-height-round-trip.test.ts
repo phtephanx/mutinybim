@@ -171,9 +171,11 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     // S-508's timber frame adds a plain rectangular beam along each side (#1513).
     const timber = originals.filter((e) => e.id.startsWith("s508-"));
     expect(timber.map((e) => e.id).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
-    expect(originals).toHaveLength(84);
+    const example = originals.filter((beam) => beam.id.startsWith("s509-"));
+    expect(example.map((beam) => beam.id).sort()).toEqual(["s509-g1", "s509-g2", "s509-g3", "s509-g4"]);
+    expect(originals.length - example.length).toBe(84);
     const { back, after, of } = landed(showcase, exported(showcase));
-    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 74, linked: [] });
+    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 78, linked: [] });
     expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
     for (const before of originals) {
       const got = of(before.id);

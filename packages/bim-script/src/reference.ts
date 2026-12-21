@@ -1991,6 +1991,20 @@ export interface PhaseReadinessReport {
 export interface DeliverableRequirement {
   readonly id: string; readonly label: string; readonly kind: DeliverableKind; readonly requiredStanding: DeliverableTarget; readonly sheetId?: string;
 }
+export interface BeamAnnotationSpec {
+  readonly reactionStart?: number | null; readonly reactionEnd?: number | null; readonly reactionSource?: string | null; readonly studs?: number | null; readonly gradeNote?: string | null;
+  readonly startConnection?: "moment" | "shear" | null; readonly endConnection?: "moment" | "shear" | null; readonly tosReference?: string | null;
+}
+export interface ColumnAnnotationSpec {
+  readonly footing?: string | null; readonly basePlate?: string | null; readonly basePlateSize?: string | null; readonly note?: string | null; readonly gradeNote?: string | null;
+}
+export interface StructuralAnnotationSpec {
+  readonly notation?: "compact" | "legacy";
+  readonly references?: readonly {
+    readonly id: string; readonly at: { readonly x: Measure; readonly y: Measure }; readonly level?: string; readonly offset?: Measure; readonly elevation?: Measure;
+    readonly region?: { readonly min: { readonly x: Measure; readonly y: Measure }; readonly max: { readonly x: Measure; readonly y: Measure } }; readonly label?: string;
+  }[];
+}
 export interface DesignOptionBrief {
   readonly title: string;
   readonly sources: readonly string[];

@@ -14,6 +14,7 @@ import { DEFAULT_SETTINGS, renderCalcBlock, asElementId, classSolidsOf, executeC
 import { activeClassRegistry, buildClassIndex } from "@permitzip/bim-kernel/registry";
 import { installedFirstPartyPacks, PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { to } from "@permitzip/bim-units";
+import { footingFor, foundationCallout } from "../src/foundation-annotation";
 import { FOOTING_SCHEDULE, SPREAD_FOOTING_SHEET_ID, PEDESTAL_SCHEDULE, STRUCTURAL_BODIES, STRUCTURAL_CLASSES, STRUCTURAL_FIELD_PROVIDER, STRUCTURAL_SCHEDULE_TEMPLATES, STRUCT_PARAMETER_SET, structuralLoadPath } from "../src";
 
 const FT = 304.8;
@@ -88,6 +89,16 @@ describe("foundation pedestals: class and kind", () => {
     }
     expect(STRUCT_PARAMETER_SET.parameters.find((p) => p.key === "struct.pedestal_height_mm")).toMatchObject({ kind: "length", unit: "mm" });
   });
+});
+
+describe("column keys over a pedestal", () => {
+  it("labels the supporting pad and its elevation, never the intermediate pedestal", () => inPack(() => {
+    expect(footingFor(model, el("c1"))).toEqual({ kind: "ok", footingId: "f1", how: "geometry" });
+    expect(foundationCallout(model, el("c1"), "W10X33", "imperial").footing[0]).toBe(`F1 6'-0"X6'-0"X1'-6"`);
+    expect(footingFor(model, { ...el("c1"), values: { "struct.footing": "pd1" } } as BimElement)).toEqual({ kind: "named_missing", name: "pd1" });
+    const free = run(base.filter(c => !("elementId" in c && c.elementId === "f1")));
+    expect(footingFor(free, el("c1", free))).toEqual({ kind: "none" });
+  }));
 });
 
 describe("foundation pedestals: geometry", () => {

@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`documents.componentCatalogDigest`](#documentscomponentcatalogdigest): Pin one retained component catalog.
 - [`documents.reviewComponentRatings`](#documentsreviewcomponentratings): Compare exactly matching variant and measured conditions.
+- [`documents.structuralAnnotation`](#documentsstructuralannotation): Sets a plan view's structural annotation: `notation` (`"compact"` prints each steel beam and column with the compact key; `"legacy"` keeps the earlier labels) and `references`, the engineer's reference tops of steel.
 - [`documents.previewPublicationMetadata`](#documentspreviewpublicationmetadata): Review client correspondence address, physical site location, official contact, contract ID and drawing code as separate sourced facts.
 - [`documents.stagePublicationMetadata`](#documentsstagepublicationmetadata): Stage the exact reviewed registry and an optional fresh native paper draft for ordinary model approval.
 - [`documents.reviewAudienceDates`](#documentsreviewaudiencedates): Preview dates explicitly scoped for one receiving audience.
@@ -266,6 +267,33 @@ export default defineScript({
       conditions: { ...conditions, ambient: { value: -20, unit: "degC" } }, metrics: ["heating_output"],
     });
     ctx.report("Outside the tested extent", colder);
+  },
+});
+```
+
+</details>
+
+## documents.structuralAnnotation
+
+Sets a plan view's structural annotation: `notation` (`"compact"` prints each steel beam and column with the compact key; `"legacy"` keeps the earlier labels) and `references`, the engineer's reference tops of steel. Each reference has an `id`, a marker position `at`, a datum (`level` with an optional `offset`, or a stated `elevation`), an optional `region` it governs (absent: the whole plan) and a `label`. Beams print their offset from the reference, `[-6"]`, worked out at draw time and never stored; none when at the reference. Two references that could both apply print nothing rather than a guess. Replaces the view's whole record. A new floor plan made with `discipline: "structure"` starts on `"compact"` with no references.
+
+```ts
+structuralAnnotation(ctx: ScriptContext, viewId: string, spec: StructuralAnnotationSpec): void
+```
+
+Topics: structural annotation, reference TOS, top of steel, relative offset, compact notation, plan notation, reference elevation, region, view properties, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });
+    documents.structuralAnnotation(ctx, plan, { notation: "compact", references: [{ id: "tos-typ", at: { x: units.ft(-6), y: units.ft(10) }, level: "L1", offset: units.in(0), label: "Typical TOS" }] });
   },
 });
 ```

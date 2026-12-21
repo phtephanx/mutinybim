@@ -3248,6 +3248,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             ...(input.level ? { level: input.level } : {}),
             ...(levelElevationMm !== undefined ? { levelElevationMm } : {}),
             ...(input.discipline ? { discipline: input.discipline } : {}),
+            // A new structural floor plan starts on the compact beam and column key; the view's properties turn it off.
+            ...(input.discipline === 'structure' && viewType === 'floor_plan' ? { structuralAnnotation: { notation: 'compact' as const, references: [] } } : {}),
           },
         },
         `create ${input.name}`,

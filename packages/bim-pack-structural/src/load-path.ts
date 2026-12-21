@@ -175,12 +175,17 @@ class Buckets<T extends { readonly position: Vec2 }> {
   }
 }
 
+type FootingIndex = Pick<Buckets<FrameFooting>, "near"> & { readonly byId: ReadonlyMap<string, FrameFooting> };
+const footingIndexes = new WeakMap<readonly FrameFooting[], FootingIndex>();
+
 /**
  * A joined footing keeps its insertion point, which can be far from the bearing.
  * Group by reach so the nine-cell search covers every turned corner and one long
  * foundation does not enlarge the search for all the ordinary pads.
  */
-function footingBuckets(footings: readonly FrameFooting[]): Pick<Buckets<FrameFooting>, "near"> {
+function footingBuckets(footings: readonly FrameFooting[]): FootingIndex {
+  const cached = footingIndexes.get(footings);
+  if (cached) return cached;
   const groups = new Map<number, FrameFooting[]>();
   for (const f of footings) {
     const reach = f.outline
@@ -192,7 +197,13 @@ function footingBuckets(footings: readonly FrameFooting[]): Pick<Buckets<FrameFo
     else groups.set(cell, [f]);
   }
   const indexes = Array.from(groups, ([cell, items]) => new Buckets(items, cell));
-  return indexes.length === 1 ? indexes[0]! : { near: p => indexes.flatMap(index => index.near(p)) };
+  const [single] = indexes;
+  const index: FootingIndex = {
+    byId: new Map(footings.map(f => [f.id, f])),
+    near: single && indexes.length === 1 ? p => single.near(p) : p => indexes.flatMap(group => group.near(p)),
+  };
+  footingIndexes.set(footings, index);
+  return index;
 }
 
 function bearingColumn<C extends FrameSupportColumn>(columns: Buckets<C>, beam: Pick<FrameBeam, "levelId">, at: Vec2, z: number): C | null {
@@ -273,16 +284,38 @@ export function supportBearings(supports: FrameSupports): ReadonlyMap<string, Be
 }
 
 /** Select the nearest bearing elevation. Equal matches are ambiguous, never resolved by element order. */
-function bearingAt(near: readonly FrameFooting[], point: Vec2, z: number): FrameFooting | undefined {
+function bearingAt(near: readonly FrameFooting[], point: Vec2, z: number, matches?: FrameFooting[]): FrameFooting | undefined {
   let best: FrameFooting | undefined;
   let gap = Infinity;
   for (const candidate of near) {
     const distance = Math.abs(candidate.topZMm - z);
     if (distance > BEARING_HEIGHT_MM || distance > gap || !onFooting(candidate, point)) continue;
+    if (matches) {
+      if (distance < gap) matches.length = 0;
+      matches.push(candidate);
+    }
     best = distance < gap ? candidate : undefined;
     gap = distance;
   }
   return best;
+}
+
+/** Use the load path's elevation and footprint rules but keep ties for the designer to resolve.
+ * The column key names a foundation, never the intermediate pedestal. */
+export function foundationCandidates(footings: readonly FrameFooting[], column: FrameSupportColumn): readonly FrameFooting[] {
+  const matches: FrameFooting[] = [];
+  const index = footingBuckets(footings);
+  const only = bearingAt(index.near(column.position), column.position, column.baseZMm, matches);
+  if (!only?.pedestal) return matches;
+  const pads: FrameFooting[] = [];
+  bearingAt(index.near(only.position).filter(f => !f.pedestal), only.position, only.pedestal.baseZMm, pads);
+  return pads;
+}
+
+/** A named pad is not interchangeable with a column or its intermediate pedestal. */
+export function foundationPad(footings: readonly FrameFooting[], id: string): FrameFooting | undefined {
+  const entry = footingBuckets(footings).byId.get(id);
+  return entry?.pedestal ? undefined : entry;
 }
 
 const padCache = new WeakMap<readonly FrameFooting[], ReadonlyMap<string, string>>();
@@ -292,10 +325,10 @@ export function pedestalFootings(list: readonly FrameFooting[]): ReadonlyMap<str
   if (cached) return cached;
   const out = new Map<string, string>();
   if (list.some(f => f.pedestal)) {
-    const pads = footingBuckets(list.filter(f => !f.pedestal));
+    const pads = footingBuckets(list);
     for (const p of list) {
       if (!p.pedestal) continue;
-      const pad = bearingAt(pads.near(p.position), p.position, p.pedestal.baseZMm);
+      const pad = bearingAt(pads.near(p.position).filter(f => !f.pedestal), p.position, p.pedestal.baseZMm);
       if (pad) out.set(p.id, pad.id);
     }
   }

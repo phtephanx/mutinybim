@@ -9,6 +9,7 @@ import { joinFootings as joinFootingsImpl, type JoinFootingsResult, type JoinFoo
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
+  quantityValues,
   ELEMENT_BOUNDARY_CONDITION_KEY,
   ELEMENT_TYPES_FEATURE,
   ELEMENTS_CREATE_LONG_VALUES_FEATURE,
@@ -143,7 +144,7 @@ import {
   DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
-import { straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
+import { N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly } from "@permitzip/bim-pack-thermal";
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
@@ -1429,6 +1430,31 @@ function assemblyThermal(
   return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, thermalOpts);
 }
 
+/** What a steel beam prints on a framing plan, as `building.annotateBeam` takes it. */
+export interface BeamAnnotationSpec {
+  /** Kips at the start end; null clears it (unknown, never zero). */
+  readonly reactionStart?: number | null;
+  readonly reactionEnd?: number | null;
+  /** Where the reactions came from. Kept in the model, never printed. */
+  readonly reactionSource?: string | null;
+  readonly studs?: number | null;
+  readonly gradeNote?: string | null;
+  readonly startConnection?: "moment" | "shear" | null;
+  readonly endConnection?: "moment" | "shear" | null;
+  readonly tosReference?: string | null;
+}
+const BEAM_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["reactionStart", "reactionEnd", "reactionSource", "studs", "gradeNote", "startConnection", "endConnection", "tosReference"]);
+
+/** What a steel column prints on a framing plan, as `building.annotateColumn` takes it. */
+export interface ColumnAnnotationSpec {
+  readonly footing?: string | null;
+  readonly basePlate?: string | null;
+  readonly basePlateSize?: string | null;
+  readonly note?: string | null;
+  readonly gradeNote?: string | null;
+}
+const COLUMN_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["footing", "basePlate", "basePlateSize", "note", "gradeNote"]);
+
 export const building = {
   /** Record the flag and its evidence together. Replacing an existing decision requires its exact id. */
   setSprinklered(ctx: ScriptContext, spec: SprinkleredSpec, replaceId?: string): string {
@@ -2465,7 +2491,7 @@ export const building = {
             ...(flangeWidthMm !== undefined ? { "struct.flange_width": flangeWidthMm } : {}),
             ...(spec.grade ? { "struct.grade": spec.grade } : {}),
             ...(spec.elasticModulus ? { "struct.elastic_modulus": ksi(spec.elasticModulus, "Elastic modulus (E)") } : {}),
-            ...(spec.camber ? { "struct.camber": mm(spec.camber, "Beam camber") } : {}),
+            ...(spec.camber ? quantityValues("struct.camber", mm(spec.camber, "Beam camber"), "mm") : {}),
             ...(spec.mark ? { mark: spec.mark } : {}),
             ...(blockouts !== undefined ? { [BLOCKOUTS_KEY]: blockouts } : {}),
           }
@@ -2528,6 +2554,72 @@ export const building = {
     const { sec, lengthMm, name } = precastBeam(ctx, "building.setBeamBlockouts", beamId);
     const value = blockouts === null || (Array.isArray(blockouts) && blockouts.length === 0) ? null : encodedBlockouts(ctx, "building.setBeamBlockouts", sec, lengthMm, blockouts, name);
     ctx.edit({ type: "set_element_values", elementIds: [beamId], values: { [BLOCKOUTS_KEY]: value } });
+  },
+  /**
+   * Set what steel beams print on a framing plan, each value the member's own and none calculated: `reactionStart` and
+   * `reactionEnd` in kips (a number you know, from your own check or a verified analysis; null clears it, unknown is not
+   * zero), `reactionSource` (where they came from, kept in the model and never printed), `studs` (a whole number above
+   * zero, or null), `gradeNote` (typed text such as "65 KSI", not the engineering grade), `startConnection` and
+   * `endConnection` ("moment" draws the filled triangle at that end; "shear" or null draws none), and `tosReference`
+   * (the id of the reference TOS the beam is measured from, for a beam on a boundary between regions). Only the keys
+   * you give change. Values another peer cannot store are refused in words by the kernel.
+   */
+  annotateBeam(ctx: ScriptContext, beamIds: string | readonly string[], spec: BeamAnnotationSpec): void {
+    const ids = typeof beamIds === "string" ? [beamIds] : [...beamIds];
+    if (ids.length === 0) throw new ScriptRunError("building.annotateBeam: name the beams to annotate.");
+    for (const id of ids) {
+      const el = ctx.model.find(id);
+      if (el && el.kind !== "beam") throw new ScriptRunError(`building.annotateBeam: ${id} is a ${el.kind.replace(/_/g, " ")}, not a beam.`);
+    }
+    assertKnownOptions(spec, BEAM_ANNOTATION_OPTIONS, "annotateBeam");
+    const values: Record<string, string | number | null> = {};
+    const kips = (v: number | null | undefined, key: string, what: string) => {
+      if (v === undefined) return;
+      if (v !== null && (!Number.isFinite(v) || v < 0)) throw new ScriptRunError(`building.annotateBeam: ${what} is a number of kips, zero or more, or null when it is not known.`);
+      values[key] = v === null ? null : Math.round(v * N_PER_KIP * 1000) / 1000;
+    };
+    kips(spec.reactionStart, "struct.reaction_start", "reactionStart");
+    kips(spec.reactionEnd, "struct.reaction_end", "reactionEnd");
+    if (spec.reactionSource !== undefined) values["struct.reaction_source"] = spec.reactionSource === null || spec.reactionSource.trim() === "" ? null : spec.reactionSource.trim();
+    if (spec.studs !== undefined) {
+      if (spec.studs !== null && (!Number.isInteger(spec.studs) || spec.studs <= 0)) throw new ScriptRunError("building.annotateBeam: studs is a whole number above zero, or null when unspecified.");
+      values["struct.stud_count"] = spec.studs;
+    }
+    if (spec.gradeNote !== undefined) values["struct.grade_note"] = spec.gradeNote === null || spec.gradeNote.trim() === "" ? null : spec.gradeNote.trim();
+    for (const [key, v, what] of [["struct.connection_start", spec.startConnection, "startConnection"], ["struct.connection_end", spec.endConnection, "endConnection"]] as const) {
+      if (v === undefined) continue;
+      if (v !== null && v !== "moment" && v !== "shear") throw new ScriptRunError(`building.annotateBeam: ${what} is "moment", "shear" or null.`);
+      values[key] = v;
+    }
+    if (spec.tosReference !== undefined) values["struct.tos_reference"] = spec.tosReference === null || spec.tosReference.trim() === "" ? null : spec.tosReference.trim();
+    if (Object.keys(values).length === 0) throw new ScriptRunError("building.annotateBeam: give at least one of reactionStart, reactionEnd, reactionSource, studs, gradeNote, startConnection, endConnection, tosReference.");
+    editElementValues(ctx, ids, values);
+  },
+  /**
+   * Set what steel columns print on a framing plan, each value typed by you: `footing` (the id of the footing the
+   * annotation reads, for a column over two footings; null goes back to the one directly under it), `basePlate` (a mark
+   * such as "BP1"), `basePlateSize`, `note` (a foundation note) and `gradeNote` (such as "65 KSI"). The footing's mark,
+   * size and top of footing are read off the footing each time, never copied. A null or empty value clears it.
+   */
+  annotateColumn(ctx: ScriptContext, columnIds: string | readonly string[], spec: ColumnAnnotationSpec): void {
+    const ids = typeof columnIds === "string" ? [columnIds] : [...columnIds];
+    if (ids.length === 0) throw new ScriptRunError("building.annotateColumn: name the columns to annotate.");
+    for (const id of ids) {
+      const el = ctx.model.find(id);
+      if (el && el.kind !== "column") throw new ScriptRunError(`building.annotateColumn: ${id} is a ${el.kind.replace(/_/g, " ")}, not a column.`);
+    }
+    assertKnownOptions(spec, COLUMN_ANNOTATION_OPTIONS, "annotateColumn");
+    const values: Record<string, string | null> = {};
+    const text = (v: string | null | undefined, key: string) => {
+      if (v !== undefined) values[key] = v === null || v.trim() === "" ? null : v.trim();
+    };
+    text(spec.footing, "struct.footing");
+    text(spec.basePlate, "struct.base_plate");
+    text(spec.basePlateSize, "struct.base_plate_size");
+    text(spec.note, "struct.base_note");
+    text(spec.gradeNote, "struct.grade_note");
+    if (Object.keys(values).length === 0) throw new ScriptRunError("building.annotateColumn: give at least one of footing, basePlate, basePlateSize, note, gradeNote.");
+    editElementValues(ctx, ids, values);
   },
   /**
    * Re-section columns or beams in place (`section`: `PC24X36`, `W8X31`, `IT42/24`, `12DT34`): each is redrawn from

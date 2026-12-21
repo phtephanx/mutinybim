@@ -16932,6 +16932,93 @@ export default defineScript({
 });
 ```
 
+## Structural tag styles: beam section and camber
+
+Draws two steel beams, one with a 3/4 in. camber, starts a tag style from the structural preset "Beam size and camber", and tags both beams with it. The cambered beam reads W14X22 C=3/4"; the other reads W16X26, with no gap or dash where the camber would be. Only these two tags take the style.
+
+Run it: `npm run example -- structural-tag-styles`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/structural-tag-styles.ts`](../../packages/bim-script/examples/structural-tag-styles.ts).
+
+```ts
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+/**
+ * Structural tag styles: tag steel beams with their section and, when one is set, their camber.
+ *
+ * Beams, columns and footings take tag styles like any other element. This script draws two beams, one with a
+ * 3/4 in. camber and one with none, starts a style from the structural preset "Beam size and camber"
+ * (`documents.tagStylePresets(ctx)` lists the presets), and tags both beams with it. The cambered beam prints
+ * `W14X22 C=3/4"`; the other prints `W16X26`. Nothing prints for the camber that isn't set: no dash, no gap, and no
+ * zero guessed in its place. A camber of 0 stays in the model and prints nothing either.
+ *
+ * The style is assigned to these two tags only. A project's other tags, and every tag already drawn, keep their look.
+ */
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "view", "drawing_item", "organization"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Tag two steel beams with a structural tag style: section, then camber only when it is set." });
+    const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const b1 = building.beam(ctx, { level, from: p(0, 0), to: p(30, 0), section: "W14X22", camber: units.in(0.75), mark: "B1" });
+    const b2 = building.beam(ctx, { level, from: p(0, 20), to: p(30, 20), section: "W16X26", mark: "B2" });
+    const plan = documents.planView(ctx, { level, name: "Framing plan", scale: 96 });
+    const style = documents.tagStyle(ctx, { preset: "structural.beam_size_camber" });
+    const t1 = documents.tag(ctx, { view: plan, element: b1, at: p(15, 3), leader: false });
+    const t2 = documents.tag(ctx, { view: plan, element: b2, at: p(15, 23), leader: false });
+    documents.assignTagStyle(ctx, [t1, t2], style);
+    ctx.report("Beam tags", { style, tags: [t1, t2] });
+    ctx.label("Tag beams with section and camber");
+  },
+});
+```
+
+## Compact structural annotation: reactions, studs, moment ends, reference TOS
+
+Two steel beams and a column on a framing plan set to compact notation with a reference top of steel. G-1 prints W18X35 24 ST C=3/4" with reactions 15 and 12.5 at its two ends, a [65 KSI] grade note and a moment triangle at both ends; G-2 sits 6 in. below the reference, prints [-6"], has stored camber 0 (nothing printed) and a moment triangle at its end only. The column prints its mark, section and base plate. Everything printed was entered; nothing is calculated.
+
+Run it: `npm run example -- structural-annotation`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/structural-annotation.ts`](../../packages/bim-script/examples/structural-annotation.ts).
+
+```ts
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+/**
+ * Compact structural annotation on a framing plan: what each beam and column prints, read from values the engineer entered.
+ *
+ * `documents.structuralAnnotation` turns the compact notation on for a plan and places a reference top of steel.
+ * `building.annotateBeam` enters what the beam key prints: reactions in kips at the physical start and end, a stud
+ * count, a typed grade note, and which ends are moment connections (a filled triangle at that end only).
+ * `building.annotateColumn` enters the base plate and a typed grade note; the footing comes from the footing under the column.
+ *
+ * Nothing here is calculated. A reaction, stud count or grade note that is not entered prints nothing. A camber of 0
+ * stays in the model and prints nothing; a camber above zero prints `C=3/4"`. The top of steel prints as an offset
+ * from the reference, `[-6"]`, and prints nothing when the beam is at the reference.
+ */
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "column", "view", "organization"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Annotate two steel beams and a column: reactions, studs, grade note, moment ends, reference top of steel." });
+    const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const level = building.level(ctx, { name: "Level 2", elevation: units.ft(12) });
+    const b1 = building.beam(ctx, { level, from: p(0, 0), to: p(30, 0), section: "W18X35", camber: units.in(0.75), mark: "G-1" });
+    const b2 = building.beam(ctx, { level, from: p(0, 20), to: p(30, 20), section: "W16X26", camber: units.in(0), baseOffset: units.in(-6), mark: "G-2" });
+    const col = building.column(ctx, { level, at: p(0, 0), section: "W8X31", mark: "C-1", width: units.in(8), depth: units.in(8), height: units.ft(12) });
+    const plan = documents.planView(ctx, { level, name: "Framing plan", scale: 96 });
+    documents.structuralAnnotation(ctx, plan, {
+      notation: "compact",
+      references: [{ id: "tos-typ", at: p(-6, 10), level, offset: units.in(0), label: "Typical TOS" }],
+    });
+    building.annotateBeam(ctx, b1, { reactionStart: 15, reactionEnd: 12.5, studs: 24, gradeNote: "65 KSI", startConnection: "moment", endConnection: "moment" });
+    building.annotateBeam(ctx, b2, { reactionStart: 8, reactionEnd: 9, endConnection: "moment" });
+    building.annotateColumn(ctx, col, { basePlate: "BP1", basePlateSize: 'PL 14"X14"X1"' });
+    ctx.report("Annotated", { beams: [b1, b2], column: col, view: plan });
+    ctx.label("Annotate framing plan");
+  },
+});
+```
+
 ## Wall sleeve and floor openings
 
 Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.

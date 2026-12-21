@@ -1,5 +1,4 @@
 import { componentPlanOutline, columnSectionPlan, lengthText, paperTextWidth, memberSectionOutline, sectionOutlineBox, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
-import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { sectionNameOf, STRUCT_KEYS } from "./frame";
 import { liveLoadRate } from "./live-loads";
@@ -7,6 +6,9 @@ import { outlineExtent } from "./footing-outline";
 import { drawnFootingThicknessMm, footingPlanFootprint, pedestalHeightMm, pedestalIsRound, pedestalOutline, precastBlockoutsOf, precastSectionOf } from "./bodies";
 import { blockedOutPlanOutline, keptAlong } from "./blockouts";
 import { sectionById } from "./sections";
+import { structuralAnnotationOf, relativeOffsetText, tosOffsetFor, type StructuralAnnotationViewProps, type TosReference } from "./annotation-model";
+import { beamCamberInches, camberInchesText, kipsText } from "./tag-fields";
+import { foundationCallout } from "./foundation-annotation";
 
 /**
  * Structural framing, column, footing, and one-way deck plan graphics
@@ -110,13 +112,193 @@ export const STEEL_COLUMN_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
         { form: "polyline", points: rectPoly(c, -hx, hx, -hy, -hy + tfMm, cos, sin), closed: true, pen: "cut", fill: "#222222" },
       ];
     const mark = textVal(el, "mark");
-    if (mark && ctx.discipline === "structure") {
+    const annotation = structuralAnnotationOf(ctx.viewHints?.structuralAnnotation);
+    if (columnKeyActive(el, annotation)) {
+      out.push(...compactColumnKey(el, ctx, { c, hx, hy, mark, secName }));
+    } else if (mark && ctx.discipline === "structure") {
       const off = Math.max(hx, hy) + Math.max(180, 2.2 * ctx.scale);
       out.push({ form: "tag_place", at: { x: c.x + off, y: c.y + off * 0.65 }, rotationDeg: 0, text: mark, heightMm: 2.0, anchor: "start", bold: true });
     }
     return out;
   },
 };
+
+/** Length of the moment symbol along the beam, paper mm. */
+export const MOMENT_SYMBOL_PAPER_MM = 2.4;
+
+const elementValue = (el: BimElement, key: string): unknown => (el as { readonly values?: Readonly<Record<string, unknown>> }).values?.[key];
+
+/** Filled triangle: its base sits on the beam end, its point runs `size` model mm inward along the beam (`inward`, a unit vector). */
+export function momentTriangle(end: Vec2, inward: Vec2, size: number, _which: "start" | "end"): PlanGraphic {
+  const n = { x: -inward.y, y: inward.x };
+  const half = size * 0.5;
+  return { form: "polyline", points: [add(end, mul(n, half)), add(end, mul(n, -half)), add(end, mul(inward, size))], closed: true, pen: "thin", fill: "#000000" };
+}
+
+/** Values on a column that opt it into the compact column and foundation annotation. */
+const COLUMN_OPT_IN_KEYS = ["struct.footing", "struct.base_plate", "struct.base_plate_size", "struct.base_note", "struct.grade_note"] as const;
+
+/** Whether a steel column prints the compact key: its view asks for it, or the column carries annotation values of its own. */
+export function columnKeyActive(el: BimElement, annotation: StructuralAnnotationViewProps | null): boolean {
+  if (annotation?.notation === "legacy") return false;
+  if (annotation?.notation === "compact") return true;
+  return COLUMN_OPT_IN_KEYS.some((k) => elementValue(el, k) !== undefined);
+}
+
+/**
+ * The compact column annotation: leg 1 is the mark, the section (with a typed grade note) and the base plate;
+ * leg 2 the footing's mark and size over its top of footing. Each leg hangs off the column on its own leader; a
+ * line with no value is not printed. A footing in question is one `?`, never a guess.
+ */
+export function compactColumnKey(el: BimElement, ctx: PlanGraphicsContext, k: { readonly c: Vec2; readonly hx: number; readonly hy: number; readonly mark: string | null; readonly secName: string | null }): PlanGraphic[] {
+  const units = ctx.unitSystem === "metric" ? "metric" : "imperial";
+  const callout = foundationCallout({ elements: ctx.elements }, el, k.secName, units);
+  const leg1 = [...(k.mark ? [k.mark] : []), ...callout.column];
+  const leg2 = callout.footing;
+  const out: PlanGraphic[] = [];
+  const off = Math.max(k.hx, k.hy) + Math.max(180, 2.2 * ctx.scale);
+  const step = 2.8 * ctx.scale;
+  // Hang the callout off the side of the column with no framing on it: of the four diagonals, the one farthest from every beam that meets the column.
+  const dir = calloutDirection(ctx.elements, k.c);
+  const anchor = dir.x >= 0 ? "start" : "end";
+  const x = k.c.x + dir.x * off;
+  let y = k.c.y + dir.y * off * 0.65;
+  const blocks = [leg1, leg2].filter((b) => b.length > 0);
+  for (const lines of blocks) {
+    // Upward callouts stack their lines upward so the first line stays nearest the column.
+    const sign = dir.y >= 0 ? -1 : 1;
+    const top = dir.y >= 0 ? y + (lines.length - 1) * step : y;
+    out.push({ form: "line", a: { x: k.c.x + dir.x * k.hx, y: k.c.y + dir.y * k.hy }, b: { x: x - dir.x * 0.6 * ctx.scale, y: dir.y >= 0 ? top - 0.5 * ctx.scale : y + 0.5 * ctx.scale + (lines.length - 1) * 0 }, pen: "thin" });
+    lines.forEach((text, i) => out.push({ form: "tag_place", at: { x, y: (dir.y >= 0 ? top : y) + sign * i * step }, rotationDeg: 0, text, heightMm: KEY_TEXT_MM, anchor, bold: i === 0 }));
+    y += dir.y >= 0 ? (lines.length + 0.6) * step : -(lines.length + 0.6) * step;
+  }
+  return out;
+}
+
+const beamEndIndex = new WeakMap<object, Map<string, { readonly dx: number; readonly dy: number; readonly x: number; readonly y: number }[]>>();
+const CELL_MM = 1000;
+const cellKey = (x: number, y: number) => `${Math.floor(x / CELL_MM)},${Math.floor(y / CELL_MM)}`;
+
+/** Beam ends bucketed by plan cell, each with the direction the beam leaves its end, once per elements record. */
+function beamEnds(elements: Readonly<Record<string, BimElement>>) {
+  const hit = beamEndIndex.get(elements);
+  if (hit) return hit;
+  const map = new Map<string, { dx: number; dy: number; x: number; y: number }[]>();
+  const add2 = (p: Vec2, q: Vec2) => {
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    if (len < 1) return;
+    const k = cellKey(p.x, p.y);
+    const list = map.get(k) ?? [];
+    list.push({ dx: (q.x - p.x) / len, dy: (q.y - p.y) / len, x: p.x, y: p.y });
+    map.set(k, list);
+  };
+  for (const el of Object.values(elements)) {
+    if (el.kind !== "beam" || ("deleted" in el && el.deleted)) continue;
+    add2(el.start, el.end);
+    add2(el.end, el.start);
+  }
+  beamEndIndex.set(elements, map);
+  return map;
+}
+
+/**
+ * Which diagonal a column's callout hangs off: of NE, NW, SW and SE, the one with the widest angle to every beam
+ * that leaves this column (within 400 mm of its centre). With no beam, or a tie, the first of NE, SE, NW, SW.
+ */
+export function calloutDirection(elements: Readonly<Record<string, BimElement>>, c: Vec2): Vec2 {
+  const map = beamEnds(elements);
+  const near: { dx: number; dy: number }[] = [];
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    for (const e of map.get(cellKey(c.x + i * CELL_MM, c.y + j * CELL_MM)) ?? []) if (Math.hypot(e.x - c.x, e.y - c.y) <= 400) near.push(e);
+  }
+  const candidates = [{ x: 1, y: 1 }, { x: 1, y: -1 }, { x: -1, y: 1 }, { x: -1, y: -1 }] as const;
+  if (near.length === 0) return candidates[0];
+  let best: Vec2 = candidates[0];
+  let bestGap = -1;
+  for (const cand of candidates) {
+    const len = Math.hypot(cand.x, cand.y);
+    const gap = Math.min(...near.map((b) => Math.acos(Math.max(-1, Math.min(1, (cand.x * b.dx + cand.y * b.dy) / len)))));
+    if (gap > bestGap + 1e-9) {
+      best = cand;
+      bestGap = gap;
+    }
+  }
+  return best;
+}
+
+/** The member's own annotation values, the ones that opt a beam into the compact key wherever it is drawn. */
+const COMPACT_OPT_IN_KEYS = ["struct.reaction_start", "struct.reaction_end", "struct.stud_count", "struct.grade_note"] as const;
+
+/**
+ * Whether a steel beam prints the compact key: the view asks for it (`notation: "compact"`), or the beam carries
+ * annotation values of its own (a reaction, a stud count, a grade note), which only a deliberate edit can add.
+ * A beam in a view that says "legacy" always keeps the older label. Older drawings have neither, so they print as before.
+ */
+export function compactKeyActive(el: BimElement, annotation: StructuralAnnotationViewProps | null): boolean {
+  if (annotation?.notation === "legacy") return false;
+  if (annotation?.notation === "compact") return true;
+  return COMPACT_OPT_IN_KEYS.some((k) => elementValue(el, k) !== undefined);
+}
+
+interface CompactKeyInput {
+  readonly a: Vec2;
+  readonly b: Vec2;
+  readonly u: Vec2;
+  readonly n: Vec2;
+  readonly len: number;
+  readonly secName: string | null;
+  readonly refs: readonly TosReference[];
+}
+
+/** Paper mm: a beam end's reaction sits this far in from the end, and the key's lines this far off the beam. */
+const KEY_TEXT_MM = 2;
+const REACTION_INSET_MM = 1.2;
+
+/**
+ * The compact beam key, in the owner's order, each part printed only when it has a value:
+ * - above the beam at midspan: section, studs, camber (`W18X35 24 ST C=3/4"`);
+ * - above the beam at each end: that end's reaction (`15`, `12.5`) in kips, read along the beam;
+ * - below the beam at midspan: the offset from its reference (`[-6"]`) and the grade note typed for it (`[65 KSI]`).
+ * Reactions belong to the physical end: the start value is always at the start end, whichever way the beam runs.
+ */
+export function compactBeamKey(el: BimElement, ctx: PlanGraphicsContext, k: CompactKeyInput): PlanGraphic[] {
+  if (el.kind !== "beam") return [];
+  const out: PlanGraphic[] = [];
+  const units = ctx.unitSystem === "metric" ? "metric" : "imperial";
+  const dx = k.b.x - k.a.x;
+  const dy = k.b.y - k.a.y;
+  const deg = uprightDeg(Math.atan2(dy, dx));
+  const up = k.n.y < -0.01 || (Math.abs(k.n.y) <= 0.01 && k.n.x < 0) ? mul(k.n, -1) : k.n;
+  const lift = Math.max(160, 2.2 * ctx.scale);
+  const mid = { x: (el.start.x + el.end.x) / 2, y: (el.start.y + el.end.y) / 2 };
+
+  const main: string[] = [];
+  if (k.secName) main.push(k.secName);
+  const studs = elementValue(el, "struct.stud_count");
+  if (typeof studs === "number" && Number.isInteger(studs) && studs > 0) main.push(`${studs} ST`);
+  const camber = beamCamberInches(ctx.elements, el);
+  if (camber === "unverified") main.push("VERIFY CAMBER UNITS");
+  else if (camber !== null) main.push(`C=${camberInchesText(camber)}"`);
+  if (main.length > 0 && k.len > 1000) out.push({ form: "tag_place", at: add(mid, mul(up, lift)), rotationDeg: deg, ref: "centerline_mid", text: main.join(" "), heightMm: KEY_TEXT_MM, anchor: "middle", bold: true });
+
+  const below: string[] = [];
+  const offsetText = relativeOffsetText(tosOffsetFor(ctx.elements, k.refs, el), units);
+  if (offsetText) below.push(`[${offsetText}]`);
+  const note = elementValue(el, "struct.grade_note");
+  if (typeof note === "string" && note.trim() !== "") below.push(`[${note.trim()}]`);
+  if (below.length > 0 && k.len > 1000) out.push({ form: "tag_place", at: add(mid, mul(up, -lift * 1.35)), rotationDeg: deg, ref: "centerline_mid", text: below.join(" "), heightMm: KEY_TEXT_MM, anchor: "middle" });
+
+  // Reactions: each end's own value, just inside that end, on the same side as the key.
+  const inset = REACTION_INSET_MM * ctx.scale;
+  for (const [key, end, inward] of [["struct.reaction_start", k.a, k.u], ["struct.reaction_end", k.b, mul(k.u, -1)]] as const) {
+    const raw = elementValue(el, key);
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) continue;
+    // The text hangs from its end inward: anchored "start" when that end is the left of the reading direction, "end" otherwise.
+    const endIsLeft = (inward.x * Math.cos((deg * Math.PI) / 180) + inward.y * Math.sin((deg * Math.PI) / 180)) > 0;
+    out.push({ form: "tag_place", at: add(add(end, mul(inward, inset)), mul(up, lift)), rotationDeg: deg, text: kipsText(raw), heightMm: KEY_TEXT_MM, anchor: endIsLeft ? "start" : "end" });
+  }
+  return out;
+}
 
 export const STEEL_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: "struct.beam_steel",
@@ -147,14 +329,23 @@ export const STEEL_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
         { form: "line", a: add(a, mul(n, right)), b: add(b, mul(n, right)), pen: "thin", dash: "dashed" },
       );
     }
+    // A moment end the engineer classified draws the filled triangle against its column, sized on paper so it scales with the sheet.
+    // Only an explicit "moment" draws; a shear end, an unset end and a beam that merely meets a column draw nothing.
+    for (const [which, key, at, dir] of [["start", "struct.connection_start", a, u], ["end", "struct.connection_end", b, mul(u, -1)]] as const) {
+      if (elementValue(el, key) !== "moment") continue;
+      out.push(momentTriangle(at, dir, MOMENT_SYMBOL_PAPER_MM * ctx.scale, which));
+    }
+    const annotation = structuralAnnotationOf(ctx.viewHints?.structuralAnnotation);
+    if (compactKeyActive(el, annotation)) {
+      out.push(...compactBeamKey(el, ctx, { a, b, u, n, len, secName, refs: annotation?.references ?? [] }));
+      return out;
+    }
     const labelParts: string[] = [];
     const secDisplay = sec?.label ?? secName;
     if (secDisplay) labelParts.push(secDisplay);
-    const rawCamber = elementTypeValue(ctx.elements, el, "struct.camber");
-    if (typeof rawCamber === "number" && rawCamber > 0) {
-      const camberIn = Math.round((rawCamber / IN) * 16) / 16;
-      labelParts.push(`[C=${camberIn}"]`);
-    }
+    const camber = beamCamberInches(ctx.elements, el);
+    if (camber === "unverified") labelParts.push("[VERIFY CAMBER UNITS]");
+    else if (camber !== null) labelParts.push(`[C=${Math.round(camber * 16) / 16}"]`);
     if (labelParts.length > 0 && len > 1000) {
       const mid = { x: (el.start.x + el.end.x) / 2, y: (el.start.y + el.end.y) / 2 };
       const deg = uprightDeg(Math.atan2(dy, dx));

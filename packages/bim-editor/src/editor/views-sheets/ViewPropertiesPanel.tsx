@@ -37,6 +37,7 @@ import { VIEW_TYPE_LABEL, type SubmitCommand } from './types'
 import type { BackgroundNote, BackgroundState } from './view-backgrounds'
 import { Crop3dFields, type Crop3dControls } from './Crop3dFields'
 import { CircuitGraphicsFields } from './CircuitGraphicsFields'
+import { StructuralAnnotationFields } from './StructuralAnnotationFields'
 import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
 import { PhotometricsFields } from './PhotometricsFields'
 import {
@@ -231,6 +232,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
 
   const showWiringSection = Boolean(props.discipline?.toLowerCase().startsWith('elec'))
   const showPhases = Boolean(phaseFields) && view.viewType !== 'detail'
+  const showStructuralSection = Boolean(props.discipline?.toLowerCase().startsWith('struct') || (props as Record<string, unknown>).structuralAnnotation)
   const showPhotometricsSection = Boolean(props.photometrics?.photometricsMode && props.photometrics.photometricsMode !== 'off')
   const layoutPrefs = useLayoutPrefs()
   const hiddenElementCount = props.hiddenElementIds?.length ?? 0
@@ -255,6 +257,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
         { id: 'vp-annotations', defaultCollapsed: true },
         { id: 'vp-wiring', defaultCollapsed: !showWiringSection },
         { id: 'vp-photometrics', defaultCollapsed: !showPhotometricsSection },
+        { id: 'vp-structural', defaultCollapsed: !showStructuralSection },
       )
     }
     if (view.viewType !== 'detail') {
@@ -277,7 +280,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
     }
     sections.push({ id: 'vp-crop', defaultCollapsed: false })
     return sections
-  }, [view.viewType, isPlan, showPhases, showWiringSection, showPhotometricsSection, references.length, hiddenElementCount, hiddenLinkedCount])
+  }, [view.viewType, isPlan, showPhases, showWiringSection, showPhotometricsSection, showStructuralSection, references.length, hiddenElementCount, hiddenLinkedCount])
   const allCollapsed =
     visibleSections.length > 0 &&
     visibleSections.every((s) => layoutPrefs.isCollapsed(PROPERTIES_SURFACE, s.id, s.defaultCollapsed))
@@ -592,6 +595,14 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
             )}
             <PhotometricsFields view={view} canEdit={canEdit && !locked.has('pack_props')} disabledHint={lockHint('pack_props')} set={set} />
           </LayoutSection>
+          {elements && (
+            <>
+              <Separator />
+              <LayoutSection surface={PROPERTIES_SURFACE} id="vp-structural" title="Structural annotation" meta={locked.has('pack_props') ? 'Template' : undefined} defaultCollapsed={!showStructuralSection}>
+                <StructuralAnnotationFields view={view} elements={elements} units={units} hostLevelId={hostLevelId} canEdit={canEdit && !locked.has('pack_props')} disabledHint={lockHint('pack_props')} set={set} />
+              </LayoutSection>
+            </>
+          )}
         </>
       )}
 

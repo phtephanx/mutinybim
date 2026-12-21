@@ -147,7 +147,7 @@ export const sharedFieldItemSchema = z.object({
   storage: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("parameter"), scope: z.enum(["instance", "type"]), name: z.string().regex(/^[a-z][a-z0-9_]*$/) }),
     z.object({ kind: z.literal("provided") }),
-    z.object({ kind: z.literal("values") }),
+    z.object({ kind: z.literal("values"), explicitUnit: z.literal(true).optional() }),
   ]),
   /** Other keys the same value was stored or referenced under (a bare key before it was namespaced). Readers resolve them; writers store `key`. */
   aliases: z.array(z.string().regex(FIELD_PATH_PATTERN)).max(5).optional(),

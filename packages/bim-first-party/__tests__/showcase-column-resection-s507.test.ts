@@ -8,7 +8,7 @@
  * the plan, the section and the schedule agree with the section it names.
  * Before, the value changed and both stayed drawn at their old sizes.
  */
-import { buildSheetSceneFor, evaluateScheduleV2, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, type Beam, type Column } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, evaluateScheduleV2, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, tagLines, type TagSpec, type Beam, type Column } from "@permitzip/bim-kernel";
 import { buildRowSet } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
@@ -49,5 +49,17 @@ describe("Showcase S-507: precast members re-sectioned in place", () => {
     expect(svg).toContain("BUILDING.SETSECTION");
     const proof = sheetProof(model, COLUMN_RESECTION_SHEET, { projectName: "Showcase" });
     expect(proof.counts).toMatchObject({ unit_leak: 0 });
+  });
+});
+
+describe("Showcase S-507: structural tag styles", () => {
+  it("tags the re-sectioned tee with its section and the column with its mark and section, and prints no camber nobody set", () => {
+    const tag = (id: string): TagSpec => {
+      const item = model.elements[id];
+      if (item?.kind !== "drawing_item" || !item.tag) throw new Error(`${id} is not a tag`);
+      return item.tag;
+    };
+    expect(withModelStatePacks(model, () => tagLines(model, tag("tag-s507-it1")))).toEqual(["IT42/24"]);
+    expect(withModelStatePacks(model, () => tagLines(model, tag("tag-s507-c2")))).toEqual(["RS-C2", "PC24X36"]);
   });
 });

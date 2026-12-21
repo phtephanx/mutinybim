@@ -31,6 +31,8 @@ export const COLUMN_RESECTION_SHEET = "sheet-s507";
 export const COLUMN_RESECTION_PLAN_VIEW = "view-s507-plan";
 export const COLUMN_RESECTION_SECTION_VIEW = "view-s507-section";
 export const COLUMN_RESECTION_SCHEDULE_VIEW = "view-s507-schedule";
+export const COLUMN_RESECTION_BEAM_TAG_STYLE = "ts-s507-beam";
+export const COLUMN_RESECTION_COLUMN_TAG_STYLE = "ts-s507-column";
 export const COLUMN_RESECTION_IDS = { "RS-C1": "s507-col-rc1", "RS-C2": "s507-col-rc2", "RS-IT1": "s507-it1" } as const;
 
 function box(section: string) {
@@ -114,6 +116,11 @@ export function showcaseColumnResectionSheet(model: ModelState): readonly Comman
         section: { start: at(-6, -3), end: at(30, -3), depthMm: 6 * FT, direction: 1, referencingViewId: COLUMN_RESECTION_PLAN_VIEW, showInDisciplines: ["structure"] },
       },
     },
+    // Structural tag styles: the re-sectioned tee and column are tagged with their section; a camber would follow the tee's, none is set, so nothing prints for it.
+    { type: "create_tag_style", styleId: COLUMN_RESECTION_BEAM_TAG_STYLE, name: "S-507 beam size", lines: ['{struct.section}[ C={struct.camber}"]'], appliesTo: ["beam"], box: "none" },
+    { type: "create_tag_style", styleId: COLUMN_RESECTION_COLUMN_TAG_STYLE, name: "S-507 column mark and size", lines: ["{mark}", "{struct.section}"], appliesTo: ["column"], box: "none" },
+    { type: "add_drawing_item", itemId: "tag-s507-it1", ownerId: COLUMN_RESECTION_PLAN_VIEW, shape: "tag", points: [at(12, 3)], tag: { elementId: COLUMN_RESECTION_IDS["RS-IT1"], template: "auto", leader: false, styleId: COLUMN_RESECTION_BEAM_TAG_STYLE } },
+    { type: "add_drawing_item", itemId: "tag-s507-c2", ownerId: COLUMN_RESECTION_PLAN_VIEW, shape: "tag", points: [at(24, 4)], tag: { elementId: COLUMN_RESECTION_IDS["RS-C2"], template: "auto", leader: false, styleId: COLUMN_RESECTION_COLUMN_TAG_STYLE } },
     { type: "create_view", viewId: COLUMN_RESECTION_SCHEDULE_VIEW, name: "Re-sectioned Precast Members", viewType: "schedule", props: { discipline: "structure", scheduleV2: COLUMN_RESECTION_SCHEDULE } },
     { type: "create_sheet", sheetId: COLUMN_RESECTION_SHEET, number: "S-507", name: "PRECAST MEMBERS RE-SECTIONED IN PLACE", discipline: "structure", group: "Structural", sortOrder: 361.5 },
     { type: "place_viewport", viewportId: "vp-s507-plan", sheetId: COLUMN_RESECTION_SHEET, viewId: COLUMN_RESECTION_PLAN_VIEW, center: { x: 220, y: 300 } },
