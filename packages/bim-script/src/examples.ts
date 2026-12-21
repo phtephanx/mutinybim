@@ -1144,6 +1144,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
   },
   {
+    name: "duplicate-review",
+    title: "Check for coincident elements and duplicate pipes",
+    builds: "Review overlapping slabs, two diffusers and parallel pipes. The clear option separates the placements.",
+    topics: ["duplicate footprint", "coincident elements", "slab overlap", "duplicate pipe", "double counting", "nearby family", "duplicate review", "same category"],
+  },
+  {
     name: "passage-widths",
     title: "Compare a passage section with a door opening",
     builds: "Report the limiting modeled width of a 1200 mm corridor and a 900 mm door. The Showcase option reads the existing print room on A-103.",
@@ -1203,6 +1209,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "L-shaped footing and joined footings",
     builds: "A 12 x 4 ft strip footing and a 4 x 10 ft footing overlapping at one end, joined with building.joinFootings into one exact L footprint (area 72 sq ft, not the 120 sq ft bounding rectangle), beside an L footing drawn directly from its corners. Two columns stand on the joined footing. An 18 in. and a 24 in. footing at the same top join into one footing with a stepped bottom (each depth keeps its own area; the overlap is counted once at the deeper depth).",
     topics: ["footing", "L-shaped footing", "polygon footing", "join footings", "combined footing", "irregular footing", "stepped footing", "different thickness footings", "foundation", "concrete volume", "structure"],
+  },
+  {
+    name: "rfi-drawing-references",
+    title: "RFI that names the detail it is about",
+    builds: "A footing pinned to an RFI that also names detail 4 on sheet S-RFI-501 (documentRefs). The RFI stays a native question in the model (number, text, who it is asked of, threads, status); it lists on the sheet's linked records, and nothing is submitted to anyone.",
+    topics: ["rfi", "question", "construction admin", "sheet reference", "detail reference", "document refs", "coordination", "linked records"],
   },
   {
     name: "foundation-pedestals",

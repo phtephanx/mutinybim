@@ -97,7 +97,7 @@ export interface MainLander {
     readonly settings?: ModelSettings;
     /** Main's head the merge was computed on: a later change on Main to what this part writes refuses it. */
     readonly mainHead?: number;
-    /** Branch-to-branch merges (#1339): the source's head this landing carries, recorded on the landing so the next merge starts from it. */
+    /** Source head used to compute this landing, including partial merges. */
     readonly sourceRevision?: number;
   }): Promise<{ readonly ok: true; readonly revision: number } | { readonly ok: false; readonly message: string }>;
 }
@@ -383,6 +383,7 @@ export async function applyMerge(
       ...(group.disciplines.length > 1 ? { disciplines: group.disciplines } : {}),
       ...(settingsToLand ? { settings: settingsToLand } : {}),
       mainHead: computed.preview.mainHead,
+      sourceRevision: computed.preview.branchHead,
     });
     if (!result.ok) {
       group.elementIds.forEach((id) => failed.add(id));

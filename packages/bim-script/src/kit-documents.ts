@@ -3861,6 +3861,8 @@ export const documents = {
       readonly askOf: string;
       readonly elementIds?: readonly string[];
       readonly point?: { readonly levelId: string; readonly position: { readonly x: number; readonly y: number } };
+      /** Sheets, views and details the question is about ("see detail 4 on S-501"); each must exist. Not a pin: name elements or a point too. */
+      readonly documentRefs?: readonly { readonly kind: "sheet" | "view" | "detail"; readonly id: string; readonly detail?: string }[];
       readonly blocksIssue?: boolean;
       readonly closeBy?: string;
     },
@@ -3878,6 +3880,7 @@ export const documents = {
           anchor: {
             ...(spec.elementIds?.length ? { elementIds: [...spec.elementIds] } : {}),
             ...(spec.point ? { point: { levelId: spec.point.levelId, position: { x: spec.point.position.x, y: spec.point.position.y } } } : {}),
+            ...(spec.documentRefs?.length ? { documentRefs: spec.documentRefs.map((d) => ({ kind: d.kind, id: d.id, ...(d.detail ? { detail: d.detail } : {}) })) } : {}),
           },
           ...(spec.blocksIssue !== undefined ? { blocksIssue: spec.blocksIssue } : {}),
           ...(spec.closeBy ? { closeBy: spec.closeBy } : {}),

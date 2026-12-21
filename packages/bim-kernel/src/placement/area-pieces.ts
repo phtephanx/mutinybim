@@ -39,6 +39,35 @@ export function signedPolygonArea(points: readonly PlanPoint[]): number {
   return twice / 2;
 }
 
+/** Area shared by two convex polygons (Sutherland-Hodgman clip of one by the other). */
+export function convexIntersectionArea(subject: readonly PlanPoint[], clip: readonly PlanPoint[]): number {
+  if (subject.length < 3 || clip.length < 3) return 0;
+  const sign = Math.sign(signedPolygonArea(clip));
+  if (!sign) return 0;
+  let out: PlanPoint[] = [...subject];
+  for (let i = 0; i < clip.length && out.length > 0; i++) {
+    const a = clip[i];
+    const b = clip[(i + 1) % clip.length];
+    if (!a || !b) throw new RangeError("Missing vertex in clipping polygon.");
+    const side = (p: PlanPoint) => sign * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+    const input = out;
+    out = [];
+    for (let j = 0; j < input.length; j++) {
+      const p = input[j];
+      const q = input[(j + 1) % input.length];
+      if (!p || !q) throw new RangeError("Missing vertex in subject polygon.");
+      const sp = side(p);
+      const sq = side(q);
+      if (sp >= 0) out.push(p);
+      if ((sp >= 0) !== (sq >= 0)) {
+        const t = sp / (sp - sq);
+        out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+      }
+    }
+  }
+  return Math.abs(signedPolygonArea(out));
+}
+
 /** Cut lines closer than this are one line (mm): no sliver pieces from corners that differ by rounding. */
 const SAME_LINE_MM = 1e-6;
 

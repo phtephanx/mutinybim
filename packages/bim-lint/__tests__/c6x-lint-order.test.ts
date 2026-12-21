@@ -77,6 +77,8 @@ const OPEN_PART_CONNECTOR = "open-part-connector";
 const ORPHANED_FITTING = "orphaned-fitting";
 /** #847: runs through wall openings and floor slabs, listed beside the clash rules they relieve. */
 const PENETRATION = "penetration";
+/** Two slabs, or two parts of one category, built on one footprint (Mike's idea bank #256): runs after the clash rules. */
+const DUPLICATE_FOOTPRINT = "duplicate-footprint";
 
 /** Building-envelope & space-convexity lint rules (#304). */
 const ADDED_ENVELOPE = [
@@ -149,6 +151,7 @@ describe("c6x-lint-order", () => {
     const now = activeLintRules()
       .filter((r) => r.id !== "feeder-raceway") // Project modeling threshold, after the load group (#1158).
       .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_DRAWINGS.includes(r.id) && !ADDED_OPPOSED_TAKEOFFS.includes(r.id) && !ADDED_STRUCTURE_1226.includes(r.id) && !ADDED_ANCHOR_ASSEMBLY.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && r.id !== "electrical.demand_area_review" && r.id !== "electrical.load_evidence" && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id) && !ADDED_BUILDING_CODE.includes(r.id))
+      .filter((r) => r.id !== DUPLICATE_FOOTPRINT)
       .filter((r) => !ADDED_DOOR_CLEARANCE.includes(r.id))
       .map((r): Row => [r.id, r.severity, r.pack, r.version, r.reads, r.title]);
     expect(activeLintRules().filter((r) => r.id === "feeder-raceway").map(lintRuleRank)).toEqual([710]);
@@ -191,7 +194,7 @@ describe("c6x-lint-order", () => {
     const anchor = ALL_RULES.findIndex((r) => r.id === LOST_ANCHOR[0]);
     expect(ALL_RULES[anchor - 1]?.id).toBe("linked-detail-stale");
     expect(ALL_RULES.filter((r) => r.id === LOST_ANCHOR[0]).map(lintRuleRank)).toEqual([500]);
-    expect(ALL_RULES.map((r) => r.id).filter((id) => !ADDED_AFTER_5C.includes(id) && !ADDED_WS6.includes(id) && !ADDED_PRINT_PROOF.includes(id) && id !== OPEN_RUN_END && id !== OPEN_PART_CONNECTOR && id !== ORPHANED_FITTING && id !== PENETRATION && !ADDED_ENVELOPE.includes(id) && !ADDED_JUNCTIONS.includes(id) && !ADDED_DRAWINGS.includes(id))).toEqual(WITH_LOST_ANCHOR.map(([id]) => id).filter((id) => builtin.has(id)));
+    expect(ALL_RULES.map((r) => r.id).filter((id) => !ADDED_AFTER_5C.includes(id) && !ADDED_WS6.includes(id) && !ADDED_PRINT_PROOF.includes(id) && id !== OPEN_RUN_END && id !== OPEN_PART_CONNECTOR && id !== ORPHANED_FITTING && id !== PENETRATION && id !== DUPLICATE_FOOTPRINT && !ADDED_ENVELOPE.includes(id) && !ADDED_JUNCTIONS.includes(id) && !ADDED_DRAWINGS.includes(id))).toEqual(WITH_LOST_ANCHOR.map(([id]) => id).filter((id) => builtin.has(id)));
     expect(ALL_RULES.map((r) => r.id)).not.toContain("not-fed");
     expect(ALL_RULES.map((r) => r.id)).not.toContain("sewer-floor-needs-pump");
     expect(ALL_RULES.map((r) => r.id)).not.toContain("zone-pressure-off-target");

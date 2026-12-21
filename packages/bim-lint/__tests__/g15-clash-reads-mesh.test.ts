@@ -106,7 +106,8 @@ it.each([[0, "clash-soft"], [-0.05, "clash-soft"], [7, "clash-hard"], [-60, null
       },
     };
     const seat: PartTypeDefinition = {
-      ...unit, typeName: "Taper", model: undefined, connectors: [],
+      // The seat is a support. Inheriting the unit category models a second rooftop unit.
+      ...unit, typeName: "Taper", category: "generic", model: undefined, connectors: [],
       geometry: [{ kind: "oriented_extrusion", axis: [1, 0, 0], profile: [[-635, base], [635, base - 42], [635, base]], z: -1143, height: 35 }],
     };
     const m = new Model();

@@ -154,7 +154,7 @@ describe("m8b-merge-end-to-end", () => {
     const afterFirst = await host.main.store.head();
     expect(afterFirst.revision).toBe(mainBefore.revision + 1);
     const landed = (await host.main.store.changesSince(mainBefore.revision))[0];
-    expect(landed?.command).toMatchObject({ type: "merge_branch_part", discipline: "architecture", branchModelId: created.branch.modelId });
+    expect(landed?.command).toMatchObject({ type: "merge_branch_part", discipline: "architecture", sourceRevision: preview.branchHead + 1, branchModelId: created.branch.modelId });
     expect(landed?.actor.id).toBe(avery.id);
     // Main changed by the approved part only.
     expect(landed?.elements.map((e) => e.id)).toEqual(["grp-lobby"]);

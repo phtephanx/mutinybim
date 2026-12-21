@@ -340,7 +340,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## add_question
 
-- questions: { questionId: string; type?: "question"|"assumption"|"field_verify"; number?: string; text: string; askOf: string; anchor: { elementIds?: string[]; point?: {…} }; blocksIssue?: boolean; closeBy?: string; answeredBy?: { elementId: string; field: string }; externalRefs?: { provider: string; ref: string }[]; askOfAuthor?: { provider: string; subject: string; displayName?: string }; askedBefore?: string }[]
+- questions: { questionId: string; type?: "question"|"assumption"|"field_verify"; number?: string; text: string; askOf: string; anchor: { elementIds?: string[]; point?: {…}; documentRefs?: {…}[] }; blocksIssue?: boolean; closeBy?: string; answeredBy?: { elementId: string; field: string }; externalRefs?: { provider: string; ref: string }[]; askOfAuthor?: { provider: string; subject: string; displayName?: string }; askedBefore?: string }[]
 
 ## add_sheet_markup
 
@@ -1004,7 +1004,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - number?: string
 - text?: string
 - askOf?: string
-- anchor?: { elementIds?: string[]; point?: { levelId: string; position: {…} } }
+- anchor?: { elementIds?: string[]; point?: { levelId: string; position: {…} }; documentRefs?: { kind: "sheet"|"view"|"detail"; id: string; detail?: string }[] }
 - blocksIssue?: boolean
 - closeBy?: string | null
 - answeredBy?: { elementId: string; field: string } | null

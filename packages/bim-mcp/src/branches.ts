@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { branchAcceptsEdits, branchModelId, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
+import { branchAcceptsEdits, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
 import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
 import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
 import type { Extra } from "./caller";
@@ -561,14 +561,26 @@ export async function rebaseBranchSession(input: {
  * the model server decides again either way.
  */
 export function parentLineMergedIntoMain(branch: BranchRef, known: readonly BranchRef[]): boolean {
-  const seen = new Set<string>();
+  if (branch.parentBranchId === undefined) return true;
+  const byId = new Map<string, BranchRef>();
+  for (const ref of known) if (ref.baseModelId === branch.baseModelId) byId.set(ref.branchId, ref);
+  const seen = new Set([branch.branchId]);
   for (let at = branch; at.parentBranchId !== undefined;) {
-    const parent = known.find((b) => b.branchId === at.parentBranchId);
+    const parent = byId.get(at.parentBranchId);
     if (!parent || parent.state !== "merged" || seen.has(parent.branchId)) return false;
     seen.add(parent.branchId);
     at = parent;
   }
   return true;
+}
+
+/**
+ * Find a visible copy that still depends on this fork, including through merged
+ * intermediates. The authority still checks the full lineage when saving.
+ */
+export function rebaseChildRefusal(branch: BranchRef, known: readonly BranchRef[]): string | null {
+  const child = openRebaseChild(branch, known);
+  return child ? `Cannot rebase while the open child copy ${JSON.stringify(child.name)} (${child.branchId}) depends on this branch's history. Review its changes, then merge it or close it if unneeded before rebasing.` : null;
 }
 
 export const REBASE_ONTO_MAIN_NESTED_WORDS =

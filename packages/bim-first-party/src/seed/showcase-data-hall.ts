@@ -1335,7 +1335,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
                 number: "RFI-101",
                 text: "Confirm 2N Overhead Busway (10'-4\" AFF) maintains 18\" vertical clearance above Data Hall 01 Cold Aisle Containment top plenum after CRAH coil submittal revision.",
                 askOf: "MEP & Structural EOR",
-                anchor: { elementIds: buswayIds.slice(0, 4) },
+                anchor: { elementIds: buswayIds.slice(0, 4), documentRefs: [{ kind: "sheet" as const, id: "sheet-e152" }, { kind: "view" as const, id: "view-data-hall-electrical" }] },
                 blocksIssue: false,
                 closeBy: "2026-10-15",
               },

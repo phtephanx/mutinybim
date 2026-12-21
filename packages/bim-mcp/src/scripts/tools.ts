@@ -29,6 +29,7 @@ import {
   commandFields,
   commandNamed,
   evaluateClashReport,
+  previewDuplicateReport,
   evaluateSelfClashes,
   formatKitNamespaceLine,
   jsonBytes,
@@ -94,6 +95,7 @@ import {
   resolveMergeIntoTargets,
   REBASE_ONTO_MAIN_NESTED_WORDS,
   parentLineMergedIntoMain,
+  rebaseChildRefusal,
   type AgentBranchResult,
   type BranchProposalPlan,
   type BranchProposalPlanResult,
@@ -1292,6 +1294,7 @@ interface Checked {
   readonly change: ScriptChangeReport | ScriptEditChangeReport;
   readonly hash: string;
   readonly clashes?: ClashReport;
+  readonly duplicates?: ClashReport;
   readonly linkedNote?: string;
   readonly selfClashes?: SelfClashReport;
   readonly governance?: ScriptImpactReport;
@@ -1363,6 +1366,7 @@ async function checked(
   if (!result.ok) return { stopped: result };
   const output = withModelStatePacks(run.head, () => parseScriptOutput(result.output));
   if (output.kind === "part_types") await drawingEngine(helpers);
+  let duplicates: ClashReport | undefined;
   let clashLinkedSources: readonly LinkedSurfaceSource[] | undefined;
   let clashLinkedNote: string | undefined;
   const resolveClashLinkedSources = async (): Promise<readonly LinkedSurfaceSource[]> => {
@@ -1398,9 +1402,11 @@ async function checked(
     features: run.slice.features,
     slice: run.slice,
     ...(branchBase ? { branchBase } : {}),
-    ...(clashOptions && output.kind === "edits" && output.steps > 0
+    ...(clashOptions !== undefined && output.kind === "edits" && output.steps > 0
       ? {
           onAfterEdits: (after, touchedIds) => {
+            duplicates = withModelStatePacks(after, () => previewDuplicateReport(run.head, after, touchedIds));
+            if (!clashOptions) return;
             reportClashes = async () => {
               let model = after;
               let before = run.head;
@@ -1472,6 +1478,7 @@ async function checked(
     // The commands can stay identical while the storey they reach changes.
     hash: outputHash(reported, change.resolvedStoreys),
     ...(clashes ? { clashes } : {}),
+    ...(duplicates ? { duplicates } : {}),
     ...(clashLinkedNote ? { linkedNote: clashLinkedNote } : {}),
     ...(selfClashes ? { selfClashes } : {}),
     ...(governance ? { governance } : {}),
@@ -1636,9 +1643,9 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, c
     const current = run.branchRef ?? null;
     if (!current) return "Main has no parent to rebase onto. Create or switch to an open hosted branch first.";
     if (!branchAcceptsEdits(current.state)) return `Branch "${current.name}" (${current.branchId}) is ${current.state} and cannot be rebased.`;
-    const listed = known.find((b) => b.branchId === current.branchId) ?? current;
+    const listed = known.find((b) => b.baseModelId === current.baseModelId && b.branchId === current.branchId) ?? current;
     if (action.onto === "main" && !parentLineMergedIntoMain(listed, known)) return REBASE_ONTO_MAIN_NESTED_WORDS;
-    return null;
+    return rebaseChildRefusal(current, known);
   }
   if (action.action === "rebase_from_main") {
     const current = run.branchRef ?? null;
@@ -1648,7 +1655,7 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, c
     if (!branchAcceptsEdits(current.state)) {
       return `Branch "${current.name}" (${current.branchId}) is ${current.state} and cannot be rebased.`;
     }
-    return null;
+    return rebaseChildRefusal(current, known);
   }
   const current = run.branchRef ?? null;
   if (!current) {
@@ -1874,13 +1881,14 @@ function withSavedFields(result: ToolResult, fields: Record<string, unknown>): T
   }
 }
 
-function checkLines(check: OutputCheck) {
+function checkLines(check: OutputCheck, liveProblem?: string | null) {
   if (check.kind === "branch_action") {
+    const problems = liveProblem ? [...check.problems, liveProblem] : check.problems;
     return [
       {
         action: check.action.action,
-        status: check.ok ? "checked" : "refused",
-        ...(check.problems.length > 0 ? { problems: check.problems } : {}),
+        status: check.ok && !liveProblem ? "checked" : "refused",
+        ...(problems.length > 0 ? { problems } : {}),
       },
     ];
   }
@@ -3671,7 +3679,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(mergePreview ? mergeIntoFields(mergePreview.result) : {}),
             ...(proposalPlan ? proposalPlanFields(proposalPlan) : {}),
             ...branchMeta,
-            checks: checkLines(got.check),
+            checks: checkLines(got.check, liveProblem),
             ...report,
             approval,
             ...branchRuleFields(previewRule),
@@ -3739,6 +3747,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(got.change.resolvedStoreys ? { resolved_storeys: capped(got.change.resolvedStoreys, MAX_FINDINGS).shown } : {}),
             ...(previewNativeWarnings.length > 0 ? { warnings: previewNativeWarnings } : {}),
             ...(got.clashes ? { clashes: got.clashes } : {}),
+            ...(got.duplicates ? { duplicates: got.duplicates } : {}),
             ...(got.selfClashes ? { self_clashes: got.selfClashes } : {}),
             ...(got.governance
               ? (() => {

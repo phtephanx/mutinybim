@@ -72,6 +72,32 @@ export function branchAcceptsEdits(state: BranchState): boolean {
   return state === "open" || state === "merge_proposed";
 }
 
+type BranchLink = Pick<BranchRef, "baseModelId" | "branchId" | "parentBranchId" | "state">;
+
+/**
+ * Find an open copy whose fork pins this branch. A merged intermediate
+ * passes the pin to its own parent. A closed, unmerged one stops it.
+ * Callers supply only the links they may see. A filtered list can prove
+ * a blocker, but only the server's complete list can rule one out.
+ */
+export function openRebaseChild<T extends BranchLink>(branch: Pick<BranchLink, "baseModelId" | "branchId">, known: readonly T[]): T | null {
+  const children = new Map<string, T[]>();
+  for (const ref of known) {
+    if (ref.baseModelId !== branch.baseModelId || ref.parentBranchId === undefined) continue;
+    const siblings = children.get(ref.parentBranchId) ?? [];
+    siblings.push(ref);
+    children.set(ref.parentBranchId, siblings);
+  }
+  const parents = new Set([branch.branchId]);
+  for (const id of parents) {
+    for (const child of children.get(id) ?? []) {
+      if (child.state === "merged") parents.add(child.branchId);
+      if (branchAcceptsEdits(child.state)) return child;
+    }
+  }
+  return null;
+}
+
 /** Operator words for a refused edit on a branch that no longer takes them. */
 export function branchClosedMessage(state: BranchState): string {
   return state === "merged"

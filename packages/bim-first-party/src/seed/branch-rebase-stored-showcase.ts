@@ -63,6 +63,7 @@ export function branchRebaseStoredShowcaseCommands(): readonly Command[] {
         paragraph("3. On the branch, run the branch-rebase-warnings example with step \"rebase\" (branches.rebase(ctx)). Approve the preview."),
         paragraph(`4. The result is saved with Main's change. Its warnings name ${SHOWCASE_STORED_TYPE} with the problem it already had; the part type stays exactly as stored.`),
         paragraph("5. A record the rebase changes, a conflict resolved to a stale value, or one Main's change breaks is still checked and refused as before. Fix the warned record on the branch, then propose the merge."),
+        paragraph("Try a second copy from this branch (branches.create with from). Preview a rebase on the first branch. It names the child copy and stops before approval. Review the copy before merging or closing it."),
       ],
     },
   ];

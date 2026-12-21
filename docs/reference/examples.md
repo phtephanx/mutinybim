@@ -16367,6 +16367,46 @@ export default defineScript({
 });
 ```
 
+## Check for coincident elements and duplicate pipes
+
+Review overlapping slabs, two diffusers and parallel pipes. The clear option separates the placements.
+
+Run it: `npm run example -- duplicate-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duplicate-review.ts`](../../packages/bim-script/examples/duplicate-review.ts).
+
+```ts
+/** Three duplicate candidates in a synthetic model. See Showcase G-023. */
+import { building, checks, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { clear: { type: "boolean", label: "Separate the sample placements", default: false } },
+  run(ctx, { clear }) {
+    const { mm } = units;
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const point = (x: number, y: number) => ({ x: mm(x - 48000), y: mm(y - 40000) });
+    const ids: string[] = [];
+    for (const n of [0, 1]) {
+      const offset = n * (clear ? 3000 : 20);
+      ids.push(building.floor(ctx, { level, thickness: mm(150),
+        points: [point(offset, 0), point(offset + 2000, 0), point(offset + 2000, 2000), point(offset, 2000)] }));
+      const part = equipment.place(ctx, { level, id: "sample-diffuser-" + n, type: "builtin:supply-diffuser-24@1",
+        at: point(1000 + offset, 1000), height: mm(2700), mark: "DIFF-" + n });
+      ids.push(part.id);
+      const y = 4500 + n * (clear ? 1200 : 100);
+      const pipe = routes.along(ctx, { level, domain: "pipe", height: mm(1200), size: routes.pipe(units.in(1), "copper"),
+        id: "sample-pipe-" + n, system: { id: "sample-water-" + n, kind: "domestic_cold_water", name: "Sample water " + n },
+        points: n ? [point(3000, y), point(1000, y)] : [point(0, y), point(2000, y)] });
+      ids.push(pipe.segment(1));
+    }
+    const report = checks.clashReport(ctx, { ids, types: ["duplicates"] });
+    ctx.report("Duplicate candidates", report.by_rule);
+    ctx.report("Nearby family", checks.clashReport(ctx, { ids, types: ["nearby_family"] }).total);
+    ctx.note({ publicNote: "Review possible duplicate slabs, diffusers and same-service pipes without deleting elements." });
+  },
+});
+```
+
 ## Compare a passage section with a door opening
 
 Report the limiting modeled width of a 1200 mm corridor and a 900 mm door. The Showcase option reads the existing print room on A-103.
@@ -16823,6 +16863,37 @@ export default defineScript({
     ctx.report("Stepped footing", { id: stepped.id, depthsMm: stepped.depthsMm, volumeCuFt: Math.round(stepped.volumeMm3 / 28316846.592 * 100) / 100 });
     ctx.report("Joined footing", { id: joined.id, absorbed: joined.absorbed, areaSqFt: Math.round(joined.areaMm2 / 92903.04 * 100) / 100, volumeCuFt: Math.round(joined.volumeMm3 / 28316846.592 * 100) / 100, columns: [c1, c2], lShaped: l });
     ctx.label("Join two overlapping footings into an L and draw an L footing");
+  },
+});
+```
+
+## RFI that names the detail it is about
+
+A footing pinned to an RFI that also names detail 4 on sheet S-RFI-501 (documentRefs). The RFI stays a native question in the model (number, text, who it is asked of, threads, status); it lists on the sheet's linked records, and nothing is submitted to anyone.
+
+Run it: `npm run example -- rfi-drawing-references`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/rfi-drawing-references.ts`](../../packages/bim-script/examples/rfi-drawing-references.ts).
+
+```ts
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["component", "sheet", "view"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Log an RFI that names the detail it is about. This records the question in the model; it submits nothing to anyone." });
+    const level = ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const footing = building.footing(ctx, { level, at: { x: units.ft(10), y: units.ft(10) }, width: units.ft(6), depth: units.ft(6), thickness: units.in(24), mark: "RFI-F1" });
+    const sheet = documents.sheet(ctx, { number: "S-RFI-501", name: "FOUNDATION DETAILS", discipline: "structure" });
+    // Pinned to the footing (what it is about) and to detail 4 on S-RFI-501 (where it is drawn).
+    const rfi = documents.addQuestion(ctx, {
+      number: "RFI-D12",
+      text: "Confirm the footing thickness at detail 4: the plan shows 24 in. and the section shows 18 in.",
+      askOf: "Structural EOR",
+      elementIds: [footing],
+      documentRefs: [{ kind: "detail", id: sheet, detail: "4" }],
+    });
+    ctx.report("RFI", { id: rfi, sheet, footing });
   },
 });
 ```

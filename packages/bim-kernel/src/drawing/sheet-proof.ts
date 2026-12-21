@@ -48,6 +48,7 @@ import { elementLook } from "../categories/element";
 import { documentIndex } from "../commands/views";
 import { resolveViewElement } from "../documents";
 import { fineLengthText, unitSystemOf } from "../display-units";
+import { convexIntersectionArea, signedPolygonArea } from "../placement/area-pieces";
 import { viewModelLevel } from "../levels";
 import { elementsOfKind } from "../store";
 import { formatScheduleCell } from "../schedules/cell-links";
@@ -559,7 +560,7 @@ function overlaps(labels: readonly PrintedText[], tol: number, findings: SheetPr
       if (a.text === b.text && (a.owner === null || b.owner === null) && Math.hypot(a.center.x - b.center.x, a.center.y - b.center.y) < 0.05) continue;
       const depth = penetration(a.poly, b.poly);
       if (depth <= tol) continue;
-      const covered = intersectionArea(a.poly, b.poly) / Math.max(1e-9, Math.min(polyArea(a.poly), polyArea(b.poly)));
+      const covered = convexIntersectionArea(a.poly, b.poly) / Math.max(1e-9, Math.min(Math.abs(signedPolygonArea(a.poly)), Math.abs(signedPolygonArea(b.poly))));
       const collides = depth >= COLLISION_DEPTH_MM || covered >= COLLISION_COVERED_SHARE;
       if (collides) {
         crowded.add(a);
@@ -576,44 +577,6 @@ function overlaps(labels: readonly PrintedText[], tol: number, findings: SheetPr
     }
   }
   return crowded;
-}
-
-function polyArea(poly: readonly Vec2[]): number {
-  let a = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const p = poly[i]!;
-    const q = poly[(i + 1) % poly.length]!;
-    a += p.x * q.y - q.x * p.y;
-  }
-  return Math.abs(a) / 2;
-}
-
-/** Area shared by two convex polygons (Sutherland-Hodgman clip of one by the other). */
-function intersectionArea(subject: readonly Vec2[], clip: readonly Vec2[]): number {
-  const sign = Math.sign(clip.reduce((acc, p, i) => {
-    const q = clip[(i + 1) % clip.length]!;
-    return acc + p.x * q.y - q.x * p.y;
-  }, 0)) || 1;
-  let out: Vec2[] = [...subject];
-  for (let i = 0; i < clip.length && out.length > 0; i++) {
-    const a = clip[i]!;
-    const b = clip[(i + 1) % clip.length]!;
-    const side = (p: Vec2) => sign * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
-    const input = out;
-    out = [];
-    for (let j = 0; j < input.length; j++) {
-      const p = input[j]!;
-      const q = input[(j + 1) % input.length]!;
-      const sp = side(p);
-      const sq = side(q);
-      if (sp >= 0) out.push(p);
-      if ((sp >= 0) !== (sq >= 0)) {
-        const t = sp / (sp - sq);
-        out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
-      }
-    }
-  }
-  return out.length >= 3 ? polyArea(out) : 0;
 }
 
 /**

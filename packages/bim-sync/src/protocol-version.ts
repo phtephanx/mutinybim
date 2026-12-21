@@ -1,7 +1,7 @@
 import { PROJECT_PUBLICATION_FEATURE, PARTS_DATUM_FRAMES_FEATURE, PARTS_SAVED_SLIDER_FEATURE } from "@permitzip/bim-kernel";
 import { DISCIPLINES_REGISTRY_FEATURE, ORGANIZATION_SETUP_FEATURE, ELEMENT_TYPES_FEATURE, ELEMENTS_CORE_FEATURE, LINKS_DESIGN_FEATURE, PARTITION_DISCIPLINES_FEATURE, PARTS_LINE_HOST_FEATURE, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_PACK_VALUES_FEATURE, PARTS_UNIT_CODES_FEATURE, PARTS_LINKED_WALL_FACE_FEATURE, PARTS_WALL_FACE_HOST_FEATURE, SPACES_PARAMETER_RATES_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE, SERVICES_REGISTRY_FEATURE, gatedRecordFeatures } from "@permitzip/bim-kernel";
 import { PACKS_PINS_FEATURE } from "@permitzip/bim-kernel/packs";
-import { QUESTION_ANSWERS_FEATURE, QUESTION_CUSTODY_FEATURE, QUESTION_FORWARD_PERSON_FEATURE, QUESTION_THREADS_FEATURE, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_RECORDS_FEATURE, VALIDITY_RELIANCE_FEATURE } from "@permitzip/bim-kernel";
+import { QUESTION_ANSWERS_FEATURE, QUESTION_CUSTODY_FEATURE, QUESTION_DOCUMENT_REFS_FEATURE, QUESTION_FORWARD_PERSON_FEATURE, QUESTION_THREADS_FEATURE, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_RECORDS_FEATURE, VALIDITY_RELIANCE_FEATURE } from "@permitzip/bim-kernel";
 import { ACTORS_PROVIDER_FEATURE, BRANCHES_IMPORT_FEATURE, CEILINGS_FEATURE, CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, JOIN_PARTS_FEATURE, RUN_FACE_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE } from "@permitzip/bim-kernel";
 import { KINDS_ADDON_SHAPES_FEATURE, PIPES_ADDON_PRODUCTS_FEATURE, SIGNOFFS_CHECKING_CONTEXT_FEATURE, SIGNOFFS_DISPOSITIONS_FEATURE } from "@permitzip/bim-kernel";
 import { FINDINGS_LEDGER_FEATURE } from "@permitzip/bim-kernel/findings";
@@ -95,6 +95,8 @@ export const PROTOCOL_FEATURES = {
   questionsCustody: QUESTION_CUSTODY_FEATURE,
   /** Round 10 lane Q10: a forward names one person (`AuthorRef`) as the new addressee, not only words. */
   questionsForwardPerson: QUESTION_FORWARD_PERSON_FEATURE,
+  /** A question's anchor names the sheet, view or detail on a sheet it is about (`anchor.documentRefs`), not only elements and a point. */
+  questionsDocumentRefs: QUESTION_DOCUMENT_REFS_FEATURE,
   /** Round 9 lane Q9: `submittal` records reviewed per item (reserved in 1.5.0). */
   submittalsRecords: SUBMITTAL_RECORDS_FEATURE,
   /** Round 9 lane Q9: `divergence` records, approved substitutions beside the design (reserved in 1.5.0). */
@@ -380,6 +382,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.questionsThreads,
   PROTOCOL_FEATURES.questionsCustody,
   PROTOCOL_FEATURES.questionsForwardPerson,
+  PROTOCOL_FEATURES.questionsDocumentRefs,
   PROTOCOL_FEATURES.submittalsRecords,
   PROTOCOL_FEATURES.submittalsDivergence,
   PROTOCOL_FEATURES.validityReliance,
@@ -493,6 +496,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.questionsThreads,
   PROTOCOL_FEATURES.questionsCustody,
   PROTOCOL_FEATURES.questionsForwardPerson,
+  PROTOCOL_FEATURES.questionsDocumentRefs,
   PROTOCOL_FEATURES.submittalsRecords,
   PROTOCOL_FEATURES.submittalsDivergence,
   PROTOCOL_FEATURES.validityReliance,
