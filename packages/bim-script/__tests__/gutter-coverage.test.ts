@@ -1,8 +1,8 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { canonicalJson, HOST_VOID_POINT, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, HOST_VOID_POINT, type BimElement, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet } from "@permitzip/bim-kernel/packs";
-import { ARCHITECTURE_PACK } from "@permitzip/bim-pack-architecture";
+import { ARCHITECTURE_PACK, asRoof } from "@permitzip/bim-pack-architecture";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { checks, defineScript, parts, runScript, sliceModel, units, type GutterCoverage, type GutterCoverageSpec, type ModelSlice } from "../src";
@@ -179,4 +179,92 @@ it("withholds a verdict after the script stages an edit", async () => {
   const slice = sliceModel(saved, script.manifest.reads, [], SERVER_FEATURES);
   const out = await runScript(script, { slice, values: {}, scriptHash: "sample" });
   expect(out.report?.[0]?.value).toMatchObject(unknown);
+});
+
+/** A shed roof on L2 turned about the origin, its eave underside at 4100 mm. The stored corners are rounded to 0.001 mm. */
+function turned(deg: number, width = 4000) {
+  const m = twoLevels(`turned-${deg}`), t = deg * Math.PI / 180;
+  const turn = (x: number, y: number) => ({ x: x * Math.cos(t) - y * Math.sin(t), y: x * Math.sin(t) + y * Math.cos(t) });
+  m.ok({ type: "create_element", kind: "architecture.roof", elementId: "roof", levelId: "L2",
+    placement: { kind: "area", outline: [turn(0, 0), turn(width, 0), turn(width, 3000), turn(0, 3000)] }, size: { thicknessMm: 150 },
+    values: { "architecture.roof_form": "shed", "architecture.slope_rise": 0.2, "architecture.slope_direction_deg": 90 + deg, "architecture.base_offset_mm": 100 },
+  });
+  const at = (x: number, y: number) => { const p = turn(x, y); return point(p.x, p.y); };
+  return { m, turn, spec: { roofId: "roof", facetIndex: 0, eave: { start: at(0, 0), end: at(width, 0) } } };
+}
+
+type Geometry = PartTypeDefinition["geometry"];
+/** Two sides, two end plates and a floor split through a round outlet at x = 0, as plumbing fixtures are drawn. */
+function trough(left: number, right: number): Geometry {
+  const r = 38.1;
+  return ([-1, 1] as const).flatMap((sign): Geometry => [
+    { kind: "extrusion", z: 0, height: 2, profile: [[-left, 0], [-left, sign * 90], [right, sign * 90], [right, 0],
+      ...Array.from({ length: 17 }, (_, i): [number, number] => [r * Math.cos(i * Math.PI / 16), sign * r * Math.sin(i * Math.PI / 16)])] },
+    { kind: "box", center: [(right - left) / 2, sign * 89, 61], size: [left + right, 2, 118] },
+    { kind: "box", center: [(right - left) / 2 + sign * (left + right - 2) / 2, 0, 61], size: [2, 176, 118] },
+  ]);
+}
+
+function hang({ m, turn }: ReturnType<typeof turned>, deg: number, geometry: Geometry, y = -90, partId = "hung") {
+  m.ok({ type: "save_part_types", types: [{ typeId: `trough.${partId}`, definition: {
+    familyName: "Synthetic trough", typeName: partId, category: "plumbing_fixture",
+    typeParams: [], typeValues: {}, instanceParams: [], tagFields: ["mark"], geometry,
+    symbol: [{ kind: "line", from: [0, 0], to: [100, 0] }], source: { kind: "script" },
+    connectors: [{ id: "out", label: "Outlet", domain: "pipe", systemKind: "storm", shape: "round", diameter: 76.2,
+      flowDirection: "out", position: [0, 0, 0], direction: [0, 0, -1] }],
+  } }] });
+  // The rim is flush with the top of the 150 mm roof at its edge.
+  m.ok({ type: "place_part", partId, typeId: `trough.${partId}`, levelId: "L2", position: turn(1000, y), offsetMm: 130, rotationDeg: deg });
+}
+const rim = { outward: mm(90), above: mm(150) };
+
+it.each([0, 7, 17, 30, 45, 61, 88])("finds the eave of a building turned %s degrees and measures only real gaps", async deg => {
+  const roof = turned(deg);
+  hang(roof, deg, trough(1000, 3000));
+  hang(roof, deg, trough(1000, 2000), -90, "short");
+  const { spec, m } = roof;
+  expect(await check({ ...spec, gutterIds: ["hung"], rim }, { all: true }, m.head)).toMatchObject({ status: "pass", uncovered: [] });
+  const swapped = { start: spec.eave.end, end: spec.eave.start };
+  const short = await check({ ...spec, eave: swapped, gutterIds: ["short"], rim }, { all: true }, m.head);
+  expect(short).toMatchObject({ status: "warning", uncovered: [{ from: mm(0) }] });
+  if (short.status !== "not_verified") expect(short.uncoveredLength.value).toBeCloseTo(1, 5);
+  // The high edge and the rakes are still no eave.
+  const outline = asRoof(m.head.elements.roof as BimElement)?.outline ?? [];
+  for (const [i, j] of [[1, 2], [2, 3], [3, 0]] as const) {
+    const a = outline[i], b = outline[j];
+    if (!a || !b) throw new Error("Missing roof corner");
+    expect(await check({ ...spec, eave: { start: point(a.x, a.y), end: point(b.x, b.y) }, gutterIds: ["hung"], rim }, { all: true }, m.head)).toMatchObject(unknown);
+  }
+});
+
+it("accepts an eave typed with more decimals than the model keeps", async () => {
+  const roof = turned(0, 19000 / 3);
+  hang(roof, 0, trough(1000, 16000 / 3));
+  expect(await check({ ...roof.spec, gutterIds: ["hung"], rim }, { all: true }, roof.m.head)).toMatchObject({ status: "pass", uncovered: [] });
+});
+
+it("places a hung gutter by its designed rim, never on the roof side of the edge", async () => {
+  const roof = turned(0);
+  hang(roof, 0, trough(1000, 3000));
+  hang(roof, 0, trough(1000, 3000), 90, "inside");
+  const spec = { ...roof.spec, gutterIds: ["hung"] };
+  const read = (change: Partial<GutterCoverageSpec>) => check({ ...spec, ...change }, { all: true }, roof.m.head);
+  expect(await read({ rim })).toMatchObject({ status: "pass", rim });
+  // Without the designed position the piece is off the edge, and says so.
+  expect(await read({})).toMatchObject({ status: "warning", ignoredGutterIds: ["hung"], uncoveredLength: mm(4000) });
+  expect(await read({ rim, gutterIds: ["inside"] })).toMatchObject({ status: "warning", ignoredGutterIds: ["inside"] });
+  expect(await read({ rim: { outward: mm(90) } as unknown as typeof rim })).toMatchObject(unknown);
+});
+
+it.each([
+  ["half its floor", (g: Geometry) => g.filter((_, i) => i !== 0)],
+  ["one side", (g: Geometry) => g.filter((_, i) => i !== 1)],
+  ["a floor set below its sides", (g: Geometry) => g.map((s): Geometry[number] => s.kind === "extrusion" ? { ...s, z: -20 } : s)],
+  ["a second hole in its floor", (g: Geometry) => g.map((s, i): Geometry[number] => s.kind === "extrusion" && i === 0
+    ? { ...s, profile: [[-1000, 0], [-1000, -90], [1500, -90], [1500, -20], [1700, -20], [1700, -90], [3000, -90], [3000, 0], [38.1, 0], [0, -38.1], [-38.1, 0]] } : s)],
+  ["a lid", (g: Geometry): Geometry => [...g, { kind: "box", center: [2000, 0, 119], size: [2000, 176, 2] }]],
+] as const)("withholds a verdict for a trough with %s missing or altered", async (_, change) => {
+  const roof = turned(0);
+  hang(roof, 0, change(trough(1000, 3000)));
+  expect(await check({ ...roof.spec, gutterIds: ["hung"], rim }, { all: true }, roof.m.head)).toMatchObject(unknown);
 });

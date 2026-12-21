@@ -1079,7 +1079,7 @@ export interface ConfigureRulesResult {
 const LAYER_NAME: Readonly<Record<RuleSettingLayer, "Project" | "Firm">> = { project: "Project", firm: "Firm" };
 
 const gutterOptions = knownOptionKeys<GutterCoverageSpec>({
-  roofId: true, facetIndex: true, eave: true, gutterIds: true, exclusions: true,
+  roofId: true, facetIndex: true, eave: true, gutterIds: true, exclusions: true, rim: true,
   alignmentTolerance: true, elevationTolerance: true, gapTolerance: true,
 });
 
@@ -1134,7 +1134,7 @@ export const checks = {
     return onUneditedInput(ctx, "checks.gutterCoverage", (model, slice) => {
       if (!model || !slice) return { status: "not_verified", reason: "Check the saved roof and gutters before staging any edits." };
       if (!spec || Object.keys(spec).some(k => !gutterOptions.has(k))) {
-        return { status: "not_verified", reason: "Give a roofId, facetIndex, eave, gutterIds and only supported exclusions and tolerances." };
+        return { status: "not_verified", reason: "Give a roofId, facetIndex, eave, gutterIds and only a supported rim, exclusions and tolerances." };
       }
       return checkGutterCoverage(model.elements, spec, solidReads(ctx));
     });

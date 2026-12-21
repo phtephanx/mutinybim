@@ -3734,9 +3734,11 @@ export interface GutterCoverageSpec {
   readonly gutterIds: readonly string[];
   /** Increasing distances along the eave from start. */
   readonly exclusions?: readonly { readonly from: Measure; readonly to: Measure }[];
-  /** Maximum lateral offset of each rim centre from the edge. Default 1 mm. */
+  /** Designed rim centre: distance outside the edge and above the eave underside. Default 0 for both. */
+  readonly rim?: { readonly outward: Measure; readonly above: Measure };
+  /** Maximum lateral offset of each rim centre from its designed line. Default 1 mm. */
   readonly alignmentTolerance?: Measure;
-  /** Maximum height difference from the eave underside at either end. Default 1 mm. */
+  /** Maximum height difference from the designed rim at either end. Default 1 mm. */
   readonly elevationTolerance?: Measure;
   /** Maximum length of each uncovered interval. Default 1 mm. */
   readonly gapTolerance?: Measure;
@@ -3755,6 +3757,7 @@ export type GutterCoverage =
       readonly coveredLength: Measure;
       readonly uncoveredLength: Measure;
       readonly uncovered: readonly { readonly from: Measure; readonly to: Measure; readonly length: Measure }[];
+      readonly rim: { readonly outward: Measure; readonly above: Measure };
       readonly alignmentTolerance: Measure;
       readonly elevationTolerance: Measure;
       readonly gapTolerance: Measure;
