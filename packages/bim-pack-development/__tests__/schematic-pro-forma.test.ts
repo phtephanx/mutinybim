@@ -7,7 +7,8 @@
  * stalls only in the assumptions). Expected figures are worked by hand below
  * from the drawn areas (100 ft × 100 ft = 10,000 SF a floor), not from the code.
  */
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, executeCommand, isFloorAreaSlab, MEASURE_RULE_POINT, measuredValue, quantityDeltasBetween, slabClassMeasureRule, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { contribute, definePack, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ProFormaInputError, schematicProForma, type ProFormaInput } from "../src";
 
 const FT = 304.8;
@@ -102,6 +103,28 @@ describe("schematic pro forma: model areas, units and stalls to development cost
       ["ph-2", "Building 2", "Level 1", "parking_garage", 5_000],
       ["ph-2", "Building 2", "Level 2", "residential", 5_000],
     ]);
+  });
+
+  it("separates non-floor prisms from floors even with identical use tags and materials", () => {
+    const rule = slabClassMeasureRule({ classId: "fixture.fill", label: "Fill", primary: "volume", countsAsFloorArea: false });
+    const pack = definePack({ id: "fixture", name: "Test", version: "1.0.0", kernel: "^1.8.0" }, [contribute(MEASURE_RULE_POINT, [rule])]);
+    withPackSet(PackSet.create([pack]), () => {
+      const floor = model.elements["b1-res-2"]!;
+      if (floor.kind !== "slab" || floor.placement?.kind !== "area") throw new Error("Expected the residential floor");
+      const fill: typeof floor = {
+        ...floor, id: asElementId("fill"), classId: "fixture.fill", classSource: undefined,
+        placement: { ...floor.placement, holes: [rect(10, 10, 20, 20)] },
+      };
+      const elements = { ...model.elements, fill };
+      expect(isFloorAreaSlab(elements, floor)).toBe(true);
+      expect(isFloorAreaSlab(elements, fill)).toBe(false);
+      expect(measuredValue(elements, fill.id, "qto.area")).toBeCloseTo(9900 * 0.3048 ** 2);
+      expect(measuredValue(elements, fill.id, "qto.volume")).toBeCloseTo(9900 * 0.3048 ** 2 * 0.25);
+      expect(quantityDeltasBetween(model.elements, elements, [fill.id])).toMatchObject([{ measure: "qto.volume" }]);
+      const added = schematicProForma({ ...model, elements }, INPUT);
+      expect(added.total).toEqual(report.total);
+      expect(added.warnings).toEqual(report.warnings);
+    });
   });
 
   it("counts units and stalls from the model when modelled, else from the inputs, and says which", () => {

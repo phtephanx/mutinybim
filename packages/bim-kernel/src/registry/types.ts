@@ -50,7 +50,8 @@ export interface RecognitionCondition {
   /**
    * What to read: `type.param.<name>` (a part's type value), `param.<name>`
    * (instance value, falling back to the type's), `family`, `type` (a part
-   * type's names), or a top-level scalar property of the element (`domain`,
+   * type's names), `explicitClassId` (only an authored class, never a recognised
+   * one), or a top-level scalar property of the element (`domain`,
    * `openingType`, `service`).
    */
   readonly path: string;

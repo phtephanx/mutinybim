@@ -123,6 +123,15 @@ describe("mutiny new, info, query and examples", () => {
     expect(json(r).rows).toHaveLength(3);
   });
 
+  it("query refuses a kind it can't find in words that name the close ones, as bim_query_elements does", async () => {
+    const r = await mutiny("query", at("office.model.json"), "--kind", "wal");
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/No element kind wal\. Close: [^.]*\bwall\b/);
+    const sweeps = await mutiny("query", at("office.model.json"), "--kind", "architecture.sweep", "--json");
+    expect(sweeps.code).toBe(0);
+    expect(json(sweeps)).toMatchObject({ total: 0 });
+  });
+
   it("writes a whole JSON response to a pipe through the bin", () => {
     const office = modelAt(at("office.model.json"));
     const wall = Object.values(office.elements).find((element) => element.kind === "wall");
@@ -637,17 +646,26 @@ END-ISO-10303-21;`;
 });
 
 describe("mutiny mcp: the tool server on a model file", () => {
-  it("serves one model and retries its file write before acknowledging a save", async () => {
-    await mutiny("new", at("served.model.json"));
-    const before = readFileSync(at("served.model.json"), "utf8");
+  it.each([false, true])("retries the model write and verifies the reopened file (stale bytes: %s)", async stale => {
+    const filePath = at(stale ? "stale/served.model.json" : "served.model.json");
+    await mutiny("new", filePath);
+    const before = readFileSync(filePath, "utf8");
     let stop: () => void = () => {};
     const stopped = new Promise<void>((resolve) => (stop = resolve));
     const err: string[] = [];
     let writes = 0;
-    const serving = runMutiny(["mcp", at("served.model.json"), "--http", "--port", "0", "--approve", "auto"], io({
+    let readbacks = 0;
+    const serving = runMutiny(["mcp", filePath, "--http", "--port", "0", "--approve", "auto"], io({
       untilStopped: () => stopped,
+      async readFileIfExists(file) {
+        if (file === filePath && writes === 2) {
+          readbacks++;
+          if (stale) return new TextEncoder().encode(before);
+        }
+        return existsSync(file) ? new Uint8Array(await readFile(file)) : null;
+      },
       async writeFile(file, bytes) {
-        if (file === at("served.model.json") && ++writes === 1) throw new Error("file temporarily unavailable");
+        if (file === filePath && ++writes === 1) throw new Error("file temporarily unavailable");
         await writeFile(file, bytes);
       },
     }, { out: [], err }));
@@ -664,23 +682,32 @@ describe("mutiny mcp: the tool server on a model file", () => {
       expect(tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
       const other = await client.callTool({ name: "bim_model_summary", arguments: { model_id: "demo" } });
       expect(other).toMatchObject({ isError: true, content: [{ text: 'There is no model "demo" on this server. Use "served".' }] });
-      expect(readFileSync(at("served.model.json"), "utf8")).toBe(before);
+      expect(readFileSync(filePath, "utf8")).toBe(before);
       const call = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as { content: { text: string }[] }).content[0]?.text ?? "{}") as Record<string, unknown>;
       const preview = await call("bim_run_script", { model_id: "served", script: { source: ONE_WALL, reads: { levels: true } } });
       expect(preview.status).toBe("previewed");
-      expect(readFileSync(at("served.model.json"), "utf8")).toBe(before);
+      expect(readFileSync(filePath, "utf8")).toBe(before);
       const applied = await call("bim_apply_output", (preview.apply_with as { args: Record<string, unknown> }).args);
       expect(applied.status).toBe("saved");
       expect(writes).toBe(2);
+      expect(readbacks).toBe(1);
+      if (stale) {
+        expect(applied.verification).toBeUndefined();
+        expect(applied.verification_note).toContain("Rev 0");
+      } else {
+        expect(applied.verification).toMatchObject({
+          verdict: "verified", evidence: { source: "saved_file", model_id: "served", saved_revision: 1, read_revision: 1 },
+        });
+      }
     } finally {
       await client.close();
       stop();
     }
     expect(await serving).toBe(0);
-    const saved = modelAt(at("served.model.json"));
+    const saved = modelAt(filePath);
     expect(saved.revision).toBe(1);
     expect(kinds(saved)).toContain("wall");
-    expect(readFileSync(at("served.model.json.bak"), "utf8")).toBe(before);
+    expect(readFileSync(filePath + ".bak", "utf8")).toBe(before);
   }, 90_000);
 
   it("refuses mutinybim-mcp's --model and --model-server: the file is the model", async () => {

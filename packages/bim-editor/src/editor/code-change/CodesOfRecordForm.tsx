@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { STRUCTURAL_CODE_EDITIONS, type StructuralCodeFamily } from '@permitzip/bim-calc'
 import { codeLabel, jurisdictionWords, parseJurisdiction, type CodeOfRecord, type JurisdictionId } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription } from '../../ui/alert'
 import { Button } from '../../ui/button'
@@ -11,8 +12,14 @@ import { Spinner } from '../../ui/spinner'
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import { CODE_OF_RECORD_DISCIPLINES as DISCIPLINES, CODE_OF_RECORD_DISCIPLINE_LABELS } from '../../contracts/bim/code-change/words'
+import { STRUCTURAL_CODE_FAMILIES, structuralCodeSummary, type StructuralCodeConfirmation, type StructuralCodeRecordState } from './structural-code-records'
 
 type Save = { readonly state: 'idle' } | { readonly state: 'saving' } | { readonly state: 'saved'; readonly words: string } | { readonly state: 'error'; readonly message: string }
+type CodeSaveDetails = { readonly confirmation: StructuralCodeConfirmation; readonly sourceReference: string }
+
+function structuralSlot(discipline: string, family: string): string {
+  return STRUCTURAL_CODE_FAMILIES.find((row) => row.id === family)?.discipline ?? discipline
+}
 
 /**
  * Building Model › Manage › Model settings › **Codes** (round 10, C10): the
@@ -24,24 +31,30 @@ type Save = { readonly state: 'idle' } | { readonly state: 'saving' } | { readon
  */
 export function CodesOfRecordForm({
   codes,
+  structuralCodes = [],
   jurisdiction,
   canEdit,
   onSaveCode,
   onSaveJurisdiction,
 }: {
   readonly codes: readonly CodeOfRecord[]
+  readonly structuralCodes?: readonly StructuralCodeRecordState[]
   readonly jurisdiction: JurisdictionId | null
   readonly canEdit: boolean
-  /** Saves the discipline's code of record in the model, then tells the signers; resolves with the words to show ("2 people were told"). */
-  readonly onSaveCode: (code: CodeOfRecord) => Promise<string>
+  /** Saves the code in the model; confirmed changes notify signers, while drafts do not. */
+  readonly onSaveCode: (code: CodeOfRecord, details?: CodeSaveDetails) => Promise<string>
   readonly onSaveJurisdiction: (j: JurisdictionId) => Promise<void>
 }) {
   const [view, setView] = useState<'codes' | 'place'>('codes')
   const [discipline, setDiscipline] = useState<string>('building')
-  const existing = codes.find((c) => c.discipline === discipline)
-  const [instrument, setInstrument] = useState(existing?.instrument ?? '')
-  const [edition, setEdition] = useState(existing?.edition ?? '')
-  const [adoptedAs, setAdoptedAs] = useState(existing?.adoptedAs ?? '')
+  const [structuralFamily, setStructuralFamily] = useState<string>('ibc')
+  const initialStructural = structuralCodes.find((c) => c.family === 'ibc')?.current
+  const initialCode = codes.find((c) => c.discipline === 'building')
+  const [instrument, setInstrument] = useState(initialCode?.instrument ?? '')
+  const [edition, setEdition] = useState(initialCode?.edition ?? '')
+  const [adoptedAs, setAdoptedAs] = useState(initialCode?.adoptedAs ?? '')
+  const [sourceReference, setSourceReference] = useState(initialStructural?.sourceReference ?? '')
+  const [confirmation, setConfirmation] = useState<StructuralCodeConfirmation>(initialStructural?.confirmation ?? 'unconfirmed')
   const [save, setSave] = useState<Save>({ state: 'idle' })
   const [place, setPlace] = useState({
     country: jurisdiction?.country ?? '',
@@ -50,12 +63,36 @@ export function CodesOfRecordForm({
   })
   const [placeSave, setPlaceSave] = useState<Save>({ state: 'idle' })
 
+  const structuralState = structuralCodes.find((row) => row.family === structuralFamily)
+  const editionOptions: readonly string[] = STRUCTURAL_CODE_EDITIONS[structuralFamily as StructuralCodeFamily] ?? []
+  const codeDiscipline = discipline === 'structural' ? structuralSlot(discipline, structuralFamily) : discipline
+  const existing = codes.find((c) => c.discipline === codeDiscipline)
+  const structuralCurrent = discipline === 'structural' ? structuralState?.current : undefined
+  const selectedCode = structuralCurrent?.code ?? existing
+
   const pick = (d: string) => {
     setDiscipline(d)
-    const c = codes.find((x) => x.discipline === d)
-    setInstrument(c?.instrument ?? '')
+    const family = structuralCodes.find((row) => row.family === structuralFamily)
+    const c = d === 'structural'
+      ? family?.current?.code
+      : codes.find((x) => x.discipline === d)
+    setInstrument(c?.instrument ?? (d === 'structural' ? STRUCTURAL_CODE_FAMILIES.find((row) => row.id === structuralFamily)?.instrument ?? '' : ''))
     setEdition(c?.edition ?? '')
     setAdoptedAs(c?.adoptedAs ?? '')
+    setSourceReference(d === 'structural' ? family?.current?.sourceReference ?? '' : '')
+    setConfirmation(d === 'structural' ? family?.current?.confirmation ?? 'unconfirmed' : 'confirmed')
+    setSave({ state: 'idle' })
+  }
+
+  const pickStructuralFamily = (familyId: string) => {
+    setStructuralFamily(familyId)
+    const family = structuralCodes.find((row) => row.family === familyId)
+    const c = family?.current?.code
+    setInstrument(c?.instrument ?? STRUCTURAL_CODE_FAMILIES.find((row) => row.id === familyId)?.instrument ?? '')
+    setEdition(c?.edition ?? '')
+    setAdoptedAs(c?.adoptedAs ?? '')
+    setSourceReference(family?.current?.sourceReference ?? '')
+    setConfirmation(family?.current?.confirmation ?? 'unconfirmed')
     setSave({ state: 'idle' })
   }
 
@@ -64,20 +101,33 @@ export function CodesOfRecordForm({
     subdivision: place.subdivision || undefined,
     locality: place.locality || undefined,
   })
-  const ready = instrument.trim() !== '' && edition.trim() !== ''
-  const unchanged = existing && existing.instrument === instrument.trim() && existing.edition === edition.trim() && (existing.adoptedAs ?? '') === adoptedAs.trim()
-  const why = !canEdit ? 'Changing the project’s code needs permission to edit this model.' : !ready ? 'Name the code and its edition first.' : unchanged ? 'Nothing changed yet.' : null
+  const unchanged = selectedCode
+    && selectedCode.instrument === instrument.trim()
+    && selectedCode.edition === edition.trim()
+    && (selectedCode.adoptedAs ?? '') === adoptedAs.trim()
+    && (discipline !== 'structural' || (structuralCurrent?.confirmation === confirmation && structuralCurrent.sourceReference === sourceReference.trim()))
+  const why = !canEdit
+    ? 'Changing the project’s code needs permission to edit this model.'
+    : !instrument.trim() || !edition.trim()
+      ? 'Name the code and its edition first.'
+      : discipline === 'structural' && !editionOptions.includes(edition.trim())
+        ? 'Choose a supported edition from the list. Existing unsupported records remain visible until reviewed.'
+      : discipline === 'structural' && !sourceReference.trim()
+        ? 'Give the source or project reference for this structural edition.'
+        : unchanged
+          ? 'Nothing changed yet.'
+          : null
 
   const submit = async () => {
     setSave({ state: 'saving' })
     try {
       const words = await onSaveCode({
-        discipline,
+        discipline: codeDiscipline,
         instrument: instrument.trim(),
         edition: edition.trim(),
         ...(adoptedAs.trim() ? { adoptedAs: adoptedAs.trim() } : {}),
         ...(parsedPlace ? { jurisdiction: parsedPlace } : {}),
-      })
+      }, discipline === 'structural' ? { confirmation, sourceReference: sourceReference.trim() } : undefined)
       setSave({ state: 'saved', words })
     } catch (err) {
       console.error('[CodesOfRecordForm] saving the code of record failed', {
@@ -125,7 +175,9 @@ export function CodesOfRecordForm({
             return (
               <TableRow key={d}>
                 <TableCell>{CODE_OF_RECORD_DISCIPLINE_LABELS[d] ?? d}</TableCell>
-                <TableCell className={c ? '' : 'text-muted-foreground'}>{c ? codeLabel(c) : 'Not set'}</TableCell>
+                <TableCell className={d === 'structural' || c ? '' : 'text-muted-foreground'}>
+                  {d === 'structural' ? structuralCodeSummary(structuralCodes) : c ? codeLabel(c) : 'Not set'}
+                </TableCell>
               </TableRow>
             )
           })}
@@ -156,13 +208,67 @@ export function CodesOfRecordForm({
               </SelectContent>
             </Select>
           </Field>
+          {discipline === 'structural' ? (
+            <>
+              <Field>
+                <FieldLabel htmlFor="codes-structural-family">Structural code family</FieldLabel>
+                <Select value={structuralFamily} onValueChange={pickStructuralFamily}>
+                  <SelectTrigger id="codes-structural-family" data-testid="codes-structural-family">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {STRUCTURAL_CODE_FAMILIES.map((family) => (
+                        <SelectItem key={family.id} value={family.id}>{family.label}</SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  Each family has its own code-of-record slot. An unconfirmed draft does not replace the currently recorded edition.
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="codes-structural-confirmation">Confirmation</FieldLabel>
+                <Select value={confirmation} onValueChange={(value) => value === 'confirmed' || value === 'unconfirmed' ? setConfirmation(value) : undefined}>
+                  <SelectTrigger id="codes-structural-confirmation" data-testid="codes-structural-confirmation" disabled={!canEdit}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="confirmed">Confirmed and recorded</SelectItem>
+                      <SelectItem value="unconfirmed">Unconfirmed draft</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  {structuralCurrent ? `Current ${structuralCurrent.confirmation} entry: ${codeLabel(structuralCurrent.code)}${structuralCurrent.sourceReference ? ` · ${structuralCurrent.sourceReference}` : ''}` : 'Unresolved: no edition has been recorded for this family.'}
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="codes-structural-source">Source or project reference</FieldLabel>
+                <Input id="codes-structural-source" value={sourceReference} onChange={(e) => setSourceReference(e.target.value)} placeholder="Code Study document, permit basis, or adoption record" disabled={!canEdit} required />
+                <FieldDescription>Saved with this edition as determination input provenance.</FieldDescription>
+              </Field>
+            </>
+          ) : null}
           <Field>
             <FieldLabel htmlFor="codes-instrument">Code</FieldLabel>
-            <Input id="codes-instrument" value={instrument} onChange={(e) => setInstrument(e.target.value)} placeholder="IBC" disabled={!canEdit} />
+            <Input id="codes-instrument" value={instrument} onChange={(e) => setInstrument(e.target.value)} placeholder="IBC" disabled={!canEdit || discipline === 'structural'} />
           </Field>
           <Field>
             <FieldLabel htmlFor="codes-edition">Edition</FieldLabel>
-            <Input id="codes-edition" value={edition} onChange={(e) => setEdition(e.target.value)} placeholder="2021" disabled={!canEdit} />
+            {discipline === 'structural' ? (
+              <Select value={editionOptions.includes(edition) ? edition : undefined} onValueChange={setEdition} disabled={!canEdit}>
+                <SelectTrigger id="codes-edition" data-testid="codes-structural-edition"><SelectValue placeholder="Select a code edition" /></SelectTrigger>
+                <SelectContent><SelectGroup>
+                  {editionOptions.map((year) => <SelectItem key={year} value={year}>{STRUCTURAL_CODE_FAMILIES.find((row) => row.id === structuralFamily)?.label} {year}</SelectItem>)}
+                </SelectGroup></SelectContent>
+              </Select>
+            ) : (
+              <Input id="codes-edition" value={edition} onChange={(e) => setEdition(e.target.value)} placeholder="2021" disabled={!canEdit} />
+            )}
+            {discipline === 'structural' ? <FieldDescription>Recording an edition does not activate unverified design calculations. Unsupported older records are preserved, not silently changed.</FieldDescription> : null}
           </Field>
           <Field>
             <FieldLabel htmlFor="codes-adopted">Adopted as (optional)</FieldLabel>
@@ -172,7 +278,9 @@ export function CodesOfRecordForm({
           <div className="flex flex-wrap items-center gap-2">
             <Button onClick={() => void submit()} disabled={why !== null || save.state === 'saving'} data-testid="codes-save">
               {save.state === 'saving' ? <Spinner data-icon="inline-start" /> : null}
-              Save {CODE_OF_RECORD_DISCIPLINE_LABELS[discipline]?.toLowerCase() ?? discipline} code
+              {discipline === 'structural'
+                ? confirmation === 'confirmed' ? `Record confirmed ${STRUCTURAL_CODE_FAMILIES.find((row) => row.id === structuralFamily)?.label ?? 'structural'} edition` : `Save unconfirmed ${STRUCTURAL_CODE_FAMILIES.find((row) => row.id === structuralFamily)?.label ?? 'structural'} draft`
+                : `Save ${CODE_OF_RECORD_DISCIPLINE_LABELS[discipline]?.toLowerCase() ?? discipline} code`}
             </Button>
             {why ? (
               <span className="text-xs text-muted-foreground" data-testid="codes-why">

@@ -3,6 +3,7 @@ import { BUILDING_VIEW_DISCIPLINE } from "../categories/registry";
 import { documentIndex, type ViewCommand } from "../commands/views";
 import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type ViewportTitle } from "../documents";
 import { cleanPolygon, isAxisAlignedRectPolygon, polygonBounds } from "../drawing/polygon-clip";
+import { NORTH_ARROW_RADIUS_MM } from "../drawing/north";
 import type { Primitive } from "../drawing/sheet";
 import { normalizeLevelName, viewLevelNames } from "../levels";
 import type { ModelState, Vec2, ViewElement } from "../types";
@@ -699,6 +700,9 @@ export function referencingSheet(model: Pick<ModelState, "elements" | "connectio
 
 /** Paper-mm layout of a sheet viewport's title block (single source of truth for rendering, moving, resizing rule, and clicking back-reference bubbles). */
 export interface ViewportTitleLayout {
+  /** Start a drag at the offset that placed the title, including an automatic inset. */
+  readonly titleOffsetMm: Vec2;
+  readonly northArrowCenter: Vec2;
   readonly left: number;
   readonly titleY: number;
   readonly bubbleCenter: Vec2;
@@ -709,19 +713,24 @@ export interface ViewportTitleLayout {
   readonly hitRect: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 }
 
+interface TitleFrame {
+  readonly center: Vec2;
+  readonly size: Vec2;
+  readonly defaultTitleOffsetMm?: Vec2;
+}
+
 export function viewportTitleLayout(
-  frame: { readonly center: Vec2; readonly size: Vec2 },
-  viewport: { readonly titleOffsetMm?: Vec2; readonly titleRuleMm?: number; readonly title?: ViewportTitle },
+  frame: TitleFrame,
+  viewport: { readonly titleOffsetMm?: Vec2; readonly northArrowOffsetMm?: Vec2; readonly titleRuleMm?: number; readonly title?: ViewportTitle },
   viewName: string,
   hasBackRef: boolean,
 ): ViewportTitleLayout {
   const shown = viewportTitleShows(viewport.title);
   const bubble = hasBackRef && shown.number;
   const shownName = shown.name ? viewName : "";
-  const ox = viewport.titleOffsetMm?.x ?? 0;
-  const oy = viewport.titleOffsetMm?.y ?? 0;
-  const left = frame.center.x - frame.size.x / 2 + ox;
-  const titleY = frame.center.y + frame.size.y / 2 + 8 + oy;
+  const titleOffsetMm = viewport.titleOffsetMm ?? frame.defaultTitleOffsetMm ?? { x: 0, y: 0 };
+  const left = frame.center.x - frame.size.x / 2 + titleOffsetMm.x;
+  const titleY = frame.center.y + frame.size.y / 2 + 8 + titleOffsetMm.y;
   const ruleY = titleY + 1.5;
   const defaultRuleLen = Math.min(frame.size.x, 120);
   const bubbleCenter = { x: left + HEAD_RADIUS_MM, y: ruleY };
@@ -732,6 +741,12 @@ export function viewportTitleLayout(
   const hitTop = bubble ? ruleY - HEAD_RADIUS_MM - 1 : titleY - 4.5;
   const hitBot = bubble ? ruleY + HEAD_RADIUS_MM + 1 : shown.scale ? titleY + 7.5 : ruleY + 2;
   return {
+    titleOffsetMm,
+    // Leave room for the N above the arrow regardless of the plan's rotation.
+    northArrowCenter: {
+      x: ruleEndX + NORTH_ARROW_RADIUS_MM + 8 + (viewport.northArrowOffsetMm?.x ?? 0),
+      y: titleY + 7 + (viewport.northArrowOffsetMm?.y ?? 0),
+    },
     left,
     titleY,
     bubbleCenter,
@@ -745,12 +760,10 @@ export function viewportTitleLayout(
 
 /** Paper-mm center of a sheet viewport's back-referenced title bubble (single source of truth for sheet rendering and click navigation). */
 export function viewTitleBubbleCenter(
-  frame: { readonly center: Vec2; readonly size: Vec2 },
+  frame: TitleFrame,
   titleOffsetMm?: Vec2,
 ): Vec2 {
-  const left = frame.center.x - frame.size.x / 2 + (titleOffsetMm?.x ?? 0);
-  const titleY = frame.center.y + frame.size.y / 2 + 8 + (titleOffsetMm?.y ?? 0);
-  return { x: left + HEAD_RADIUS_MM, y: titleY + 1.5 };
+  return viewportTitleLayout(frame, { titleOffsetMm }, "", true).bubbleCenter;
 }
 
 /** Paper-mm geometry for a structural grid line and its Revit circular end bubbles (single source of truth for plan rendering and bubble drag grips). */

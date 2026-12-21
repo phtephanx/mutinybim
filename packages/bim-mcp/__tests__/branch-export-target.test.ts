@@ -133,7 +133,8 @@ describe("script exports on a branch (hosted identity check)", () => {
 
   it("exports the branch for a branch name, the thread's branch and Main, and after an approved edit", async () => {
     const created = await apply(await call("bim_run_script", { model_id: "demo", script: { source: branchScript('branches.create(ctx, { name: "Export option" });'), reads: {} } }));
-    expect(created).toMatchObject({ status: "saved", action: "create", thread: "switched" });
+    expect(created).toMatchObject({ status: "saved", action: "create", thread: "not_switched" });
+    expect(await apply(await call("bim_run_script", { model_id: "demo", script: { source: branchScript('branches.checkout(ctx, { target: "Export option" });'), reads: {} } }))).toMatchObject({ status: "saved", action: "checkout", thread: "switched" });
     const branchId = (created.branch as { id: string }).id;
     const copyId = `demo~${branchId}`;
     expect((await models.head("demo"))!.revision).toBe((await models.head(copyId))!.revision);

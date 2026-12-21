@@ -68,14 +68,16 @@ describe("#847 penetrations", () => {
     expect(pen[0]!.message).toMatch(/passes through wall .* at opening SL-1/);
   });
 
-  it("allows endpoint rounding at the wall face only", () => {
+  it("accepts a run that ends inside the wall in the opening, and refuses one that ends beside it", () => {
     const m = room([{ id: "edge", x: 5 }]);
     const wall = m.elements["w"];
     const run = Object.values(m.elements).find((e) => e.kind === "run_segment");
     if (wall?.kind !== "wall" || run?.kind !== "run_segment") throw new Error("Missing wall or run");
-    const fit = (short: number) => openVoidCrossing(m, { ...run, end: { ...run.end, y: wall.thickness / 2 - short } }, wall, 0);
+    const fit = (short: number, dx = 0) => openVoidCrossing(m, { ...run, start: { ...run.start, x: run.start.x + dx }, end: { ...run.end, x: run.end.x + dx, y: wall.thickness / 2 - short } }, wall, 0);
     expect(fit(0.5)).not.toBeNull();
-    expect(fit(0.51)).toBeNull();
+    expect(fit(0.51)).not.toBeNull();
+    expect(fit(wall.thickness / 2)).not.toBeNull();
+    expect(fit(0.51, 3 * IN)).toBeNull();
   });
 
   it("a pipe through plain wall stays a hard clash, and the hint says how to mark an intended crossing", () => {

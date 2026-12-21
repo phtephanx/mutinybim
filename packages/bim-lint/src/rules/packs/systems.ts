@@ -1,4 +1,4 @@
-import { lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, resolveConnectors, routingIssues, runOpenEnds, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
+import { declaredConnectorDemand, lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, quantityText, routingIssues, runOpenEnds, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
 import { partPrimitives } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
@@ -147,7 +147,7 @@ export const systemRules: readonly RuleDef[] = [
   },
   {
     id: "zero-flow-terminal",
-    version: 1,
+    version: 2,
     pack: "systems",
     severity: "warning",
     title: "An air terminal with no airflow",
@@ -157,16 +157,16 @@ export const systemRules: readonly RuleDef[] = [
       if (el.kind !== "part") return;
       const type = ctx.model.elements[el.typeId];
       if (type?.kind !== "part_type" || type.definition.category !== "air_terminal") return;
-      let connectors;
+      // Use routing's precedence, including an explicit zero and pack-provided design airflow.
+      const connectors = type.definition.connectors.filter((c) => c.domain === "duct");
       try {
-        connectors = resolveConnectors(type.definition, el.values).filter((c) => c.domain === "duct");
+        if (connectors.length === 0 || connectors.some((c) => (declaredConnectorDemand(ctx.model.elements, el, c.id) ?? 0) > 0)) return;
       } catch (err) {
         console.error("[bim-lint] a terminal's connectors could not be resolved", { partId: el.id, err });
         return;
       }
-      if (connectors.length === 0 || connectors.some((c) => (c.flow ?? 0) > 0)) return;
       const name = ctx.name(el.id);
-      ctx.emit({ rule: "zero-flow-terminal", severity: "warning", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} has 0 CFM`), fix: { tool: "bim_set_terminal_airflow", hint: `give ${name} its design airflow` } });
+      ctx.emit({ rule: "zero-flow-terminal", severity: "warning", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} has ${quantityText(ctx.model, "flow_air", 0, "cfm")}`), fix: { tool: "bim_set_terminal_airflow", hint: `give ${name} its design airflow` } });
     },
   },
   {
@@ -250,7 +250,7 @@ export const systemRules: readonly RuleDef[] = [
         ctx.emit({ rule: "part-draws-nothing", severity: "error", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} draws nothing: its geometry doesn't resolve (${resolved.error})`), fix: { tool: "bim_check_part_definition", hint: "check every size row of its part type" } });
         return;
       }
-      const solid = resolved.prims.some((p) => (p.kind === "box" ? p.size.every((v) => v > 0) : p.kind === "cylinder" ? p.radius > 0 && p.height > 0 : p.profile.length >= 3 && p.height > 0));
+      const solid = resolved.prims.some((p) => (p.kind === "box" ? p.size.every((v) => v > 0) : p.kind === "cylinder" ? p.radius > 0 && p.height > 0 : p.kind === "lying_extrusion" ? p.section.length >= 3 && p.length > 0 : p.profile.length >= 3 && p.height > 0));
       if (solid) return;
       const symbol = type.definition.symbol.length > 0;
       ctx.emit({

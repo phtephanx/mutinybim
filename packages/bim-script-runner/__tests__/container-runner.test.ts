@@ -12,7 +12,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
-import { RUNNER_CONTRACT, SLICE_FORMAT, type ModelSlice } from "@permitzip/bim-script";
+import { DISCOVERY_CAPS, RUNNER_CONTRACT, SLICE_FORMAT, type ModelSlice } from "@permitzip/bim-script";
 import { CONTAINER_PROBE_REPORT_SCHEMA, ContainerScriptRunner, containerArgs, containerMemoryMb, containerProbeProblem, containerStartWords, type ContainerProbeReport } from "@permitzip/bim-script-runner/container";
 
 const EMPTY: ModelSlice = { format: SLICE_FORMAT, version: 1, modelId: "none", revision: 0, reads: {}, selection: [], elements: {}, connections: [], settings: DEFAULT_SETTINGS, features: [] };
@@ -151,6 +151,16 @@ describe("container-runner", () => {
     const waitForRemove = async () => {
       for (let i = 0; i < 160 && !calls().includes("rm"); i++) await new Promise((r) => setTimeout(r, 50));
     };
+
+    it("mounts only the discovery job with lookup limits and accepts a JSON page", async () => {
+      const output = JSON.stringify({ result: 1 });
+      const line = JSON.stringify({ ok: true, output, bytes: output.length, ms: 3 });
+      const runner = new ContainerScriptRunner({ cliPath: fakeCli(`cat ${MOUNTED} > '${join(dir, "seen.json")}'; printf '%s\\n' '${line}'`), workDir: join(dir, "work") });
+      const run = { discover: "k => 1", offset: 0, addOns: [] };
+      expect(await runner.discover(run)).toEqual(JSON.parse(line));
+      expect(JSON.parse(readFileSync(join(dir, "seen.json"), "utf8"))).toEqual({ v: 1, limits: DISCOVERY_CAPS, run });
+      expect(calls()).toEqual(["image", "run", "run"]);
+    });
 
     it("a killed container is most often the memory cap, and says it was killed", async () => {
       const runner = new ContainerScriptRunner({ cliPath: fakeCli("exit 137"), workDir: join(dir, "work") });

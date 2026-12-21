@@ -3,6 +3,8 @@ import {
   ForkHistoryError,
   HISTORY_MAIN_LINEAGE_ID,
   MERGE_INTO_MAIN_REFUSED,
+  mergeIntoConflictWords,
+  mergeResolutionWords,
   asElementId,
   branchAcceptsEdits,
   branchClosedMessage,
@@ -17,7 +19,7 @@ import {
   type MergeResolution,
   type ModelState,
 } from "@permitzip/bim-kernel";
-import { commonAncestor, LineageError, lineageChain, lineageLookup, lineageModelId } from "@permitzip/bim-kernel/lineages";
+import { commonAncestor, LineageError, lineageChain, lineageLookup, lineageModelId, mergeTarget } from "@permitzip/bim-kernel/lineages";
 import { answerCoverage, COVERAGE_WORDS, CoverageRefusal } from "./coverage";
 import { BRANCH_EDIT_REQUIRED, type BranchClientMessage, type BranchServerMessage } from "./protocol";
 import { answerUndoHistory } from "./undo-history";
@@ -59,6 +61,12 @@ export interface BranchServiceOptions {
   ) => Promise<Omit<Extract<BranchServerMessage, { type: "branch_rebase_result" }>, "type" | "requestId">>;
   /** #1339: branch-to-branch merges (`branch_merge_into`) and forks from a named branch. Absent: not served (an older host). */
   readonly mergeInto?: BranchMergeIntoHost;
+  /**
+   * `rebase` moves a branch whose parent already merged onto the line the parent merged into
+   * (re-parent on merge), so `onto: "main"` is served for a branch whose parent line merged into Main.
+   * Absent: a branch started from another branch rebases onto that branch only.
+   */
+  readonly rebaseReparents?: boolean;
 }
 
 /** Round 8b words, no longer said by this service (a branch session makes a copy of itself, round 11); kept for callers that still read it. */
@@ -173,7 +181,7 @@ export class BranchService {
     const registry = this.opts.registry;
     switch (msg.type) {
       case "branch_list":
-        return { type: "branches", requestId, branches: await this.withParents(who.lineage && isLineageStore(registry) ? await this.readableBranches(registry, who.lineage) : await registry.list(this.baseModelId)) };
+        return { type: "branches", requestId, branches: await this.withParents(who.lineage && isLineageStore(registry) ? await this.readableBranches(registry, who.lineage, msg.includeNested === true && this.servesMergeInto()) : await registry.list(this.baseModelId)) };
       case "branch_create": {
         if (!who.canWrite) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
         const named = await this.namedFork(msg.from, who);
@@ -204,7 +212,7 @@ export class BranchService {
       case "branch_close": {
         if (!who.canWrite && !who.lineage) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
         const id = branchModelId(this.baseModelId, msg.branchId);
-        if (who.lineage && isLineageStore(registry)) await this.requireEditOn(registry, who.lineage, msg.branchId);
+        if (who.lineage && isLineageStore(registry)) this.requireEditOn(await registry.rows(this.baseModelId), who.lineage, msg.branchId);
         const branch = await registry.close(id, who.actorId);
         this.setCurrent(branch);
         return { type: "branch_saved", requestId, branch };
@@ -214,9 +222,8 @@ export class BranchService {
         if (!branch) throw new BranchRefusal(NOT_ON_A_BRANCH);
         if (!branchAcceptsEdits(branch.state)) throw new BranchRefusal(branchClosedMessage(branch.state));
         if (!who.canWrite && !who.lineage) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
-        if (who.lineage && isLineageStore(registry)) await this.requireEditOn(registry, who.lineage, branch.branchId);
         if (!this.opts.rebase) throw new BranchRefusal("Rebasing from Main isn't available on this model server yet.");
-        if (msg.onto === "main" && (await this.withParent(branch)).parentBranchId !== undefined) throw new BranchRefusal(REBASE_ONTO_MAIN_NESTED);
+        await this.requireRebaseAccess(branch, who.lineage, msg.onto === "main");
         const resolutions: readonly MergeResolution[] | undefined = msg.resolutions?.map((r) => ({
           elementId: asElementId(r.elementId),
           ...(r.field !== undefined ? { field: r.field } : {}),
@@ -381,7 +388,7 @@ export class BranchService {
           };
           if (this.opts.historyOfBranch) {
             const visible = who.lineage && isLineageStore(registry)
-              ? await this.readableBranches(registry, who.lineage)
+              ? await this.readableBranches(registry, who.lineage, lanes !== undefined && this.servesMergeInto())
               : await registry.list(this.baseModelId);
             for (const b of visible) {
               if (lanes && !lanes.has(b.branchId)) continue;
@@ -432,6 +439,30 @@ export class BranchService {
     });
   }
 
+  /** A directly shared child can be editable without reading the copy a rebase would bring in. */
+  private async requireRebaseAccess(branch: BranchRef, principal: PrincipalLineage | undefined, mainOnly: boolean): Promise<void> {
+    const registry = this.opts.registry;
+    if (!isLineageStore(registry)) {
+      if (mainOnly && branch.parentBranchId !== undefined) throw new BranchRefusal(REBASE_ONTO_MAIN_NESTED);
+      return;
+    }
+    const rows = await registry.rows(this.baseModelId);
+    const byId = new Map(rows.map(row => [row.lineage.id, row]));
+    const links = lineageChain(id => byId.get(id)?.lineage, branch.branchId);
+    const rights = principal?.rightsOf(links.map(({ lineage }) => byId.get(lineage.id)!));
+    if (rights && !rightsOn(rights, branch.branchId).has("edit")) throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noEdit);
+    const merged = new Set<string>();
+    if (this.opts.rebaseReparents) {
+      for (const { lineage } of links.slice(1)) {
+        if (lineage.parent === null || (await registry.get(lineageModelId(this.baseModelId, lineage)))?.state !== "merged") break;
+        merged.add(lineage.id);
+      }
+    }
+    const target = mergeTarget(links, lineage => merged.has(lineage.id));
+    if (!target || (rights && !rightsOn(rights, target.lineage.id).has("read"))) throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noRead);
+    if (mainOnly && target.lineage.parent !== null) throw new BranchRefusal(REBASE_ONTO_MAIN_NESTED);
+  }
+
   private async withParent(ref: BranchRef): Promise<BranchRef> {
     return (await this.withParents([ref]))[0] ?? ref;
   }
@@ -476,9 +507,10 @@ export class BranchService {
     if (!source || !target) throw new BranchRefusal(NO_SUCH_COPY);
     if (!branchAcceptsEdits(target.state)) throw new BranchRefusal(`Branch "${target.name}" is ${target.state}, so nothing can be merged into it. Pick an open branch.`);
     if (!branchAcceptsEdits(source.state)) throw new BranchRefusal(`Branch "${source.name}" is ${source.state}; only an open branch's work can be merged.`);
-    // Edit on the target decides (the merge changes it); reading the source is enough to carry its work.
+    // Check every write before either side changes. Carrying work needs read on the source; closing it needs the same edit right as branch_close.
     if (who.lineage) {
-      await this.requireEditOn(registry, who.lineage, target.branchId);
+      this.requireEditOn(rows, who.lineage, target.branchId);
+      if (msg.closeSource) this.requireEditOn(rows, who.lineage, source.branchId);
       await this.branchHistoryOf(source.branchId, who);
     } else if (!who.canWrite) {
       throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
@@ -508,15 +540,21 @@ export class BranchService {
       deletes: plan.deletes,
       autoMergedIds: plan.autoMergedIds,
       conflicts: plan.conflicts,
+      ...(plan.resolutions.length > 0 ? { resolutions: plan.resolutions } : {}),
     };
+    // What the supplied resolutions did: applied, not applied, or naming nothing in this merge.
+    const resolved = plan.resolutions.length > 0 ? ` ${mergeResolutionWords(plan.resolutions)}` : "";
     if (plan.conflicts.length > 0) {
-      return { ...answer, status: "conflict", message: `Merging ${where} has ${plan.conflicts.length} conflict${plan.conflicts.length === 1 ? "" : "s"}. Nothing was changed. Resolve each with resolutions (ours = "${target.name}", theirs = "${source.name}", or a custom value), then preview again.` };
+      return { ...answer, status: "conflict", message: `Merging ${where} has ${plan.conflicts.length} conflict${plan.conflicts.length === 1 ? "" : "s"}. Nothing was changed. ${mergeIntoConflictWords(plan.conflicts, target.name, source.name)}${resolved}` };
     }
     if (!mergeIntoPlanHasWrites(plan)) {
-      return { ...answer, status: "up_to_date", message: `"${target.name}" already has everything from "${source.name}". Nothing to merge.` };
+      const why = plan.resolutions.some((r) => r.outcome === "applied")
+        ? "The selected resolutions leave no changes to merge."
+        : `"${target.name}" already has everything from "${source.name}". Nothing to merge.`;
+      return { ...answer, status: "up_to_date", message: why + resolved };
     }
     if (msg.preview) {
-      return { ...answer, status: "preview", message: `Merge ${where} would land one revision on "${target.name}": ${counts}. Nothing is saved until a person approves it.` };
+      return { ...answer, status: "preview", message: `Merge ${where} would land one revision on "${target.name}": ${counts}.${msg.closeSource ? ` This would also close "${source.name}" and keep its history.` : ""} Nothing is saved until a person approves it.${resolved}` };
     }
     if (msg.expect && (msg.expect.sourceHead !== computed.sourceHead || msg.expect.targetHead !== computed.targetHead)) throw new BranchRefusal(MERGE_INTO_STALE);
     const actor = { id: who.actorId, name: who.actorId, kind: who.actorId.startsWith("agent:") ? ("agent" as const) : ("human" as const) };
@@ -536,12 +574,12 @@ export class BranchService {
       status: "merged",
       revision: landed.revision,
       ...(sourceClosed ? { sourceClosed } : {}),
-      message: `Merged ${where} as Rev ${landed.revision} (${counts}).${sourceClosed ? ` "${source.name}" is closed; its history is kept.` : ""}`,
+      message: `Merged ${where} as Rev ${landed.revision} (${counts}).${sourceClosed ? ` "${source.name}" is closed; its history is kept.` : ""}${resolved}`,
     };
   }
 
-  /** Copies whose parent is the first copy, that the caller can read, in their branch form (`branch_list` for every page). */
-  private async readableBranches(store: LineageStore, lineage: PrincipalLineage): Promise<BranchRef[]> {
+  /** Only parent-aware branch lists and explicitly requested history lanes include nested forks. */
+  private async readableBranches(store: LineageStore, lineage: PrincipalLineage, includeNested = false): Promise<BranchRef[]> {
     const rows = await store.rows(this.baseModelId);
     const byId = new Map(rows.map((r) => [r.lineage.id, r]));
     const lookup = lineageLookup(rows.map((r) => r.lineage));
@@ -549,17 +587,20 @@ export class BranchService {
     for (const row of rows) {
       const parent = row.lineage.parent ? byId.get(row.lineage.parent.lineageId) : undefined;
       const ref = lineageAsBranchRef(this.baseModelId, row.lineage, parent?.lineage);
-      if (!ref) continue;
+      // Only parent-aware peers can safely display a stored fork of a fork.
+      if (!ref && !(includeNested && parent?.lineage.parent)) continue;
       const chain = lineageChain(lookup, row.lineage.id).flatMap((l) => byId.get(l.lineage.id) ?? []);
-      if (!rightsOn(lineage.rightsOf(chain), row.lineage.id).has("read")) continue;
-      const stored = await this.opts.registry.get(lineageModelId(this.baseModelId, row.lineage));
-      out.push({ ref: stored ?? ref, at: row.lineage.createdAt });
+      const rights = lineage.rightsOf(chain);
+      if (!rightsOn(rights, row.lineage.id).has("read")) continue;
+      // A direct grant on a child does not by itself disclose its parent.
+      if (!ref && chain.some(({ lineage: ancestor }) => !rightsOn(rights, ancestor.id).has("read"))) continue;
+      const branch = await this.opts.registry.get(lineageModelId(this.baseModelId, row.lineage)) ?? ref;
+      if (branch) out.push({ ref: branch, at: row.lineage.createdAt });
     }
     return out.sort((a, b) => b.at.localeCompare(a.at)).map((o) => o.ref);
   }
 
-  private async requireEditOn(store: LineageStore, lineage: PrincipalLineage, lineageId: string): Promise<void> {
-    const rows = await store.rows(this.baseModelId);
+  private requireEditOn(rows: readonly LineageRow[], lineage: PrincipalLineage, lineageId: string): void {
     const byId = new Map(rows.map((r) => [r.lineage.id, r]));
     if (!byId.has(lineageId)) throw new BranchRefusal(NO_SUCH_COPY);
     const chain: LineageRow[] = lineageChain(lineageLookup(rows.map((r) => r.lineage)), lineageId).flatMap((l) => byId.get(l.lineage.id) ?? []);

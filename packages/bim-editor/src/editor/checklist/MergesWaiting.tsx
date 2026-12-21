@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { GitMerge, Hand, RefreshCw } from 'lucide-react'
-import { checkingContextFor, disciplineLabel, writeCheckingContext, type Command, type ModelState } from '@permitzip/bim-kernel'
+import { MODEL_SETTINGS_DISCIPLINE, checkingContextFor, disciplineLabel, parseBranchModelId, writeCheckingContext, type Command, type ModelState } from '@permitzip/bim-kernel'
+import { branchIdFromHref, withBranch } from '../../contracts/building-model/branch-href'
+import type { BranchChannel } from '../branches/useBranches'
+import { useProposalComparison, type ParentItems } from '../merge/useProposalComparison'
+import { MergeItems } from '../merge/MergeItems'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -30,6 +34,8 @@ import { GovernanceImpactBanner, hasGovernanceImpacts, type GovernanceDecisionIm
 
 export interface MergesWaitingProps {
   readonly projectId: string
+  readonly onReviewMerge?: () => void
+  readonly branchChannel?: BranchChannel | null
   /** Discipline names as the open model's registry says them. */
   readonly labelOf?: (discipline: string) => string
   /** The open model (C10): an approval pins the code it was checked against, and each decided line says so. */
@@ -51,6 +57,15 @@ type Load = { readonly state: 'loading' } | { readonly state: 'error'; readonly 
 
 const STATE_WORDS = { approved: 'Approved', declined: 'Declined', waiting: 'Waiting', stale: 'Changed since approval' } as const
 
+function nextStep(proposal: ProposalView, viewerId: string): string {
+  const mine = proposal.proposedBy === viewerId
+  const actor = mine ? 'You' : proposal.proposedByLabel
+  const status = proposal.status === 'partly_merged' ? 'Partly merged.' : 'Awaiting merge.'
+  if (proposal.parts.some(part => part.waiting === null)) return `${status} ${actor} can merge approved parts into ${proposal.targetName}.`
+  if (proposal.parts.some(part => part.approvers.some(a => a.state === 'declined'))) return `${status} Changes requested from ${proposal.proposedByLabel}.`
+  return `${status} After review, ${mine ? 'you' : actor} can merge approved parts into ${proposal.targetName}.`
+}
+
 function PartRow({
   part,
   proposal,
@@ -61,7 +76,9 @@ function PartRow({
   projectId,
   signing,
   model,
+  parent,
 }: {
+  parent?: ParentItems
   part: PartView
   proposal: ProposalView
   label: string
@@ -77,6 +94,7 @@ function PartRow({
   const [declining, setDeclining] = useState(false)
   const [note, setNote] = useState('')
   const mine = part.mine
+  const canDecide = mine && (proposal.targetId === undefined || model !== null)
   return (
     <li className="flex flex-col gap-1.5 py-2" data-testid="merge-part" data-discipline={part.discipline} data-mine={mine ? 'true' : 'false'}>
       <div className="flex flex-wrap items-center gap-2">
@@ -87,19 +105,28 @@ function PartRow({
         {mine ? <Badge>Yours{mine.asLead ? ' (as project lead)' : ''}</Badge> : null}
         {part.waiting === null ? <Badge variant="secondary">Approved</Badge> : null}
       </div>
+      {model && part.sampleElementIds && part.discipline !== MODEL_SETTINGS_DISCIPLINE && (
+        <>
+          <MergeItems model={model} ids={part.sampleElementIds} parent={parent} />
+          {part.elementCount > part.sampleElementIds.length && (
+            <span className="text-xs text-muted-foreground">Showing {part.sampleElementIds.length} of {part.elementCount} changes.</span>
+          )}
+        </>
+      )}
       <ul className="flex flex-col gap-1 text-xs" aria-label={`${label} approvers`}>
         {part.approvers.map((a) => (
           <li key={`${a.responsibilityId ?? 'lead'}-${a.label}`} className="flex flex-wrap items-center gap-1.5">
             <Badge variant="outline">
               {a.label}: {STATE_WORDS[a.state]}
             </Badge>
-            {a.decidedAt && a.signoffSeq !== undefined && (a.state === 'approved' || a.state === 'declined') ? (
+            {a.state === 'declined' && a.note && <span className="basis-full [overflow-wrap:anywhere]">{a.note}</span>}
+            {!proposal.decisionLog && a.decidedAt && a.signoffSeq !== undefined && (a.state === 'approved' || a.state === 'declined') ? (
               <span className="text-muted-foreground" data-testid="merge-recorded">
                 {recordedWords(a.decidedAt, a.signoffSeq)}
               </span>
             ) : null}
-            {a.decidedAt && a.signoffSeq !== undefined && (a.state === 'approved' || a.state === 'declined') ? <SignoffSignatureLine projectId={projectId} subjectId={proposal.id} seq={a.signoffSeq} /> : null}
-            {a.decidedAt && a.signoffSeq !== undefined && a.state === 'approved' ? <SignoffCheckedAgainst projectId={projectId} subjectId={proposal.id} seq={a.signoffSeq} model={model} /> : null}
+            {!proposal.decisionLog && a.decidedAt && a.signoffSeq !== undefined && (a.state === 'approved' || a.state === 'declined') ? <SignoffSignatureLine projectId={projectId} subjectId={proposal.id} seq={a.signoffSeq} /> : null}
+            {!proposal.decisionLog && a.decidedAt && a.signoffSeq !== undefined && a.state === 'approved' ? <SignoffCheckedAgainst projectId={projectId} subjectId={proposal.id} seq={a.signoffSeq} model={model} /> : null}
           </li>
         ))}
       </ul>
@@ -127,7 +154,7 @@ function PartRow({
           </ConfirmAction>
         )
       ) : null}
-      {mine && !declining ? (
+      {canDecide && !declining ? (
         <div className="flex flex-wrap items-center gap-2">
           {mine.state === 'approved' ? (
             <Badge variant="secondary" data-testid="merge-approved-by-you">
@@ -138,7 +165,7 @@ function PartRow({
               <Button size="sm" disabled={busy} onClick={() => void onDecide('approved')} data-testid="merge-approve">
                 Approve
               </Button>
-              <AssuranceButton size="sm" offer={signing} busy={busy} onSecure={(a) => void onDecide('approved', undefined, a)} action="Approve" testId="merge-approve-signed" />
+              {!proposal.decisionLog && <AssuranceButton size="sm" offer={signing} busy={busy} onSecure={(a) => void onDecide('approved', undefined, a)} action="Approve" testId="merge-approve-signed" />}
             </>
           )}
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setDeclining(true)} data-testid="merge-decline">
@@ -146,7 +173,7 @@ function PartRow({
           </Button>
         </div>
       ) : null}
-      {mine && declining ? (
+      {canDecide && declining ? (
         <form
           className="flex flex-col gap-2"
           onSubmit={(e) => {
@@ -166,7 +193,7 @@ function PartRow({
             <Button size="sm" type="submit" variant="destructive" disabled={busy || note.trim() === ''} title={note.trim() === '' ? 'Say why you decline, so the proposer knows what to change.' : undefined} data-testid="merge-decline-confirm">
               Decline
             </Button>
-            <AssuranceButton
+            {!proposal.decisionLog && <AssuranceButton
               size="sm"
               variant="destructive"
               offer={signing}
@@ -175,7 +202,7 @@ function PartRow({
               onSecure={(a) => void onDecide('declined', note.trim(), a).then(() => setDeclining(false))}
               action="Decline"
               testId="merge-decline-signed"
-            />
+            />}
             <Button size="sm" type="button" variant="ghost" onClick={() => setDeclining(false)}>
               Cancel
             </Button>
@@ -188,6 +215,8 @@ function PartRow({
 
 export function MergesWaiting({
   projectId,
+  onReviewMerge,
+  branchChannel = null,
   labelOf = disciplineLabel,
   model = null,
   governanceImpactsByProposal,
@@ -198,19 +227,34 @@ export function MergesWaiting({
   onSelectElements,
   onOpenView,
 }: MergesWaitingProps) {
-  const host = useEditorHost().data
+  const { data: host, router } = useEditorHost()
+  const { pathname, search } = router.useLocation()
+  const href = `${pathname}?${search}`
+  const branch = model && parseBranchModelId(model.modelId)
+  const selected = branchIdFromHref(href)
   const [load, setLoad] = useState<Load>({ state: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [sentTo, setSentTo] = useState<Readonly<Record<string, string>>>({})
-  const reload = useCallback(() => setAttempt((n) => n + 1), [])
-  const signing = useAssuranceOffer(true)
+  const reload = useCallback(() => {
+    setLoad({ state: 'loading' })
+    setAttempt((n) => n + 1)
+  }, [])
+  const source = branchChannel?.branch()
+  const active = load.state === 'ready' && model && source && onReviewMerge && source.modelId === model.modelId &&
+    branch?.baseModelId === load.merges.modelId && branch.branchId === selected
+    ? load.merges.proposals.find(p => p.targetId !== undefined && p.branchId === selected && p.branchHead === model.revision)
+    : undefined
+  const parent = useProposalComparison(branchChannel, active)
+  const signing = useAssuranceOffer(load.state === 'ready' && load.merges.proposals.some(p => !p.decisionLog))
 
   useEffect(() => {
     const controller = new AbortController()
     Promise.all([fetchMergesFrom(host.responsibilities, projectId, controller.signal), fetchResponsibilitiesFrom(host.responsibilities, projectId, controller.signal)])
-      .then(([merges, named]) => setLoad({ state: 'ready', merges, named }))
+      .then(([merges, named]) => {
+        if (!controller.signal.aborted) setLoad({ state: 'ready', merges, named })
+      })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
         console.error('[MergesWaiting] loading failed', err)
@@ -228,6 +272,7 @@ export function MergesWaiting({
     } catch (err) {
       console.error(`[MergesWaiting] ${what} failed`, err)
       setNotice(err instanceof Error ? err.message : `Couldn’t ${what}. Try again.`)
+      reload()
     } finally {
       setBusy(false)
     }
@@ -282,6 +327,7 @@ export function MergesWaiting({
         <Badge variant={waitingOnMe.length + toAccept.length + requests.length > 0 ? 'default' : 'outline'} data-testid="merges-waiting-count">
           {waitingOnMe.length + toAccept.length + requests.length}
         </Badge>
+        <Button size="icon-sm" variant="ghost" disabled={busy} aria-label="Refresh merge reviews" onClick={reload}><RefreshCw /></Button>
       </h3>
       {notice ? (
         <p role="status" className="text-xs text-muted-foreground" data-testid="merges-waiting-notice">
@@ -334,20 +380,46 @@ export function MergesWaiting({
       ))}
       {waitingOnMe.length === 0 && toAccept.length === 0 && requests.length === 0 ? (
         <p className="text-xs text-muted-foreground" data-testid="merges-waiting-empty">
-          No merges are waiting for you.
+          No approvals are waiting for you.
         </p>
       ) : null}
-      {[...waitingOnMe, ...others].map((p) => (
-        <article key={p.id} className="rounded-md border p-2" data-testid="merge-proposal" data-proposal={p.id}>
-          <header className="text-sm">
-            <span className="font-medium">Branch: {p.branchName}</span>
-            <span className="text-muted-foreground"> · proposed by {p.proposedByLabel} · version {p.branchHead}</span>
-          </header>
-          <p className="text-xs text-muted-foreground">Design change. Not a change order.</p>
+      {[...waitingOnMe, ...others].map((p) => {
+        // Main or a sibling can have the very same ids and revision number.
+        const onSource = branch?.baseModelId === load.merges.modelId && branch.branchId === p.branchId && selected === p.branchId
+        const current = onSource && model?.revision === p.branchHead
+        const ready = p.targetId === undefined || (active === p && !!parent)
+        return <article key={p.id} className="rounded-md border p-2" data-testid="merge-proposal" data-proposal={p.id}>
+          {p.targetId === undefined ? (
+            <header className="text-sm">
+              <span className="font-medium">Branch: {p.branchName}</span>
+              <span className="text-muted-foreground"> · proposed by {p.proposedByLabel} · version {p.branchHead}</span>
+              <p className="text-xs text-muted-foreground">Design change. Not a change order.</p>
+            </header>
+          ) : (
+            <header className="flex flex-col items-start gap-1 text-sm [overflow-wrap:anywhere]">
+              <p><bdi className="font-medium">{p.branchName}</bdi> · Rev {p.branchHead} → <bdi className="font-medium">{p.targetName}</bdi> · Rev {p.mainHead}</p>
+              <p className="text-xs text-muted-foreground">Proposed by {p.proposedByLabel}</p>
+              {!onSource ? (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => router.replace(withBranch(href, p.branchId))}>Open branch to review</Button>
+              ) : (
+                <>
+                  <p className="text-xs">{!current ? 'The open revision differs from this proposal. The proposer must update it before review.'
+                    : onReviewMerge ? nextStep(p, load.merges.viewerId) : 'Review needs a connected, editable branch with all changes saved.'}</p>
+                  {ready && <p className="text-xs text-muted-foreground">Differences compare the saved copies. The merge keeps compatible changes from the parent.</p>}
+                  {current && onReviewMerge && !ready && (
+                    <p role="status" className="text-xs">{active === p && parent === undefined
+                      ? 'Comparing the saved revisions…'
+                      : 'Could not compare the saved revisions. Refresh merge reviews before deciding.'}</p>
+                  )}
+                  {onReviewMerge && <Button size="sm" variant="outline" disabled={busy} onClick={onReviewMerge}>Review all changes</Button>}
+                </>
+              )}
+            </header>
+          )}
           {p.conflicts.length > 0 ? (
             <Alert className="mt-2">
               <AlertTitle>
-                {p.conflicts.length === 1 ? '1 conflict' : `${p.conflicts.length} conflicts`} with Main to resolve on the branch first
+                {p.conflicts.length === 1 ? '1 conflict' : `${p.conflicts.length} conflicts`} with {p.targetName ?? 'Main'} to resolve on the branch first
               </AlertTitle>
               <AlertDescription>
                 <ul className="list-disc pl-4">
@@ -371,14 +443,15 @@ export function MergesWaiting({
           <ul className="divide-y">
             {[...p.parts].sort((a, b) => Number(b.mine !== undefined) - Number(a.mine !== undefined)).map((part) => (
               <PartRow
-                key={`${part.discipline}-${part.approvers.map((a) => a.responsibilityId ?? 'lead').join(',')}`}
+                key={part.deltaDigest}
                 part={part}
                 proposal={p}
                 label={labelOf(part.discipline)}
                 busy={busy}
                 projectId={projectId}
                 signing={signing}
-                model={model}
+                parent={active === p ? parent ?? undefined : undefined}
+                model={ready ? model : null}
                 take={
                   part.uncovered && load.named.leads.length === 0
                     ? {
@@ -397,8 +470,14 @@ export function MergesWaiting({
                 onDecide={(decision, note, assurance) =>
                   act(
                     async () => {
-                      const out = await decideMergePartFrom(host.responsibilities, projectId, p.id, { responsibilityId: part.mine?.responsibilityId ?? null, decision, ...(note ? { note } : {}), branchHead: p.branchHead, deltaDigest: part.deltaDigest, ...(model && decision === 'approved' ? { checkingContext: writeCheckingContext(checkingContextFor(model)) } : {}) })
+                      const out = await decideMergePartFrom(host.responsibilities, projectId, p.id, {
+                        responsibilityId: part.mine?.responsibilityId ?? null, decision, ...(note ? { note } : {}),
+                        branchHead: p.branchHead, deltaDigest: part.deltaDigest,
+                        ...(part.lastDecisionSeq !== undefined ? { expectedDecisionSeq: part.lastDecisionSeq } : {}),
+                        ...(model && decision === 'approved' ? { checkingContext: writeCheckingContext(checkingContextFor(model)) } : {}),
+                      })
                       const what = decision === 'approved' ? `Approved ${labelOf(part.discipline)} on ${p.branchName}.` : `Declined ${labelOf(part.discipline)} on ${p.branchName}. The proposer sees why.`
+                      if (p.decisionLog) return what
                       if (assurance) return `${what} ${secureOutcomeWords(await secureLatestEntryFrom(host.signing, projectId, p.id, assurance))}`
                       return `${what} ${recordedWords(new Date().toISOString(), out.signoffSeq)}.`
                     },
@@ -409,7 +488,7 @@ export function MergesWaiting({
             ))}
           </ul>
         </article>
-      ))}
+      })}
     </section>
   )
 }

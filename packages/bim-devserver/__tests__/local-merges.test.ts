@@ -2,7 +2,7 @@
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { InMemoryBranchHost, SyncClient, type SyncHub } from "@permitzip/bim-sync";
 import { avery, expectAnswer, settle } from "../../bim-sync/__tests__/support/b8-branch-host";
-import { LocalMerges } from "../src/local-merges";
+import { LocalMerges, proposeLocalBranch } from "../src/local-merges";
 
 // The dev server uses join(conn) with no authenticated principal. Its wildcard
 // must resolve to the person bound by hello when checking the proposer.
@@ -65,4 +65,33 @@ test("a local author explicitly approves and lands only the reviewed revision th
   expect((await host.registry.get(created.branch.modelId))?.state).toBe("merged");
   call({ action: "record", proposalId: next.proposalId, input: { landed: result.landed, allLanded: result.allLanded } });
   expect(call({ action: "list" })).toMatchObject({ proposals: [] });
+});
+
+test("a seeded proposal is a real one: listed for its branch, Main unchanged, and its author can approve and land it", async () => {
+  const projectId = "site-2";
+  const records = new LocalMerges(projectId);
+  const host = await InMemoryBranchHost.start(createDemoModel(projectId), {}, records);
+  const ref = await host.registry.create({ baseModelId: projectId, name: "Supply option", baseRevision: (await host.main.sequencer.head()).revision, createdBy: avery.name });
+  const served = await host.open(ref.modelId);
+  if (!served) throw new Error("branch missing");
+  const branch = connect(served.hub, ref.modelId);
+  await settle();
+  branch.submit({ type: "set_terminal_cfm", terminalId: "sd-1", cfm: 432 });
+  await settle();
+  const before = (await host.main.store.head()).revision;
+
+  expect(await proposeLocalBranch(host, records, "No such branch", avery)).toBeNull();
+  const id = await proposeLocalBranch(host, records, "Supply option", avery);
+  expect(id).toEqual(expect.any(String));
+  const listed = records.handle({ projectId, userId: avery.id, request: { action: "list" } }) as unknown as { proposals: { id: string; branchId: string; status: string; parts: { deltaDigest: string }[] }[] };
+  expect(listed.proposals).toEqual([expect.objectContaining({ id, branchId: ref.branchId, status: "open" })]);
+  expect((await host.main.store.head()).revision).toBe(before);
+  // Proposing again refreshes the same proposal.
+  expect(await proposeLocalBranch(host, records, "Supply option", avery)).toBe(id);
+
+  const head = (await served.sequencer.head()).revision;
+  records.handle({ projectId, userId: avery.id, request: { action: "decide", proposalId: id, input: { responsibilityId: null, decision: "approved", branchHead: head, deltaDigest: listed.proposals[0]!.parts[0]!.deltaDigest } } });
+  expect(await branch.mergeRequest({ type: "merge_apply", proposalId: id! })).toMatchObject({ type: "merge_apply_result", allLanded: true });
+  expect((await host.main.store.head()).revision).toBeGreaterThan(before);
+  branch.dispose();
 });

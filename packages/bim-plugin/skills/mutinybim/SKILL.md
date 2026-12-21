@@ -65,9 +65,10 @@ commands, one undo step) or **part types**. The core tools are:
    To choose the checks, pass `clashes: { scope:
    "touched" | "level" | "all", types: ["hard", "self", "soft", "clearance",
    "dedicated_space", "ceiling", "placement", "connectors", "junctions"],
-   min_severity: "error" | "warning", detail: "summary" | "compact" | "full",
+   min_severity: "error" | "warning" | "info", detail: "summary" | "compact" | "full",
    tolerance_in, soft_clearance_in, structure_clearance_in, max_findings }`
-   for immediate clash feedback on the previewed edits without saving. Inside
+   for immediate clash feedback on the previewed edits without saving.
+   `"hard"` is a type, not a severity; "changed" is `scope: "touched"`. Inside
    a script, `checks.clashes(ctx, spec)` and `checks.clashReport(ctx, spec)`
    support the same filters. Tell the person in plain words what the
    preview does: how many things it creates, changes and deletes, the label,
@@ -75,8 +76,11 @@ commands, one undo step) or **part types**. The core tools are:
 6. **Approve.** Only when the status is `previewed`, call the tool in
    `apply_with.tool` with `apply_with.args` **unchanged** (`bim_apply_output`
    for edits, `bim_save_part_type` for parts, with `save_as` filled in). It
-   waits for the person's approval. Report the saved revision, or the
-   refusal, word for word.
+   waits for the person's approval. Report the saved revision and
+   `verification.summary` with the read revision from `verification.evidence`.
+   Inspect mismatches and new findings before describing the result.
+   If a `verification_note` replaces verification, report the limitation
+   and read the saved model. Relay any refusal word for word.
 
 **Send a script's text once.** The first call carries
 `script: { source, reads }`. Every answer about it has a `script_id`; after
@@ -90,6 +94,11 @@ that, name it:
   the script exactly once. Never send the whole script again to change a line;
 - landing: `apply_with.args` already names the id, and runs with the values
   and selection the preview ran with.
+
+If a reply contains `script_id` but the connector cannot send `script.id`,
+refresh its tool definitions (`tools/list`) on a fresh connection to the
+same server. Keep the preview pending until you can send `apply_with.args`
+unchanged. Never replace its id with source or drop a branch or receipt.
 
 `code: "runner_error"` is the script machine, not the script: run it once
 more by id (`retry_with`) and don't rewrite it. "That preview has expired"
@@ -201,13 +210,20 @@ the job.
 
 ### Approve for this session (low risk only)
 
-`approval` on the preview says how the result is asked for:
+`approval` on the preview is the result's risk tier:
 
-- `session_allowed`: a low-risk result. The person may approve it for the
-  rest of the session; later low-risk results then land without asking.
+- `session_allowed`: a low-risk result. A host that offers "Approve for
+  this session" may cover it.
 - `ask_every_time`: deletes, large batches (more than 50 changes), edits
   across systems, anything touching approvals or sign-offs. Say why
   (`approval_reasons`).
+
+`approval_asks` says what this server does on apply: `every_time` (it asks
+the person on every apply, whatever `approval` says), `host_decides` (your
+host's own approval step) or `not_asked` (`--approve auto`, a local demo).
+On a branch, `lands_without_approval: true` means the model's branch rule
+lets it land without asking, whatever `approval_asks` says (the owner sets it on Main with
+`branches.setApprovals`). Main always asks.
 
 Saving to the firm library always asks. Never change `approval` in
 `apply_with.args`. A saved script version may be run by other agents only

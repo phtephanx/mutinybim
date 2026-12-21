@@ -113,6 +113,8 @@ const COMPONENT_CATEGORY: Readonly<Record<string, { readonly entity: string; rea
   curtain_panel: { entity: "IfcPlate", predefinedType: "CURTAIN_PANEL" },
   mullion: { entity: "IfcMember", predefinedType: "MULLION" },
   footing: { entity: "IfcFooting" },
+  pile: { entity: "IfcPile" },
+  rebar: { entity: "IfcReinforcingBar", predefinedType: "NOTDEFINED" },
 };
 
 function field(el: BimElement, key: string): string | null {
@@ -158,22 +160,34 @@ function typeEntityFor(entity: string, hinted: string | undefined): string | nul
 
 // Only concrete pairs for which the element and type writers supply every mandatory attribute.
 // Older inputs use the buildingSMART IFC4 and IFC2X3 enum domains. The target writer always
-// checks IFC4X3_ADD2, including when the source name exists in both editions.
+// checks IFC4X3_ADD2, including when the source name exists in both editions. `null`: a class new in IFC4X3, kept only
+// from an IFC4X3 file.
 const olderClasses = (values: string): ReadonlySet<string> => new Set(values.split(" "));
-const BOX_CLASSES = new Map([
+const BOX_CLASSES = new Map<string, ReadonlySet<string> | null>([
   ["IfcMember", olderClasses("BRACE CHORD COLLAR MEMBER MULLION PLATE POST PURLIN RAFTER STRINGER STRUT STUD")],
   ["IfcPlate", olderClasses("CURTAIN_PANEL SHEET")],
   ["IfcCovering", olderClasses("CEILING CLADDING FLOORING INSULATION MEMBRANE MOLDING ROOFING SKIRTINGBOARD SLEEVING WRAPPING")],
   ["IfcBuildingElementPart", olderClasses("INSULATION PRECASTPANEL")],
   ["IfcRampFlight", olderClasses("SPIRAL STRAIGHT")],
   ["IfcStairFlight", olderClasses("CURVED FREEFORM SPIRAL STRAIGHT WINDER")],
+  ["IfcDiscreteAccessory", olderClasses("ANCHORPLATE BRACKET SHOE")],
+  ["IfcTrackElement", null],
+  ["IfcCourse", null],
+  ["IfcRailing", olderClasses("BALUSTRADE GUARDRAIL HANDRAIL")],
 ]);
+
+/**
+ * The classes whose body of several separate solids (a railing's posts, rails and balusters) is read piece by piece,
+ * so the product can come in as one part of all its exact pieces. Others keep reading a body as one solid.
+ */
+export const PIECED_ENTITIES: ReadonlySet<string> = new Set(["IfcRailing"]);
 
 /** Shared by the source reader and the exporter. Stored provenance alone never selects a STEP entity. */
 export function boxClass(entity: string, values: PartExportClass, schema = "IFC4X3_ADD2"): Pick<ResolvedIfcClass, "entity" | "typeEntity" | "predefinedType" | "typePredefinedType"> | null {
   const older = BOX_CLASSES.get(entity);
-  if (!older || !isInstantiableEntity(entity)) return null;
+  if (older === undefined || !isInstantiableEntity(entity)) return null;
   if (!/^IFC4X3(?:_ADD[12])?$/.test(schema)) {
+    if (!older) return null;
     const legacy = /^IFC2X3(?:_TC1)?$/.test(schema);
     if (!legacy && !/^IFC4(?:_ADD[12])?$/.test(schema)) return null;
     for (const value of [values.occurrence, values.type]) {
@@ -192,6 +206,19 @@ export function boxClass(entity: string, values: PartExportClass, schema = "IFC4
 }
 
 /**
+ * Whether a class is the generic model the unclassed come in through, or a child of it that is written as the same
+ * bare proxy (a frame piece classed as structure is still the plate it came in as). A child that names what it is
+ * written as (a predefined or object type of its own) keeps that.
+ */
+function isGenericModel(registry: Registry, cls: ObjectClass, hint: ObjectClassIfc): boolean {
+  if (hint.entity !== PROXY || hint.predefinedType !== undefined || hint.objectType !== undefined) return false;
+  return registry.ancestors(cls.id).some((id) => {
+    const home = registry.getClass(id);
+    return home?.source === "builtin" && home.ifc?.takesUnclassed === true;
+  });
+}
+
+/**
  * Resolve the entity, predefined type, object type and type entity one element is written as. `partType`: a part's
  * type, read when its class is a part category's built-in one, so the part is written as what it is.
  */
@@ -203,8 +230,7 @@ export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimEl
   if ((!cls && !routeHint) || !hint) {
     return { ...base, entity: PROXY, predefinedType: "USERDEFINED", objectType: cls?.label ?? el.kind, typeEntity: "IfcBuildingElementProxyType", note: cls ? `class ${cls.id} has no IFC entity` : `no class recognises a ${el.kind}` };
   }
-  if (!routeHint && el.kind === "part" && cls?.source === "builtin" && cls.ifc?.takesUnclassed
-    && hint.entity === PROXY && partType?.category === "generic") {
+  if (!routeHint && el.kind === "part" && cls && isGenericModel(registry, cls, hint) && partType?.category === "generic") {
     const source = partType.source;
     if (source?.kind === "ifc" && source.exportClass) {
       const checked = boxClass(source.entity, source.exportClass);

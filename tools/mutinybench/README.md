@@ -374,10 +374,11 @@ that drops or blurs a check can't make a run complete.
   with `value` or `values` and `tolerance`, `asks_question`,
   `ends_with_question`; for negatives `must_not_match`, `must_not_contain`);
   `tool_result` (`tool`, `status`/`status_in`, `message_any`, `or_reply_any`,
-  `field` + `contains`, `numbers` (in the answer, or in its `field`; digits
-  inside ids don't count), `must_not_contain`). A negative `final_model` or
-  `tool_result` check fails when what it describes is true. A check written as
-  prose, and a `tool_result` `assert`, are unchecked.
+  `field` + `contains`, `numbers`, `must_not_match`, `must_not_contain`).
+  `message_any`, `numbers` and `must_not_match` apply to the same answer or
+  its selected `field`. Digits inside ids don't count as numbers. A negative
+  `final_model` or `tool_result` check fails when what it describes is true.
+  A check written as prose, and a `tool_result` `assert`, are unchecked.
 - `nothing_else_changed`: the diff's added, removed and changed elements
   against `may_add` ("1 run_segment and up to 2 run_fittings on sa-1";
   "script change notes" allows the record an applied script's `notes` adds),

@@ -2,9 +2,11 @@ import { finish, runEditHooks, type ExecuteResult } from "../command-core";
 import { recomputeDerivedAfter } from "../derived";
 import { KernelError, TrackedReader } from "../model";
 import { stampNewElements } from "../organization/rules";
+import { MESH_FILE_KIND } from "../part-model/mesh-file";
 import { draftElements } from "../store";
 import type { BimElement, ElementId, ModelState } from "../types";
 import { validateModel } from "../validate";
+import { isProjectAssetRecord } from "../materials/project";
 
 /**
  * Landing an import on a branch (round 9 I9). The model server applies a
@@ -31,6 +33,25 @@ function provenanceOf(el: BimElement): unknown {
   return Reflect.get(el, "provenance");
 }
 
+/** The live record's exact imported product and any source parts folded into it. */
+export function importSourceOf(el: BimElement): { readonly globalId: string; readonly source: string; readonly referenceId: string | null; readonly partGlobalIds: readonly string[] } | null {
+  if ("deleted" in el && el.deleted) return null;
+  const provenance = provenanceOf(el);
+  if (typeof provenance !== "object" || provenance === null) return null;
+  const globalId: unknown = Reflect.get(provenance, "ifcGlobalId");
+  const source: unknown = Reflect.get(provenance, "source");
+  if (typeof globalId !== "string" || !globalId || typeof source !== "string" || !source) return null;
+  const parts: unknown = Reflect.get(provenance, "ifcPartGlobalIds");
+  const partGlobalIds = Array.isArray(parts) && parts.every((part): part is string => typeof part === "string" && !!part) ? parts : [];
+  const referenceId: unknown = Reflect.get(provenance, "ifcReferenceId");
+  return { globalId, source, referenceId: typeof referenceId === "string" && referenceId ? referenceId : null, partGlobalIds };
+}
+
+/** Records an import shares rather than owns, so they carry no import's provenance: types, levels and mesh files. */
+function sharedByContent(r: BimElement): boolean {
+  return r.kind === "part_type" || r.kind === "level" || String(r.kind) === MESH_FILE_KIND;
+}
+
 /** Add one chunk of imported records as one revision. */
 export function landImportChunk(model: ModelState, records: readonly BimElement[]): ExecuteResult {
   const reader = new TrackedReader(model);
@@ -40,7 +61,7 @@ export function landImportChunk(model: ModelState, records: readonly BimElement[
     if (reader.find(r.id) || working[r.id] !== model.elements[r.id]) {
       return { ok: false, error: { code: "already_exists", message: `${r.id} is already in this model; an import only adds. Nothing changed.`, elementIds: [r.id] } };
     }
-    if (r.kind !== "part_type" && r.kind !== "level" && typeof provenanceOf(r) !== "object") {
+    if (!sharedByContent(r) && !isProjectAssetRecord(r) && typeof provenanceOf(r) !== "object") {
       return { ok: false, error: { code: "invalid_value", message: `${r.id} doesn't say which linked model it came from. Nothing changed.`, elementIds: [r.id] } };
     }
     working[r.id] = r;
@@ -171,7 +192,7 @@ export function importRefusals(model: ModelState, records: readonly BimElement[]
   const seen = new Set<ElementId>();
   for (const r of records) {
     if (model.elements[r.id] || seen.has(r.id)) refuse(r.id, `${r.id} is already in this model; an import only adds. Nothing changed.`);
-    else if (r.kind !== "part_type" && r.kind !== "level" && typeof provenanceOf(r) !== "object") refuse(r.id, `${r.id} doesn't say which linked model it came from. Nothing changed.`);
+    else if (!sharedByContent(r) && !isProjectAssetRecord(r) && typeof provenanceOf(r) !== "object") refuse(r.id, `${r.id} doesn't say which linked model it came from. Nothing changed.`);
     seen.add(r.id);
   }
   // The rest is checked as it would land: without what is refused so far, what can't land without it, and the joins to them.

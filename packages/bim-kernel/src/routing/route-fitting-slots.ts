@@ -1,6 +1,6 @@
 import { refuse } from "../command-core";
 import type { SystemKind } from "../parts";
-import { fittingFamily } from "./fittings/library";
+import { fittingFamily, paramIssue } from "./fittings/library";
 import { isGravity } from "./pipe/design";
 import { FITTING_SLOTS, type FittingChoice, type FittingSlot, type RunSegment } from "./types";
 
@@ -10,7 +10,8 @@ import { FITTING_SLOTS, type FittingChoice, type FittingSlot, type RunSegment } 
  * A route used to take any slot and drop one its fittings never fill, so a
  * pick in the wrong slot (a round-elbow slot on pipe) changed nothing: the
  * route went ahead with the default fitting and the leg-length check used
- * that default's take-out. A slot is either used or refused by name.
+ * that default's take-out. A slot is either used or refused by name, and
+ * so is a parameter its family doesn't have or a value outside its limits.
  */
 export type RouteFittings = Partial<Record<FittingSlot, FittingChoice>>;
 
@@ -52,8 +53,8 @@ const DIRECTION_OF: Readonly<Partial<Record<FittingSlot, "hv" | "vh" | "hh">>> =
 /**
  * The route's `fittings` as the slots it fills: a slot the run never fills is
  * refused, naming the slots it does take; an alias fills its gravity slots.
- * `pipe_tee` stays accepted on a gravity run (a branch there is chosen by its
- * angle and flow); it fills nothing there.
+ * `pipe_tee` is refused on a gravity run, where it would fill nothing: a drain
+ * branch is chosen by its angle and flow (#1329).
  */
 export function routeFittingOverrides(fittings: RouteFittings | undefined, domain: RunSegment["domain"], gravity: boolean): RouteFittings | undefined {
   if (!fittings) return undefined;
@@ -62,10 +63,25 @@ export function routeFittingOverrides(fittings: RouteFittings | undefined, domai
   for (const [slot, choice] of Object.entries(fittings) as [FittingSlot, FittingChoice | undefined][]) {
     if (!choice) continue;
     const alias = gravity && domain === "pipe" ? GRAVITY_ALIASES[slot] : undefined;
-    const kept = takes.includes(slot) || alias !== undefined || (gravity && domain === "pipe" && slot === "pipe_tee");
+    // A tee on a gravity run used to be kept and then filled nothing: a drain branch is chosen by
+    // its angle and flow, so the pick changed no fitting and said nothing (#1329).
+    if (gravity && domain === "pipe" && slot === "pipe_tee") {
+      refuse(
+        "invalid_value",
+        "fittings.pipe_tee is a pressure-pipe slot, so it would change nothing on a drain branch. Name fittings.drain_branch_hv or fittings.drain_branch_hh, or leave the slot out to match the branch angle and flow direction.",
+      );
+    }
+    const kept = takes.includes(slot) || alias !== undefined;
     if (!kept) {
       const what = domain === "pipe" ? (gravity ? "a pipe run on this system" : "a pipe run") : `a run that isn't pipe`;
       refuse("invalid_value", `fittings.${slot} isn't a slot ${what} fills, so it would change nothing. Its fittings take: ${takes.join(", ")}${gravity && domain === "pipe" ? " (pipe_elbow_90 and pipe_elbow_45 name one family for every 90° or 45° turn)" : ""}`);
+    }
+    // A parameter the family doesn't have (`r_over_d` for `r_over_w`) would be dropped, a value outside its limits clamped: refused in words.
+    const family = fittingFamily(choice.family);
+    const bad = family ? paramIssue(family, choice.params) : null;
+    if (family && bad) {
+      const known = family.params.map((p) => `${p.key} (${p.label})`).join(", ");
+      refuse("invalid_value", `fittings.${slot}: ${bad}. ${family.name} takes ${known || "no parameters"}`);
     }
     out[slot] = choice;
   }

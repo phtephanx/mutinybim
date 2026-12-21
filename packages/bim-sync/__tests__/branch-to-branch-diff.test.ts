@@ -8,8 +8,12 @@ import { seedShowcaseCopies } from "../../bim-devserver/src/showcase-copies";
 import { attach, avery, expectAnswer, settle } from "./support/b8-branch-host";
 
 describe("branch-to-branch visual diff over BranchService (Main vs copy and copy A vs copy B)", () => {
+  // Build the full campus once as the suite fixture. The timed operation
+  // still forks real copies and exercises both comparisons through sync.
+  const campus = createShowcaseDemoModel("branch-diff-test");
+
   test("compares Main against a working copy and compares two sibling working copies directly", async () => {
-    const host = await InMemoryBranchHost.start(createShowcaseDemoModel("branch-diff-test"));
+    const host = await InMemoryBranchHost.start(campus);
     const copies = await seedShowcaseCopies(host);
     const mepCopy = copies.find((c) => c.name.includes("2N CRAH"))!;
     const gcCopy = copies.find((c) => c.name.includes("GC busway"))!;

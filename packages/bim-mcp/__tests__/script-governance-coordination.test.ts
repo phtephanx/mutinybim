@@ -77,11 +77,14 @@ describe("script governance coordination (MCP + bim-script + bim-kernel)", () =>
       expect(rules.provenance).toContain("ctx.decisions.supersede");
 
       const tasks = index.tasks as Record<string, string>;
-      expect(tasks["provenance and decisions"]).toBe("Provenance, locked decisions and detail staleness");
-
-      const { body: topic } = await callJson(env.client, "bim_script_reference", {
-        topic: "Provenance, locked decisions and detail staleness",
-      });
+      // The index may advertise a shorter lookup topic to fit the tool budget.
+      const lookup = tasks["provenance and decisions"];
+      expect(lookup).toEqual(expect.any(String));
+      const { body: topic } = await callJson(env.client, "bim_script_reference", { topic: lookup });
+      const name = "Provenance, locked decisions and detail staleness";
+      expect(topic).toMatchObject({ kind: "recipe", name, task: "provenance and decisions" });
+      const { body: canonical } = await callJson(env.client, "bim_script_reference", { topic: name });
+      expect(topic).toEqual(canonical);
       expect(JSON.stringify(topic)).toContain("ctx.decisions.supersede");
       expect(JSON.stringify(topic)).toContain("documents.linkedDetails");
     } finally {

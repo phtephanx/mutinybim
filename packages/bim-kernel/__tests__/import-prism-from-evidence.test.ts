@@ -5,11 +5,29 @@
  * face against the prism it would store. It never rounds a shape into one: a slanted push is "tilted", and an outline
  * that doubles back, crosses or touches itself, or faces that leave a gap or overlap, give nothing.
  */
-import { LYING_PRISM, matchesPrismFaces, prismFromEvidence, TILTED_PRISM, TOO_MANY_CORNERS, type EvidencePrism } from "../src/import/prism-evidence";
+import { cornersAtTwoEnds, LYING_CYLINDER, matchesPrismFaces, OBLIQUE_PRISM, prismFromEvidence, TILTED_PRISM, TOO_MANY_CORNERS, type EvidencePrism } from "../src/import/prism-evidence";
 import type { ImportExtrusion, ImportGeometry, ImportPoint } from "../src/import/types";
 
 const P = (x: number, y: number, z: number): ImportPoint => ({ x, y, z });
 type Q = readonly [number, number];
+
+describe("prism end planes", () => {
+  it("rejects a third separated projection without scanning the rest of a dense mesh", () => {
+    const face = [P(0, 0, 0), P(1, 0, 500), P(0, 1, 1000)];
+    const mesh = Array.from({ length: 4096 }, () => face);
+    let reads = 0;
+    expect(cornersAtTwoEnds(mesh, (v) => { reads++; return v.z; }, 0.01)).toBe(false);
+    expect(reads).toBe(3);
+  });
+
+  it("checks the final extremes and the span-dependent tolerance on surviving axes", () => {
+    const check = (...z: number[]) => cornersAtTwoEnds([z.map((v) => P(0, 0, v))], (v) => v.z, 0.01);
+    expect(check(100, 0.009, 0, 99.991)).toBe(true);
+    expect(check(0.009, 100, 0, 0.018)).toBe(false);
+    expect(check(0, 0.009, 1)).toBe(false);
+    expect(check(0, 0, 0)).toBe(false);
+  });
+});
 
 function extrusion(outline: readonly Q[], z: number, along: ImportPoint, extra: Partial<ImportExtrusion> = {}): ImportGeometry {
   const solid: ImportExtrusion = { base: outline.map(([x, y]) => P(x, y, z)), along, ...extra };
@@ -48,6 +66,19 @@ function expectSameRing(got: readonly Q[], want: readonly Q[], digits = 6): void
   });
 }
 
+/** A lying prism's corners in the world, as its part draws them: the type's (x, y, z) stood on its side at (-z, y, x), then turned and placed. */
+function lyingCorners(found: EvidencePrism): ImportPoint[] {
+  if (found.shape.kind !== "extrusion") throw new Error("expected an extrusion");
+  const a = (found.rotationDeg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const r = (n: number) => Math.round(n * 1e4) / 1e4 + 0;
+  return sorted([0, found.height].flatMap((t) => found.shape.kind === "extrusion" ? found.shape.profile.map((q) => {
+    const [x, y, z] = [-t, q.y, q.x];
+    return P(r(found.origin.x + x * c - y * s), r(found.origin.y + x * s + y * c), r(found.origin.z + z));
+  }) : []));
+}
+
+const sorted = (pts: ImportPoint[]): ImportPoint[] => [...pts].sort((p, q) => p.x - q.x || p.y - q.y || p.z - q.z);
+
 const prism = (g: ImportGeometry, hint = 0): EvidencePrism => {
   const found = prismFromEvidence(g, hint);
   if (!found || typeof found === "string") throw new Error(`expected a prism, got ${String(found)}`);
@@ -80,8 +111,15 @@ describe("prismFromEvidence: from one extrusion", () => {
     expect(found).toEqual({ origin: { x: 5e6, y: 5e6, z: 30 }, rotationDeg: 0, height: 900, shape: { kind: "cylinder", radius: 100 } });
   });
 
-  it("says a prism pushed level lies on its side", () => {
-    expect(prismFromEvidence(extrusion(L.map(([x]): Q => [x, 0]), 0, P(0, 0, 0), { base: L.map(([x, y]) => P(0, x, y)), along: P(800, 0, 0) }))).toBe(LYING_PRISM);
+  it("reads a prism pushed level, square across, as lying on its side", () => {
+    const found = prism(extrusion(L.map(([x]): Q => [x, 0]), 0, P(0, 0, 0), { base: L.map(([x, y]) => P(0, x, y)), along: P(800, 0, 0) }));
+    expect(found.lying).toBe(true);
+    expect(lyingCorners(found)).toEqual(sorted([0, 800].flatMap((x) => L.map(([y, z]) => P(x, y, z)))));
+  });
+
+  it("says a level push at a slant to its outline is oblique, and a cylinder pushed level lies on its side", () => {
+    expect(prismFromEvidence(extrusion(L.map(([x]): Q => [x, 0]), 0, P(0, 0, 0), { base: L.map(([x, y]) => P(0, x, y)), along: P(800, 10, 0) }))).toBe(OBLIQUE_PRISM);
+    expect(prismFromEvidence(extrusion([[0, 0], [0, 100], [0, 200]], 0, P(0, 0, 0), { base: [P(0, 0, 0), P(0, 100, 100), P(0, 0, 200)], along: P(500, 0, 0), circle: { centre: P(0, 0, 100), radius: 100 } }))).toBe(LYING_CYLINDER);
   });
 
   it("calls a slanted push, or an outline not level, tilted", () => {
@@ -168,5 +206,73 @@ describe("prismFromEvidence: from faces, every one checked", () => {
     const inner: Q[] = [[200, 200], [200, 400], [400, 400], [400, 200]];
     const list = [...prismFaces(outer, 0, 100), ...prismFaces(inner, 0, 100).map((f) => [...f].reverse())];
     expect(prismFromEvidence(faces(list))).toBeNull();
+  });
+});
+
+describe("prismFromEvidence: a right prism lying level, from faces", () => {
+  /** The faces of the prism of `section` (across, up; counter-clockwise) pushed level from `o` along the turn `deg` for `length`. */
+  function lyingFaces(section: readonly Q[], o: ImportPoint, deg: number, length: number): ImportPoint[][] {
+    const a = (deg * Math.PI) / 180, d = P(Math.cos(a), Math.sin(a), 0), e = P(-Math.sin(a), Math.cos(a), 0);
+    // Upright in (across, up, along), then laid down: a right-handed frame, so faces stay turned out.
+    return prismFaces(section, 0, length).map((f) => f.map((p) => P(o.x + e.x * p.x + d.x * p.z, o.y + e.y * p.x + d.y * p.z, o.z + p.y)));
+  }
+  const corners = (section: readonly Q[], o: ImportPoint, deg: number, length: number) => sorted(lyingFaces(section, o, deg, length).flat().filter((p, i, all) => all.findIndex((q) => q.x === p.x && q.y === p.y && q.z === p.z) === i).map((p) => P(Math.round(p.x * 1e4) / 1e4 + 0, Math.round(p.y * 1e4) / 1e4 + 0, Math.round(p.z * 1e4) / 1e4 + 0)));
+  /** A sleeper's cross-section: a trapezoid, its top and bottom level. */
+  const SLEEPER: Q[] = [[-130, 0], [130, 0], [110, 180], [-110, 180]];
+
+  it.each([0, 30, 135, 271.5])("reads an L lying along the turn %s far from the origin, its corners where the file has them", (deg) => {
+    const o = P(3e6, -2e6, 450);
+    const found = prism(faces(lyingFaces(L, o, deg, 2400)), deg);
+    expect(found.lying).toBe(true);
+    expect(found.height).toBeCloseTo(2400, 6);
+    expect(found.rotationDeg).toBeCloseTo(((deg % 360) + 360) % 360, 9);
+    expect(lyingCorners(found)).toEqual(corners(L, o, deg, 2400));
+  });
+
+  it("runs the part's x the way nearer the file's turn, the same shape either way", () => {
+    const o = P(0, 0, 0);
+    const ahead = prism(faces(lyingFaces(SLEEPER, o, 30, 2600)), 20);
+    const back = prism(faces(lyingFaces(SLEEPER, o, 30, 2600)), 200);
+    expect([ahead.rotationDeg, back.rotationDeg].map((r) => Math.round(r))).toEqual([30, 210]);
+    expect(lyingCorners(ahead)).toEqual(lyingCorners(back));
+    // The cross-section is symmetric across: both runs store the same outline.
+    expect(sorted(ahead.shape.kind === "extrusion" ? ahead.shape.profile.map((q) => P(q.x, q.y, 0)) : [])).toEqual(sorted(back.shape.kind === "extrusion" ? back.shape.profile.map((q) => P(q.x, q.y, 0)) : []));
+  });
+
+  it("reads its two ends to the file's stated precision, as an upright prism reads its bottom and top", () => {
+    // One corner of the far end two thousandths of a millimetre short of it.
+    const list = lyingFaces(SLEEPER, P(0, 0, 0), 0, 2600);
+    const off = list.map((f) => f.map((p) => (p.x === 2600 && p.y === 130 && p.z === 0 ? P(2600 - 0.002, p.y, p.z) : p)));
+    expect(off.flat().some((p) => p.x === 2600 - 0.002)).toBe(true);
+    const at = (precisionMm?: number): ImportGeometry => ({ extrusions: [], bounds: null, unread: "a mesh", boxEvidence: { faces: off, ...(precisionMm !== undefined ? { precisionMm } : {}) } });
+    expect(prismFromEvidence(at(), 0)).toBeNull();
+    const found = prism(at(0.01), 0);
+    expect(found.lying).toBe(true);
+    expect(found.height).toBeCloseTo(2600, 2);
+    // Trusted only to a hundredth of a millimetre, whatever the file states, as standing up.
+    const far = off.map((f) => f.map((p) => (p.x === 2600 - 0.002 ? P(2600 - 0.02, p.y, p.z) : p)));
+    expect(prismFromEvidence({ extrusions: [], bounds: null, unread: "a mesh", boxEvidence: { faces: far, precisionMm: 1000 } }, 0)).toBeNull();
+  });
+
+  it("reads a sleeper, whose corners are at only two heights, as lying, not upright", () => {
+    const found = prism(faces(lyingFaces(SLEEPER, P(0, 0, 0), 90, 2600)), 90);
+    expect(found.lying).toBe(true);
+    expect(lyingCorners(found)).toEqual(corners(SLEEPER, P(0, 0, 0), 90, 2600));
+  });
+
+  it("reads it from triangles", () => {
+    const list = lyingFaces(L, P(0, 0, 0), 45, 1000).flatMap((f) => (f.length === 4 ? [[f[0]!, f[1]!, f[2]!], [f[0]!, f[2]!, f[3]!]] : [f]));
+    expect(prism(faces(list), 45).lying).toBe(true);
+  });
+
+  it.each<[string, (list: ImportPoint[][]) => ImportPoint[][]]>([
+    ["an end is missing", (list) => [list[0]!, ...list.slice(2)]],
+    ["a side is missing", (list) => list.slice(0, -1)],
+    ["a side is turned inward", (list) => list.map((f, i) => (i === 3 ? [...f].reverse() : f))],
+    ["a face is there twice", (list) => [...list, list[2]!]],
+    ["one end is cut at a slant (a mitre)", (list) => list.map((f) => f.map((p) => (p.x > 500 ? P(p.x + p.z * 0.1, p.y, p.z) : p)))],
+    ["one corner is a hundredth of a millimetre out", (list) => list.map((f) => f.map((p) => (p.x === 1000 && p.y === 0 && p.z === 500 ? P(p.x, p.y, 500.01) : p)))],
+  ])("gives nothing when %s", (_what, change) => {
+    expect(prismFromEvidence(faces(change(lyingFaces(L, P(0, 0, 0), 0, 1000))))).toBeNull();
   });
 });

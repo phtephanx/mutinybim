@@ -47,6 +47,16 @@ export function preferredEntries(entries: readonly CatalogEntry[]): readonly Cat
   return entries.filter(e => e.inModel || !!e.library || !replaced.has(e.typeId))
 }
 
+/**
+ * Group preferred (sourced) entries by default, falling back to the full
+ * catalog when an explicit search query matches only replaced starters.
+ */
+export function groupPreferredParts(entries: readonly CatalogEntry[], filter: string): readonly PartCategoryGroup[] {
+  const preferred = groupParts(preferredEntries(entries), filter)
+  if (preferred.length > 0 || filter.trim() === '') return preferred
+  return groupParts(entries, filter)
+}
+
 function matches(entry: CatalogEntry, words: readonly string[]): boolean {
   if (words.length === 0) return true
   const { definition: d } = entry

@@ -1,5 +1,5 @@
 import type { ServiceAdapterId } from "../services/types";
-import type { ElementId, ModelElementBase } from "../types";
+import type { ElementId, ImportProvenance, ModelElementBase } from "../types";
 
 /**
  * Served-from links: who is fed from what, independent of anything drawn.
@@ -90,7 +90,7 @@ export interface ServiceLink extends ModelElementBase {
    */
   readonly design?: Readonly<Record<string, unknown>>;
   /** Set on a link that came in from a linked model (import/): the file's id for it and the linked model version, as on the parts it joins. */
-  readonly provenance?: { readonly ifcGlobalId?: string; readonly source?: string };
+  readonly provenance?: ImportProvenance;
 }
 
 /*

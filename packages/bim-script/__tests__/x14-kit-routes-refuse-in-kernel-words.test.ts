@@ -24,7 +24,8 @@ function recorder(m: ModelState): { ctx: ScriptContext; sent: Command[] } {
   const ctx: ScriptContext = {
     kind: "route",
     partTravelContact: () => { throw new Error("Unexpected travel query in routing test"); },
-    model: { get: (id) => { const e = slice.elements[id]; if (!e) throw new Error(id); return e; }, find: (id) => slice.elements[id], ofKind: () => [], levels: () => Object.values(slice.elements).filter((e) => e.kind === "level"), selection: () => [], partTypes: () => [], libraryPart: () => undefined, linkedModels: () => [], linkedWalls: () => [], linkedOpenings: () => [], linkedSpaces: () => [], linkedElements: () => [], snapToLinkedWall: () => null, revision: slice.revision },
+    history: { begin: jest.fn(), commit: jest.fn(), undo: jest.fn() },
+    model: { get: (id) => { const e = slice.elements[id]; if (!e) throw new Error(id); return e; }, find: (id) => slice.elements[id], ofKind: () => [], levels: () => Object.values(slice.elements).filter((e) => e.kind === "level"), selection: () => [], partTypes: () => [], libraryPart: () => undefined, linkedModels: () => [], linkedPointSamples: () => [], linkedWalls: () => [], linkedOpenings: () => [], linkedSpaces: () => [], linkedElements: () => [], snapToLinkedWall: () => null, revision: slice.revision },
     id: (p) => `${p ?? "x"}-1`,
     random: () => 0.5,
     edit: (c) => void sent.push(c as Command),

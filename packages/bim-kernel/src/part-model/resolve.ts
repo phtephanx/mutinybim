@@ -14,6 +14,29 @@ export { allPlanes, boundsOf, DEFAULT_CIRCULAR_SEGMENTS, inFrame, planeFrame, pl
  * TypeScript: commands validate with it without loading the geometry engine.
  */
 
+/**
+ * A repeat has no finish of its own. The resolver appends "~..." to the source id for
+ * every pattern and mirror (including nested repeats). Authored ids cannot contain "~".
+ * Both the solid engine's steps and the stand-in boxes use these same resolved ids.
+ */
+export function featureMaterials(model: AnyPartModel) {
+  const byId = new Map<string, string>();
+  const finishes = new Set<string | undefined>();
+  for (const feature of model.features) {
+    if (!("operation" in feature) || feature.operation !== "join") continue;
+    const material = feature.material?.trim() || undefined;
+    if (material) byId.set(feature.id, material);
+    finishes.add(material);
+  }
+  return {
+    finishes,
+    forId(id: string): string | undefined {
+      const copy = id.indexOf("~");
+      return byId.get(copy < 0 ? id : id.slice(0, copy));
+    },
+  };
+}
+
 export function featureShows(feature: PartFeature, detail: DetailLevel): boolean {
   return !feature.visibility || feature.visibility.includes(detail);
 }

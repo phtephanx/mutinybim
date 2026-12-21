@@ -11,7 +11,7 @@ import {
   elementsOfKind,
   isBuildingStoryLevel,
   lengthText,
-  materialOf,
+  materialIn,
   notClosedWords,
   resolveElementMaterial,
   selfIntersects,
@@ -677,7 +677,7 @@ export const envelopeRules: readonly RuleDef[] = [
         const hasNumericThermal = findPositiveNumber(elements, el, OPAQUE_THERMAL_KEYS) !== null;
         const matIdVal = elementTypeValue(elements, el, MATERIAL_ID_KEY);
         const matId = typeof matIdVal === "string" && matIdVal.trim().length > 0 ? matIdVal.trim() : null;
-        const mat = matId ? materialOf(matId) : null;
+        const mat = matId ? materialIn(elements, matId) : null;
         const hasMatConductivity = typeof mat?.thermalConductivityWPerMK === "number" && mat.thermalConductivityWPerMK > 0;
 
         if (hasLayerSet) {

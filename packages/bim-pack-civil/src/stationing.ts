@@ -1,3 +1,4 @@
+import type { UnitSystem } from "@permitzip/bim-kernel";
 import { qty, to, type Quantity } from "@permitzip/bim-units";
 import { pathLength, pointAtStation, profileElevationAt, stationOfPoint, type PathPlacement } from "@permitzip/bim-pack/runtime";
 
@@ -15,6 +16,13 @@ const mm = (q: Quantity<"length">): number => to(q, "mm");
 const len = (valueMm: number): Quantity<"length"> => qty("length", valueMm, "mm");
 
 export type StationStyle = "us_feet" | "metric";
+
+/** The same station and unit label in findings and on the plan. */
+export function civilStationText(stationMm: number, units: UnitSystem): string {
+  const metric = units === "metric";
+  const station = formatStation(len(stationMm), metric ? "metric" : "us_feet");
+  return `STA ${station} ${metric ? "m" : "ft"}`;
+}
 
 /** `10+00.00` for 1,000 ft, `-0+12.50` for −12.5 ft, `1+250.000` for 1,250 m. Rounds first, so 99.996 ft is `1+00.00`, never `0+100.00`. */
 export function formatStation(station: Quantity<"length">, style: StationStyle = "us_feet"): string {

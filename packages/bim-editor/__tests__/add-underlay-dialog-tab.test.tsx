@@ -2,7 +2,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ACadVersion, BlockRecord, CadDocument, DxfWriter, Insert } from '@node-projects/acad-ts'
 import { createHash } from 'node:crypto'
-import { parseCadFile } from '@permitzip/bim-cad'
+import { parseCadFile, parseVectorPdf } from '@permitzip/bim-cad'
+import { GlobalWorkerOptions } from 'pdfjs-dist'
 import { DEFAULT_SETTINGS, asRevision, executeCommand, type ModelState } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { EditorHostProvider } from '../src/host'
@@ -13,7 +14,14 @@ import { AddUnderlayDialog } from '../src/editor/spaces/AddUnderlayDialog'
 
 // This suite checks the editor-to-reader-to-command handoff. Real DXF
 // decoding and persistence are covered in the CAD package's native tests.
+jest.mock('../src/assets/pdf-worker', () => ({ PDF_WORKER_SRC: '/pdf.worker.min.mjs' }))
+jest.mock('pdfjs-dist', () => ({ GlobalWorkerOptions: { workerSrc: '' } }))
 jest.mock('@permitzip/bim-cad', () => ({
+  parseVectorPdf: jest.fn(async () => ({
+    page: 2, pageCount: 2,
+    vectors: { layers: [{ name: '0' }], segments: [[0, 0, 10, 0, 0]], bounds: { minX: 0, minY: 0, maxX: 10, maxY: 0 } },
+    warnings: [],
+  })),
   parseCadFile: jest.fn(() => ({
     format: 'dxf',
     vectors: { layers: [{ name: '0' }], segments: [[0, 0, 10, 0, 0]], bounds: { minX: 0, minY: 0, maxX: 10, maxY: 0 } },
@@ -83,6 +91,25 @@ describe('Add underlay picker tab', () => {
     expect(screen.getByTestId('cad-host-plane').textContent).toContain('Level L1')
     rerender(ui(modelWithLevels(['L2'])))
     expect(screen.getByTestId('cad-host-plane').textContent).toContain('Level L2')
+  })
+
+  it('sets the PDF worker on first use and places the chosen page', async () => {
+    const submit = jest.fn(() => null)
+    render(ui(modelWithLevels(['L1']), submit))
+    fireEvent.mouseDown(screen.getByTestId('underlay-tab-local'))
+    fireEvent.click(screen.getByTestId('underlay-tab-local'))
+    fireEvent.change(screen.getByLabelText('PDF page'), { target: { value: '2' } })
+    const bytes = Uint8Array.of(1, 2, 3)
+    fireEvent.change(screen.getByTestId('cad-file-input'), {
+      target: { files: [{ name: 'Floor.pdf', arrayBuffer: async () => bytes.buffer }] },
+    })
+    await screen.findByText('Page 2 of 2')
+    expect(GlobalWorkerOptions.workerSrc).toBe('/pdf.worker.min.mjs')
+    expect(parseVectorPdf).toHaveBeenCalledWith(bytes, { page: 2 })
+    fireEvent.click(screen.getByTestId('add-underlay-link-cad'))
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'place_underlay', source: expect.objectContaining({ format: 'pdf', page: 2 }),
+    }), expect.any(String))
   })
 
   it('binds original DXF bytes, not the filename or normalized linework, to the native placement', async () => {

@@ -4,7 +4,7 @@ import { canonicalBytes, payloadDigest, siteOf, utf8Bytes, type ModelState } fro
 import { measure, measureIn, type Kind, type UnitFor } from "@permitzip/bim-units";
 import { compileModelToEpJson, type EpJsonCompileResult } from "../epjson/compiler";
 import { validateEpJsonDocument } from "../epjson/schema-check";
-import { resolveSpaceInternalLoads, type LoadAssumptionSource } from "../internal-loads";
+import { resolveSpaceDesignOutdoorAir, resolveSpaceInternalLoads, type DesignOutdoorAirSource, type LoadAssumptionSource } from "../internal-loads";
 
 export interface ThermalDesignDayBasis {
   readonly schema: "thermal-design-day-basis/1";
@@ -29,7 +29,8 @@ export interface ThermalDesignDayBasis {
     readonly equipment: ThermalEvidenceQuantity<"power_real", "W">;
     readonly infiltration: ThermalEvidenceQuantity<"air_change_rate", "ACH">;
     readonly outdoorAir: ThermalEvidenceQuantity<"flow_air", "m3/s">;
-    readonly sources: Readonly<Record<"occupants" | "lighting" | "equipment" | "infiltration" | "outdoorAir", LoadAssumptionSource>>;
+    /** `outdoorAir` is `"ventilation_calc"` when the governing ventilation result (Voz) set the figure. */
+    readonly sources: Readonly<Record<"occupants" | "lighting" | "equipment" | "infiltration", LoadAssumptionSource>> & { readonly outdoorAir: DesignOutdoorAirSource };
   }[];
   readonly missingFacts: readonly { readonly fact: string; readonly spaceId?: string }[];
   readonly compileWarnings: readonly string[];
@@ -75,16 +76,20 @@ export function thermalDesignDayBasis(
       continue;
     }
     const loads = resolveSpaceInternalLoads(model, space, boundary.floorAreaM2, {
+      infiltrationAch: compiled.infiltrationAch,
       hasExteriorExposure: boundary.surfaces.some((surface) => surface.adjacency.kind === "outside"),
     });
-    for (const [field, source] of Object.entries(loads.sources)) {
+    // The outdoor air the compiler wrote for this zone: the governing ventilation result when there is one.
+    const outdoorAir = compiled.designOutdoorAir.get(spaceId) ?? resolveSpaceDesignOutdoorAir(model, spaceId, loads);
+    const sources = { ...loads.sources, outdoorAir: outdoorAir.source };
+    for (const [field, source] of Object.entries(sources)) {
       if (source === "ashrae_default") missingFacts.push({ fact: field, spaceId });
     }
     zones.push({
       spaceId, floorArea: reading("area", boundary.floorAreaM2, "m2"), occupants: reading("count", loads.occupants, "ea"),
       lighting: reading("power_real", loads.lightingW, "W"), equipment: reading("power_real", loads.equipmentW, "W"),
-      infiltration: reading("air_change_rate", loads.infiltrationAch, "ACH"), outdoorAir: reading("flow_air", loads.totalOutdoorAirM3PerS, "m3/s"),
-      sources: loads.sources,
+      infiltration: reading("air_change_rate", loads.infiltrationAch, "ACH"), outdoorAir: reading("flow_air", outdoorAir.m3PerS, "m3/s"),
+      sources,
     });
   }
   if (expectedZones.length === 0) missingFacts.push({ fact: "thermal_zones" });

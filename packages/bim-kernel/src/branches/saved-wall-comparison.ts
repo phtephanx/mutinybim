@@ -4,6 +4,7 @@ import { wallLength } from "../model";
 import { SITE_ID, SITE_LINEAR_UNITS, siteMapConversion, type SiteLinearUnit } from "../site";
 import type { BimElement, Vec2 } from "../types";
 import type { SavedVersion } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 export interface SavedWallComparisonSpec {
   readonly modelId: string;
@@ -96,7 +97,7 @@ export function savedWallComparisonInputProblem(spec: SavedWallComparisonSpec): 
   if (!hasText(spec.modelId) || !hasText(spec.referenceVersionId) || !hasText(spec.observedVersionId) || spec.referenceVersionId === spec.observedVersionId) {
     return savedWallComparisonUnavailable(spec, "scope", "Choose two different named saved versions of one exact model.");
   }
-  if (spec.wallIds.length < 1 || spec.wallIds.length > MAX_WALLS || spec.wallIds.some((id) => !hasText(id) || id.length > 200)) {
+  if (spec.wallIds.length < 1 || spec.wallIds.length > MAX_WALLS || spec.wallIds.some((id) => !hasText(id) || id.length > ELEMENT_ID_MAX_LENGTH)) {
     return savedWallComparisonUnavailable(spec, "scope", `Name 1 to ${MAX_WALLS} native wall IDs to compare.`);
   }
   if (spec.tolerance?.kind !== "length" || !Number.isFinite(spec.tolerance.value) || spec.tolerance.value < 0 ||

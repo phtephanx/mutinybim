@@ -26,6 +26,11 @@ import { CIVIL_CLASS, CIVIL_RCP, CIVIL_RUNOFF, CIVIL_STORM_ADAPTER, CIVIL_STORM_
 const byClassId = (kind: ElementKind, id: CivilClassId) => ({ elementKinds: [kind], where: [{ path: "classId", op: "equals" as const, value: id }] });
 
 export const CIVIL_CLASSES: readonly PackClass[] = [
+  // Explicit site prisms. These object types are user-defined descriptions,
+  // not new IFC enumerators or inferred from a face's appearance.
+  { id: CIVIL_CLASS.waterBody, label: "Water bodies", discipline: "civil", ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "WATER_BODY", exportOnly: true }, recognize: byClassId("slab", CIVIL_CLASS.waterBody) },
+  { id: CIVIL_CLASS.siteSurface, label: "Site surfaces", discipline: "civil", ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "SITE_SURFACE", exportOnly: true }, recognize: byClassId("slab", CIVIL_CLASS.siteSurface) },
+  { id: CIVIL_CLASS.basinBase, label: "Basin bases", discipline: "civil", ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "BASIN_BASE", exportOnly: true }, recognize: byClassId("slab", CIVIL_CLASS.basinBase) },
   { id: CIVIL_CLASS.stormInlet, label: "Storm inlet", discipline: "civil", ifc: { entity: "IfcWasteTerminal", predefinedType: "GULLYSUMP" }, recognize: byClassId("part", CIVIL_CLASS.stormInlet), description: "A grate or curb inlet that takes surface runoff into the storm network" },
   { id: CIVIL_CLASS.manhole, label: "Manhole", discipline: "civil", ifc: { entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE" }, recognize: byClassId("part", CIVIL_CLASS.manhole), description: "A structure where storm pipes join, with a rim and an invert" },
   { id: CIVIL_CLASS.outfall, label: "Outfall", discipline: "civil", ifc: { entity: "IfcDistributionChamberElement", predefinedType: "USERDEFINED", objectType: "OUTFALL" }, recognize: byClassId("part", CIVIL_CLASS.outfall), description: "Where the storm network discharges, at a fixed invert" },

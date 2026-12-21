@@ -323,6 +323,7 @@ describe('AssetLibraryPanel', () => {
     // Tab 3: Layer Assemblies — verify proportional layer bar, total thickness mm, and ISO 6946 R-value / U-value.
     activateTab('asset-library-tab-assemblies')
     const expectedThermal = withPackSet(packSet, () => assemblyThermalSummary(ARCH_WALL_ASSEMBLY))
+    expect(expectedThermal.complete).toBe(true)
     expect(screen.getByTestId(`assembly-card-${ARCH_WALL_ASSEMBLY.id}`)).toBeInTheDocument()
     expect(screen.getByTestId(`assembly-layer-bar-${ARCH_WALL_ASSEMBLY.id}`)).toBeInTheDocument()
     for (let i = 0; i < ARCH_WALL_ASSEMBLY.layers.length; i++) {
@@ -330,10 +331,10 @@ describe('AssetLibraryPanel', () => {
     }
     expect(screen.getByTestId(`assembly-thickness-${ARCH_WALL_ASSEMBLY.id}`)).toHaveTextContent('178 mm')
     expect(screen.getByTestId(`assembly-thermal-${ARCH_WALL_ASSEMBLY.id}`)).toHaveTextContent(
-      `R-${expectedThermal.rImperial.toFixed(1)}`,
+      `R-${expectedThermal.rImperial!.toFixed(1)}`,
     )
     expect(screen.getByTestId(`assembly-thermal-${ARCH_WALL_ASSEMBLY.id}`)).toHaveTextContent(
-      `U ${expectedThermal.uValueWPerM2K.toFixed(2)} W/m²·K`,
+      `U ${expectedThermal.uValueWPerM2K!.toFixed(2)} W/m²·K`,
     )
   })
 

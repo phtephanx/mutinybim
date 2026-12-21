@@ -209,14 +209,26 @@ export interface LibraryNodeRequestOptions {
   readonly basePath?: string;
 }
 
-export interface LibraryAssetStoreOptions {
-  readonly store: ObjectStore;
-  readonly repo: LibraryAssetRepository;
+/** A durable repository can require one transaction for usage and blob publication. */
+export type LibraryCatalog = Omit<LibraryAssetRepository, "blobUsage" | "saveBlob">;
+export interface LibraryBlobClaims {
+  claimBlob(user: string, blob: StoredLibraryBlob, put: () => Promise<void>): Promise<boolean>;
+  ownsBlob(user: string, hash: string): Promise<boolean>;
+}
+export interface LibraryBlobStore {
+  get: ObjectStore["get"];
+  put(key: string, bytes: Uint8Array, options: { contentType: string; ifAbsent: true }): ReturnType<ObjectStore["put"]>;
+}
+export type LibraryAssetStoreOptions = {
+  readonly store: ObjectStore | { readonly blobs: LibraryBlobStore };
   readonly publicBlobUrlPrefix?: string;
   readonly blobLimits?: { readonly account: number; readonly total: number };
   /** Additional check for a volume shared with other services. */
   readonly hasSpace?: (bytes: number) => Promise<boolean>;
-}
+} & (
+  | { readonly repo: LibraryAssetRepository; readonly claims?: undefined }
+  | { readonly repo: LibraryCatalog; readonly claims: LibraryBlobClaims }
+);
 
 export interface LibraryAssetStore {
   uploadBlob(input: LibraryBlobUploadInput): Promise<LibraryBlobUploadResult>;
@@ -473,6 +485,8 @@ export function toMaterialDef(material: StoredLibraryMaterial): MaterialDef {
     ...(num("specificHeatJPerKgK") !== undefined ? { specificHeatJPerKgK: num("specificHeatJPerKgK") } : {}),
     ...(num("shgc") !== undefined ? { shgc: num("shgc") } : {}),
     ...(num("reflectance") !== undefined ? { reflectance: num("reflectance") } : {}),
+    ...(num("solarReflectance") !== undefined ? { solarReflectance: num("solarReflectance") } : {}),
+    ...(num("thermalEmittance") !== undefined ? { thermalEmittance: num("thermalEmittance") } : {}),
     ...(num("visibleTransmittance") !== undefined ? { visibleTransmittance: num("visibleTransmittance") } : {}),
     ...(num("clearcoat") !== undefined ? { clearcoat: num("clearcoat") } : {}),
     ...(num("clearcoatRoughness") !== undefined ? { clearcoatRoughness: num("clearcoatRoughness") } : {}),
@@ -523,7 +537,7 @@ function matchesViewer(
   return viewer.userId != null && item.ownerUserId === viewer.userId;
 }
 
-function filterVisualAssets(
+export function filterVisualAssets(
   items: Iterable<StoredLibraryVisualAsset>,
   filter?: LibraryVisualAssetFilter,
 ): readonly StoredLibraryVisualAsset[] {
@@ -555,7 +569,7 @@ function filterVisualAssets(
   return out;
 }
 
-function filterMaterials(
+export function filterMaterials(
   items: Iterable<StoredLibraryMaterial>,
   filter?: LibraryMaterialFilter,
 ): readonly StoredLibraryMaterial[] {
@@ -944,7 +958,7 @@ function parseLimitParam(raw: string | null): number | undefined {
  */
 export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): LibraryAssetStore {
   const blobFolderKey = valueOrThrow(parseObjectKey(BLOB_FOLDER_PREFIX));
-  const blobStore = scopedObjectStore(opts.store, blobFolderKey);
+  const blobStore: LibraryBlobStore = "blobs" in opts.store ? opts.store.blobs : scopedObjectStore(opts.store, blobFolderKey);
   const blobUrlPrefix = (opts.publicBlobUrlPrefix ?? "/api/library/blobs").replace(/\/+$/, "");
 
   const urlForStorageKey = (storageKey: string): string => {
@@ -978,6 +992,18 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
     const relativeKey = `${sha256}.${ext}`;
     const storageKey = `${BLOB_FOLDER_PREFIX}/${relativeKey}`;
 
+    if (opts.claims) {
+      const uploadedBy = input.uploadedBy;
+      if (!uploadedBy) throw new LibraryValidationError("Sign in to upload.", 403);
+      const blob = { sha256, storageKey, uploadedBy, sizeBytes: input.bytes.byteLength,
+        createdAt: new Date().toISOString(), contentType: validation.normalizedContentType };
+      const accepted = await opts.claims.claimBlob(uploadedBy, blob, async () => {
+        valueOrThrow(await blobStore.put(relativeKey, input.bytes, { contentType: blob.contentType, ifAbsent: true }));
+      });
+      if (!accepted) throw new LibraryValidationError("Not enough space or this upload is still pending.", 409);
+      // Never return another uploader's identity, timestamp or deduplication status.
+      return { blob, url: urlForStorageKey(storageKey), deduplicated: false };
+    }
     const existing = await opts.repo.getBlob(sha256);
     if (existing) {
       return {
@@ -1128,6 +1154,9 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       throw new LibraryValidationError("blobSha256 must be a 64-character lowercase hex SHA-256 digest.");
     }
 
+    if (blobSha256 && opts.claims && (!input.ownerUserId || !await opts.claims.ownsBlob(input.ownerUserId, blobSha256))) {
+      throw new LibraryValidationError("Blob not found.", 404);
+    }
     let uri = input.uri?.trim() ?? "";
     if (!uri && blobSha256) {
       const blob = await opts.repo.getBlob(blobSha256);
@@ -1352,6 +1381,13 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
           sendJson(res, 400, { error: "Invalid blob key." });
           return true;
         }
+        if (opts.claims) {
+          const hash = SHA256_RE.test(decoded) ? decoded : BLOB_FILENAME_RE.exec(decoded)?.[1];
+          if (!hash || !await opts.claims.ownsBlob(actor, hash)) {
+            sendJson(res, 404, { error: "Blob not found." });
+            return true;
+          }
+        }
         const blob = await readBlob(decoded);
         if (!blob) {
           sendJson(res, 404, { error: "Blob not found." });
@@ -1360,7 +1396,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
         res.writeHead(200, {
           "content-type": blob.contentType,
           "content-length": String(blob.sizeBytes),
-          "cache-control": "public, max-age=31536000, immutable",
+          "cache-control": opts.claims ? "private, no-store" : "public, max-age=31536000, immutable",
           etag: `"${blob.sha256}"`,
           "x-content-type-options": "nosniff",
         });

@@ -14,6 +14,8 @@ import {
   assemblyThermalSummary,
   layerSetThicknessMm,
   materialLayerSetOf,
+  projectMaterialRecordId,
+  type BimElement,
   type Command,
   type ModelState,
   type ParamValue,
@@ -260,8 +262,9 @@ describe('MaterialFinishPanel', () => {
     }
     const expectedTotalMm = Math.round(layerSetThicknessMm(expectedSet))
     const expectedThermal = assemblyThermalSummary(expectedSet)
+    expect(expectedThermal.complete).toBe(true)
     expect(screen.getByTestId('material-layer-thickness')).toHaveTextContent(`${expectedTotalMm} mm`)
-    expect(screen.getByTestId('material-layer-rvalue')).toHaveTextContent(`R-${expectedThermal.rImperial.toFixed(1)}`)
+    expect(screen.getByTestId('material-layer-rvalue')).toHaveTextContent(`R-${expectedThermal.rImperial!.toFixed(1)}`)
   })
 
   it('overrides Exterior and Interior face materials on a wall and Top and Bottom faces on a slab', () => {
@@ -455,5 +458,42 @@ describe('MaterialFinishPanel', () => {
     expect(removeCmd.types[0]?.typeId).toBe(partType.id)
     expect(removeCmd.types[0]?.definition.visualAsset).toBeUndefined()
     expect('visualAsset' in (removeCmd.types[0]?.definition ?? {})).toBe(false)
+  })
+  it('lists a project material, assigns it, and saves it to the person\'s library with its credit and licence', async () => {
+    const record = {
+      id: projectMaterialRecordId('project.white_stucco'),
+      kind: 'service_catalog',
+      version: 1,
+      authoredRev: {},
+      partition: DEFAULT_PARTITION,
+      trade: 'general',
+      entry: { type: 'material', id: 'project.white_stucco', name: 'White stucco', category: 'finish', color: '#f2efe8', pattern: 'concrete', thermalConductivityWPerMK: 0.72, provenance: { author: 'Example designer', license: 'Apache-2.0' } },
+    } as unknown as BimElement
+    const wall = makeWall({ [MATERIAL_ID_KEY]: 'project.white_stucco' })
+    const model = makeModel({ [wall.id]: wall, [record.id]: record })
+    const submit = jest.fn<ReturnType<SubmitCommand>, Parameters<SubmitCommand>>(() => null)
+    const notify = jest.fn()
+    const fetchMock = jest.fn(async () => ({ ok: true, status: 201, json: async () => ({}) }))
+    const realFetch = globalThis.fetch
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    try {
+      render(<MaterialFinishPanel model={model} el={wall} what="wall" submit={submit} editBlocked={null} notify={notify} />)
+      expect(screen.getByTestId('material-swatch-picker')).toHaveTextContent('White stucco')
+      expect(screen.getByTestId('material-project-row')).toHaveTextContent('project.white_stucco · by Example designer · Apache-2.0')
+
+      // The picker lists it after the add-ons' materials.
+      fireEvent.click(screen.getByTestId('material-swatch-trigger'))
+      expect(screen.getByTestId('material-swatch-project.white_stucco')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('material-save-to-library'))
+      await waitFor(() => expect(notify).toHaveBeenCalledWith('Saved White stucco to your library.'))
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, { method: string; body: string }]
+      expect(url).toBe('/api/library/materials')
+      const body = JSON.parse(init.body) as Record<string, unknown>
+      expect(body).toMatchObject({ scope: 'personal', name: 'White stucco', baseColor: '#f2efe8', license: 'Apache-2.0', author: 'Example designer', metadata: { thermalConductivityWPerMK: 0.72 } })
+      expect(init.body).not.toContain('test-model')
+    } finally {
+      globalThis.fetch = realFetch
+    }
   })
 })

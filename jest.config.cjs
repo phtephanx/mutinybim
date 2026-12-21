@@ -1,6 +1,8 @@
 /** Jest for every package and the model server. TypeScript is compiled by esbuild (tools/jest). */
 module.exports = {
   testEnvironment: "jsdom",
+  // Avoid repeated VM global lookups in numeric loops while keeping each test realm's own objects.
+  sandboxInjectedGlobals: ["Math", "Number"],
   testSequencer: "<rootDir>/tools/jest/sequencer.cjs",
   testMatch: ["**/__tests__/**/*.test.[jt]s?(x)", "**/?(*.)+(spec|test).[jt]s?(x)"],
   testPathIgnorePatterns: ["/node_modules/"],

@@ -297,7 +297,7 @@ export function SelectionLocksBar({
                     {isLocked ? <Lock className="size-3 text-warning-600" /> : <Unlock className="size-3 text-muted-foreground/50" />}
                     <span className={isLocked ? 'font-medium' : ''}>{cat.label}</span>
                   </span>
-                  <span className={isLocked ? 'text-[11px] font-medium text-warning-600' : 'text-[11px] text-muted-foreground'}>
+                  <span className={isLocked ? 'text-[11px] font-medium text-warning-700 dark:text-warning-400' : 'text-[11px] text-muted-foreground'}>
                     {isLocked ? 'Locked' : 'Unlocked'}
                   </span>
                 </DropdownMenuItem>

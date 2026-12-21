@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { Switch } from '@permitzip/bim-ui'
 import { Camera, CircleAlert, Clapperboard, Download, Music, Play, Plus, Square, X } from 'lucide-react'
 import {
   STILL_RESOLUTION_PRESETS,
@@ -48,7 +49,7 @@ export interface RenderExportSavedViewItem {
 export type RenderStillRequest = Pick<
   StillRenderSpec,
   'width' | 'height' | 'format' | 'samples' | 'backendId' | 'quality' | 'filename'
->
+> & { readonly saveToModel?: boolean }
 
 /** Live progressive convergence readout for an in-flight still render. */
 export interface RenderStillProgressInfo {
@@ -60,6 +61,7 @@ export interface RenderStillProgressInfo {
 /** Flythrough recording/export request emitted when the user exports a camera path. */
 export interface RenderFlythroughRequest {
   readonly path: CameraPath
+  readonly saveToModel?: boolean
   readonly mode: 'auto' | 'video' | 'frames'
 }
 
@@ -106,6 +108,7 @@ export interface RenderExportDialogProps {
   /** Default filename stem (with or without extension) for still captures. */
   readonly defaultFilename?: string
   /** Trigger a high-resolution still render and download. */
+  readonly canSaveRender?: boolean
   readonly onRenderStill?: (request: RenderStillRequest) => void | Promise<void>
   /** Cancel an in-progress still render. */
   readonly onCancelStill?: () => void
@@ -283,6 +286,7 @@ export function RenderExportDialog({
   savedViews = EMPTY_VIEWS,
   cameraPaths = EMPTY_PATHS,
   defaultFilename,
+  canSaveRender,
   onRenderStill,
   onCancelStill,
   renderingStill = false,
@@ -353,6 +357,8 @@ export function RenderExportDialog({
     ? clampPercent(flythroughProgress.frame, flythroughProgress.totalFrames)
     : 0
 
+  const [saveStill, setSaveStill] = useState(false)
+  const [saveVideo, setSaveVideo] = useState(false)
   const effectiveStillError = stillError ?? localStillError
   const effectiveFlythroughError = flythroughError ?? localFlythroughError
 
@@ -366,6 +372,7 @@ export function RenderExportDialog({
       samples: activeQuality.samples,
       backendId: activeQuality.backendId,
       quality: DEFAULT_STILL_QUALITY,
+      ...(canSaveRender && saveStill && { saveToModel: true }),
       filename: buildStillFilename(defaultFilename, format),
     }
     void Promise.resolve(onRenderStill(request)).catch((err: unknown) => {
@@ -409,6 +416,7 @@ export function RenderExportDialog({
     const request: RenderFlythroughRequest = {
       path: selectedPath,
       mode: flythroughMode,
+      ...(canSaveRender && saveVideo && flythroughMode !== 'frames' && { saveToModel: true }),
     }
     void Promise.resolve(onExportFlythrough(request)).catch((err: unknown) => {
       setLocalFlythroughError(errorMessageOf(err, 'Flythrough export failed.'))
@@ -634,6 +642,7 @@ export function RenderExportDialog({
 
             <Separator />
 
+            {canSaveRender && <label className="flex items-center gap-2 text-sm"><Switch disabled={renderingStill} checked={saveStill} onCheckedChange={setSaveStill} />Save to model files</label>}
             <div className="flex items-center justify-end gap-2">
               <Button
                 type="button"
@@ -648,7 +657,7 @@ export function RenderExportDialog({
                 ) : (
                   <Download data-icon="inline-start" />
                 )}
-                {renderingStill ? 'Rendering…' : 'Render & Download Still'}
+                {renderingStill ? 'Rendering…' : canSaveRender && saveStill ? 'Render & Save Still' : 'Render & Download Still'}
               </Button>
             </div>
           </TabsContent>
@@ -894,6 +903,7 @@ export function RenderExportDialog({
 
             <Separator />
 
+            {canSaveRender && flythroughMode !== 'frames' && <label className="flex items-center gap-2 text-sm"><Switch disabled={exportingFlythrough} checked={saveVideo} onCheckedChange={setSaveVideo} />Save to model files</label>}
             <div className="flex items-center justify-between gap-2">
               <Button
                 type="button"

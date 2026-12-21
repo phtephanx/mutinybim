@@ -116,7 +116,7 @@ function saveEntry(model: ModelState, command: { readonly entry: CatalogEntry; r
     delete working[oldId];
     removedIds.push(oldId);
     for (const use of usesOf(model.elements, row, command.replaces)) {
-      const renamed = row.references?.rename(reader.get(use.id), name);
+      const renamed = row.references?.rename(reader.get(use.id), name, catalogKey(command.replaces));
       if (!renamed) continue;
       working[use.id] = renamed.element;
       if (renamed.authored) authored.push({ elementId: use.id, field: renamed.authored.field, value: renamed.authored.value });

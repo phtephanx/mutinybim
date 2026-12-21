@@ -111,7 +111,6 @@ const VIEW_PLAN_SYMBOL: ReadonlySet<ViewCategory> = new Set<ViewCategory>(["air_
 export const CLASS_VIEW_CATEGORY: Readonly<Record<ClassId, ViewCategory>> = {
   "mep.mechanical_equipment": "equipment",
   "mep.plumbing_fixture": "equipment",
-  "gen.generic_model": "equipment",
   "mep.air_terminal": "air_terminal",
   "mep.duct_accessory": "duct_fitting",
   "mep.pipe_accessory": "pipe",
@@ -129,15 +128,16 @@ export const CLASS_VIEW_CATEGORY: Readonly<Record<ClassId, ViewCategory>> = {
 /** Plan symbols by class: plumbing fixtures draw a fixture symbol, not their body cut. */
 const CLASS_PLAN_SYMBOL: ReadonlySet<ClassId> = new Set<ClassId>(["mep.plumbing_fixture"]);
 
-/** The view category a part draws under, by its type's category (the registry's view of the old fixed map). Everything else is Equipment. */
-export function viewCategoryOfPartCategory(category: PartCategory): ViewCategory {
-  return CLASS_VIEW_CATEGORY[PART_CATEGORY_CLASSES[category]] ?? "equipment";
+/** The fixed view category a part draws under, by its type category; generic/unknown models use their class category instead. */
+export function viewCategoryOfPartCategory(category: PartCategory): ViewCategory | null {
+  const classId = PART_CATEGORY_CLASSES[category];
+  return classId === undefined || classId === "gen.generic_model" ? null : CLASS_VIEW_CATEGORY[classId] ?? "equipment";
 }
 
 /** True for repetitive wall/ceiling plan-symbol device categories (excluding air terminals) whose per-instance auto-marks can be suppressed via `hideDeviceMarks`. */
 export function isRepetitiveDevicePartCategory(category: PartCategory): boolean {
   const vc = viewCategoryOfPartCategory(category);
-  return vc !== "air_terminal" && VIEW_PLAN_SYMBOL.has(vc);
+  return vc !== null && vc !== "air_terminal" && VIEW_PLAN_SYMBOL.has(vc);
 }
 
 const DRAFTING_LABELS: Readonly<Record<DraftingCategory, string>> = {

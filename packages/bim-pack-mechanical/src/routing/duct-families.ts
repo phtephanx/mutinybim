@@ -70,7 +70,7 @@ export const DUCT_FITTING_FAMILIES: readonly FittingFamily[] = [
     params: [],
     geometry: "mitred_elbow",
     loss: "mitred_elbow",
-    description: "Sharp throat and heel. Highest loss of the elbows; use where space forces it.",
+    description: "Sharp throat and heel. A 90° turn can have high pressure loss. Check the selected fitting and angle.",
   },
   {
     id: "duct.elbow.mitred_vanes",
@@ -113,7 +113,7 @@ export const DUCT_FITTING_FAMILIES: readonly FittingFamily[] = [
     params: [{ key: "flat", label: "Flat side", kind: "choice", options: ["top", "bottom", "left", "right"], default: "top" }, wallAngle],
     geometry: "transition",
     loss: "transition",
-    description: "One side stays flat (flat top keeps the top of duct level under structure); the opposite side takes the whole change.",
+    description: "One side stays flat (flat top keeps the top of duct level under structure); the opposite side takes the whole change, so the small end sits off the large end's centreline by half the change and the duct joined there runs on that shifted centreline. Left and right are read looking from the duct that stays to the duct that moves.",
   },
   {
     id: "duct.transition.rect_round",
@@ -328,11 +328,37 @@ const DUCT_SCOPE = "duct";
 /** A tap off a duct's top rises from it, one off its bottom drops (`connections/taps-faces.ts`). */
 const tapFaceWords = (face: string): string | null => tapFaceRule(face)?.words ?? null;
 
+/**
+ * What a route refused for a short leg may suggest past each elbow's own
+ * defaults, gentlest first. Round duct: a smooth (stamped or pleated) elbow
+ * at r/D 1.5, then 1 and 0.75; a gored elbow at r/D 1.5, then 1.
+ * Rectangular and flat oval: the radius elbow at r/W 1, then 0.75; past that
+ * rectangular duct takes a square-throat elbow with turning vanes. These are
+ * the common die-formed and shop radii; tighter still loses more than vanes.
+ */
+const DUCT_SHORT_LEG_STEPS: Readonly<Record<string, readonly Readonly<Record<string, number>>[]>> = {
+  "duct.elbow.round_smooth": [{ r_over_w: 1 }, { r_over_w: 0.75 }],
+  "duct.elbow.gored": [{ r_over_w: 1 }],
+  "duct.elbow.radius": [{ r_over_w: 0.75 }],
+};
+
+/**
+ * A fallback after the listed steps. A geometric fit is not a pressure-loss
+ * comparison: the coefficient also depends on angle, section and source.
+ */
+const DUCT_LAST_RESORT: Readonly<Record<string, string>> = {
+  "duct.elbow.mitred":
+    "an unvaned mitred elbow can have high pressure loss at 90°. Check the loss for this turn. Consider a longer leg, a smooth or gored elbow on round duct, or a radius elbow or turning vanes on rectangular duct",
+};
+
 export const DUCT_FITTING_FAMILY_ROWS: readonly FittingFamilyRow[] = DUCT_FITTING_FAMILIES.map((family): FittingFamilyRow => {
   const defaults = FITTING_SLOTS.flatMap((slot) => {
     const choice = DUCT_FITTING_DEFAULTS[slot];
     return choice && choice.family === family.id ? [{ scope: DUCT_SCOPE, slot, choice }] : [];
   });
   const faces = family.fittingTypes.includes("tap") ? { faceWords: tapFaceWords } : {};
-  return defaults.length > 0 ? { family, defaults, ...faces } : { family, ...faces };
+  const steps = DUCT_SHORT_LEG_STEPS[family.id];
+  const lastResort = DUCT_LAST_RESORT[family.id];
+  const shortLeg = { ...(steps ? { shortLegSteps: steps } : {}), ...(lastResort ? { lastResort } : {}) };
+  return defaults.length > 0 ? { family, defaults, ...faces, ...shortLeg } : { family, ...faces, ...shortLeg };
 });

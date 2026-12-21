@@ -17,6 +17,7 @@ import {
   type Vec2,
 } from "@permitzip/bim-kernel";
 import { querySurfaceElevation, type PackCommandDef } from "@permitzip/bim-pack/runtime";
+import { sweptPathTerrainSchema, type SweptPathTerrainOptions } from "./swept-path-terrain";
 import { gradingSurfaceQuery } from "./surfaces";
 
 /**
@@ -91,6 +92,8 @@ export interface FeatureLine {
   readonly role: FeatureLineRole;
   readonly closed: boolean;
   readonly vertices: readonly FeatureLineVertex[];
+  /** Opt in to terrain lint for a swept path only. */
+  readonly sweptPathTerrain?: SweptPathTerrainOptions;
   /** Optional grading site or group name. */
   readonly site?: string;
   /** Tie-break priority when two feature lines share a plan vertex (higher wins). */
@@ -256,6 +259,7 @@ export function decodeFeatureLineRecord(record: object): DecodedFeatureLine {
     site?: unknown;
     priority?: unknown;
     crossSlopePct?: unknown;
+    sweptPathTerrain?: unknown;
     parentFeatureLineId?: unknown;
     targetSurfaceId?: unknown;
     stageId?: unknown;
@@ -275,6 +279,10 @@ export function decodeFeatureLineRecord(record: object): DecodedFeatureLine {
   if (!Array.isArray(raw.vertices) || raw.vertices.length < 2) {
     return { ok: false, reason: `${raw.name} needs at least two vertices` };
   }
+  const terrain = raw.sweptPathTerrain === undefined ? undefined : sweptPathTerrainSchema.safeParse(raw.sweptPathTerrain);
+  if (terrain && (!terrain.success || raw.role !== "swept_path")) {
+    return { ok: false, reason: `${raw.name} has invalid swept path terrain settings` };
+  }
   const closed = raw.closed === true;
   if (closed && raw.vertices.length < 3) {
     return { ok: false, reason: `${raw.name} is closed and needs at least three vertices` };
@@ -291,6 +299,7 @@ export function decodeFeatureLineRecord(record: object): DecodedFeatureLine {
       id: raw.id,
       name: raw.name,
       role: raw.role,
+      ...(terrain ? { sweptPathTerrain: terrain.data } : {}),
       closed,
       vertices,
       ...(typeof raw.site === "string" && raw.site.trim() !== "" ? { site: raw.site.trim() } : {}),
@@ -338,6 +347,7 @@ export function featureLineRecord(
     ...(line.priority !== undefined ? { priority: line.priority } : {}),
     ...(line.crossSlopePct !== undefined ? { crossSlopePct: line.crossSlopePct } : {}),
     ...(line.parentFeatureLineId !== undefined ? { parentFeatureLineId: line.parentFeatureLineId } : {}),
+    ...(line.sweptPathTerrain ? { sweptPathTerrain: line.sweptPathTerrain } : {}),
     ...(line.targetSurfaceId !== undefined ? { targetSurfaceId: line.targetSurfaceId } : {}),
     ...(line.stageId !== undefined ? { stageId: line.stageId } : {}),
   };
@@ -921,10 +931,23 @@ export const FEATURE_LINE_KIND_ROW: ElementKindItem = {
       { name: "priority", form: "number", optional: true },
       { name: "crossSlopePct", form: "number", optional: true },
       { name: "parentFeatureLineId", form: "text", optional: true },
+      { name: "sweptPathTerrain", form: "civil.swept_path_terrain", optional: true, authored: true },
       { name: "targetSurfaceId", form: "text", optional: true },
       { name: "stageId", form: "text", optional: true },
     ],
     accepts: (record) => decodeFeatureLineRecord(record).ok,
+    polyline3d: (el, elements) => {
+      const decoded = decodeFeatureLineRecord(el);
+      if (!decoded.ok) return null;
+      const line = decoded.featureLine;
+      const resolved = resolveFeatureLinePoints(line, elements);
+      // A fallback height keeps a plan drawable, but is not a surveyed elevation.
+      if (resolved.length < 2 || resolved.some((p, i) => p.source === "fallback" ||
+        (line.vertices[i]?.relativeToSurfaceId !== undefined && p.source !== "surface"))) return null;
+      const path = resolved.map(p => ({ x: p.xMm, y: p.yMm, z: p.elevationMm }));
+      if (line.closed) path.push(path[0]!);
+      return path;
+    },
     points: (el) => {
       const decoded = decodeFeatureLineRecord(el);
       return decoded.ok ? decoded.featureLine.vertices.map((v) => ({ x: v.xMm, y: v.yMm })) : [];
@@ -975,11 +998,15 @@ export const createFeatureLineCommandSchema = z
     priority: z.number().finite().optional(),
     crossSlopePct: z.number().finite().optional(),
     parentFeatureLineId: z.string().trim().min(1).max(120).optional(),
+    sweptPathTerrain: sweptPathTerrainSchema.optional(),
     targetSurfaceId: z.string().trim().min(1).max(120).optional(),
     stageId: z.string().trim().min(1).max(120).optional(),
     levelId: z.string().trim().min(1).max(120).optional(),
   })
   .strict()
+  .refine(v => !v.sweptPathTerrain || v.role === "swept_path", {
+    message: "Only a swept_path line can request terrain checks.",
+  })
   .refine((v) => !(v.closed === true && v.vertices.length < 3), {
     message: "Closed feature lines require at least 3 vertices.",
   });
@@ -1029,6 +1056,7 @@ function executeCreateFeatureLine(model: ModelState, command: PackCommand): Exec
     ...(data.priority !== undefined ? { priority: data.priority } : {}),
     ...(data.crossSlopePct !== undefined ? { crossSlopePct: data.crossSlopePct } : {}),
     ...(data.parentFeatureLineId !== undefined ? { parentFeatureLineId: data.parentFeatureLineId } : {}),
+    ...(data.sweptPathTerrain ? { sweptPathTerrain: data.sweptPathTerrain } : {}),
     ...(data.targetSurfaceId !== undefined ? { targetSurfaceId: data.targetSurfaceId } : {}),
     ...(data.stageId !== undefined ? { stageId: data.stageId } : {}),
   };

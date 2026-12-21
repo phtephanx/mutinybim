@@ -48,7 +48,8 @@ async function signedUrl(port: SheetImagesPort, projectId: string, fileId: strin
 export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, model: ModelState | null): SheetImages {
   const fileIds = useMemo(() => {
     const ids = new Set<string>()
-    if (model) for (const it of elementsOfKind(model.elements, 'drawing_item')) if (!it.deleted && it.figure?.kind === 'image') ids.add(it.figure.image.fileId)
+    // A picture kept in the model (`image.uri`) needs no workspace link.
+    if (model) for (const it of elementsOfKind(model.elements, 'drawing_item')) if (!it.deleted && it.figure?.kind === 'image' && it.figure.image.fileId) ids.add(it.figure.image.fileId)
     return [...ids].sort()
   }, [model])
   const [urls, setUrls] = useState<ReadonlyMap<string, string>>(new Map())

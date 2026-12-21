@@ -123,12 +123,14 @@ describe("the catalogue", () => {
       "mech.building_envelope_summary",
       "mech.duct_friction",
       "mech.duct_system_pressure",
+      "mech.heat_pump_electrical",
       "mech.makeup_air_heat",
       "mech.pressurization",
       "mech.psychrometric_coil",
       "mech.psychrometric_erv",
       "mech.psychrometric_mix",
       "mech.psychrometric_state",
+      "mech.space_heating_load",
       "mech.thermal_design_day_loads",
       "mech.ventilation_multi_zone",
       "mech.ventilation_outdoor_air",
@@ -147,6 +149,7 @@ describe("the catalogue", () => {
       "plumbing.outfall_audit",
       "plumbing.pipe_system",
       "plumbing.pressure_report",
+      "plumbing.service_demand",
       "plumbing.sewage_pump",
       "plumbing.size_drain",
       "plumbing.size_gas",
@@ -163,23 +166,25 @@ describe("the catalogue", () => {
       "struct.wall_footing",
     ]);
     for (const c of list) {
-      // The version is fingerprinted into every runKey. Simple beam shipped (as a Preview add-on) as "1";
-      // renaming it "1.0.0" would rekey every run anyone recorded, so that one calc keeps its version.
-      // Its next method change takes "2.0.0" (a new key either way). Every other calc, and any new one, is semver.
-      if (c.id === "struct.simple_beam") expect(c.version).toBe("1");
+      // The version is fingerprinted into every runKey. The simple-beam
+      // catalogue path now cross-checks the two reviewed unit blocks.
+      if (c.id === "struct.simple_beam") expect(c.version).toBe("2.3.0");
       else expect(c.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(c.inputSchema).toEqual(expect.objectContaining({ type: "object" }));
     }
   });
 
-  it("simple beam keeps version \"1\", so a run recorded while Structural was Preview keeps its runKey (round 14)", () => {
+  it("simple beam rekeys results when verification starts cross-checking both unit blocks", () => {
     const info = registry.get("struct.simple_beam")?.info;
     const r = registry.run({ calc: "struct.simple_beam", inputs: info?.example });
     if (!r.ok) throw new Error(r.reason);
     const key = (version: string) => fingerprint({ calc: "struct.simple_beam", version, code: null, criteria: [r.run.criteria.id, r.run.criteria.version, PERMITZIP_DESIGN_CRITERIA.electrical], inputs: r.run.inputs, model: null });
-    expect(r.run.calc.version).toBe("1");
-    expect(r.run.runKey).toBe(key("1"));
-    expect(r.run.runKey).not.toBe(key("1.0.0"));
+    expect(r.run.calc.version).toBe("2.3.0");
+    expect(r.run.runKey).toBe(key("2.3.0"));
+    expect(r.run.runKey).not.toBe(key("2.2.0"));
+    expect(r.run.runKey).not.toBe(key("2.1.0"));
+    expect(r.run.runKey).not.toBe(key("2.0.0"));
+    expect(r.run.runKey).not.toBe(key("1"));
   });
 
   it.each(list.filter((c) => !c.needsModel).map((c) => [c.id] as const))("%s: its own example runs, with no errors, and every value cites its basis", (id) => {

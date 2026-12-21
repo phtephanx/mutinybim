@@ -2,6 +2,7 @@ import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { qty, to } from "@permitzip/bim-units";
 import type { z } from "zod";
 import { SIMPLE_BEAM_CALC_ID, SIMPLE_BEAM_CALC_VERSION, SimpleBeamInputError, simpleBeam, simpleBeamCalcInputSchema, type SimpleBeamResult } from "./simple-beam";
+import { steelCatalogueFromLookupTable } from "./steel-catalogue/lookup-table";
 
 /** `struct.simple_beam` on the calc point: values in bim-units codes (lbf, lbf.ft, ft, and in for deflection). */
 
@@ -31,6 +32,43 @@ const round = (v: number, places: number) => Math.round(v * 10 ** places) / 10 *
 
 /** The calc on parsed inputs. An impossible beam is an issue, never a throw. */
 export function runSimpleBeam(i: z.output<typeof simpleBeamCalcInputSchema>): Output {
+  let selectedInertia = i.moment_inertia_in4;
+  let sectionCitation: Citation | undefined;
+  let sectionStep: Output["steps"][number] | undefined;
+  if (i.steel_section) {
+    if (i.moment_inertia_in4 !== undefined) return refusal("Give either moment_inertia_in4 or a steel_section catalogue source, not both.");
+    if (i.elastic_modulus_ksi === undefined) return refusal("A steel_section catalogue supplies Ix for deflection; give elastic_modulus_ksi (E) to use it.");
+    try {
+      const catalogue = steelCatalogueFromLookupTable(i.steel_section.catalogue);
+      const request = catalogue.require(i.steel_section.designation, ["Ix"], { verified: true });
+      if (!request.ok) return refusal(request.message);
+      const ix = catalogue.value(request.shape, "Ix");
+      if (!ix || !ix.verified || !ix.verification) return refusal(`${request.shape.id}: Ix is missing property-specific verification evidence.`);
+      const metricIx = catalogue.metricRaw(request.shape, "Ix");
+      if (!metricIx || metricIx.raw !== ix.verification.metricValue) return refusal(`${request.shape.id}: Ix metric source value no longer matches its verification evidence.`);
+      selectedInertia = to(ix.quantity, "in4");
+      const evidence = ix.verification.evidence;
+      const metricSource = `${ix.verification.metricValue}${metricIx.scale === 1 ? "" : ` × ${metricIx.scale}`} ${metricIx.unit}`;
+      const citeText = [i.steel_section.catalogue.citation.source, i.steel_section.catalogue.citation.section, i.steel_section.catalogue.citation.edition]
+        .filter((part): part is string => typeof part === "string" && part.length > 0)
+        .join(", ");
+      sectionCitation = {
+        source: "method",
+        code: i.steel_section.catalogue.citation.source,
+        edition: i.steel_section.catalogue.citation.edition ?? null,
+        clause: `${request.shape.id} ${ix.key}`,
+        detail: `${i.steel_section.catalogue.name} (${i.steel_section.catalogue.slot}); ${ix.raw} ${ix.unit} customary / ${metricSource}; property evidence: ${evidence.method}, ${evidence.checkedBy}, ${evidence.checkedAt}, ${evidence.reference}, ${evidence.location}${evidence.note ? `; ${evidence.note}` : ""}`,
+        text: `${citeText}: ${request.shape.id} ${ix.raw} ${ix.unit} (review evidence supplied)`,
+      };
+      sectionStep = {
+        label: "Section property",
+        detail: `${request.shape.id} Ix = ${ix.raw} ${ix.unit} customary / ${metricSource} from ${citeText}; property evidence: ${evidence.method}, ${evidence.checkedBy}, ${evidence.checkedAt}, ${evidence.reference}, ${evidence.location}${evidence.note ? ` (${evidence.note})` : ""}`,
+        cite: [sectionCitation],
+      };
+    } catch (err) {
+      return refusal(`The explicit structural steel catalogue was refused: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   let result: SimpleBeamResult;
   try {
     result = simpleBeam({
@@ -39,7 +77,7 @@ export function runSimpleBeam(i: z.output<typeof simpleBeamCalcInputSchema>): Ou
       pointLoads: i.point_loads.map((p) => ({ load: qty("force", p.p_lbf, "lbf"), at: qty("length", p.a_ft, "ft"), ...(p.label ? { label: p.label } : {}) })),
       ...(i.allowable_moment_kip_ft !== undefined ? { allowableMoment: qty("moment", i.allowable_moment_kip_ft, "kip.ft") } : {}),
       ...(i.elastic_modulus_ksi !== undefined ? { elasticModulus: qty("stress", i.elastic_modulus_ksi, "ksi") } : {}),
-      ...(i.moment_inertia_in4 !== undefined ? { momentOfInertia: qty("second_moment_of_area", i.moment_inertia_in4, "in4") } : {}),
+      ...(selectedInertia !== undefined ? { momentOfInertia: qty("second_moment_of_area", selectedInertia, "in4") } : {}),
     });
   } catch (err) {
     if (!(err instanceof SimpleBeamInputError)) throw err;
@@ -58,10 +96,15 @@ export function runSimpleBeam(i: z.output<typeof simpleBeamCalcInputSchema>): Ou
     { label: "Reactions", detail: "R start = wL/2 + Σ P(L − a)/L; R end = wL/2 + Σ P·a/L", cite },
     { label: "Largest moment", detail: "Checked at both ends, at each point load and where the shear crosses zero", cite },
   ];
-  const issues: Output["issues"][number][] = [{ severity: "info", message: "One service-level load case (dead + live + equipment, unfactored). Load combinations are not applied.", cite: [] }];
+  const issues: Output["issues"][number][] = [{ severity: "info", message: "One supplied service-level load case, unfactored. Load combinations are not applied.", cite: [] }];
+  if (sectionCitation) issues.push({
+    severity: "info",
+    message: "The catalogue supplies review evidence for Ix. Reviewer identity is unconfirmed. Check the selected section and bending axis for this load case.",
+    cite: [sectionCitation],
+  });
   if (result.utilisation !== null && result.utilisation > 1) issues.push({ severity: "error", message: `The largest moment is ${(result.utilisation * 100).toFixed(0)}% of the allowable`, cite });
   if (result.maxDeflection !== undefined && result.maxDeflectionAt !== undefined) {
-    const dCite = [SIMPLE_BEAM_DEFLECTION_METHOD];
+    const dCite = [SIMPLE_BEAM_DEFLECTION_METHOD, ...(sectionCitation ? [sectionCitation] : [])];
     values.push(
       { key: "max_deflection", label: "Largest deflection (down +)", value: round(to(result.maxDeflection, "in"), 3), unit: "in", cite: dCite },
       { key: "max_deflection_at", label: "Largest deflection at", value: round(to(result.maxDeflectionAt, "ft"), 2), unit: "ft", cite: dCite },
@@ -77,6 +120,7 @@ export function runSimpleBeam(i: z.output<typeof simpleBeamCalcInputSchema>): Ou
       cite: [],
     });
   }
+  if (sectionStep) steps.push(sectionStep);
   return {
     values,
     steps,
@@ -85,12 +129,16 @@ export function runSimpleBeam(i: z.output<typeof simpleBeamCalcInputSchema>): Ou
   };
 }
 
+function refusal(message: string): Output {
+  return { values: [], steps: [], issues: [{ severity: "error", message, cite: [] }], detail: null };
+}
+
 export const SIMPLE_BEAM_CALC = defineCalc({
   id: SIMPLE_BEAM_CALC_ID,
-  version: String(SIMPLE_BEAM_CALC_VERSION),
+  version: SIMPLE_BEAM_CALC_VERSION,
   domain: "struct",
   title: "Simple beam",
-  summary: "End reactions, the largest bending moment and its utilisation for a simply supported beam under a uniform load and point loads (one service-level case); given E and I, also the largest elastic deflection and where it is.",
+  summary: "End reactions, the largest bending moment and its utilisation for a simply supported beam under a uniform load and point loads (one service-level case); given E and I, or E and a verified Ix from an explicit structural lookup table, also the largest elastic deflection and where it is.",
   codeFamily: null,
   needsModel: false,
   input: simpleBeamCalcInputSchema,

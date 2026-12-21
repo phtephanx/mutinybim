@@ -13,7 +13,10 @@ import type { Component, ComponentCategory, KNOWN_COMPONENT_CATEGORIES } from ".
  * view and IFC export use the category's height below, the mesh export 900 mm.
  */
 
-/** Only categories with a box need a size. All other registered or future categories have no box. */
+/**
+ * Only categories with a box need a size. All other registered or future categories have no box here; a class
+ * may draw one instead (a footing's body is its class's, from its thickness field, never a height of its own).
+ */
 const BOXES = {
   furniture: { heightMm: 760, standing: true },
   casework: { heightMm: 900, standing: true },

@@ -4,13 +4,15 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLE_SOURCES, type SpaceRegionLayoutReport } from "@permitzip/bim-script";
 import { runScriptThroughCoreTools, type CoreToolRun } from "../src/examples";
+import { withSuiteRunner } from "../testing/local-runner";
 
 const repoRoot = resolve(__dirname, "../../..");
+const runner = withSuiteRunner(repoRoot);
 const example = KIT_EXAMPLE_SOURCES["native-space-region-options"]!;
 function run(model: ModelState, input?: Record<string, string>, apply = false, source = example) {
   const { carry, ...values } = input ?? {};
   const script = carry ? source.replace("const carry: SpaceRegionEditCarry | undefined = undefined;", `const carry: SpaceRegionEditCarry | undefined = ${carry};`) : source;
-  return runScriptThroughCoreTools(model, script, { repoRoot, values, apply, acceptReports: true });
+  return runScriptThroughCoreTools(model, script, { repoRoot, runner, values, apply, acceptReports: true });
 }
 function output(run: CoreToolRun): SpaceRegionLayoutReport {
   if (!run.ok) throw new Error(JSON.stringify({ stage: run.stage, checked: run.checked, preview: run.preview, applied: run.applied }));

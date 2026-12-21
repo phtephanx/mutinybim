@@ -4,6 +4,7 @@ import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { BimElement, ConnectorEnd, ElementId, ModelSettings, ParamValue, Vec2 } from "../types";
+import type { RunPoint } from "../routing/types";
 import type { ObjectClass } from "./types";
 import { kindRowFaceProblems, type KindPickShapeFace, type KindPlanGraphicsFace, type KindSectionGraphicsFace, type KindCreateFace, type KindSolidFace, type KindSurfaceQueryFace, type KindSymbolFace, type KindTagTextFace } from "./kind-row-faces";
 
@@ -85,6 +86,12 @@ export interface ElementKindShapeFace {
   readonly fields: readonly KindShapeField[];
   /** The points that place a record in plan (a segment's two ends, a point kind's one), for `anchorOf` when the row has no `anchor`. */
   points?(el: BimElement): readonly Vec2[];
+  /**
+   * The actual path of a line-only record in project millimetres, z above project zero.
+   * Repeat the first point to close a loop. Return null for an unresolved path.
+   * Unlike plan anchors these points define geometry, with no assumed width or volume.
+   */
+  polyline3d?(el: BimElement, elements: Readonly<Record<string, BimElement>>): readonly RunPoint[] | null;
   /** True when `record` has this kind's stored shape. Absent: every named non-optional field is present. */
   accepts?(record: object): boolean;
 }
@@ -375,6 +382,7 @@ function faceProblems(item: ElementKindItem, endTypes: ReadonlySet<string> | und
       names.add(field.name);
     }
     if (shape.points !== undefined && typeof shape.points !== "function") out.push(`element kind ${item.kind}: shape points must be a function`);
+    if (shape.polyline3d !== undefined && typeof shape.polyline3d !== "function") out.push(`element kind ${item.kind}: shape polyline3d must be a function`);
     if (shape.accepts !== undefined && typeof shape.accepts !== "function") out.push(`element kind ${item.kind}: shape accepts must be a function`);
   }
   const ends = item.connectorEnds;

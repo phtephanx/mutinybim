@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import {
+  buildSheetSceneFor,
   commandSchema,
   dimensionLabels,
   dimensionUnitsOf,
@@ -45,6 +46,13 @@ const generatedLeaks = (model: ModelState, sheetId: string): string[] =>
 describe("civil sheets print in the model's units", () => {
   const imperial = createShowcaseDemoModel("metric-civil-units");
   const si = metric(imperial);
+
+  it("the same failing truck station on C-107 follows the project's station units", () => {
+    const station = (model: ModelState) => buildSheetSceneFor(model, "sheet-c107", { projectName: "Showcase" })
+      .primitives.flatMap(p => p.kind === "text" && p.text.startsWith("STA ") ? [p.text] : []);
+    expect(station(imperial)).toContain("STA 0+26.57 ft  /  GRADE EXCEEDED");
+    expect(station(si)).toContain("STA 0+008.100 m  /  GRADE EXCEEDED");
+  });
 
   it("a template's pinned feet and inches read in metres and millimetres, headings too", () => {
     const before = table(imperial, "view-sched-civil-util-pipes");
@@ -125,7 +133,7 @@ describe("civil sheets print in the model's units", () => {
   });
 
   it("the civil site, utility and landscape sheets print no imperial units on a metric model", () => {
-    for (const sheetId of ["sheet-c100", "sheet-c101", "sheet-c102", "sheet-c103", "sheet-c104", "sheet-c105", "sheet-c106"]) {
+    for (const sheetId of ["sheet-c100", "sheet-c101", "sheet-c102", "sheet-c103", "sheet-c104", "sheet-c105", "sheet-c106", "sheet-c107", "sheet-c108"]) {
       expect({ sheetId, leaks: generatedLeaks(si, sheetId) }).toEqual({ sheetId, leaks: [] });
     }
   });

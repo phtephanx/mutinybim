@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Copy, Download, Plus, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -112,6 +112,7 @@ export function TitleBlockSvgPreview({
     [definition, showDrawingArea],
   )
   const fontById = useMemo(() => new Map((scene.fonts ?? []).map((f) => [f.id, f])), [scene.fonts])
+  const clipBase = useId().replace(/[^a-zA-Z0-9_-]/g, '')
 
   const renderPrimitive = (p: Primitive, idx: number) => {
     switch (p.kind) {
@@ -205,6 +206,28 @@ export function TitleBlockSvgPreview({
         style={{ background: 'var(--mutiny-viewer-plan-background)' }}
       >
         <rect x={0} y={0} width={scene.paper.x} height={scene.paper.y} fill="var(--mutiny-viewer-plan-background)" />
+        {/* Graphic panels' pictures sit under the linework, cut to their slot, as the sheet prints them. */}
+        {(scene.images ?? []).map((im, idx) =>
+          im.uri ? (
+            <g key={`img-${idx}`}>
+              {im.clip && (
+                <clipPath id={`tb-${clipBase}-clip-${idx}`}>
+                  <polygon points={im.clip.map((q) => `${q.x},${q.y}`).join(' ')} />
+                </clipPath>
+              )}
+              <image
+                href={im.uri}
+                x={im.at.x}
+                y={im.at.y}
+                width={im.size.x}
+                height={im.size.y}
+                preserveAspectRatio="none"
+                clipPath={im.clip ? `url(#tb-${clipBase}-clip-${idx})` : undefined}
+                filter={monochrome ? 'grayscale(1)' : undefined}
+              />
+            </g>
+          ) : null,
+        )}
         {scene.primitives.map(renderPrimitive)}
       </svg>
     </div>
@@ -732,7 +755,7 @@ export function TitleBlockGraphicDialog({
                               onChange={(e) =>
                                 setDraft((prev) => ({ ...prev, colors: { ...prev.colors, [key]: e.target.value.toUpperCase() } }))
                               }
-                              className="h-9 w-9 shrink-0 cursor-pointer rounded-(--mutiny-radius) border border-(--mutiny-border) bg-transparent p-0.5"
+                              className="h-9 w-9 shrink-0 cursor-pointer rounded-(--mutiny-radius) border border-(--mutiny-control-border) bg-transparent p-0.5"
                             />
                           )}
                         </div>

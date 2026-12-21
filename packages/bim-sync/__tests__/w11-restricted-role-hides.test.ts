@@ -10,7 +10,7 @@
  * everyone who reads its base.
  */
 import { LINEAGE_RIGHTS_WORDS } from "../src/lineages";
-import { admit, BASE, expectLineage, riley, sam, startCopies } from "./support/w11-copies";
+import { admit, avery, BASE, expectLineage, riley, sam, startCopies } from "./support/w11-copies";
 
 describe("w11-restricted-role-hides", () => {
   it("a shop copy is invisible to readers who aren't named, until they are", async () => {
@@ -43,5 +43,47 @@ describe("w11-restricted-role-hides", () => {
     if (listed.type === "branches") expect(listed.branches.map((b) => b.branchId)).not.toContain(shop.id);
     const samListed = await samOnDesign.client.request({ type: "branch_list" });
     if (samListed.type === "branches") expect(samListed.branches.map((b) => b.branchId)).toContain(shop.id);
+  });
+
+  it("lists a branch started on another branch for an editor without revealing a private parent", async () => {
+    const env = await startCopies();
+    env.members.set(BASE, sam.id, "editor");
+    const main = await admit(env, sam, BASE);
+    const parent = await main.client.request({ type: "branch_create", name: "Terraces" });
+    if (parent.type !== "branch_saved") throw new Error("Expected parent");
+    const editor = await admit(env, sam, parent.branch.modelId);
+    const child = await editor.client.request({ type: "branch_create", name: "Upper floor" });
+    if (child.type !== "branch_saved") throw new Error("Expected child");
+    expect(child.branch.parentBranchId).toBe(parent.branch.branchId);
+    const duplicate = await editor.client.request({ type: "branch_create", name: "Upper floor" });
+    expect(duplicate.type).toBe("request_refused");
+    const option = expectLineage(await editor.ask({ type: "lineage_create", name: "Balconies", role: "private_option" }), "lineage_saved").lineage;
+    const legacy = await main.ask({ type: "branch_list" });
+    expect(legacy).toMatchObject({ type: "branches", branches: [parent.branch] });
+    const privateCopy = expectLineage(await main.ask({ type: "lineage_create", name: "Private study", role: "private_option" }), "lineage_saved").lineage;
+    const privatePage = await admit(env, sam, `${BASE}~${privateCopy.id}`);
+    const hidden = await privatePage.client.request({ type: "branch_create", name: "Private detail" });
+    if (hidden.type !== "branch_saved") throw new Error("Expected private child");
+    env.copies.grant(BASE, hidden.branch.branchId, avery.id, "read");
+    const other = await admit(env, avery, BASE);
+    const history = await other.client.request({
+      type: "history_log",
+      lanes: [{ branchId: child.branch.branchId }, { branchId: hidden.branch.branchId }],
+    });
+    if (history.type !== "history_log_result") throw new Error("Expected history");
+    expect(history.branchCommits).toEqual({ [child.branch.branchId]: [] });
+    for (const page of [main, editor, other]) {
+      const list = await page.client.request({ type: "branch_list" });
+      if (list.type !== "branches") throw new Error("Expected branches");
+      expect(list.branches).toContainEqual(child.branch);
+      expect(list.branches).toContainEqual(parent.branch);
+      const nestedOption = list.branches.find((b) => b.branchId === option.id);
+      if (page !== other) expect(nestedOption).toMatchObject({ parentBranchId: parent.branch.branchId });
+      if (page === other) {
+        expect(nestedOption).toBeUndefined();
+        expect(list.branches.map(b => b.branchId)).not.toContain(privateCopy.id);
+        expect(list.branches.map(b => b.branchId)).not.toContain(hidden.branch.branchId);
+      }
+    }
   });
 });

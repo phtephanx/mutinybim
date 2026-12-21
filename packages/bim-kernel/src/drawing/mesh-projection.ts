@@ -9,6 +9,8 @@ import type { RunPoint } from "../routing/types";
  */
 
 export interface WorldMesh {
+  /** A watertight body can be capped at the faces of a 3D crop box. */
+  readonly closed?: boolean;
   /** World millimetres, x, y, z per vertex. */
   readonly positions: Float64Array;
   readonly indices: Uint32Array;
@@ -94,6 +96,33 @@ export function vertex(mesh: WorldMesh, i: number): RunPoint {
 interface P2 {
   readonly u: number;
   readonly v: number;
+}
+
+/**
+ * A plane through a triangle mesh. Locate crossings in the caller's frame
+ * and join them in the cut's 2D projection, retaining the caller's depth
+ * or world coordinates for clipping. Count an on-plane vertex on one side
+ * only so neighbouring triangles meet there.
+ */
+export function meshCutLoops<T, Q extends P2>(
+  indices: Uint32Array,
+  vertices: readonly T[],
+  distance: (point: T) => number,
+  crossing: (a: T, b: T, t: number) => Q,
+): Q[][] {
+  const segments: Array<[Q, Q]> = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const hits: Q[] = [];
+    for (let k = 0; k < 3; k++) {
+      const a = vertices[indices[i + k]!]!;
+      const b = vertices[indices[i + ((k + 1) % 3)]!]!;
+      const da = distance(a);
+      const db = distance(b);
+      if ((da < 0) !== (db < 0)) hits.push(crossing(a, b, da / (da - db)));
+    }
+    if (hits.length === 2 && Math.hypot(hits[0]!.u - hits[1]!.u, hits[0]!.v - hits[1]!.v) > 1e-6) segments.push([hits[0]!, hits[1]!]);
+  }
+  return chainLoops(segments, 0.01);
 }
 
 /** Chain unordered segments into closed loops (endpoints matched within `tol`). Open chains are dropped. */

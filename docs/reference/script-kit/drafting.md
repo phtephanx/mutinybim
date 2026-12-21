@@ -332,13 +332,13 @@ export default defineScript({
 
 ## drafting.region
 
-Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`.
+Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`. A solid fill (`hatch: "solid"`) takes `grey`, 0 black to 1 white (default 0.8, light grey): `grey: 0` is a solid black fill (a cover sheet band, a poché), `0.5` a mid grey; `boundary: false` drops the outline.
 
 ```ts
-region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
+region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
 ```
 
-Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck
+Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck, solid fill, black fill, solid black, grey fill, shade, poche
 
 <details><summary>Example script</summary>
 
@@ -470,13 +470,13 @@ export default defineScript({
 
 ## drafting.note
 
-Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down).
+Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. See the annotated-3d-detail example.
 
 ```ts
 note(ctx: ScriptContext, spec: DraftNoteSpec): string
 ```
 
-Topics: note, sheet note, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation
+Topics: note, sheet note, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader
 
 <details><summary>Example script</summary>
 

@@ -52,6 +52,46 @@ describe("IFC classes on exact generic boxes", () => {
     expect(back?.typeName).toBe("Thing");
   });
 
+  const in4x3 = (text: string) => text.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC4X3_ADD2'))");
+
+  it.each([
+    ["IFCTRACKELEMENT", "SLEEPER", "IFC4X3_ADD2"],
+    ["IFCCOURSE", "PAVEMENT", "IFC4X3_ADD2"],
+    ["IFCDISCRETEACCESSORY", "FILLER", "IFC4X3_ADD2"],
+    ["IFCDISCRETEACCESSORY", "BRACKET", "IFC4"],
+  ] as const)("keeps %s with a %s type from an %s file", (entity, value, schema) => {
+    const text = fixture(entity, "$", (t, id) => t.type(entity + "TYPE", "Typed", [id], value));
+    const { rows, back } = roundTrip(schema === "IFC4" ? text : in4x3(text));
+    expect(rows.find((r) => r.type === entity)?.args[8]).toEqual({ kind: "null" });
+    expect(rows.find((r) => r.type === entity + "TYPE")?.args[9]).toEqual({ kind: "enum", value });
+    expect(back?.entity.toUpperCase()).toBe(entity);
+    expect(back).toMatchObject({ predefinedType: value, typeName: "Typed" });
+  });
+
+  it.each(["IFCTRACKELEMENT", "IFCCOURSE", "IFCDISCRETEACCESSORY"])("links %s typed USERDEFINED: the label it needs isn't kept", (entity) => {
+    const text = in4x3(fixture(entity, "$", (t, id) => t.type(entity + "TYPE", "Own", [id], "USERDEFINED")));
+    expect(importIfc(text, opts).report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([
+      { reason: "a generic model cannot preserve its classification on export", count: 1 },
+    ]);
+  });
+
+  it("links an IFC2X3 discrete accessory whose type can't say what it is (no predefined type in IFC2X3)", () => {
+    const text = fixture("IFCDISCRETEACCESSORY", "", (t, id) => {
+      const type = t.add("IFCDISCRETEACCESSORYTYPE", `${t.guid()},$,'Bracket A',$,$,$,$,$,$`);
+      t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${id}),#${type}`);
+    }).replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))");
+    expect(importIfc(text, opts).report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([
+      { reason: "a generic model cannot preserve its classification on export", count: 1 },
+    ]);
+  });
+
+  it.each([["IFCTRACKELEMENT", "IFC4"], ["IFCCOURSE", "IFC2X3"]])("links %s from an %s file, a schema without that class", (entity, schema) => {
+    const text = fixture(entity, schema === "IFC2X3" ? "" : "$").replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('" + schema + "'))");
+    expect(importIfc(text, opts).report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([
+      { reason: "a generic model cannot preserve its classification on export", count: 1 },
+    ]);
+  });
+
   it.each(["IFC2X3", "IFC4", "IFC4X3_ADD2"])("keeps a type-only classification in %s", (schema) => {
     const text = fixture("IFCMEMBER", schema === "IFC2X3" ? "" : "$", (t, id) => t.type("IFCMEMBERTYPE", "Exterior mullion", [id], "MULLION"));
     const { rows, back } = roundTrip(text.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('" + schema + "'))"));

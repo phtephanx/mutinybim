@@ -123,7 +123,7 @@ describe("resizing a live diagram's viewport (#41)", () => {
     const b = e701();
     const r = executeCommand(b.head, { type: "set_viewport_scale", viewportId: "vp-sld", scale: 48 });
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.message).toMatch(/live diagram prints at its own size/);
+    if (!r.ok) expect(r.error.message).toMatch(/is a live diagram: it isn't drawn to a scale, so it can't print at 1\/4" = 1'-0"\. It prints at its own size, .+ x .+, so its text stays readable/);
   });
 });
 

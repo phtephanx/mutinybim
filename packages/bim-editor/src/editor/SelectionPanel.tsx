@@ -33,6 +33,7 @@ const ClassificationSection = dynamic(() => import('./construction/Classificatio
 const MaterialFinishPanel = dynamic(() => import('./architecture/MaterialFinishPanel').then((m) => m.MaterialFinishPanel), { ssr: false })
 const WhySection = dynamic(() => import('./graph/WhySection').then((m) => m.WhySection), { ssr: false })
 const SpaceBoundaryProperties = dynamic(() => import('./spaces/SpaceBoundaryProperties').then((m) => m.SpaceBoundaryProperties), { ssr: false })
+const StructuralMemberDesignSettings = dynamic(() => import('./structural/StructuralMemberDesignSettings').then((m) => m.StructuralMemberDesignSettings), { ssr: false })
 // Only when a run is selected: its sizing and hydraulics stay out of the page's first load.
 const RunProperties = dynamic(() => import('./RunProperties').then((m) => m.RunProperties), { ssr: false })
 // Reads the firm library only when a placed part is selected.
@@ -183,7 +184,7 @@ export function SelectionPanel({
       dzMm: number,
       packValues?: Record<string, ParamValue | null>,
     ): string | null => {
-      const synced = syncLuminaireEmergencyEdits(el, definition, values, packValues ?? {})
+      const synced = syncLuminaireEmergencyEdits(el, definition, values, packValues ?? {}, view?.elements)
       if (Object.keys(synced.partValues).length > 0 || mark !== undefined) {
         const refused = session.setPartValues(el.id, 'instance', synced.partValues, mark)
         if (refused) return refused
@@ -292,6 +293,7 @@ export function SelectionPanel({
       </ItemGroup>
       {view && <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />}
       {view && <ComputedFieldsSection model={view} element={el} />}
+      {view && session && <StructuralMemberDesignSettings model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
       {view && session && !NON_SURFACE_KINDS.has(el.kind) && (
         <>
           <Separator />

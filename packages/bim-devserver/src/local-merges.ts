@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { ApprovalSnapshot, MergeApprovalSource, ProposalSnapshot } from "@permitzip/bim-sync";
+import type { Actor } from "@permitzip/bim-kernel";
+import { SyncClient, type ApprovalSnapshot, type InMemoryBranchHost, type MergeApprovalSource, type ProposalSnapshot } from "@permitzip/bim-sync";
 import { proposalView, toApprovalRecord, type MergeApprovalRowForView, type MergeProposalRowForView } from "../../bim-editor/src/contracts/bim/merge/model";
-import { decideSchema, landedSchema, proposeSchema } from "../../bim-editor/src/contracts/bim/responsibilities/requests";
+import { decideSchema, landedSchema, proposeSchema, suggestedScopeFields } from "../../bim-editor/src/contracts/bim/responsibilities/requests";
 
 interface RecordForReview {
   proposal: MergeProposalRowForView;
@@ -101,5 +102,49 @@ export class LocalMerges implements MergeApprovalSource {
       delta_digest: d.deltaDigest, signoff_seq: signoffSeq, decided_at: new Date().toISOString(),
     });
     return { id: p.id, decision: d.decision, signoffSeq };
+  }
+}
+
+/**
+ * Propose an open branch for review exactly as the editor's Propose merge
+ * does: the branch's own merge preview (read over an in-process session on
+ * that branch), recorded in `merges` by `author`. Showcase uses it so the
+ * Branch menu shows a real "Merge proposed, awaiting approval" branch. Main
+ * does not change; a person still approves and lands the merge. Returns the
+ * proposal id, or null when no open branch has that name.
+ */
+export async function proposeLocalBranch(host: InMemoryBranchHost, merges: LocalMerges, branchName: string, author: Actor): Promise<string | null> {
+  const baseModelId = (await host.main.sequencer.head()).modelId;
+  const ref = (await host.registry.list(baseModelId)).find((b) => b.name === branchName && b.state === "open");
+  const served = ref ? await host.open(ref.modelId) : null;
+  if (!ref || !served) return null;
+  let live!: () => void;
+  const welcomed = new Promise<void>((resolve) => { live = resolve; });
+  const conn = { id: `showcase-propose-${ref.branchId}`, send: (data: string) => client.receive(data) };
+  const client: SyncClient = new SyncClient(
+    { send: (data) => void served.hub.handle(conn, data), close: () => served.hub.leave(conn) },
+    author,
+    { onStatus: (status) => { if (status === "live") live(); } },
+    60_000,
+    { clientSessionId: conn.id, meter: null, modelId: ref.modelId },
+  );
+  try {
+    served.hub.join(conn, { actorId: author.id, canWrite: true });
+    client.opened();
+    await welcomed;
+    const answer = await client.mergeRequest({ type: "merge_preview" });
+    if (answer.type !== "merge_preview_result") throw new Error(`Showcase proposal for ${branchName}: ${answer.type === "merge_refused" ? answer.message : answer.type}`);
+    const p = answer.preview;
+    const { id } = merges.handle({
+      userId: author.id,
+      projectId: baseModelId,
+      request: { action: "propose", body: {
+        branchId: p.branchId, branchName: p.branchName, baseRevision: p.baseRevision, branchHead: p.branchHead, mainHead: p.mainHead, conflicts: p.conflicts,
+        parts: p.parts.map((part) => ({ discipline: part.discipline, responsibilityIds: [...part.responsibilityIds], elementIds: [...part.elementIds], deltaDigest: part.deltaDigest, lastChangedRevision: part.lastChangedRevision, ...suggestedScopeFields(part) })),
+      } },
+    }) as { id: string };
+    return id;
+  } finally {
+    client.dispose();
   }
 }

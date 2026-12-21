@@ -129,7 +129,7 @@ export function localModelAccess(options: LocalModelAccessOptions): ModelAccess 
               } else {
                 let effect = pendingEffects.get(idempotencyKey);
                 if (!effect) {
-                  effect = Promise.resolve().then(() => afterSave(result)).catch((error: unknown) =>
+                  effect = Promise.resolve().then(() => afterSave(result, options.server.readSavedFile)).catch((error: unknown) =>
                     // An artifact error cannot turn an already committed edit into a reported refusal.
                     ({ export_note: `The edit was saved, but file export did not finish: ${error instanceof Error ? error.message : String(error)}` }),
                   ).then((fields) => {

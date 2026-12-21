@@ -5,9 +5,9 @@
  * fires and one near miss where it doesn't. Each fixture is the smallest
  * model that shows the case (LINT-CLASH-ENGINE.md § Proof).
  */
-import { executeCommand, type BimElement, type Command, type ModelState, type Sheet, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
+import { executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Sheet, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
 import { LintEngine, lintEdit, type Finding } from "../src";
-import { FT, IN, linkedBuilding, Model, RETURN, ROOF_ELEVATION, rulesFired, SUPPLY, id, config, engineFor } from "./fixtures";
+import { DIFFUSER, FT, IN, linkedBuilding, Model, RETURN, ROOF_ELEVATION, rulesFired, SUPPLY, id, config, engineFor } from "./fixtures";
 import { Building, referenceDistribution, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const meta = { version: 0, authoredRev: {} };
@@ -334,6 +334,26 @@ describe("systems", () => {
     expect(hits).toEqual(["SD-0 has 0 CFM"]);
   });
 
+  it("zero-flow-terminal uses the routing demand for a custom terminal and respects an explicit zero", () => {
+    const m = new Model();
+    if (!DIFFUSER) throw new Error("Missing diffuser");
+    for (const [i, airflow] of [190, 0, 190].entries()) {
+      const base = DIFFUSER.definition;
+      const partType = {
+        ...base,
+        instanceParams: base.instanceParams.filter((p) => p.name !== "airflow"),
+        tagFields: ["mark"],
+        connectors: base.connectors.map((c) => ({ ...c, flow: i === 2 ? 0 : undefined })),
+      };
+      const partId = "custom-" + i;
+      m.ok({ type: "place_part", partId, typeId: "test-" + i, partType, mark: "T-" + i, levelId: "lvl-1", position: { x: i * 10 * FT, y: 0 } });
+      withUpgradePolicy(() => true, () => m.ok({ type: "set_element_values", elementIds: [partId], values: { "mechanical.airflow": airflow } }));
+    }
+    expect(fired(m.head, "zero-flow-terminal", []).sort()).toEqual(["T-1 has 0 CFM", "T-2 has 0 CFM"]);
+    m.ok({ type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    expect(fired(m.head, "zero-flow-terminal", []).sort()).toEqual(["T-1 has 0 L/s", "T-2 has 0 L/s"]);
+  });
+
   it("part-draws-nothing: a part type whose only feature has no size draws nothing in 3D (#20); the built-in RTU draws", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT });
@@ -540,6 +560,7 @@ describe("availability", () => {
       "envelope-missing-thermal-zone",
       "level-name-mismatch",
       "no-host",
+      "off-linked-drawing",
       "stack-base-branch-too-close",
       "stale-print-before-issue",
     ]);

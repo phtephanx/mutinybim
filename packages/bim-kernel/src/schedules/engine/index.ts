@@ -1,3 +1,4 @@
+import { unitSystemOf } from "../../display-units";
 import type { ScheduleDefinitionV2 } from "../definition";
 import {
   openSchedule as openModelSchedule,
@@ -29,13 +30,13 @@ export {
 
 /** Open any v2 schedule (model-backed or static custom table). */
 export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
-  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx);
+  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx, unitSystemOf(model));
   return openModelSchedule(model, definition, ctx);
 }
 
 /** Canonical schedule opener shared by paper rendering, live grid, scripts, and validation. */
 export function openScheduleWithFallback(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
-  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx);
+  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx, unitSystemOf(model));
   return openModelScheduleWithFallback(model, definition, ctx);
 }
 

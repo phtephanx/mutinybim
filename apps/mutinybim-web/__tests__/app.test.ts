@@ -21,7 +21,7 @@ import WebSocket from "ws";
 import { createApp, type App, type AppOptions, type ModelReviewTarget } from "../src/app";
 import { parseModelReviews, ReviewAccessDenied, ReviewContextChanged, type ModelReviewProvider } from "../src/model-reviews";
 import type { Mail, Mailer } from "../src/mailer";
-import { ModelStore, starterModel } from "../src/models";
+import { ModelStore, prepareStarterTemplates, starterModel } from "../src/models";
 import { digest, randomToken } from "../src/secrets";
 import { createThermalWorkerFetch, isLoopbackHostname } from "../src/thermal-fetch";
 import type { WebConfig } from "../src/config";
@@ -423,12 +423,24 @@ test("private copy creators can grant, change and revoke named access without ch
   const api = (branchId: string, cookie: string) => fetch(`${base}/api/projects/${baseId}/building-model?branch=${branchId}`, { headers: { cookie } });
   const connected = await track(1, baseId);
   try {
+    const parentOwner = await track(0, baseId);
+    const option = await parentOwner.session.lineageRequest({ type: "lineage_create", name: "Shared layout", role: "option" });
+    if (option.type !== "lineage_saved") throw new Error(JSON.stringify(option));
+    const visibleId = option.lineage.id;
+    const visibleModel = `${baseId}~${visibleId}`;
     const one = await makeCopy(connected.session, "Team review WIP");
     const two = await makeCopy(connected.session, "Creator only WIP");
     const copyId = `${baseId}~${one}`;
     const action = `${settings}/${one}`;
     const saved = (copy_access: string, email = emails[2]!, cookie = creator) => post(action, { email, copy_access }, cookie);
     expect((await api(one, teammate)).status).toBe(404);
+    expect((await api(visibleId, teammate)).status).toBe(200);
+    expect((await api(visibleId, outsider)).status).toBe(404);
+    const priorList = await (await track(2, baseId)).session.lineageRequest({ type: "lineage_list" });
+    expect(priorList.type).toBe("lineages");
+    expect(JSON.stringify(priorList)).toContain("Shared layout");
+    expect(JSON.stringify(priorList)).not.toContain("Team review WIP");
+    expect(JSON.stringify(priorList)).not.toContain("Creator only WIP");
     expect((await saved("edit", emails[2]!, owner)).status).toBe(404);
     expect((await saved("edit", emails[3]!)).status).toBe(400);
     expect((await saved("review")).status).toBe(400);
@@ -457,7 +469,10 @@ test("private copy creators can grant, change and revoke named access without ch
     const writer = await track(2, copyId);
     const main = await track(2, baseId);
     expect(await main.session.edit(command, { idempotencyKey: "no-upward-edit" })).toMatchObject({ status: "refused" });
+    const ordinary = await track(2, visibleModel);
+    expect(await ordinary.session.edit(command, { idempotencyKey: "no-sibling-edit" })).toMatchObject({ status: "refused" });
     expect(await writer.session.edit(command, { idempotencyKey: "named-copy-edit" })).toMatchObject({ status: "saved" });
+    expect(ordinary.session.model().elements["team-pin"]).toBeUndefined();
     expect(main.session.model().elements["team-pin"]).toBeUndefined();
 
     for (const session of sessions) session.close();
@@ -493,6 +508,11 @@ test("private copy creators can grant, change and revoke named access without ch
     const list = await stillMain.session.lineageRequest({ type: "lineage_list" });
     expect(list.type).toBe("lineages");
     expect(JSON.stringify(list)).not.toContain("Team review WIP");
+    expect(JSON.stringify(list)).toContain("Shared layout");
+    expect((await api(visibleId, teammate)).status).toBe(200);
+    const visibleAfterRevoke = await track(2, visibleModel);
+    expect(visibleAfterRevoke.session.model().elements["team-pin"]).toBeUndefined();
+    expect(await visibleAfterRevoke.session.edit(command, { idempotencyKey: "still-read-only" })).toMatchObject({ status: "refused" });
     expect(stillMain.session.model().elements["team-pin"]).toBeUndefined();
     const authorAgain = await track(1, copyId);
     expect(authorAgain.session.model().elements["team-pin"]).toMatchObject({ name: "Team datum" });
@@ -1618,53 +1638,59 @@ test("the quote button appears only when the deployment sets it", async () => {
   expect((await fetch(`${base}/quote`, { headers: { cookie } })).status).toBe(200);
 });
 
-test("starterModel('...', 'sample') seeds the multi-discipline showcase with views and sheets", () => {
-  const sample = starterModel("m-sample-showcase", "sample");
-  expect(sample.modelId).toBe("m-sample-showcase");
-  const els = Object.values(sample.elements);
-  expect(els.some((e) => e.kind === "wall")).toBe(true);
-  expect(els.some((e) => e.kind === "view" && e.viewType === "three_d")).toBe(true);
-  expect(els.some((e) => e.kind === "sheet" && e.number === "A-101")).toBe(true);
-  expect(els.some((e) => e.kind === "sheet" && e.number === "S-101")).toBe(true);
-  expect(els.some((e) => e.kind === "sheet" && e.number === "E-101")).toBe(true);
-});
+describe("models made from the sample starter", () => {
+  // These tests use the built sample. Build its template once, as the server
+  // does before it listens, instead of inside whichever test runs first.
+  beforeAll(() => { prepareStarterTemplates(); });
 
-test("authenticated /api/thermal/* routes enforce access and serve envelope, epJSON 26.1, and design-day loads", async () => {
-  await start();
-  const ownerCookie = await signUp("owner@example.com", "Owner");
-  const strangerCookie = await signUp("stranger@example.com", "Stranger");
+  test("starterModel('...', 'sample') seeds the multi-discipline showcase with views and sheets", () => {
+    const sample = starterModel("m-sample-showcase", "sample");
+    expect(sample.modelId).toBe("m-sample-showcase");
+    const els = Object.values(sample.elements);
+    expect(els.some((e) => e.kind === "wall")).toBe(true);
+    expect(els.some((e) => e.kind === "view" && e.viewType === "three_d")).toBe(true);
+    expect(els.some((e) => e.kind === "sheet" && e.number === "A-101")).toBe(true);
+    expect(els.some((e) => e.kind === "sheet" && e.number === "S-101")).toBe(true);
+    expect(els.some((e) => e.kind === "sheet" && e.number === "E-101")).toBe(true);
+  });
 
-  const created = await post("/models", { name: "Thermal Showcase", start: "sample" }, ownerCookie);
-  expect(created.status).toBe(303);
-  const id = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
-  expect(id).toBeTruthy();
+  test("authenticated /api/thermal/* routes enforce access and serve envelope, epJSON 26.1, and design-day loads", async () => {
+    await start();
+    const ownerCookie = await signUp("owner@example.com", "Owner");
+    const strangerCookie = await signUp("stranger@example.com", "Stranger");
 
-  // Signed-out caller gets 401; stranger without share gets 404
-  expect((await fetch(`${base}/api/thermal/run?model=${id}`, { method: "POST", headers: { origin: base } })).status).toBe(401);
-  expect((await fetch(`${base}/api/thermal/envelope?model=${id}`, { headers: { cookie: strangerCookie } })).status).toBe(404);
+    const created = await post("/models", { name: "Thermal Showcase", start: "sample" }, ownerCookie);
+    expect(created.status).toBe(303);
+    const id = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
+    expect(id).toBeTruthy();
 
-  // Envelope summary returns ASHRAE 90.1 assemblies & space internal loads
-  const envResp = await fetch(`${base}/api/thermal/envelope?model=${id}`, { headers: { cookie: ownerCookie } });
-  expect(envResp.status).toBe(200);
-  const env = (await envResp.json()) as { assemblies: unknown[]; spaceAssumptions: unknown[]; simulationBasis: { epJsonVersion: string } };
-  expect(env.assemblies.length).toBeGreaterThan(0);
-  expect(env.spaceAssumptions.length).toBeGreaterThan(0);
-  expect(env.simulationBasis.epJsonVersion).toMatch(/^26\.1/);
+    // Signed-out caller gets 401; stranger without share gets 404
+    expect((await fetch(`${base}/api/thermal/run?model=${id}`, { method: "POST", headers: { origin: base } })).status).toBe(401);
+    expect((await fetch(`${base}/api/thermal/envelope?model=${id}`, { headers: { cookie: strangerCookie } })).status).toBe(404);
 
-  // epJSON 26.1 download includes digest header
-  const epResp = await fetch(`${base}/api/thermal/epjson?model=${id}`, { headers: { cookie: ownerCookie } });
-  expect(epResp.status).toBe(200);
-  expect(epResp.headers.get("x-energyplus-digest")).toMatch(/^sha256:[0-9a-f]{64}$/);
-  const epDoc = (await epResp.json()) as Record<string, unknown>;
-  expect(epDoc.Version).toBeDefined();
+    // Envelope summary returns ASHRAE 90.1 assemblies & space internal loads
+    const envResp = await fetch(`${base}/api/thermal/envelope?model=${id}`, { headers: { cookie: ownerCookie } });
+    expect(envResp.status).toBe(200);
+    const env = (await envResp.json()) as { assemblies: unknown[]; spaceAssumptions: unknown[]; simulationBasis: { epJsonVersion: string } };
+    expect(env.assemblies.length).toBeGreaterThan(0);
+    expect(env.spaceAssumptions.length).toBeGreaterThan(0);
+    expect(env.simulationBasis.epJsonVersion).toMatch(/^26\.1/);
 
-  // Design-day run returns per-space loads
-  const runResp = await fetch(`${base}/api/thermal/run?model=${id}`, { method: "POST", headers: { origin: base, cookie: ownerCookie } });
-  expect(runResp.status).toBe(200);
-  const runBody = (await runResp.json()) as { ok: boolean; mode: string; result: { spaces: unknown[] }; counts: { zones: number } };
-  expect(runBody.ok).toBe(true);
-  expect(runBody.counts.zones).toBeGreaterThan(0);
-  expect(runBody.result.spaces.length).toBeGreaterThan(0);
+    // epJSON 26.1 download includes digest header
+    const epResp = await fetch(`${base}/api/thermal/epjson?model=${id}`, { headers: { cookie: ownerCookie } });
+    expect(epResp.status).toBe(200);
+    expect(epResp.headers.get("x-energyplus-digest")).toMatch(/^sha256:[0-9a-f]{64}$/);
+    const epDoc = (await epResp.json()) as Record<string, unknown>;
+    expect(epDoc.Version).toBeDefined();
+
+    // Design-day run returns per-space loads
+    const runResp = await fetch(`${base}/api/thermal/run?model=${id}`, { method: "POST", headers: { origin: base, cookie: ownerCookie } });
+    expect(runResp.status).toBe(200);
+    const runBody = (await runResp.json()) as { ok: boolean; mode: string; result: { spaces: unknown[] }; counts: { zones: number } };
+    expect(runBody.ok).toBe(true);
+    expect(runBody.counts.zones).toBeGreaterThan(0);
+    expect(runBody.result.spaces.length).toBeGreaterThan(0);
+  });
 });
 
 test("createThermalWorkerFetch refuses cleartext http:// credentials to non-loopback hosts and allows loopback dev", async () => {
@@ -2126,3 +2152,79 @@ test("part preview refuses an unsealed script host even for its signed-in user",
   expect(response.status).toBe(503);
   expect(run).not.toHaveBeenCalled();
 });
+
+test("private merge review follows current source grants, requires the browser account and never trusts a landing report", async () => {
+  await start();
+  const owner = await signUp("lead@example.test", "Lead");
+  const author = await signUp("editor@example.test", "Editor");
+  const projectId = await makeModel(owner, "Private review");
+  await shareByInvitation(base, dataDir, { owner, recipient: author, modelId: projectId, email: "editor@example.test", role: "edit" });
+  const lead = (await app!.db.userByEmail("lead@example.test"))!;
+  const editor = (await app!.db.userByEmail("editor@example.test"))!;
+  const person = { id: editor.id, kind: "human" as const, name: editor.display_name };
+  const address = base.replace(/^http/, "ws") + "/sync";
+  const sessions: AgentSession[] = [];
+  async function connect(modelId: string) {
+    const session = await AgentSession.open({
+      modelId, actor: person, url: address, token: "local",
+      socketFactory: (url, handles) => {
+        const ws = new WebSocket(url, { headers: { cookie: author, origin: base } });
+        ws.on("open", handles.onOpen);
+        ws.on("message", data => handles.onMessage(data.toString()));
+        ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+        ws.on("error", error => handles.onClose(error.message));
+        return ws;
+      },
+    });
+    sessions.push(session);
+    return session;
+  }
+  function call(cookie: string, request: unknown, userId = cookie === owner ? lead.id : editor.id) {
+    return fetch(base + "/api/hosted/merges", {
+      method: "POST", headers: { cookie, origin: base, "content-type": "application/json", "x-merge-user": userId },
+      body: JSON.stringify({ projectId, request }),
+    });
+  }
+  try {
+    const main = await connect(projectId);
+    const source = await main.lineageRequest({ type: "lineage_create", name: "Private study", role: "private_option" });
+    if (source.type !== "lineage_saved") throw new Error("Missing private copy");
+    const branchId = source.lineage.id;
+    const modelId = `${projectId}~${branchId}`;
+    const branch = await connect(modelId);
+    expect(await branch.edit({ type: "create_level", levelId: "study", name: "Study", elevationMm: 3600 },
+      { idempotencyKey: "new-study" })).toMatchObject({ status: "saved" });
+    const result = await branch.mergeRequest({ type: "merge_preview" });
+    if (result.type !== "merge_preview_result") throw new Error(JSON.stringify(result));
+    const { branchName, baseRevision, branchHead, mainHead, parts } = result.preview;
+    const digests = parts.map(part => part.deltaDigest);
+    const body = { branchId, branchName, baseRevision, branchHead, mainHead, digests };
+    expect((await call(author, { action: "propose", body: { ...body, digests: ["0".repeat(64)] } })).status).toBe(409);
+    const response = await call(author, { action: "propose", body });
+    expect(response.status).toBe(200);
+    const { id: proposalId } = await response.json() as { id: string };
+    const decision = { action: "decide", proposalId, input: { responsibilityId: null, decision: "approved", branchHead, deltaDigest: digests[0] } };
+    expect((await call(owner, { action: "list" })).status).toBe(200);
+    expect(await (await call(owner, { action: "list" })).json()).toMatchObject({ proposals: [] });
+    expect((await call(owner, decision)).status).toBe(404);
+    expect((await call(author, decision, lead.id)).status).toBe(403);
+    expect((await call(author, { action: "record", proposalId, input: { allLanded: true, digests } })).status).toBe(409);
+    const grant = { copyId: branchId, creatorId: editor.id, userId: lead.id };
+    expect(await app!.models.changeCopyShare(projectId, { ...grant, capability: "read" })).toBe(true);
+    expect((await call(owner, decision)).status).toBe(200);
+    const key = await makeAgentKey(author);
+    const agent = await AgentSession.open({
+      url: address + "?key=" + key, token: "local", modelId, actor: agentActor("local-user", "check", "Test agent"),
+      socketFactory: builtinWebSocketFactory(),
+    });
+    sessions.push(agent);
+    const apply = { type: "merge_apply" as const, proposalId };
+    expect(await agent.mergeRequest(apply)).toMatchObject({ type: "merge_refused" });
+    expect(await app!.models.changeCopyShare(projectId, { ...grant, capability: null })).toBe(true);
+    expect(await branch.mergeRequest(apply)).toMatchObject({ type: "merge_apply_result", landed: [], allLanded: false });
+    expect(await (await call(owner, { action: "list" })).json()).toMatchObject({ proposals: [] });
+    expect((await app!.models.head(projectId)).revision).toBe(0);
+  } finally {
+    sessions.forEach(session => session.close());
+  }
+}, 60_000);

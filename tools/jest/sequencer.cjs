@@ -1,29 +1,50 @@
 const path = require("node:path");
 const JestSequencer = require("@jest/test-sequencer").default;
+const DURATIONS = require("./durations.json");
 
-const scale = "packages/bim-kernel/__tests__/scale-equivalence.test.ts";
-const examples = "packages/bim-mcp/__tests__/examples-run.test.ts";
-const assistant = "apps/mutinybim-web/__tests__/assistant-scripts.test.ts";
+// Seconds a suite missing from durations.json is counted as: about the mean CI time of the
+// suites under 5 s, which the file leaves out. New suites land here until the file is refreshed,
+// and since they are placed last, each on the shard with the least time so far, they spread evenly.
+const UNMEASURED = 1.4;
+// Suites at least this long start first on their shard, so none of them starts near the end.
+const LONG = 20;
 
-// These three long suites have repeatedly timed out together on shard 2 (#1202).
-// Let Jest own hashing and sorting. Only separate them when that collision recurs.
+const relative = (test) => path.relative(test.context.config.rootDir, test.path).split(path.sep).join("/");
+const seconds = (test) => DURATIONS[relative(test)] ?? UNMEASURED;
+const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
+/**
+ * CI splits the unit tests by measured time, not by count. Jest's own split
+ * hashes paths into equal counts, which left one shard minutes longer than the
+ * other and pushed it past the job limit on slower runners.
+ *
+ * Each suite goes, longest first, to the shard with the least time so far
+ * (tools/jest/durations.json: CI seconds per suite, refreshed from green runs
+ * on main with `node tools/jest/durations.cjs --from-ci`). Every runner
+ * computes the same split from the same list, including filtered runs.
+ */
 module.exports = class TestSequencer extends JestSequencer {
   shard(tests, options) {
-    const selected = super.shard(tests, options);
-    if (options.shardCount !== 2) return selected;
+    const { shardIndex, shardCount } = options;
+    const load = new Array(shardCount).fill(0);
+    const mine = [];
+    const suites = tests.map((test) => ({ test, path: relative(test), seconds: seconds(test) }));
+    suites.sort((a, b) => b.seconds - a.seconds || byPath(a, b));
+    for (const suite of suites) {
+      let least = 0;
+      for (let i = 1; i < shardCount; i++) if (load[i] < load[least]) least = i;
+      load[least] += suite.seconds;
+      if (least === shardIndex - 1) mine.push(suite.test);
+    }
+    return mine;
+  }
 
-    // Both runners must make the same decision, including for filtered test runs.
-    const first = options.shardIndex === 1;
-    const onFirst = new Set(first ? selected : []);
-    const second = first ? tests.filter(test => !onFirst.has(test)) : selected;
-    const byPath = new Map(second.map(test => [
-      path.relative(test.context.config.rootDir, test.path).split(path.sep).join("/"),
-      test,
-    ]));
-    if (!byPath.has(scale) || !byPath.has(examples) || !byPath.has(assistant)) return selected;
-    // The full example replay now takes longer than scale and assistant combined.
-    // Keep it away from the assistant suite. The first runner has spare capacity.
-    const move = [byPath.get(scale), byPath.get(examples)];
-    return first ? [...selected, ...move] : selected.filter(test => !move.includes(test));
+  // Jest's order (suites that failed last time first), except that long suites start right after those.
+  sort(tests) {
+    const sorted = super.sort(tests);
+    const long = sorted.filter((test) => !this.hasFailed(test) && seconds(test) >= LONG).sort((a, b) => seconds(b) - seconds(a));
+    const moved = new Set(long);
+    const failed = sorted.filter((test) => this.hasFailed(test));
+    return [...failed, ...long, ...sorted.filter((test) => !moved.has(test) && !this.hasFailed(test))];
   }
 };

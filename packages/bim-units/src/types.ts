@@ -210,3 +210,13 @@ export interface DisplayProfile {
 // ---------------------------------------------------------------------------
 
 export type UnitErrorCode = "kind_mismatch" | "unit_not_in_kind" | "dimension_mismatch" | "unknown_unit" | "unknown_kind" | "not_finite" | "parse" | "aggregation_refused";
+
+/** A generated length caption shared by the model and schedule UI.
+ * The display system is a fallback for previews without a model. */
+export interface LengthLabel {
+  readonly kind: "length";
+  readonly mm: number;
+  readonly prefix: string;
+  readonly suffix: string;
+  readonly units: "imperial" | "metric";
+}

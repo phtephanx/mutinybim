@@ -5,8 +5,9 @@
  * process and its output comes back re-parsed; a script that never ends is
  * stopped at the wall-clock cap (and says which cap), not left running.
  */
+import childProcess from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import os from "node:os";
 import { join, resolve } from "node:path";
 import { KIT_ENTRIES } from "@permitzip/bim-script";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
@@ -23,6 +24,25 @@ describe("local-runner", () => {
 
   it("is available on this Node", async () => {
     expect(await runner.availability()).toEqual({ ok: true });
+  }, 120_000);
+
+  it("starts no standby until the first discovery, then claims and replaces it", async () => {
+    await runner.availability();
+    const spawn = jest.spyOn(childProcess, "spawn");
+    try {
+      expect(spawn).not.toHaveBeenCalled();
+      const request = { discover: 'k => k.signature("ctx.edit")', offset: 0, addOns: [] };
+      for (let i = 1; i <= 2; i++) {
+        expect(await runner.discover(request)).toMatchObject({ ok: true, output: expect.stringContaining("result") });
+        expect(spawn).toHaveBeenCalledTimes(i + 1);
+        expect(spawn.mock.results[i - 1]?.value.killed).toBe(true);
+        expect(spawn.mock.results[i]?.value.killed).toBe(false);
+      }
+      expect(new Set(spawn.mock.results.map(r => r.value.pid)).size).toBe(3);
+    } finally {
+      spawn.mockRestore();
+      runner.dispose();
+    }
   }, 120_000);
 
   it("runs a part script and returns its checked output", async () => {
@@ -65,15 +85,24 @@ describe("local-runner", () => {
   });
 
   it("removes its temporary bundle directory on dispose(), while leaving a caller-supplied outDir intact", async () => {
-    const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith("mutinybim-script-runner-")));
+    // Other workers create runner bundles concurrently. Give this test its own
+    // real temporary root so it observes only directories this runner creates.
+    const root = mkdtempSync(join(os.tmpdir(), "mutinybim-dispose-test-"));
+    const tmpdir = jest.spyOn(os, "tmpdir").mockReturnValue(root);
     const tempRunner = new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: { memoryMb: 512, wallMs: 3_000, outputBytes: 2 * 1024 * 1024 } });
-    expect(await tempRunner.availability()).toEqual({ ok: true });
-    const created = readdirSync(tmpdir()).filter((n) => n.startsWith("mutinybim-script-runner-") && !before.has(n));
-    expect(created).toHaveLength(1);
-    tempRunner.dispose();
-    expect(existsSync(join(tmpdir(), created[0]!))).toBe(false);
+    try {
+      expect(await tempRunner.availability()).toEqual({ ok: true });
+      const created = readdirSync(root).filter((n) => n.startsWith("mutinybim-script-runner-"));
+      expect(created).toHaveLength(1);
+      tempRunner.dispose();
+      expect(existsSync(join(root, created[0]!))).toBe(false);
+    } finally {
+      tmpdir.mockRestore();
+      tempRunner.dispose();
+      rmSync(root, { recursive: true, force: true });
+    }
 
-    const callerDir = mkdtempSync(join(tmpdir(), "mutinybim-caller-outdir-"));
+    const callerDir = mkdtempSync(join(os.tmpdir(), "mutinybim-caller-outdir-"));
     try {
       const explicitRunner = new LocalScriptRunner({ repoRoot: REPO_ROOT, outDir: callerDir, limits: { memoryMb: 512, wallMs: 3_000, outputBytes: 2 * 1024 * 1024 } });
       expect(await explicitRunner.availability()).toEqual({ ok: true });

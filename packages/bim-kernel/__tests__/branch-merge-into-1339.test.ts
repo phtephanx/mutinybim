@@ -87,6 +87,24 @@ describe("planBranchMergeInto (#1339)", () => {
     expect(ours.edits).toEqual([]);
   });
 
+  test("only the winning choice is reported for a repeated field or a whole-record override", () => {
+    const input = {
+      base: reader(base),
+      target: reader([part("p1", { cfm: 120 })]),
+      source: reader([part("p1", { cfm: 150 })]),
+      changedOnSource: ids("p1"),
+      changedOnTarget: ids("p1"),
+    };
+    const elementId = asElementId("p1");
+    const field = { elementId, field: "values.cfm", choose: "theirs" } as const;
+    const repeated = planBranchMergeInto({ ...input, resolutions: [field, { ...field, choose: "ours" }] });
+    expect(repeated.writes[0]?.record).toMatchObject({ values: { cfm: 150 } });
+    expect(repeated.resolutions.map((r) => r.outcome)).toEqual(["applied", "not_applied"]);
+    const whole = planBranchMergeInto({ ...input, resolutions: [field, { elementId, choose: "ours" }, { elementId, choose: "theirs" }] });
+    expect(whole.writes).toEqual([]);
+    expect(whole.resolutions.map((r) => r.outcome)).toEqual(["not_applied", "applied", "not_applied"]);
+  });
+
   test("disjoint fields on the same record auto-merge", () => {
     const b = [part("p1", { cfm: 100, serves: "A" })];
     const plan = planBranchMergeInto({

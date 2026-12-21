@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { NEC_EDITIONS, resolveNecEdition, type NecEditionYear } from "@permitzip/bim-calc";
-import { dedicatedSpaceZone, workingSpaceZone } from "@permitzip/bim-pack-electrical";
+import { dedicatedSpaceInstance, dedicatedSpaceZone, workingSpaceZone } from "@permitzip/bim-pack-electrical";
 import {
   CLEARANCE_FACES,
   CLEARANCE_PURPOSES,
@@ -130,7 +130,7 @@ export function registerBimSpatialTools(server: McpServer, caller: ResolveBimCal
           .object({ suspended_ceiling_ft: z.number().min(0).max(100).optional(), structure_ft: z.number().min(0).max(100).optional() })
           .strict()
           .optional()
-          .describe("Add or replace 'dedicated_space': above the panel, 6 ft or to structure, no ducts or pipes (NEC 110.26(E)). Heights above its floor, as the engineer states them."),
+          .describe("Add or replace 'dedicated_space': floor to 6 ft above the panel or to lower structure, including above removable tiles (NEC 110.26(E)). Heights above its floor, as the engineer states them."),
       },
     },
     async (args, extra) => {
@@ -166,8 +166,10 @@ export function registerBimSpatialTools(server: McpServer, caller: ResolveBimCal
             if (typeof size === "string") return failure(`Not saved: ${size}`);
             typeZones = [...(typeZones ?? size.typeZones).filter((z0) => z0.id !== zone.id), zone];
           } else {
-            const { name, purpose, face, depth, excludes, toStructure, endsAtSuspendedCeiling, cite } = zone;
-            overrides[zone.id] = { name, purpose, face, depth, excludes, toStructure, endsAtSuspendedCeiling, cite, ...(ds.structure_ft !== undefined ? { structureMm: mm(ds.structure_ft) } : {}), ...(ds.suspended_ceiling_ft !== undefined ? { suspendedCeilingMm: mm(ds.suspended_ceiling_ft) } : {}) };
+            overrides[zone.id] = dedicatedSpaceInstance(zone, {
+              ...(ds.structure_ft !== undefined ? { structureMm: mm(ds.structure_ft) } : {}),
+              ...(ds.suspended_ceiling_ft !== undefined ? { suspendedCeilingMm: mm(ds.suspended_ceiling_ft) } : {}),
+            });
           }
         }
         if (args.scope === "type") {

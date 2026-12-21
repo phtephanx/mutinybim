@@ -22,6 +22,7 @@ import {
   extractModelAnalyticalBoundaries,
   extractSpaceAnalyticalBoundaries,
   isOutlineConvex,
+  opposingFaceOverlap,
   parseThermalTextValue,
   resolveSpaceVerticalBounds,
 } from "../src/spaces/analytical-boundaries";
@@ -196,6 +197,32 @@ function makeOutlineSpace(
     ...(opts.slabToSlabMm !== undefined ? { slabToSlabMm: opts.slabToSlabMm } : {}),
   };
 }
+
+describe("opposing face projections", () => {
+  // Rotated wall a long way from the world origin. The second face is 200 mm
+  // across the wall, with an optional shift in height along the face.
+  const face = (offset: number, rise: number) =>
+    [[0, 0], [3000, 0], [3000, 3000], [0, 3000]].map(([s, z]) =>
+      [1e8 + 0.6 * s! - 0.8 * offset, 2e8 + 0.8 * s! + 0.6 * offset, 10000 + z! + rise] as const);
+
+  it("distinguishes thickness from an elevation shift in either order", () => {
+    const a = face(0, 0);
+    const b = face(200, 300).reverse();
+    expect(opposingFaceOverlap(a, face(200, 0).reverse())).toEqual({ areaM2: expect.closeTo(9), coversSmaller: true });
+    for (const result of [opposingFaceOverlap(a, b), opposingFaceOverlap(b, a)]) {
+      expect(result).toEqual({ areaM2: expect.closeTo(8.1), coversSmaller: false });
+    }
+    expect(opposingFaceOverlap(a, face(200, 0))).toBeNull();
+    expect(opposingFaceOverlap(a, [])).toBeNull();
+    expect(opposingFaceOverlap(a, [[0, 0, 0], [0, 1, 0], [1, 0, 0]])).toBeNull();
+  });
+
+  it("uses a concave footprint rather than its bounding rectangle", () => {
+    const a = [[0, 0, 0], [3000, 0, 0], [3000, 1000, 0], [1000, 1000, 0], [1000, 3000, 0], [0, 3000, 0]] as const;
+    const b = a.map(([x, y]) => [3000 - x, 3000 - y, 250] as const).reverse();
+    expect(opposingFaceOverlap(a, b)).toEqual({ areaM2: expect.closeTo(2), coversSmaller: false });
+  });
+});
 
 describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
   describe("drawn outline wall joins", () => {
@@ -1182,6 +1209,74 @@ describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
       expect(cloned.spaces).toEqual(first.spaces);
       expect(cloned.totals).toEqual(first.totals);
       expect(cloned.shadingSurfaces).toEqual(first.shadingSurfaces);
+    });
+  });
+
+  describe("9. An opening on a wall that bounds two rooms", () => {
+    // One 8 m south wall bounds rooms A (x 0..4 m) and B (x 4..8 m), like a room split by a line.
+    function twoRooms(offset: number, width: number) {
+      const l1 = makeLevel("L1", "Level 1", 0);
+      const wS = makeWall("w-s", l1.id, l1.name, { x: 0, y: 0 }, { x: 8000, y: 0 });
+      const wE = makeWall("w-e", l1.id, l1.name, { x: 8000, y: 0 }, { x: 8000, y: 4000 });
+      const wN = makeWall("w-n", l1.id, l1.name, { x: 8000, y: 4000 }, { x: 0, y: 4000 });
+      const wW = makeWall("w-w", l1.id, l1.name, { x: 0, y: 4000 }, { x: 0, y: 0 });
+      const wMid = makeWall("w-mid", l1.id, l1.name, { x: 4000, y: 0 }, { x: 4000, y: 4000 }, { thickness: 100 });
+      const win = makeOpening("win", wS, "window", offset, width, 1500, { sillMm: 900 });
+      const a = makeBoundedRectSpace("sp-a", "101A", "A", l1.id, [wS, wMid, wN, wW],
+        [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 4000 }, { x: 0, y: 4000 }], { ceilingHeightMm: 3000 });
+      const b = makeBoundedRectSpace("sp-b", "101B", "B", l1.id, [wS, wE, wN, wMid],
+        [{ x: 4000, y: 0 }, { x: 8000, y: 0 }, { x: 8000, y: 4000 }, { x: 4000, y: 4000 }], { ceilingHeightMm: 3000 });
+      const model = makeModel([l1, wS, wE, wN, wW, wMid, win, a, b], `two-rooms-${offset}-${width}`);
+      const south = (spaceId: ElementId) => extractSpaceAnalyticalBoundaries(model, spaceId)!.surfaces.find((s) => s.sourceElementId === wS.id)!;
+      return { win, a: south(a.id), b: south(b.id) };
+    }
+
+    it.each([
+      // Centred on the room line (the Showcase's 219A / 219B window): half in each room.
+      { offset: 4000, width: 3000, inA: 1500, inB: 1500 },
+      // Centred in A, reaching 0.5 m into B.
+      { offset: 3500, width: 2000, inA: 1500, inB: 500 },
+      // Centred in B, reaching 0.25 m into A.
+      { offset: 4250, width: 1000, inA: 250, inB: 750 },
+      // Wholly in A: one sub-surface, not split.
+      { offset: 2000, width: 1000, inA: 1000, inB: 0 },
+    ])("gives each room's face only the part on it: %j", ({ offset, width, inA, inB }) => {
+      const { win, a, b } = twoRooms(offset, width);
+      let total = 0;
+      for (const [face, part] of [[a, inA], [b, inB]] as const) {
+        const subs = face.subSurfaces.filter((s) => s.elementId === win.id);
+        if (part === 0) {
+          expect(subs).toHaveLength(0);
+          continue;
+        }
+        expect(subs).toHaveLength(1);
+        const sub = subs[0]!;
+        expect(sub.widthMm).toBeCloseTo(part, 6);
+        expect(sub.grossAreaM2).toBeCloseTo((part * 1500) / 1e6, 9);
+        expect(sub.openingWidthMm).toBe(part === width ? undefined : width);
+        expect(sub.withinHostBounds).toBe(true);
+        expect(face.netAreaM2).toBeCloseTo(face.grossAreaM2 - sub.grossAreaM2, 9);
+        // Every vertex lies on the host face: inside its x range and below the 3 m ceiling.
+        const xs = face.verticesMm.map((v) => v[0]);
+        for (const v of sub.verticesMm) {
+          expect(v[0]).toBeGreaterThanOrEqual(Math.min(...xs) - 1e-6);
+          expect(v[0]).toBeLessThanOrEqual(Math.max(...xs) + 1e-6);
+          expect(v[1]).toBeCloseTo(0, 6);
+          expect(v[2]).toBeGreaterThanOrEqual(900 - 1e-6);
+          expect(v[2]).toBeLessThanOrEqual(2400 + 1e-6);
+        }
+        total += sub.grossAreaM2;
+      }
+      // The opening is counted once across both rooms.
+      expect(total).toBeCloseTo((width * 1500) / 1e6, 9);
+    });
+
+    it("still flags an opening that runs past the wall's own end instead of cutting it", () => {
+      const { win, b } = twoRooms(7800, 1000);
+      const sub = b.subSurfaces.find((s) => s.elementId === win.id)!;
+      expect(sub.widthMm).toBe(1000);
+      expect(sub.openingWidthMm).toBeUndefined();
+      expect(sub.withinHostBounds).toBe(false);
     });
   });
 });

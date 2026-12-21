@@ -68,7 +68,10 @@ describe("#1116 short pipe edits", () => {
     const limit = dragLimit(m.head, cmd);
     expect(limit.binding?.message).toMatch(/elbow needs/);
     if (!limit.accepted) throw new Error("expected a partial drag");
-    expect(300 - limit.accepted.z).toBeCloseTo(takeout, 1);
+    // The 300 mm arm falls 6.25 mm at 1/4 in per foot. The specified outlet stays at 300 mm.
+    expect(seg.start.z).toBeCloseTo(600 - 300 / 48, 3);
+    expect(seg.end.z).toBeCloseTo(300, 3);
+    expect(seg.start.z - seg.end.z - limit.accepted.z).toBeCloseTo(takeout, 1);
     m.ok({ ...cmd, delta: limit.accepted });
     expect(validateModel(m.head)).toEqual([]);
   });

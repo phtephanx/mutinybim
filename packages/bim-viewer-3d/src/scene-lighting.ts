@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { PhotometricDistribution } from "@permitzip/bim-kernel";
+import { VIEW_LIGHT_ENVIRONMENTS, type PhotometricDistribution } from "@permitzip/bim-kernel";
 import { MM, kernelToScene } from "./coords";
 import { buildMoodEnvironment, disposeEnvironmentTexture } from "./procedural-textures";
 import { buildIesSpotTexture, buildIesSpotTexture2d } from "./ies-cookie";
@@ -105,19 +105,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "morning",
     label: "Morning",
     mood: "day",
-    backgroundHex: 0xe7eff8,
-    envIntensity: 0.64,
-    hemiSkyHex: 0xf2f6fd,
-    hemiGroundHex: 0x86909c,
-    hemiIntensity: 0.8,
-    sunAzimuthDeg: 55,
-    sunElevationDeg: 28,
-    sunColorHex: 0xffebd0,
-    sunIntensity: 2.15,
+    ...VIEW_LIGHT_ENVIRONMENTS.morning,
     sunShadows: true,
     fillColorHex: 0xdce7ff,
     fillIntensity: 0.45,
-    exposure: 1.05,
     emitterFactor: 0.72,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -126,19 +117,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "noon",
     label: "Noon",
     mood: "day",
-    backgroundHex: 0xeef1f5,
-    envIntensity: 0.65,
-    hemiSkyHex: 0xf6f8fc,
-    hemiGroundHex: 0x7d8794,
-    hemiIntensity: 0.85,
-    sunAzimuthDeg: 135,
-    sunElevationDeg: 62,
-    sunColorHex: 0xfff6ea,
-    sunIntensity: 2.2,
+    ...VIEW_LIGHT_ENVIRONMENTS.noon,
     sunShadows: true,
     fillColorHex: 0xdfe8ff,
     fillIntensity: 0.5,
-    exposure: 1.05,
     emitterFactor: 0.7,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -147,19 +129,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "afternoon",
     label: "Afternoon",
     mood: "day",
-    backgroundHex: 0xf0e7dc,
-    envIntensity: 0.58,
-    hemiSkyHex: 0xfbe8d3,
-    hemiGroundHex: 0x7c6d63,
-    hemiIntensity: 0.72,
-    sunAzimuthDeg: 235,
-    sunElevationDeg: 24,
-    sunColorHex: 0xffcfa1,
-    sunIntensity: 2.25,
+    ...VIEW_LIGHT_ENVIRONMENTS.afternoon,
     sunShadows: true,
     fillColorHex: 0xc9d7f0,
     fillIntensity: 0.4,
-    exposure: 1.06,
     emitterFactor: 0.82,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -168,19 +141,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "evening",
     label: "Evening",
     mood: "evening",
-    backgroundHex: 0x22314a,
-    envIntensity: 0.36,
-    hemiSkyHex: 0x6b86b0,
-    hemiGroundHex: 0x2b3342,
-    hemiIntensity: 0.48,
-    sunAzimuthDeg: 268,
-    sunElevationDeg: 10,
-    sunColorHex: 0xffa86b,
-    sunIntensity: 0.72,
+    ...VIEW_LIGHT_ENVIRONMENTS.evening,
     sunShadows: true,
     fillColorHex: 0x4b648c,
     fillIntensity: 0.24,
-    exposure: 1.02,
     emitterFactor: 1.0,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -189,19 +153,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "night",
     label: "Night",
     mood: "night",
-    backgroundHex: 0x101929,
-    envIntensity: 0.28,
-    hemiSkyHex: 0x4c6896,
-    hemiGroundHex: 0x2a3342,
-    hemiIntensity: 0.42,
-    sunAzimuthDeg: 210,
-    sunElevationDeg: 48,
-    sunColorHex: 0x9ebae8,
-    sunIntensity: 0.48,
+    ...VIEW_LIGHT_ENVIRONMENTS.night,
     sunShadows: true,
     fillColorHex: 0x354b70,
     fillIntensity: 0.24,
-    exposure: 1.04,
     emitterFactor: 1.0,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -210,19 +165,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "night_blackout",
     label: "Blackout",
     mood: "night",
-    backgroundHex: 0x070c16,
-    envIntensity: 0.08,
-    hemiSkyHex: 0x1b2840,
-    hemiGroundHex: 0x090d14,
-    hemiIntensity: 0.1,
-    sunAzimuthDeg: 210,
-    sunElevationDeg: 48,
-    sunColorHex: 0x6982ad,
-    sunIntensity: 0.14,
+    ...VIEW_LIGHT_ENVIRONMENTS.night_blackout,
     sunShadows: true,
     fillColorHex: 0x152036,
     fillIntensity: 0.06,
-    exposure: 1.05,
     emitterFactor: 1.0,
     beamConeOpacity: 0,
     blackoutOnly: true,
@@ -254,19 +200,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "no_shadows",
     label: "No shadows",
     mood: "day",
-    backgroundHex: 0xeef1f5,
-    envIntensity: 0.65,
-    hemiSkyHex: 0xf6f8fc,
-    hemiGroundHex: 0x7d8794,
-    hemiIntensity: 0.85,
-    sunAzimuthDeg: 135,
-    sunElevationDeg: 62,
-    sunColorHex: 0xfff6ea,
-    sunIntensity: 2.2,
+    ...VIEW_LIGHT_ENVIRONMENTS.noon,
     sunShadows: false,
     fillColorHex: 0xdfe8ff,
     fillIntensity: 0.5,
-    exposure: 1.05,
     emitterFactor: 0.0,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -411,12 +348,14 @@ function prepareActiveEmitters(
     }
     const modeScale = config.blackoutOnly
       ? config.blackout90Min
-        ? Math.max(0.05, em.blackout90MinScale ?? (em.blackoutScale ?? 0.35) * 0.6)
-        : Math.max(0.05, em.blackoutScale ?? 0.35)
+        ? (em.blackout90MinScale ?? (em.blackoutScale ?? 0.35) * 0.6)
+        : (em.blackoutScale ?? 0.35)
       : 1.0;
+    // Normal-view visibility floors would brighten a low or discharged emergency source.
+    if (config.blackoutOnly && role !== "sign" && !(modeScale > 0)) continue;
     const scale = modeScale * config.emitterFactor;
-    const effectiveLumens = role === "sign" ? 0 : Math.max(10, em.lumens * scale);
-    const effectiveCandela = role === "sign" ? 0 : Math.max(5, em.intensityCandela * scale);
+    const effectiveLumens = role === "sign" ? 0 : Math.max(config.blackoutOnly ? 0 : 10, em.lumens * scale);
+    const effectiveCandela = role === "sign" ? 0 : Math.max(config.blackoutOnly ? 0 : 5, em.intensityCandela * scale);
     active.push({ emitter: em, scale, effectiveLumens, effectiveCandela });
   }
 
@@ -455,7 +394,7 @@ function prepareActiveEmitters(
 
     const gain = isPole ? 0.042 : isBollard ? 0.028 : isWall ? 0.019 : 0.0105;
     const maxCap = isPole ? 42 : isBollard ? 14 : isWall ? 18 : 11.5;
-    const intensity = Math.max(0.45, Math.min(maxCap, item.effectiveCandela * gain) * densityAtten);
+    const intensity = Math.max(config.blackoutOnly ? 0 : 0.45, Math.min(maxCap, item.effectiveCandela * gain) * densityAtten);
     // Exterior 18 ft site poles need ~15–20 m reach to wash parking stalls beneath them; interior
     // ceiling fixtures stay bounded (~1.65x mounting height) so Three.js attenuation stops cleanly at the floor.
     const distanceM = isPole
@@ -514,7 +453,7 @@ function prepareActiveEmitters(
       const moodBounce = config.mood === "night" ? 1.0 : config.mood === "evening" ? 0.72 : 0.65;
       bouncePos = [sx, bounceY, sz];
       bounceTarget = [sx, bounceY + 3, sz];
-      bounceIntensity = Math.min(4.2, Math.max(0.35, (item.effectiveLumens / 1150) * 1.65 * densityAtten * moodBounce));
+      bounceIntensity = Math.min(4.2, Math.max(config.blackoutOnly ? 0 : 0.35, (item.effectiveLumens / 1150) * 1.65 * densityAtten * moodBounce));
       bounceDistanceM = Math.min(4.8, Math.max(3.1, mountH * 1.42));
     }
 
@@ -786,6 +725,11 @@ export class SceneLightingController {
   private maxSpotShadows = 0;
   private maxIesSpotMaps = 0;
   private iesProjection = false;
+  /** True while cascaded shadow maps carry the sun: the single sun light stays dark and shadowless. */
+  private sunDrivenByCsm = false;
+  /** What the applied preset asks of the single sun; restored when CSM lets go of it. */
+  private sunWantsShadow = false;
+  private sunWantsIntensity = 0;
   private readonly envCache = new Map<"day" | "evening" | "night", THREE.Texture | null>();
   /** Fixed-size pre-allocated SpotLight pool reassigned in-place by camera frustum + focus proximity (zero shader recompiles on orbit/zoom). */
   private spotPool: THREE.SpotLight[] = [];
@@ -814,6 +758,8 @@ export class SceneLightingController {
     private readonly dayBackground: THREE.Color,
   ) {
     this.envCache.set("day", defaultDayEnv);
+    this.sunWantsShadow = sunLight.castShadow;
+    this.sunWantsIntensity = sunLight.intensity;
   }
 
   getPreset(): SceneLightingPreset {
@@ -926,8 +872,9 @@ export class SceneLightingController {
     const horiz = Math.cos(el) * dist;
     this.sunLight.position.set(Math.cos(az) * horiz, Math.sin(el) * dist, Math.sin(az) * horiz);
     this.sunLight.color.setHex(active.sunColorHex);
-    this.sunLight.intensity = active.sunIntensity;
-    this.sunLight.castShadow = options.is3d && options.shadowsEnabled && active.sunShadows && options.renderQuality !== "draft";
+    this.sunWantsIntensity = active.sunIntensity;
+    this.sunWantsShadow = options.is3d && options.shadowsEnabled && active.sunShadows && options.renderQuality !== "draft";
+    this.applySunState();
 
     this.fillLight.color.setHex(active.fillColorHex);
     this.fillLight.intensity = active.fillIntensity;
@@ -940,6 +887,35 @@ export class SceneLightingController {
     this.rebuildEmitters(options.is3d, options.renderQuality);
 
     return cfg;
+  }
+
+  /**
+   * Hand the sun to cascaded shadow maps (`true`) or take it back (`false`).
+   *
+   * Three's CSM shader indexes its `CSM_cascades[CSM_CASCADES]` array once per
+   * shadow-casting directional light, so a sun that still casts beside the
+   * cascades fails every CSM material's compile ("array index out of range").
+   * While driven by CSM, every preset, solar or enclosure re-apply keeps the
+   * sun dark and shadowless; on release it gets what the current preset asks.
+   */
+  setSunDrivenByCsm(driven: boolean): void {
+    if (this.sunDrivenByCsm === driven) return;
+    this.sunDrivenByCsm = driven;
+    this.applySunState();
+  }
+
+  isSunDrivenByCsm(): boolean {
+    return this.sunDrivenByCsm;
+  }
+
+  private applySunState(): void {
+    if (this.sunDrivenByCsm) {
+      this.sunLight.castShadow = false;
+      this.sunLight.intensity = 0;
+    } else {
+      this.sunLight.castShadow = this.sunWantsShadow;
+      this.sunLight.intensity = this.sunWantsIntensity;
+    }
   }
 
   /** Enable/disable realistic-mode interior spotlight shadows and IES photometric projection cookies within WebGL's texture unit budget. */

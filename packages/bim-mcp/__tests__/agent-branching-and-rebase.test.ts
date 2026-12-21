@@ -10,6 +10,7 @@
  *   or `action_receipt_id` is present or when the output changes at HEAD.
  */
 import { asElementId } from "@permitzip/bim-kernel";
+import type { MergeApprovalSource } from "@permitzip/bim-sync";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -29,6 +30,12 @@ import {
   type LocalModelServer,
 } from "@permitzip/bim-mcp/local";
 import { outputHash } from "../src/scripts/change-summary";
+
+/** The server reviews merges (`branches:merge`), with no responsibilities: a proposal has somewhere to go. */
+const MERGE_REVIEWS: MergeApprovalSource = {
+  responsibilitiesFor: async () => ({ responsibilities: [], approvals: [], leads: [], rules: {} }),
+  proposalFor: async () => null,
+};
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 
@@ -103,7 +110,7 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
 
   beforeAll(async () => {
     installFirstPartyAddOns();
-    models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
+    models = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });
     await models.seed(starterModel("demo"));
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
@@ -246,6 +253,8 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       "branches.proposeMerge",
       "branches.rebaseFromMain",
       "branches.mergeInto",
+      "branches.setApprovals",
+      "branches.approvals",
       "branches.rebase",
       "branches.close",
       "branches.discardChanges",
@@ -293,11 +302,18 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       kind: "branch_action",
       action: "create",
       branch_result: "started",
-      thread: "switched",
+      thread: "not_switched",
       branch: { name: "Option B", state: "open" },
     });
     const branchId = (created.branch as { id: string }).id;
     expect(branchId).toBeTruthy();
+    // Creating a branch doesn't move the connection: Main is still the target until an explicit checkout.
+    expect(await call("bim_model_summary", { model_id: "demo" })).toMatchObject({ current_branch: null });
+    const switchPreview = await call("bim_run_script", {
+      model_id: "demo",
+      script: { source: branchScript('branches.checkout(ctx, { target: "Option B" });'), reads: {} },
+    });
+    expect(await call("bim_apply_output", (switchPreview.apply_with as { args: Body }).args)).toMatchObject({ status: "saved", branch_result: "checked_out", thread: "switched" });
 
     // Duplicate open branch name is rejected at preview time.
     const dupPreview = await call("bim_run_script", {
@@ -541,7 +557,7 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
     });
     expect(await call("bim_apply_output", (sharedPreview.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
 
-    // 2. Create hosted branch "Rebase Test" (switches active thread onto it).
+    // 2. Create hosted branch "Rebase Test", then check it out (creating alone doesn't move the thread).
     const forkRev = (await models.head("demo"))!.revision;
     const createPreview = await call("bim_run_script", {
       model_id: "demo",
@@ -550,6 +566,11 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
     const created = await call("bim_apply_output", (createPreview.apply_with as { args: Body }).args);
     expect(created).toMatchObject({ status: "saved", branch_result: "started", branch: { name: "Rebase Test", base_revision: forkRev } });
     const branchId = (created.branch as { id: string }).id;
+    const switchPreview = await call("bim_run_script", {
+      model_id: "demo",
+      script: { source: branchScript('branches.checkout(ctx, { target: "Rebase Test" });'), reads: {} },
+    });
+    expect(await call("bim_apply_output", (switchPreview.apply_with as { args: Body }).args)).toMatchObject({ status: "saved", branch_result: "checked_out" });
 
     // 3. Make disjoint edits: one on the branch, one on Main (targeted explicitly via branch: "main").
     const branchEditPreview = await call("bim_run_script", {
@@ -656,6 +677,11 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       base_revision: mainHeadAfter,
     });
     expect((conflictResult.conflicts as { elementId: string }[]).some((c) => c.elementId === "level-shared-676")).toBe(true);
+    // The conflict says which element and field, with both sides' short values (ours: Main, theirs: the branch).
+    expect(conflictResult.conflicts).toEqual([expect.objectContaining({
+      elementId: "level-shared-676", elementKind: "level", elementName: "Shared (Branch)", kind: "both_modified",
+      fields: [expect.objectContaining({ path: "name", ours: "Shared (Main)", theirs: "Shared (Branch)" })],
+    })]);
     const branchAfterConflict = await models.head(`demo~${branchId}`);
     expect((branchAfterConflict?.elements["level-shared-676"] as { name?: string } | undefined)?.name).toBe("Shared (Branch)");
 
@@ -692,7 +718,7 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
   }, 180_000);
 
   test("withBranchRouting resolves branch by name, id, or main automatically for custom hosts that ignore args.branch", async () => {
-    const routingModels = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
+    const routingModels = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });
     await routingModels.seed(starterModel("demo"));
     try {
       const baseHost = createLocalHost({ server: routingModels, repoRoot: REPO_ROOT, approve: "auto" });

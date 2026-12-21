@@ -1,9 +1,10 @@
 import { type Command, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { type RunResult } from "@permitzip/bim-calc";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
-import type { PlanPoint } from "./kit-building";
+import { building, equipment, type PlacedPart, type PlanPoint, type WallMountSpec } from "./kit-building";
 import { documents } from "./kit-documents";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { levelOf } from "./levels";
 import { onWorking } from "./working";
 
@@ -128,12 +129,145 @@ export interface CivilEscTakeoffSpec {
   readonly perimeterThresholdSqFt?: number;
 }
 
+/** The built-in planting parts (`builtin:civil-…@1`): four palms and three shrubs. */
+export type CivilPlantSpecies = "royal_palm" | "sabal_palm" | "foxtail_palm" | "date_palm" | "clipped_hedge" | "ornamental_grass" | "tropical_shrub";
+/** The built-in amenity parts: pool furniture, shade and fire. */
+export type CivilAmenityItem = "chaise_lounge" | "market_umbrella" | "cabana" | "fire_pit";
+/** The built-in dusk lights: emissive accents, not photometric luminaires. */
+export type CivilSiteLightItem = "uplight_2700k" | "uplight_3000k" | "string_lights" | "pool_light";
+
+/** Where a site part goes: its level (default "Level 1"), plan point, turn, and optionally the slab or deck it stands on. */
+export interface CivilSitePlacement {
+  readonly level?: string;
+  readonly at: PlanPoint;
+  readonly rotationDeg?: number;
+  readonly onSlab?: string;
+  readonly mark?: string;
+  readonly id?: string;
+}
+
+export interface CivilPlantSpec extends CivilSitePlacement {
+  readonly species: CivilPlantSpecies;
+  /** Palms: clear trunk height (royal default 20 ft, sabal and date 15 ft, foxtail 12 ft). */
+  readonly trunkHeight?: Measure;
+  /** Palms: frond length. */
+  readonly frondLength?: Measure;
+  /** Shrubs and the hedge: plant height. */
+  readonly plantHeight?: Measure;
+  /** Hedge: run length and width. */
+  readonly length?: Measure;
+  readonly width?: Measure;
+}
+
+export interface CivilAmenitySpec extends CivilSitePlacement {
+  readonly item: CivilAmenityItem;
+  /** Market umbrella: open (default) or furled. */
+  readonly open?: boolean;
+}
+
+export interface CivilScaleFigureSpec extends CivilSitePlacement {
+  readonly pose: "standing" | "seated";
+}
+
+export interface CivilSiteLightSpec extends Omit<CivilSitePlacement, "at"> {
+  readonly item: CivilSiteLightItem;
+  /** Plan point; a pool light may give `onWall` instead. */
+  readonly at?: PlanPoint;
+  /** Pool light: the pool wall it mounts on (`{ wall, along, toward }` or "nearest"). */
+  readonly onWall?: WallMountSpec | "nearest";
+  /** Mounting height above the level: a pool light's centre (negative: below the deck). */
+  readonly height?: Measure;
+  /** String lights: span between supports, wire height and mid-span sag. */
+  readonly span?: Measure;
+  readonly hangHeight?: Measure;
+  readonly sag?: Measure;
+}
+
+export interface CivilGroundcoverSpec {
+  readonly level?: string;
+  /** Outline of the planted area. */
+  readonly points: readonly PlanPoint[];
+  readonly holes?: readonly (readonly PlanPoint[])[];
+  /** Planted height above the level (default 6 in.). */
+  readonly depth?: Measure;
+  /** Height of its top above the level, when the bed is raised or sunk (default its depth: it sits on the level). */
+  readonly top?: Measure;
+  /** What is planted, written on its mark (`"GC · Asiatic jasmine"`). */
+  readonly species?: string;
+  readonly mark?: string;
+  readonly id?: string;
+}
+
+const SITE_PLACEMENT_KEYS = { level: true, at: true, rotationDeg: true, onSlab: true, mark: true, id: true } as const;
+const PLANT_OPTIONS = knownOptionKeys<CivilPlantSpec>({ ...SITE_PLACEMENT_KEYS, species: true, trunkHeight: true, frondLength: true, plantHeight: true, length: true, width: true });
+const AMENITY_OPTIONS = knownOptionKeys<CivilAmenitySpec>({ ...SITE_PLACEMENT_KEYS, item: true, open: true });
+const FIGURE_OPTIONS = knownOptionKeys<CivilScaleFigureSpec>({ ...SITE_PLACEMENT_KEYS, pose: true });
+const LIGHT_OPTIONS = knownOptionKeys<CivilSiteLightSpec>({ ...SITE_PLACEMENT_KEYS, item: true, onWall: true, height: true, span: true, hangHeight: true, sag: true });
+const GROUNDCOVER_OPTIONS = knownOptionKeys<CivilGroundcoverSpec>({ level: true, points: true, holes: true, depth: true, top: true, species: true, mark: true, id: true });
+
+/** The Civil add-on's landscape library ids (`landscape-library.ts`). Stored in models: never renamed. */
+const SITE_PART_TYPE: Readonly<Record<CivilPlantSpecies | CivilAmenityItem | CivilSiteLightItem | "standing_figure" | "seated_figure", string>> = {
+  royal_palm: "builtin:civil-royal-palm@1",
+  sabal_palm: "builtin:civil-sabal-palm@1",
+  foxtail_palm: "builtin:civil-foxtail-palm@1",
+  date_palm: "builtin:civil-date-palm@1",
+  clipped_hedge: "builtin:civil-clipped-hedge@1",
+  ornamental_grass: "builtin:civil-ornamental-grass@1",
+  tropical_shrub: "builtin:civil-tropical-shrub@1",
+  chaise_lounge: "builtin:civil-chaise-lounge@1",
+  market_umbrella: "builtin:civil-market-umbrella@1",
+  cabana: "builtin:civil-cabana@1",
+  fire_pit: "builtin:civil-fire-pit@1",
+  standing_figure: "builtin:civil-scale-figure-standing@1",
+  seated_figure: "builtin:civil-scale-figure-seated@1",
+  uplight_2700k: "builtin:civil-uplight-2700k@1",
+  uplight_3000k: "builtin:civil-uplight-3000k@1",
+  string_lights: "builtin:civil-string-lights@1",
+  pool_light: "builtin:civil-pool-light@1",
+};
+
+function siteType(helper: string, what: string, key: string, allowed: readonly string[]): string {
+  if (!allowed.includes(key)) throw new ScriptRunError(`${helper}: ${what} "${String(key)}" isn't one of ${allowed.join(", ")}.`);
+  return SITE_PART_TYPE[key as keyof typeof SITE_PART_TYPE];
+}
+
+function placeSitePart(ctx: ScriptContext, type: string, spec: Omit<CivilSitePlacement, "at"> & { readonly at?: PlanPoint; readonly onWall?: WallMountSpec | "nearest"; readonly height?: Measure }, values: Record<string, number | boolean>): PlacedPart {
+  return equipment.place(ctx, {
+    level: spec.level ?? "Level 1",
+    type,
+    ...(spec.at ? { at: spec.at } : {}),
+    ...(spec.rotationDeg !== undefined ? { rotationDeg: spec.rotationDeg } : {}),
+    ...(spec.onSlab ? { onSlab: spec.onSlab } : {}),
+    ...(spec.onWall ? { onWall: spec.onWall } : {}),
+    ...(spec.height ? { height: spec.height } : {}),
+    ...(spec.mark ? { mark: spec.mark } : {}),
+    ...(spec.id ? { id: spec.id } : {}),
+    ...(Object.keys(values).length > 0 ? { values } : {}),
+  });
+}
+
+function sizeValues(helper: string, pairs: readonly (readonly [string, Measure | undefined, string])[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [param, value, label] of pairs) if (value !== undefined) out[param] = lengthMm(value, `${helper} ${label}`);
+  return out;
+}
+
 export interface CivilLandscapeSpec {
   readonly minInteriorPct?: number;
   readonly peripheralTreeSpacingFt?: number;
 }
 
+/** Only the supplied vehicle or project limits are checked on the selected surface. */
+export interface CivilSweptPathTerrain {
+  readonly surfaceId: string;
+  readonly groundClearanceMm?: number;
+  readonly approachAngleDeg?: number;
+  readonly departureAngleDeg?: number;
+  readonly maxGradePct?: number;
+  readonly maxCrossSlopePct?: number;
+}
 export interface CivilSweptPathSpec {
+  readonly terrain?: CivilSweptPathTerrain;
   readonly vehicle?: "fire_apparatus" | "su_30" | "refuse_truck" | "wb_50" | "wb_67";
   readonly featureLineId?: string;
   readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[];
@@ -163,6 +297,8 @@ export interface CivilFeatureLineVertexSpec {
 }
 
 export interface CivilFeatureLineSpec {
+  /** Persist the terrain check for a swept_path line. */
+  readonly sweptPathTerrain?: CivilSweptPathTerrain;
   readonly id?: string;
   readonly name: string;
   readonly role: CivilFeatureLineRole;
@@ -211,6 +347,21 @@ export interface CivilGradingSpotSpec {
   readonly priority?: number;
 }
 
+export interface CivilSpotElevationSpec {
+  readonly id: string;
+  /** Finished grade, meet existing, or top of curb. */
+  readonly role: "grade" | "meet" | "top_of_curb";
+  readonly x: Measure | number;
+  readonly y: Measure | number;
+  /** Model elevation; the plan prints it on the site's vertical datum. */
+  readonly elevation: Measure | number;
+  /** Where the elevation came from. */
+  readonly basis: "survey" | "design";
+  /** Printed code. Absent: FG, ME or TC by role. */
+  readonly label?: string;
+  readonly level?: string;
+}
+
 export interface CivilBuildGradingSurfaceSpec {
   readonly id?: string;
   readonly name: string;
@@ -218,6 +369,8 @@ export interface CivilBuildGradingSurfaceSpec {
   readonly linearUnit?: "ft" | "m" | "mm" | "in";
   readonly featureLineIds?: readonly string[];
   readonly spotPoints?: readonly CivilGradingSpotSpec[];
+  /** Spot elevations placed with `civil.spotElevation`; each becomes a TIN vertex. */
+  readonly spotElevationIds?: readonly string[];
   readonly padExclusions?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];
   readonly outerBoundary?: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
   readonly hideBoundaries?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];
@@ -434,7 +587,7 @@ export interface CivilSitePlanGraphicsSpec {
   readonly showMetesAndBounds?: boolean;
   /** Draw 9'×18' parking stall striping and ADA aisles in parking bays (site_plan). Default true. */
   readonly showParkingStriping?: boolean;
-  /** Draw the fire-apparatus swept-path envelope (site_plan). Default true. */
+  /** Show swept paths by default on site plans. On grading plans, opt in to saved terrain checks. */
   readonly showSweptPath?: boolean;
   /** E&SC: show only this construction stage's BMPs (`construction_stage` id). */
   readonly escStageId?: string;
@@ -545,8 +698,27 @@ export const civil = {
       ...(spec.priority !== undefined ? { priority: spec.priority } : {}),
       ...(spec.crossSlopePct !== undefined ? { crossSlopePct: spec.crossSlopePct } : {}),
       ...(spec.parentFeatureLineId !== undefined ? { parentFeatureLineId: spec.parentFeatureLineId } : {}),
+      ...(spec.sweptPathTerrain !== undefined ? { sweptPathTerrain: spec.sweptPathTerrain } : {}),
       ...(spec.targetSurfaceId !== undefined ? { targetSurfaceId: spec.targetSurfaceId } : {}),
       ...(spec.stageId !== undefined ? { stageId: spec.stageId } : {}),
+      ...(levelId !== undefined ? { levelId } : {}),
+    } as unknown as Command);
+    return id;
+  },
+
+  /** Places a spot elevation (`civil.spot_elevation`): a grade, meet or top-of-curb point a TIN can take as a vertex; returns its id. */
+  spotElevation(ctx: ScriptContext, spec: CivilSpotElevationSpec): string {
+    const id = spec.id.trim();
+    const levelId = spec.level !== undefined ? levelOf(ctx, spec.level) : undefined;
+    ctx.edit({
+      type: "civil.create_spot_elevation",
+      id,
+      role: spec.role,
+      xMm: lengthMm(spec.x, `Spot elevation ${id} x`),
+      yMm: lengthMm(spec.y, `Spot elevation ${id} y`),
+      elevationMm: lengthMm(spec.elevation, `Spot elevation ${id} elevation`),
+      basis: spec.basis,
+      ...(spec.label !== undefined ? { label: spec.label } : {}),
       ...(levelId !== undefined ? { levelId } : {}),
     } as unknown as Command);
     return id;
@@ -594,6 +766,7 @@ export const civil = {
             })),
           }
         : {}),
+      ...(spec.spotElevationIds !== undefined ? { spotElevationIds: [...spec.spotElevationIds] } : {}),
       ...(spec.padExclusions !== undefined ? { padExclusions: spec.padExclusions.map((poly, i) => mapPoly(poly, `Pad exclusion ${i + 1}`)) } : {}),
       ...(spec.outerBoundary !== undefined ? { outerBoundary: mapPoly(spec.outerBoundary, "Outer boundary") } : {}),
       ...(spec.hideBoundaries !== undefined ? { hideBoundaries: spec.hideBoundaries.map((poly, i) => mapPoly(poly, `Hide boundary ${i + 1}`)) } : {}),
@@ -962,6 +1135,7 @@ export const civil = {
         ...(spec.featureLineId !== undefined ? { featureLineId: spec.featureLineId } : {}),
         ...(spec.centerlineFt !== undefined ? { centerlineFt: spec.centerlineFt } : {}),
         ...(spec.clearanceBufferFt !== undefined ? { clearanceBufferFt: spec.clearanceBufferFt } : {}),
+        ...(spec.terrain !== undefined ? { terrain: spec.terrain } : {}),
         ...(spec.stepFt !== undefined ? { stepFt: spec.stepFt } : {}),
       },
     });
@@ -1023,6 +1197,83 @@ export const civil = {
     if (next.mode === undefined) throw new ScriptRunError(`civil.setSitePlanGraphics: "${target.name}" has no civil graphics yet; give a mode ("site_plan", "grading", "esc", …).`);
     ctx.edit({ type: "set_view_properties", viewId: target.id, props: { civilSite: next } as ViewProps });
     return target.id;
+  },
+
+  /**
+   * Places a built-in planting part: a royal, sabal, foxtail or Medjool date palm (clear `trunkHeight`,
+   * `frondLength`), a clipped hedge (`length`, `width`, `plantHeight`), a clumping ornamental grass or a
+   * tropical broadleaf shrub (`plantHeight`). True-size plan symbol; stands on the level or `onSlab`.
+   */
+  plant(ctx: ScriptContext, spec: CivilPlantSpec): PlacedPart {
+    const helper = "civil.plant";
+    assertKnownOptions(spec, PLANT_OPTIONS, helper);
+    const type = siteType(helper, "species", spec.species, ["royal_palm", "sabal_palm", "foxtail_palm", "date_palm", "clipped_hedge", "ornamental_grass", "tropical_shrub"]);
+    const palm = spec.species.endsWith("_palm");
+    const notTaken: readonly (keyof CivilPlantSpec)[] = palm ? ["plantHeight", "length", "width"] : spec.species === "clipped_hedge" ? ["trunkHeight", "frondLength"] : ["trunkHeight", "frondLength", "length", "width"];
+    const wrong = notTaken.filter((k) => spec[k] !== undefined);
+    if (wrong.length > 0) throw new ScriptRunError(`${helper}: a ${spec.species.replace(/_/g, " ")} doesn't take ${wrong.join(" or ")}. Palms take trunkHeight and frondLength; shrubs take plantHeight; the hedge also takes length and width.`);
+    return placeSitePart(ctx, type, spec, sizeValues(helper, [
+      ["trunk_height", spec.trunkHeight, "trunkHeight"], ["frond_length", spec.frondLength, "frondLength"],
+      ["plant_height", spec.plantHeight, "plantHeight"], ["length", spec.length, "length"], ["width", spec.width, "width"],
+    ]));
+  },
+
+  /** Places a built-in amenity: a sling chaise lounge, a 9 ft market umbrella (`open: false` furls it), a 10 ft freestanding cabana, or a round fire pit inside a curved bench (open toward −Y; its fire glows). */
+  amenity(ctx: ScriptContext, spec: CivilAmenitySpec): PlacedPart {
+    const helper = "civil.amenity";
+    assertKnownOptions(spec, AMENITY_OPTIONS, helper);
+    const type = siteType(helper, "item", spec.item, ["chaise_lounge", "market_umbrella", "cabana", "fire_pit"]);
+    if (spec.open !== undefined && spec.item !== "market_umbrella") throw new ScriptRunError(`${helper}: only a market umbrella opens and closes.`);
+    return placeSitePart(ctx, type, spec, spec.open !== undefined ? { open: spec.open } : {});
+  },
+
+  /** Places a scale figure: a standing adult 1750 mm tall, or a seated one whose hips sit on an 18 in. (457 mm) seat (put it on a bench or chair). Both face −Y. */
+  scaleFigure(ctx: ScriptContext, spec: CivilScaleFigureSpec): PlacedPart {
+    const helper = "civil.scaleFigure";
+    assertKnownOptions(spec, FIGURE_OPTIONS, helper);
+    if (spec.pose !== "standing" && spec.pose !== "seated") throw new ScriptRunError(`${helper}: pose is "standing" or "seated", not "${String(spec.pose)}".`);
+    return placeSitePart(ctx, SITE_PART_TYPE[`${spec.pose}_figure`], spec, {});
+  },
+
+  /**
+   * Places a dusk light whose lens glows with an emissive material: an in-grade uplight at 2700K or 3000K,
+   * a festoon of string lights (`span`, `hangHeight`, `sag`), or a surface-mount pool light on a pool wall (`onWall`,
+   * `height` below the deck). Visual accents for renders, not photometric luminaires.
+   */
+  siteLight(ctx: ScriptContext, spec: CivilSiteLightSpec): PlacedPart {
+    const helper = "civil.siteLight";
+    assertKnownOptions(spec, LIGHT_OPTIONS, helper);
+    const type = siteType(helper, "item", spec.item, ["uplight_2700k", "uplight_3000k", "string_lights", "pool_light"]);
+    if (spec.onWall !== undefined && spec.item !== "pool_light") throw new ScriptRunError(`${helper}: only a pool light mounts on a wall.`);
+    const festoon = [spec.span, spec.hangHeight, spec.sag].some((v) => v !== undefined);
+    if (festoon && spec.item !== "string_lights") throw new ScriptRunError(`${helper}: span, hangHeight and sag are for string lights.`);
+    if (!spec.at && !spec.onWall) throw new ScriptRunError(`${helper} needs \`at\`${spec.item === "pool_light" ? " or `onWall`" : ""}.`);
+    return placeSitePart(ctx, type, spec, sizeValues(helper, [["span", spec.span, "span"], ["hang_height", spec.hangHeight, "hangHeight"], ["sag", spec.sag, "sag"]]));
+  },
+
+  /**
+   * A groundcover planting as an area fill: a site surface (`civil.site_surface`) of `civil.groundcover`,
+   * `depth` thick (default 6 in.) and sitting on the level unless `top` says otherwise. Plans hatch it; 3D
+   * draws it as low foliage. Returns its id.
+   */
+  groundcover(ctx: ScriptContext, spec: CivilGroundcoverSpec): string {
+    const helper = "civil.groundcover";
+    assertKnownOptions(spec, GROUNDCOVER_OPTIONS, helper);
+    if (!Array.isArray(spec.points) || spec.points.length < 3) throw new ScriptRunError(`${helper} needs an outline of at least 3 points.`);
+    const depth = spec.depth ?? measure("length", 6, "in");
+    if (lengthMm(depth, `${helper} depth`) <= 0) throw new ScriptRunError(`${helper}: depth must be more than zero.`);
+    const mark = spec.mark ?? (spec.species ? `GC · ${spec.species}` : "GROUNDCOVER");
+    return building.floor(ctx, {
+      level: spec.level ?? "Level 1",
+      points: spec.points,
+      ...(spec.holes ? { holes: spec.holes } : {}),
+      classId: "civil.site_surface",
+      material: "civil.groundcover",
+      thickness: depth,
+      baseOffset: spec.top ?? depth,
+      mark,
+      ...(spec.id ? { id: spec.id } : {}),
+    });
   },
 
   /** Reads combined live commercial site compliance (zoning/FAR/open-space/parking/ADA/ITE trips, phased E&SC, landscaping) via `civil.site_compliance`. */

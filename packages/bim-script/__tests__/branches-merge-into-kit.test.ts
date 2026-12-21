@@ -12,6 +12,7 @@ import {
   defineScript,
   parseScriptOutput,
   runScript,
+  searchReference,
   sliceModel,
   type ScriptContext,
   type SliceBranchInfo,
@@ -76,6 +77,25 @@ describe("branches kit: branch to branch (#1339)", () => {
     expect(await run((ctx) => branches.rebase(ctx, { onto: "main", summary: "Pick up Main" }))).toMatchObject({ branchAction: { action: "rebase", onto: "main", summary: "Pick up Main" } });
     await expect(run((ctx) => branches.rebase(ctx, { onto: "sideways" as never }))).rejects.toThrow(/onto must be/);
     expect(await run((ctx) => branches.rebaseFromMain(ctx))).toMatchObject({ branchAction: { action: "rebase_from_main" } });
+  });
+
+  it("emits ours on a whole element (a pinned element, or any change without a conflict) unchanged", async () => {
+    const out = await run((ctx) => branches.mergeInto(ctx, { source: "Facade", target: "Unified set", resolutions: [{ elementId: "wall-storefront", choose: "ours" }] }));
+    expect(out).toMatchObject({ branchAction: { action: "merge_into", source: "Facade", target: "Unified set", resolutions: [{ elementId: "wall-storefront", choose: "ours" }] } });
+    expect(checkScriptOutput(baseModel(), JSON.parse(JSON.stringify(out)))).toMatchObject({ kind: "branch_action", ok: true });
+  });
+
+  it("the searchable reference says a merge names target locks up front and how to proceed", () => {
+    for (const query of ["merge refused locked element", "merge pinned element on target", "locked_on_target"]) {
+      expect(searchReference(query, 3).map((h) => h.name)).toContain("branches.mergeInto");
+    }
+    const entry = searchReference("branches.mergeInto", 1)[0]!;
+    expect(entry.name).toBe("branches.mergeInto");
+    const text = JSON.stringify(entry);
+    expect(text).toContain("locked_on_target");
+    expect(text).toContain("building.unlock");
+    expect(text).toContain("`ours` on the whole element also applies to an element without a conflict");
+    expect(text).toContain("`unmatched`");
   });
 
   it("refuses mixing a merge with model edits", async () => {

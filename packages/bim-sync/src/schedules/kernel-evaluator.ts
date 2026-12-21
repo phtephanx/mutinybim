@@ -1,4 +1,4 @@
-import { canonicalJson, type Changeset, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { canonicalJson, unitSystemOf, type Changeset, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { ScheduleDefinitionError, openScheduleWithFallback, scheduleChangeFromChangeset, scheduleV1ToV2, type RowPatch, type ScheduleChange, type ScheduleEngineContext, type ScheduleSession } from "@permitzip/bim-kernel/schedules";
 import { withModelPacks } from "@permitzip/bim-kernel/packs";
 import type { ScheduleApplyResult, ScheduleEvaluator, ScheduleInstance, ScheduleOpenResult } from "./evaluator";
@@ -113,6 +113,9 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
     openModelSchedule(model, definition, { ...context, viewId, revision: model.revision });
   return {
     open(model: ModelState, target: ScheduleTarget): ScheduleOpenResult {
+      // Both model-backed readers and static length labels capture display units
+      // at open. A settings-only commit has no changed view or element IDs.
+      let units = unitSystemOf(model);
       if ("viewId" in target) {
         const viewId = target.viewId;
         const resolved = resolveView(model, viewId);
@@ -128,10 +131,11 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
           viewId,
           rows: () => session.rows(),
           apply(next: ModelState, changes: readonly Changeset[]): ScheduleApplyResult {
-            if (changes.some((cs) => cs.elements.some((el) => el.id === viewId) || (cs.removedIds ?? []).some((id) => id === viewId))) {
+            const nextUnits = unitSystemOf(next);
+            if (units !== nextUnits || changes.some((cs) => cs.elements.some((el) => el.id === viewId) || (cs.removedIds ?? []).some((id) => id === viewId))) {
               const again = resolveView(next, viewId);
               if (!again.ok) return { kind: "closed", reason: again.reason, message: again.message };
-              if (again.signature !== signature) {
+              if (units !== nextUnits || again.signature !== signature) {
                 try {
                   session = open(next, again.definition, viewId);
                 } catch (err) {
@@ -139,6 +143,7 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
                   throw err;
                 }
                 signature = again.signature;
+                units = nextUnits;
                 return { kind: "reset" };
               }
             }
@@ -163,6 +168,12 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
           viewId,
           rows: () => session.rows(),
           apply(next: ModelState, changes: readonly Changeset[]): ScheduleApplyResult {
+            const nextUnits = unitSystemOf(next);
+            if (units !== nextUnits) {
+              session = open(next, raw, viewId);
+              units = nextUnits;
+              return { kind: "reset" };
+            }
             const patch = session.apply(mergedScheduleChange(next, changes));
             return isEmptyPatch(patch) ? { kind: "unchanged" } : { kind: "patch", patch };
           },

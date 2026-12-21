@@ -1,10 +1,14 @@
 import {
   asBranchState,
   asElementId,
+  canonicalJson,
+  draftElements,
+  landMergePart,
   branchAcceptsEdits,
   branchClosedMessage,
   elementsOfKind,
   ForkHistoryError,
+  KernelError,
   MODEL_SETTINGS_MERGE_ID,
   planCommit,
   orphanedMarkups,
@@ -22,13 +26,14 @@ import {
   type ElementId,
   type MergeConflict,
   type MergeResolution,
+  type MergeWrite,
   type ModelSettings,
   type ModelState,
   type UpgradePolicy,
 } from "@permitzip/bim-kernel";
 import { netConnectionChanges } from "@permitzip/bim-kernel/lineages";
 import { peerHas, serverProtocol } from "../protocol-version";
-import type { HistoryReader } from "./history";
+import { targetSinceFork, type HistoryReader, type MergeFork } from "./history";
 import { BranchRefusal } from "./registry";
 
 const defaultServerUpgradePolicy: UpgradePolicy = (feature) => peerHas(serverProtocol(), feature);
@@ -63,7 +68,31 @@ export interface ComputeBranchRebaseInput {
   readonly now?: () => string;
   /** #1339: what the line rebased onto is called in messages ("Main", or a parent branch's name in quotes). Default "Main". */
   readonly ontoName?: string;
+  /**
+   * The branch's parent already merged into the line rebased onto (`mainHistory`
+   * and `mainHeadModel` are that line's): the base is the branch's own line at
+   * its base revision, read across the merged parent. The result re-parents the
+   * branch onto that line at its head, so it is never `up_to_date`.
+   */
+  readonly fork?: MergeFork;
 }
+
+/**
+ * A record the rebase carried exactly as the branch stores it (Main never changed it) whose
+ * stored value already broke a rule the branch would refuse today, such as a part type whose
+ * body names a material by a display name. The rebase keeps it as stored instead of refusing
+ * over it; `words` is the refusal it would have given.
+ */
+export interface BranchRebaseWarning {
+  readonly elementIds: readonly ElementId[];
+  readonly words: string;
+}
+
+/** At most this many stored records are kept with a warning; one more refuses the rebase as before. */
+export const MAX_REBASE_STALE_RECORDS = 20;
+
+/** Refusals about the edit itself (a lock, a race, a forbidden write) are never about a stored record's value. */
+const NOT_STORED_VALUE_CODES: ReadonlySet<string> = new Set(["locked", "conflict", "stale_base", "forbidden"]);
 
 export type ComputedBranchRebase =
   | {
@@ -96,8 +125,51 @@ export type ComputedBranchRebase =
       readonly ownChangeset: Changeset | null;
       readonly autoMergedIds: readonly ElementId[];
       readonly conflicts: readonly MergeConflict[];
+      /** Stored records kept as the branch had them, each with the problem it already had. */
+      readonly warnings?: readonly BranchRebaseWarning[];
       readonly message: string;
     };
+
+/**
+ * Writes the rebase carries exactly as the branch stores them: Main never touched the record
+ * since the fork and the merged record is the branch's own. Auto-merged, resolved and removed
+ * records are never carried.
+ */
+function carriedWrites(writes: readonly MergeWrite[], onMain: ReadonlySet<ElementId>, atBranch: Readonly<Record<string, BimElement | null>>): Map<ElementId, BimElement> {
+  const out = new Map<ElementId, BimElement>();
+  for (const w of writes) {
+    if (w.record === null || onMain.has(w.elementId)) continue;
+    const own = atBranch[w.elementId];
+    if (own && (own === w.record || canonicalJson(own) === canonicalJson(w.record))) out.set(w.elementId, w.record);
+  }
+  return out;
+}
+
+/** Every peer reads every feature: a refusal under it is about the record's own value, never about who is connected. */
+const EVERY_FEATURE: UpgradePolicy = () => true;
+
+/** What the branch answers when `record` is saved there new (null: it is accepted). Anything unexpected answers "unexpected". */
+function refusalOnBranch(branchHead: ModelState, id: ElementId, record: BimElement, policy: UpgradePolicy): string | null {
+  try {
+    const elements = draftElements(branchHead.elements);
+    delete elements[id];
+    const without: ModelState = { ...branchHead, elements };
+    const again = withUpgradePolicy(policy, () => landMergePart(without, [{ elementId: id, record }]));
+    if (again.ok) return null;
+    return again.error.elementIds.includes(id) ? again.error.message : "unexpected";
+  } catch (err) {
+    return err instanceof KernelError && err.elementIds.includes(id) ? err.message : "unexpected";
+  }
+}
+
+/**
+ * Whether `words` (the refusal landing `record` on Main gave) is the record's own problem, stored on
+ * the branch: the branch refuses the same record, saved there new, in the same words, whoever is
+ * connected. A refusal Main's changes or an older peer bring answers no, so the rebase refuses as before.
+ */
+function storedProblem(branchHead: ModelState, id: ElementId, record: BimElement, policy: UpgradePolicy, words: string): boolean {
+  return refusalOnBranch(branchHead, id, record, policy) === words && refusalOnBranch(branchHead, id, record, EVERY_FEATURE) === words;
+}
 
 function touchedIds(changesets: readonly Changeset[]): ElementId[] {
   const ids = new Set<ElementId>();
@@ -119,7 +191,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
   const mainHead = mainHeadModel.revision;
   const branchHead = branchHeadModel ? branchHeadModel.revision : await branchHistory.headRevision();
 
-  if (mainHead <= oldBase) {
+  if (!input.fork && mainHead <= oldBase) {
     return {
       status: "up_to_date",
       previousBaseRevision: oldBase,
@@ -132,20 +204,25 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     };
   }
 
+  // Across a merged parent (input.fork) the target's changes run from where the merged copies forked from it.
+  const fork = input.fork ? await targetSinceFork({ fork: input.fork, base: oldBase, line: branchHistory, target: mainHistory, targetHead: mainHead }) : null;
   const [mainChanges, branchChanges] = await Promise.all([
-    mainHistory.changesBetween(oldBase, mainHead),
+    fork ? fork.targetChanges : mainHistory.changesBetween(oldBase, mainHead),
     branchHistory.changesBetween(oldBase, branchHead),
   ]);
 
   const onBranch = touchedIds(branchChanges);
-  const onMain = new Set(touchedIds(mainChanges));
+  const onMain = fork ? fork.touched : new Set(touchedIds(mainChanges));
   const both = [...new Set<ElementId>([...onBranch, ...onMain])];
 
   // Derive the fork-base snapshot directly from `mainHeadModel` + `mainChanges` when complete
   // so it stays 100% atomic with `mainHeadModel` and avoids reloading the whole Main model again.
+  // Across a merged parent the base is the branch's own line at its base, not a revision of the target.
   let atBase: Record<string, BimElement | null>;
   if (both.length === 0) {
     atBase = {};
+  } else if (fork) {
+    atBase = await branchHistory.elementsAt(oldBase, both);
   } else {
     try {
       atBase = stateAt(mainHeadModel, oldBase, mainChanges, both);
@@ -168,7 +245,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
 
   const connChanges = {
     branch: netConnectionChanges(branchChanges, oldBase, branchHead),
-    main: netConnectionChanges(mainChanges, oldBase, mainHead),
+    main: fork ? fork.connections : netConnectionChanges(mainChanges, oldBase, mainHead),
   };
   const mainDocElements = elementsOfKind(mainHeadModel.elements, "view", "viewport", "drawing_item");
   const merged =
@@ -178,8 +255,12 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
 
   let baseSettings: ModelSettings;
   try {
-    baseSettings = settingsAt(mainHeadModel, oldBase, mainChanges);
+    if (fork) {
+      if (!branchHistory.settingsAt) throw new ForkHistoryError("This model server can't read model settings at a past revision yet.");
+      baseSettings = await branchHistory.settingsAt(oldBase);
+    } else baseSettings = settingsAt(mainHeadModel, oldBase, mainChanges);
   } catch (err) {
+    if (fork) throw err;
     if (!(err instanceof ForkHistoryError)) throw err;
     if (mainHistory.settingsAt) {
       baseSettings = await mainHistory.settingsAt(oldBase);
@@ -234,12 +315,12 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
       ownChangeset: null,
       autoMergedIds,
       conflicts: [],
-      message: `Rebased "${branch.name}" onto ${onto} Rev ${mainHead} (fast-forward from Rev ${oldBase}).`,
+      message: `Rebased "${branch.name}" onto ${onto} Rev ${mainHead} (fast-forward from Rev ${oldBase}).${reparentedWords(input, onto)}`,
     };
   }
 
   const policy = input.upgradePolicy ?? defaultServerUpgradePolicy;
-  const decision = withUpgradePolicy(policy, () =>
+  const land = (asStored: readonly ElementId[]) => withUpgradePolicy(policy, () =>
     planCommit(
       baseBranch,
       [],
@@ -262,10 +343,30 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
           add: merged.addConnections,
           remove: merged.removeConnections,
           ...(settingsMerged.nextSettings ? { settings: settingsMerged.nextSettings } : {}),
+          ...(asStored.length > 0 ? { asStored } : {}),
         },
       },
     ),
   );
+
+  // A record the branch already stores, untouched by Main and by this merge, is not this rebase's
+  // edit: when only such records refuse, and the branch itself would refuse them too, keep them as
+  // stored and report each. Every record the rebase changes is still checked and refused as before.
+  let decision = land([]);
+  const warnings: BranchRebaseWarning[] = [];
+  const kept: ElementId[] = [];
+  let carried: Map<ElementId, BimElement> | null = null;
+  while (!decision.ok && branchHeadModel && warnings.length < MAX_REBASE_STALE_RECORDS && !NOT_STORED_VALUE_CODES.has(decision.error.code)) {
+    const ids = decision.error.elementIds;
+    carried ??= carriedWrites(merged.writes, onMain, atBranch);
+    const own = carried;
+    if (ids.length === 0 || ids.some((id) => !own.has(id) || kept.includes(id))) break;
+    const words = decision.error.message;
+    if (!ids.every((id) => storedProblem(branchHeadModel, id, own.get(id)!, policy, words))) break;
+    warnings.push({ elementIds: ids, words });
+    kept.push(...ids);
+    decision = land(kept);
+  }
 
   if (!decision.ok) {
     const conflictEl = decision.error.elementIds[0] ?? asElementId("model");
@@ -309,6 +410,19 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     ownChangeset,
     autoMergedIds,
     conflicts: [],
-    message: `Rebased "${branch.name}" onto ${onto} Rev ${mainHead} (from Rev ${oldBase}; ${replayDesc}${autoPart}).${warning ? " " + warning : ""}`,
+    ...(warnings.length > 0 ? { warnings } : {}),
+    message: `Rebased "${branch.name}" onto ${onto} Rev ${mainHead} (from Rev ${oldBase}; ${replayDesc}${autoPart}).${reparentedWords(input, onto)}${warning ? " " + warning : ""}${keptWords(warnings)}`,
   };
+}
+
+/** " Its parent already merged into Main, so it now starts from Main." (empty for an ordinary rebase). */
+function reparentedWords(input: ComputeBranchRebaseInput, onto: string): string {
+  return input.fork ? ` Its parent already merged into ${onto}, so it now starts from ${onto} and merges into it.` : "";
+}
+
+/** " Kept 1 record as this branch stores it, with a problem it already had: …" (empty when none). */
+function keptWords(warnings: readonly BranchRebaseWarning[]): string {
+  if (warnings.length === 0) return "";
+  const n = warnings.reduce((sum, w) => sum + w.elementIds.length, 0);
+  return ` Kept ${n} record${n === 1 ? "" : "s"} as this branch stores ${n === 1 ? "it" : "them"}, with ${warnings.length === 1 ? "a problem it" : "problems they"} already had: ${warnings.map((w) => w.words).join("; ")}. Fix ${n === 1 ? "it" : "them"} on the branch.`;
 }

@@ -17,7 +17,7 @@ export interface TypeField {
   readonly key: string
   readonly label: string
   readonly group: string
-  readonly control: 'text' | 'number' | 'boolean' | 'choice'
+  readonly control: 'text' | 'number' | 'boolean' | 'optional-boolean' | 'choice'
   readonly unit?: string
   readonly choices?: readonly string[]
   readonly description?: string
@@ -134,6 +134,7 @@ export type DraftValue = string | boolean
 /** What the dialog's control starts on: the type's stored value, as typed in. */
 export function draftOf(type: TypeValues, field: TypeField): DraftValue {
   const v = type.values?.[field.key]
+  if (field.control === 'optional-boolean') return typeof v === 'boolean' ? v : ''
   if (field.control === 'boolean') return v === true
   return v === undefined || v === null ? '' : String(v)
 }

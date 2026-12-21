@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { namespacePage } from "../src/namespace-page";
+import { COMPACT_NAMESPACE_THRESHOLD, namespacePage } from "../src/namespace-page";
 import { allKitRecipes, KIT_ENTRIES, kitNamespaceCatalog, queryKitNamespace, referenceTopic } from "../src/index";
 
 describe("namespace discovery budget", () => {
@@ -44,6 +44,22 @@ describe("namespace discovery budget", () => {
 });
 
 describe("catalog growth", () => {
+  it("keeps examples and rank order when a search grows past one detailed page", () => {
+    const functions = Array.from({ length: COMPACT_NAMESPACE_THRESHOLD + 1 }, (_, i) => ({
+      name: "trade." + i, summary: "Plan", signature: "plan()", example: "plan()",
+    }));
+    const recipe = { name: "task", task: "plan", summary: "Plan", steps: [], example: "plan()" };
+    const header = { namespace: "trade", total: 100, matched: functions.length, search: "plan" };
+    const first = namespacePage(header, functions, [recipe]);
+    expect(first).toMatchObject({ compact: false, next_offset: COMPACT_NAMESPACE_THRESHOLD });
+    expect(first.functions).toEqual(functions.slice(0, COMPACT_NAMESPACE_THRESHOLD));
+    expect(first.recipes).toEqual([]);
+    expect(first.remaining_topics).toEqual([functions[COMPACT_NAMESPACE_THRESHOLD]!.name, recipe.name]);
+    const last = namespacePage(header, functions, [recipe], { offset: first.next_offset! });
+    expect(last).toEqual({ ...header, compact: false, functions: functions.slice(COMPACT_NAMESPACE_THRESHOLD), recipes: [recipe] });
+    expect(namespacePage({ namespace: "trade", total: functions.length }, functions, [recipe]).compact).toBe(true);
+  });
+
   it("preserves every ranked key once across functions and recipes, charging escaped UTF-8 bytes", () => {
     const summary = "A" + "🧰".repeat(130);
     const functions = Array.from({ length: 360 }, (_, i) => ({
@@ -73,6 +89,23 @@ describe("catalog growth", () => {
     expect(names).toEqual([...functions, ...recipes].map(e => e.name));
   });
 
+  it("offers only a complete, byte-bounded list of remaining topics for older clients", () => {
+    const header = { namespace: "test", total: 2, matched: 2 };
+    const fn = { name: "test.a", signature: "a()", summary: "", example: "x".repeat(26_000) };
+    const other = { ...fn, name: "test.b" };
+    const recipe = { name: 'Task "β"', task: "work", summary: "", steps: [], example: "run()" };
+    const first = namespacePage(header, [fn, other], [recipe]);
+    expect(first.remaining_topics).toEqual([other.name, recipe.name]);
+    const long = { ...recipe, name: "x".repeat(121) };
+    expect(namespacePage(header, [fn, other], [long]).remaining_topics).toBeUndefined();
+    const bytes = Buffer.byteLength(JSON.stringify(first));
+    const tight = namespacePage(header, [fn, other], [recipe], { reservedBytes: 45_000 - bytes });
+    expect(tight.next_offset).toBe(1);
+    expect(tight.remaining_topics).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify(tight))).toBeLessThan(bytes);
+    expect(namespacePage(header, [fn, other], [recipe], { offset: 1 }).remaining_topics).toBeUndefined();
+  });
+
   it("counts the envelope even when no rows match", () => {
     const header = { namespace: "trade", total: 1, matched: 0, search: "none" };
     expect(namespacePage(header, [], []).functions).toEqual([]);
@@ -85,7 +118,7 @@ describe("catalog growth", () => {
     const fn = { name: "trade.a", signature: "a()", summary: "Layout", example: "x".repeat(25000) };
     const second = { ...fn, name: "trade.b" };
     const page = namespacePage(header, [fn, second], []);
-    expect(page).toMatchObject({ functions: [fn], compact: false, next_offset: 1 });
+    expect(page).toMatchObject({ functions: [fn], compact: false, next_offset: 1, remaining_topics: [second.name] });
     expect(namespacePage(header, [fn, second], [], { offset: 1 })).toEqual({ ...header, functions: [second], compact: false });
     const recipe = { name: "Task", task: "task", summary: "Description", steps: [], example: "é".repeat(23000) };
     const compact = namespacePage({ namespace: "kit", total: 0 }, [], [recipe]);

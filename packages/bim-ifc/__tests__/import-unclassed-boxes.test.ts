@@ -201,10 +201,10 @@ describe("importIfc: the box is the last resort", () => {
     expect(plan.report.classes.find((c) => c.classId === "arch.ceiling")?.linked).toHaveLength(1);
   });
 
+  // A handrail, where only guardrails are a class, now comes in as its exact box: `import-railings.test.ts`.
   it.each([
     ["a gable roof, where only flat roofs are a class", "IFCROOF", ".GABLE_ROOF."],
     ["a half-turn stair, where only straight stairs are a class", "IFCSTAIR", ".HALF_TURN_STAIR."],
-    ["a handrail, where only guardrails are a class", "IFCRAILING", ".HANDRAIL."],
   ])("%s stays linked, not a box", (_what, step, rest) => {
     const plan = one(step, rest);
     expect(ofKind(plan.records, "part")).toEqual([]);
@@ -498,7 +498,7 @@ describe("importIfc: the entire solid must match the saved box", () => {
     const plan = shaped((t) => [t.extrude(t.rect(200, 100), 100, null, [0.001, 0, 1])]);
     expect(ofKind(plan.records, "part")).toEqual([]);
     expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([
-      { reason: "it is a prism or cylinder tilted out of plumb, and a generic model here only stands upright", count: 1 },
+      { reason: "it is a prism or cylinder tilted, neither plumb nor level, and a generic model here only stands upright or lies level", count: 1 },
     ]);
   });
 

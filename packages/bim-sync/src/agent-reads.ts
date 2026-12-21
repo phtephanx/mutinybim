@@ -60,6 +60,17 @@ import {
   serviceLinkName,
   type OpenEndDisposition,
   type ServiceLink,
+  ELEMENT_KINDS,
+  MATERIAL_ID_KEY,
+  editDistance,
+  elementClass,
+  elementKindTable,
+  elementKindsInForce,
+  fieldProviderRegistry,
+  storedField,
+  type FieldDef,
+  type FieldValue,
+  type Vec2,
 } from "@permitzip/bim-kernel";
 import { modelPackSet, modelStatePackSet } from "@permitzip/bim-kernel/packs";
 
@@ -136,7 +147,8 @@ export function summarizeModel(model: ModelState, coverage: "whole-model" | "vis
 }
 
 export interface ElementQuery {
-  readonly kinds?: readonly ElementKind[];
+  /** Kernel kinds (`wall`) or add-on kinds (`architecture.sweep`); `elementKindRefusal` checks them first. */
+  readonly kinds?: readonly string[];
   readonly level?: string;
   readonly zone?: string;
   readonly discipline?: Discipline;
@@ -554,9 +566,129 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
           ...(evCount > 0 ? { evidence_count: evCount } : {}),
         };
       }
-      return {};
+      return addOnRecordFacts(el, model);
     }
   }
+}
+
+/** Base fields a row says another way (mark, level, what), or that only a schedule wants (a count, a group, the room it sits in). */
+const ROW_SKIPPED_FIELDS: ReadonlySet<string> = new Set(["mark", "level", "family", "count", "group_id", "room"]);
+/** The most characters a text fact copies from a stored or read value. */
+const ROW_TEXT_MAX = 120;
+const FT2_PER_M2 = 10.7639104167;
+
+const samePoint = (a: Vec2 | undefined, b: Vec2 | undefined): boolean => a !== undefined && b !== undefined && a.x === b.x && a.y === b.y;
+const snakeCase = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+const clipText = (text: string): string => (text.length > ROW_TEXT_MAX ? `${text.slice(0, ROW_TEXT_MAX - 1)}…` : text);
+
+/** One class field's value as a row fact (lengths in feet, areas in square feet), under its own name; null when it reads nothing. */
+function fieldFact(field: FieldDef, value: FieldValue): readonly [string, string | number | boolean] | null {
+  if (value === null || value === undefined) return null;
+  const name = field.path.split(".").pop() ?? field.path;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    if (field.kind === "length" && field.unit === "mm") return [`${name.replace(/_mm$/, "")}_ft`, ft(value)];
+    if (field.kind === "area" && field.unit === "m2") return [`${name.replace(/_m2$/, "")}_ft2`, Math.round(value * FT2_PER_M2 * 10) / 10];
+    const n = Math.round(value * 1000) / 1000;
+    return [name, field.unit && field.valueType === "quantity" ? `${n} ${field.unit}` : n];
+  }
+  if (typeof value === "boolean") return [name, value];
+  if (typeof value === "string") return value.trim() === "" ? null : [name, clipText(value)];
+  return value.length === 0 ? null : [name, clipText(value.join(", "))];
+}
+
+/**
+ * A record of an add-on's kind as a row: what it is (its kind row's label),
+ * its class, mark, level and material, how many corners its plan path or
+ * outline turns (and whether it closes on itself), how many each other point
+ * list it keeps has (a sweep's section), and the values its class's fields
+ * read: the same fields a schedule's columns read (a sweep's length, a
+ * railing's height and posts). Stored text is never copied whole. Empty for
+ * a kind no add-on here registers: the record is still listed, as stored.
+ */
+function addOnRecordFacts(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
+  const row = elementKindTable().row(el.kind);
+  if (!row) return {};
+  const facts: Record<string, string | number | boolean> = { what: row.label };
+  const classId = elementClass(model.elements, el);
+  if (classId) facts.class = classId;
+  const values = storedField(el, "values");
+  const own = typeof values === "object" && values !== null && !Array.isArray(values) ? (values as Readonly<Record<string, unknown>>) : {};
+  const mark = storedField(el, "mark") ?? own.mark;
+  if (typeof mark === "string" && mark.trim() !== "") facts.mark = clipText(mark);
+  const levelId = storedField(el, "levelId");
+  if (typeof levelId === "string") {
+    const level = model.elements[levelId];
+    facts.level = level?.kind === "level" ? level.name : levelId;
+  }
+  const material = own[MATERIAL_ID_KEY];
+  if (typeof material === "string" && material !== "") facts.material = clipText(material);
+  const plan = row.shape?.points?.(el) ?? [];
+  if (plan.length > 1) {
+    const closed = plan.length > 2 && samePoint(plan[0], plan[plan.length - 1]);
+    facts.corners = closed ? plan.length - 1 : plan.length;
+    if (closed) facts.closed = true;
+  }
+  for (const f of row.shape?.fields ?? []) {
+    if (f.form !== "points" || f.name === "points") continue;
+    const list = storedField(el, f.name);
+    if (Array.isArray(list) && list.length > 0 && list !== plan) facts[`${snakeCase(f.name)}_corners`] = list.length;
+  }
+  if (classId) {
+    const ctx = { elements: model.elements, unitSystem: unitSystemOf(model) };
+    for (const field of fieldProviderRegistry().fieldsFor(classId)) {
+      if (!field.read || ROW_SKIPPED_FIELDS.has(field.path)) continue;
+      const fact = fieldFact(field, field.read(el, ctx));
+      // A parameter that repeats a field already read under its plain name (`architecture.railing_style`) says nothing new.
+      if (fact && !(fact[0] in facts)) facts[fact[0]] = fact[1];
+    }
+  }
+  return facts;
+}
+
+/** Record kinds the reads list beside the element kinds (stored outside the element union). */
+const RECORD_KINDS = ["submittal", "divergence"] as const;
+
+const kindTail = (kind: string): string => kind.slice(kind.lastIndexOf(".") + 1);
+
+/** Kinds close to `wanted`: a small edit away, the same name in another namespace (`sweep` → `architecture.sweep`), or a name it begins (`duct` → `duct_segment`), nearest first. */
+function closeKinds(wanted: string, known: readonly string[]): string[] {
+  const w = wanted.toLowerCase();
+  const reach = Math.max(1, Math.min(3, Math.floor(w.length / 4)));
+  const tail = kindTail(w);
+  return known
+    .map((k) => {
+      const lower = k.toLowerCase();
+      const whole = editDistance(w, lower, { adjacentSwaps: true });
+      const named = tail.length >= 4 ? editDistance(tail, kindTail(lower), { adjacentSwaps: true }) : Infinity;
+      const begins = tail.length >= 3 && kindTail(lower).startsWith(tail);
+      return { k, d: whole <= reach ? whole : named <= 1 ? named + 0.5 : begins ? 2.5 : Infinity };
+    })
+    .filter((c) => c.d !== Infinity)
+    .sort((a, b) => a.d - b.d || a.k.localeCompare(b.k))
+    .slice(0, 5)
+    .map((c) => c.k);
+}
+
+/**
+ * Null when every kind in `kinds` is one the query can read: a kernel kind,
+ * a kind an add-on registers (in the host's set or the model's own), a record
+ * kind, or a kind the model stores (an add-on not loaded here). Otherwise the
+ * refusal in words, naming the close kinds for each one it can't find.
+ */
+export function elementKindRefusal(model: ModelState, kinds: readonly string[]): string | null {
+  const modelSet = modelStatePackSet(model) ?? modelPackSet(model.modelId);
+  const known = new Set<string>([...ELEMENT_KINDS, ...RECORD_KINDS, ...elementKindsInForce(), ...(modelSet ? elementKindsInForce(modelSet) : [])]);
+  if (kinds.every((k) => known.has(k))) return null;
+  for (const el of elementValues(model.elements)) known.add(el.kind);
+  const missing = [...new Set(kinds.filter((k) => !known.has(k)))];
+  if (missing.length === 0) return null;
+  const pool = [...known];
+  const words = missing.map((k) => {
+    const near = closeKinds(k, pool);
+    return `No element kind ${k}.${near.length > 0 ? ` Close: ${near.join(", ")}.` : ""}`;
+  });
+  return `${words.join(" ")} bim_model_summary counts the model's kinds (countsByKind).`;
 }
 
 /**

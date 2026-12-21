@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import type { MaterialDef, MaterialPattern, MaterialTextureMaps } from "@permitzip/bim-kernel";
 import { getDeviceBudgets } from "./device-profile";
-import { proceduralMaterialMaps } from "./procedural-textures";
+import { BARREL_TILE_ID, proceduralMaterialMaps } from "./procedural-textures";
+import { buildWaterMaterial, clearWaterTextureCache } from "./water-surface";
 
 /**
  * Physically based 4-map procedural texture synthesis (albedo, tangent-space
@@ -40,6 +41,8 @@ export interface BuildPbrMaterialOptions {
   readonly opacity?: number;
   readonly matDef?: MaterialDef | null;
   readonly materialId?: string;
+  /** Vertical extent in scene metres for a volume with optical attenuation. */
+  readonly depthM?: number;
   readonly physical: boolean;
   readonly doubleSide?: boolean;
   readonly polygonOffset?: { readonly factor: number; readonly units: number };
@@ -324,6 +327,7 @@ type PatternVariant =
   | "board"
   | "ceramic"
   | "acoustic"
+  | "barrel"
   | "leather"
   | "boucle"
   | "turf"
@@ -346,6 +350,7 @@ function resolvePatternVariant(pattern: MaterialPattern, materialId?: string): P
       if (/board/i.test(id)) return "board";
       return "default";
     case "tile":
+      if (BARREL_TILE_ID.test(id)) return "barrel";
       if (/(ceramic|porcelain|subway|floor|bath|quarry|mosaic)/i.test(id)) return "ceramic";
       return "acoustic";
     case "fabric":
@@ -827,6 +832,47 @@ function synthesizePatternBuffers(
     }
 
     case "tile": {
+      if (variant === "barrel") {
+        // Half-round clay tiles: six barrels across a tile and four courses down it (250 mm cover, 375 mm exposure at
+        // the box-mapped 1.5 m tile). Each barrel is a raised half round over a dark pan; each course's butt overlaps
+        // the one below it with a thick edge and a shadow line under it.
+        sobelStrength = 2.4;
+        normalScale = 1.35;
+        const cols = 6;
+        const rows = 4;
+        for (let y = 0; y < size; y++) {
+          const v = y / size;
+          const rowF = v * rows;
+          const row = Math.floor(rowF);
+          const lv = rowF - row;
+          // Each course thickens toward its butt (lv → 1) and drops into the shadow of the next course's lap.
+          const lap = smoothstep(0.0, 0.08, lv);
+          const butt = 0.82 + 0.18 * lv;
+          for (let x = 0; x < size; x++) {
+            const u = x / size;
+            const colF = u * cols + (row & 1) * 0.06;
+            const col = Math.floor(colF);
+            const lu = colF - col;
+            const across = 2 * lu - 1;
+            const crown = Math.sqrt(Math.max(0, 1 - across * across));
+            const pan = smoothstep(0.86, 1.0, Math.abs(across));
+            const wrapCol = ((col % cols) + cols) % cols;
+            const kiln = (hash2(wrapCol + 3, row + 41, 811) - 0.5) * 34;
+            const warm = (hash2(wrapCol + 7, row + 59, 823) - 0.5) * 16;
+            const grain = (periodicFbm(u, v, 24, 24, 3, 829) - 0.5) * 14 + (hash2(x, y, 831) - 0.5) * 7;
+            const lit = crown * 0.75 + 0.25;
+            const shade = lerp(1, 0.42, pan) * lerp(0.55, 1, lap);
+            const r = (br + kiln + warm + grain) * lerp(0.82, 1.06, lit) * shade;
+            const g = (bg + kiln * 0.8 + grain * 0.9) * lerp(0.82, 1.06, lit) * shade;
+            const b = (bb + kiln * 0.6 - warm * 0.4 + grain * 0.8) * lerp(0.82, 1.06, lit) * shade;
+            const h = 40 + 200 * crown * butt * lap + grain * 0.5;
+            const rough = 214 + (hash2(wrapCol, row, 839) - 0.5) * 24 + pan * 30;
+            const occ = 255 * lerp(0.45, 1, crown) * lerp(0.5, 1, lap);
+            setPixel(y * size + x, r, g, b, h, rough, occ);
+          }
+        }
+        break;
+      }
       const isCeramic = variant === "ceramic";
       sobelStrength = isCeramic ? 1.85 : 1.55;
       normalScale = isCeramic ? 0.9 : 0.85;
@@ -1111,6 +1157,7 @@ export function clearPbrTextureCache(): void {
     entry.release();
   }
   PBR_CACHE.clear();
+  clearWaterTextureCache();
 
   for (const entry of EXTERNAL_CACHE.values()) {
     entry.listeners.clear();
@@ -1123,7 +1170,7 @@ export function clearPbrTextureCache(): void {
  * Synthesize an LRU-cached 4-map procedural PBR texture set (`map`, `normalMap`,
  * `roughnessMap`, `aoMap`) for any architectural material pattern.
  *
- * Returns `null` for `"solid"` / `"glass"` / `undefined`, or in headless Node
+ * Returns `null` for `"solid"` / `"glass"` / `"water"` / `undefined`, or in headless Node
  * environments where `document` is absent.
  */
 export function proceduralPbrMaps(
@@ -1131,7 +1178,7 @@ export function proceduralPbrMaps(
   colorHex: string,
   materialId?: string,
 ): PbrTextureSet | null {
-  if (!pattern || pattern === "solid" || pattern === "glass") return null;
+  if (!pattern || pattern === "solid" || pattern === "glass" || pattern === "water") return null;
   if (typeof document === "undefined") return null;
 
   const constrained = getDeviceBudgets().tier === "constrained";
@@ -1350,6 +1397,43 @@ export function loadExternalPbrMaps(
   return out;
 }
 
+const TEXTURE_URI_SLOTS = ["albedo", "normal", "roughness", "ao", "metalness", "emissive", "bump"] as const;
+
+/** How a material's tiling scales and turns its procedural pattern. */
+export interface ProceduralTileTransform {
+  readonly repeatX: number;
+  readonly repeatY: number;
+  readonly rotationRad: number;
+}
+
+const tileMm = (v: number | undefined): number | undefined => (v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined);
+
+/**
+ * The repeat and turn a material's `textures` tiling asks of its procedural
+ * pattern, on the same scale external maps use (relative to the default
+ * 1500 mm box UV tile), or null when it asks for none. A material with image
+ * maps tiles those instead (`loadExternalPbrMaps`), so it gets null here.
+ */
+export function proceduralTileTransform(textures: MaterialTextureMaps | undefined): ProceduralTileTransform | null {
+  if (!textures || TEXTURE_URI_SLOTS.some((slot) => textures[slot] !== undefined)) return null;
+  const w = tileMm(textures.tileWidthMm);
+  const h = tileMm(textures.tileHeightMm);
+  const rotationDeg = textures.rotationDeg !== undefined && Number.isFinite(textures.rotationDeg) ? textures.rotationDeg : 0;
+  if (w === undefined && h === undefined && rotationDeg === 0) return null;
+  return { repeatX: DEFAULT_TILE_MM / (w ?? DEFAULT_TILE_MM), repeatY: DEFAULT_TILE_MM / (h ?? DEFAULT_TILE_MM), rotationRad: (rotationDeg * Math.PI) / 180 };
+}
+
+/** A copy of a shared procedural texture with its own repeat and turn (the image is shared, not copied). */
+function tiledCopy(texture: THREE.Texture, tile: ProceduralTileTransform): THREE.Texture {
+  const copy = texture.clone();
+  copy.wrapS = THREE.RepeatWrapping;
+  copy.wrapT = THREE.RepeatWrapping;
+  copy.repeat.set(tile.repeatX, tile.repeatY);
+  copy.rotation = tile.rotationRad;
+  copy.needsUpdate = true;
+  return copy;
+}
+
 /**
  * Build a `THREE.MeshStandardMaterial` or `THREE.MeshPhysicalMaterial` with
  * full procedural PBR maps (in physical mode), optional external texture map
@@ -1358,6 +1442,19 @@ export function loadExternalPbrMaps(
  */
 export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshStandardMaterial {
   const matDef = options.matDef ?? null;
+  // Water owns its look: refractive with ripples in realistic, a flat colour in every other style.
+  if (matDef?.pattern === "water") {
+    return buildWaterMaterial({
+      color: options.color,
+      roughness: options.roughness,
+      ...(options.opacity !== undefined ? { opacity: options.opacity } : {}),
+      matDef,
+      ...(options.depthM !== undefined ? { depthM: options.depthM } : {}),
+      physical: options.physical,
+      ...(options.polygonOffset ? { polygonOffset: options.polygonOffset } : {}),
+      toNormalCanvas: heightFieldToNormalCanvas,
+    });
+  }
   const hasPhysicalProps =
     matDef !== null &&
     (matDef.clearcoat !== undefined ||
@@ -1433,6 +1530,15 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
     mat.map = basicMaps.map;
     mat.bumpMap = basicMaps.bumpMap;
     mat.bumpScale = basicMaps.bumpScale;
+  }
+
+  // A material's own tiling (a project material's tile size) scales its procedural pattern.
+  const tile = pbrMaps || basicMaps ? proceduralTileTransform(matDef?.textures) : null;
+  if (tile) {
+    if (mat.map) mat.map = tiledCopy(mat.map, tile);
+    if (mat.normalMap) mat.normalMap = tiledCopy(mat.normalMap, tile);
+    if (mat.roughnessMap) mat.roughnessMap = tiledCopy(mat.roughnessMap, tile);
+    if (mat.bumpMap) mat.bumpMap = tiledCopy(mat.bumpMap, tile);
   }
 
   if (externalMaps.map) mat.map = externalMaps.map;

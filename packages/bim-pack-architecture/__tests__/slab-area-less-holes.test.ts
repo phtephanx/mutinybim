@@ -1,6 +1,6 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, executeCommand, fieldProviderRegistry, measuredValue, withUpgradePolicy, type ModelState, type Revision, type Vec2 } from "@permitzip/bim-kernel";
-import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
+import { activeClassRegistry, asElementId, buildClassIndex, CLASS_POINT, DEFAULT_SETTINGS, executeCommand, fieldProviderRegistry, measuredValue, withUpgradePolicy, type ModelState, type Revision, type Vec2 } from "@permitzip/bim-kernel";
+import { contribute, definePack, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ARCHITECTURE_PACK } from "../src";
 
 const packs = PackSet.create([ARCHITECTURE_PACK]);
@@ -24,10 +24,29 @@ function slabs(): ModelState {
 it("a slab's area field is net of its holes and matches its quantity", () => {
   withPackSet(packs, () => {
     const model = slabs();
+    expect(model.elements.plain).toMatchObject({ classId: "arch.slab", classSource: "recognised" });
     const field = fieldProviderRegistry().field("arch.slab", "area");
     const read = (id: string) => field?.read?.(model.elements[id]!, { elements: model.elements });
     expect(read("plain")).toBeCloseTo(63, 9);
     expect(read("holed")).toBeCloseTo(59.43, 9);
     expect(read("holed")).toBe(measuredValue(model.elements, "holed", "qto.area"));
+  });
+});
+
+it("lists plain floors, explicitly classified floors and deck subclasses, but not unrelated prisms", () => {
+  const pack = definePack({ id: "fixture", name: "Test", version: "1.0.0", kernel: "^1.8.0" }, [
+    contribute(CLASS_POINT, [
+      { id: "fixture.deck", label: "Deck", discipline: "structure", parent: "arch.slab" },
+      { id: "fixture.fill", label: "Fill", discipline: "civil" },
+    ]),
+  ]);
+  const original = slabs().elements.plain!;
+  const make = (id: string, classId?: string) => ({ ...original, id: asElementId(id), classId, classSource: undefined });
+  const model = { elements: { plain: make("plain"), floor: make("floor", "arch.slab"), deck: make("deck", "fixture.deck"), fill: make("fill", "fixture.fill") } };
+  withPackSet(PackSet.create([ARCHITECTURE_PACK, pack]), () => {
+    const index = buildClassIndex(activeClassRegistry(), model);
+    expect(index.elementsOf("arch.slab").map((el) => el.id).sort()).toEqual(["deck", "floor", "plain"]);
+    expect(index.classesOf(model.elements.fill.id)).toContain("fixture.fill");
+    expect(index.classesOf(model.elements.fill.id)).not.toContain("arch.slab");
   });
 });

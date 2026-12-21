@@ -19,6 +19,7 @@ export const CREATION_ONLY_VALUES: Readonly<Record<string, readonly string[]>> =
   ],
   "architecture.stair": ["architecture.top_level"],
   "architecture.railing": ["architecture.base_offset_mm"],
+  "architecture.sweep": ["architecture.base_offset_mm", "architecture.sweep_path", "architecture.sweep_section"],
 };
 
 /**

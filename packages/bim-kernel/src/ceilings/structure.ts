@@ -2,7 +2,7 @@ import { lengthText, unitSystemOf } from "../display-units";
 import { modelLevels } from "../levels";
 import { surfacesAt, type LinkedSurfaceSource } from "../surfaces/surfaces-at";
 import type { ModelState, Vec2 } from "../types";
-import { ceilingHeightAtPoint, ceilingLabel } from "./read";
+import { ceilingHeightAtPoint, ceilingLabel, storedCeilingThicknessMm } from "./read";
 import type { Ceiling } from "./types";
 
 /**
@@ -15,6 +15,11 @@ import type { Ceiling } from "./types";
  * over the ceiling's corners (our slabs on higher levels and any linked
  * slab or roof the host passes), the hosting space's stated slab-to-slab
  * height, then the next level up.
+ *
+ * A ceiling with its own thickness is checked at its top (underside plus
+ * thickness), so a thick board can't pass through the floor above unsaid.
+ * One with none is checked at its underside, as before, so existing models
+ * get the same warnings they always did.
  */
 
 /** Differences under this are rounding, not a clash. */
@@ -43,14 +48,17 @@ export function ceilingStructureProblem(model: ModelState, c: Ceiling, linked: r
   const level = model.elements[c.levelId];
   if (level?.kind !== "level") return null;
   const floor = level.elevationMm;
+  // Its top when it has a thickness of its own; else its underside, as before.
+  const own = storedCeilingThicknessMm(c) ?? 0;
+  const reach = (p: Vec2) => ceilingHeightAtPoint(c, p) + own;
   const clashes: Clash[] = [];
   for (const p of probes(c)) {
     const r = surfacesAt(model, { point: p, levelId: c.levelId }, linked);
-    if (r.ok && r.structureAbove) clashes.push({ heightMm: ceilingHeightAtPoint(c, p), limitMm: r.structureAbove.elevationMm - floor, what: r.structureAbove.source.name });
+    if (r.ok && r.structureAbove) clashes.push({ heightMm: reach(p), limitMm: r.structureAbove.elevationMm - floor, what: r.structureAbove.source.name });
   }
   if (clashes.length === 0) {
     const space = c.spaceId ? model.elements[c.spaceId] : undefined;
-    const top = Math.max(...c.outline.map((p) => ceilingHeightAtPoint(c, p)));
+    const top = Math.max(...c.outline.map(reach));
     if (space?.kind === "space" && space.slabToSlabMm !== undefined) clashes.push({ heightMm: top, limitMm: space.slabToSlabMm, what: `the slab-to-slab height stated on space ${space.number || space.id}` });
     else {
       let above: { readonly name: string; readonly elevationMm: number } | null = null;
@@ -63,5 +71,6 @@ export function ceilingStructureProblem(model: ModelState, c: Ceiling, linked: r
   if (!worst) return null;
   const units = unitSystemOf(model);
   const len = (mm: number) => lengthText(mm, units);
-  return `${ceilingLabel(c)} reaches ${len(worst.heightMm)} above its floor, ${len(worst.heightMm - worst.limitMm)} higher than ${worst.what} at ${len(worst.limitMm)}. Lower the ceiling, or check that level or slab`;
+  const what = own > 0 ? `${ceilingLabel(c)}'s top (${len(own)} thick)` : ceilingLabel(c);
+  return `${what} reaches ${len(worst.heightMm)} above its floor, ${len(worst.heightMm - worst.limitMm)} higher than ${worst.what} at ${len(worst.limitMm)}. ${own > 0 ? "Lower the ceiling or make it thinner" : "Lower the ceiling"}, or check that level or slab`;
 }

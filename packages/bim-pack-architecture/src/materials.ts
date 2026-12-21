@@ -78,6 +78,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "wood",
     planCutFill: "#c8b9a6",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, timber 700 kg/m³.
+    thermalConductivityWPerMK: 0.18,
+    densityKgPerM3: 700,
+    specificHeatJPerKgK: 1600,
     reflectance: 0.32,
   },
   {
@@ -104,6 +108,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "metal",
     planCutFill: "#757c82",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, aluminium alloys.
+    thermalConductivityWPerMK: 160,
+    densityKgPerM3: 2800,
+    specificHeatJPerKgK: 880,
     reflectance: 0.14,
   },
   {
@@ -147,6 +155,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     planCutFill: "#cfccc4",
     planCutHatch: "solid",
     surfaceHatch: "grid_600",
+    // Thermal properties: ISO 10456:2007 Table 3, ceramic/porcelain tiles.
+    thermalConductivityWPerMK: 1.3,
+    densityKgPerM3: 2300,
+    specificHeatJPerKgK: 840,
     reflectance: 0.62,
   },
   {
@@ -159,6 +171,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "metal",
     planCutFill: "#9aa2aa",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, steel.
+    thermalConductivityWPerMK: 50,
+    densityKgPerM3: 7800,
+    specificHeatJPerKgK: 450,
   },
   {
     id: "architecture.painted_steel",
@@ -170,6 +186,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "metal",
     planCutFill: "#88929b",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, steel.
+    thermalConductivityWPerMK: 50,
+    densityKgPerM3: 7800,
+    specificHeatJPerKgK: 450,
   },
   {
     id: "architecture.concrete",
@@ -181,6 +201,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "concrete",
     planCutFill: "#a2a09a",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, reinforced concrete (1 % steel).
+    thermalConductivityWPerMK: 2.3,
+    densityKgPerM3: 2300,
+    specificHeatJPerKgK: 1000,
   },
   {
     id: "architecture.steel",
@@ -192,6 +216,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "metal",
     planCutFill: "#707a84",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, steel.
+    thermalConductivityWPerMK: 50,
+    densityKgPerM3: 7800,
+    specificHeatJPerKgK: 450,
   },
   {
     id: "architecture.standing_seam_metal",
@@ -203,6 +231,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "metal",
     planCutFill: "#68737d",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, steel.
+    thermalConductivityWPerMK: 50,
+    densityKgPerM3: 7800,
+    specificHeatJPerKgK: 450,
   },
   {
     id: "architecture.curtain_wall_glass",
@@ -256,6 +288,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "concrete",
     planCutFill: "#aba496",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, limestone, hard.
+    thermalConductivityWPerMK: 1.7,
+    densityKgPerM3: 2200,
+    specificHeatJPerKgK: 1000,
   },
   {
     id: "architecture.terrazzo",
@@ -271,6 +307,8 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     planCutHatch: "none",
     thermalConductivityWPerMK: 1.6,
     densityKgPerM3: 2300,
+    // Specific heat: ISO 10456:2007 Table 3, concrete.
+    specificHeatJPerKgK: 1000,
     reflectance: 0.68,
   },
   {
@@ -285,6 +323,26 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     planCutHatch: "diagonal",
     thermalConductivityWPerMK: 0.17,
     densityKgPerM3: 1120,
+    // Specific heat: ISO 10456:2007 Table 3, bitumen/asphalt.
+    specificHeatJPerKgK: 1000,
+  },
+  {
+    // Interlocking half-round clay tiles laid in courses down the slope (mission, Spanish or barrel tile).
+    // The viewer draws a "tile" pattern on a barrel-tile id as rounded courses, not a flat grid.
+    id: "architecture.clay_barrel_tile",
+    name: "Clay Barrel Roof Tile",
+    category: "roof",
+    color: "#b5643c",
+    roughness: 0.82,
+    metalness: 0,
+    pattern: "tile",
+    planCutFill: "#c8a08a",
+    planCutHatch: "diagonal",
+    // Thermal properties: ISO 10456:2007 Table 3, clay tiles.
+    thermalConductivityWPerMK: 1,
+    densityKgPerM3: 2000,
+    specificHeatJPerKgK: 800,
+    reflectance: 0.24,
   },
   {
     id: "architecture.batt_insulation",
@@ -377,6 +435,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "metal",
     planCutFill: "#b8c0c8",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, stainless steel.
+    thermalConductivityWPerMK: 17,
+    densityKgPerM3: 7900,
+    specificHeatJPerKgK: 500,
   },
   {
     id: "architecture.vitreous_china",
@@ -476,6 +538,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "wood",
     planCutFill: "#7a5d48",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, timber 700 kg/m³.
+    thermalConductivityWPerMK: 0.18,
+    densityKgPerM3: 700,
+    specificHeatJPerKgK: 1600,
     reflectance: 0.14,
   },
   {
@@ -490,6 +556,10 @@ export const ARCHITECTURE_MATERIALS: readonly MaterialDef[] = [
     pattern: "stone",
     planCutFill: "#dddad2",
     planCutHatch: "solid",
+    // Thermal properties: ISO 10456:2007 Table 3, marble.
+    thermalConductivityWPerMK: 3.5,
+    densityKgPerM3: 2800,
+    specificHeatJPerKgK: 1000,
     reflectance: 0.78,
   },
   {

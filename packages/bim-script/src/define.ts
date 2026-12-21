@@ -1,5 +1,5 @@
 import { scriptManifestSchema, valueIssues, type ScriptKind, type ScriptManifest, type ScriptParameter, type ScriptPreset, type ScriptReads, type ScriptValue } from "@permitzip/bim-library";
-import { formatBearingDms, formatSlopeRatio, measure, measureIn, parseMeasure, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, type BearingDmsFormatOptions, type Kind, type Measure, type SlopeRatioFormatOptions, type UnitCode } from "@permitzip/bim-units";
+import { formatBearingDms, formatSlopeRatio, measure, measureIn, parseMeasure, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, readDurationText, type BearingDmsFormatOptions, type DurationReading, type Kind, type Measure, type SlopeRatioFormatOptions, type UnitCode } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { ScriptResult } from "./output";
 import type { WorkNotes } from "./provenance";
@@ -34,6 +34,8 @@ export const units = {
   formatSlopeRatio: (slope: number, opts?: SlopeRatioFormatOptions): string => formatSlopeRatio(slope, opts),
   /** Formats an azimuth in degrees clockwise from north as a quadrant DMS bearing (e.g. `N 88°14'22" E`). */
   formatBearingDms: (azimuthDeg: number, opts?: BearingDmsFormatOptions): string => formatBearingDms(azimuthDeg, opts),
+  /** A written duration ("60 min", "1 h", "1-hour") in minutes, keeping the text; a bare number reads as `no_unit`, never guessed. */
+  duration: (value: unknown): DurationReading => readDurationText(value),
 };
 
 type Bound = Measure | number;
@@ -90,6 +92,98 @@ function storedParameter(name: string, decl: ParameterDecl): ScriptParameter {
   return { ...out, ...(dv !== undefined ? { default: dv } : {}), ...(minv !== undefined ? { min: minv } : {}), ...(maxv !== undefined ? { max: maxv } : {}) };
 }
 
+/** The parameter types a manifest takes (`text` for words; there is no `string`). */
+const PARAMETER_TYPES = ["quantity", "number", "choice", "boolean", "text", "part_type"] as const;
+
+/** What a script's `defineScript({ kind, parameters, presets, reads })` declares, before it is checked. */
+export interface ScriptManifestSpec {
+  readonly kind?: unknown;
+  readonly parameters?: unknown;
+  readonly presets?: unknown;
+  readonly reads?: unknown;
+}
+
+/** One problem with a declared manifest: where it is (`parameters.width.label`) and the words. */
+export interface ScriptManifestIssue {
+  readonly path: readonly PropertyKey[];
+  readonly words: string;
+}
+
+export type ScriptManifestCheck =
+  | { readonly ok: true; readonly manifest: ScriptManifest }
+  | { readonly ok: false; readonly message: string; readonly issues: readonly ScriptManifestIssue[] };
+
+function valueAt(root: unknown, path: readonly PropertyKey[]): unknown {
+  let at = root;
+  for (const k of path) at = at !== null && typeof at === "object" ? (at as Record<PropertyKey, unknown>)[k] : undefined;
+  return at;
+}
+
+function shownValue(v: unknown): string {
+  if (typeof v === "string") return JSON.stringify(v.length > 60 ? `${v.slice(0, 60)}…` : v);
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  return "";
+}
+
+/** One schema issue in words a script author can act on; the common mistakes say the fix. */
+function manifestIssueWords(root: unknown, issue: { readonly path: readonly PropertyKey[]; readonly message: string }): string {
+  const path = issue.path;
+  const where = path.map(String).join(".") || "(top)";
+  const at = valueAt(root, path);
+  if (path[0] === "parameters" && path.length >= 2) {
+    const param = valueAt(root, path.slice(0, 2));
+    const field = path[2];
+    if (field === "type" || (path.length === 2 && param !== null && typeof param === "object" && !(PARAMETER_TYPES as readonly unknown[]).includes((param as { type?: unknown }).type))) {
+      const got = (param as { type?: unknown } | null)?.type;
+      const hint = got === "string" ? ' Use type: "text" for words.' : got === "integer" || got === "float" ? ' Use type: "number" (integer: true for whole numbers).' : got === "enum" || got === "select" ? ' Use type: "choice" with choices: [{ value, label }].' : got === "bool" ? ' Use type: "boolean".' : "";
+      // The type decides which fields the rest is checked against, so a missing label is said now rather than in the next run.
+      const label = param !== null && typeof param === "object" && typeof (param as { label?: unknown }).label !== "string" ? ' It also needs a label, the words a form shows (label: "Width").' : "";
+      return `${path.slice(0, 2).map(String).join(".")}.type is ${got === undefined ? "missing" : shownValue(got) || "not a type"}; a parameter's type is one of ${PARAMETER_TYPES.join(", ")}.${hint}${label}`;
+    }
+    if (field === "label" && at === undefined) return `${where} is missing: every parameter needs a label, the words a form shows (label: "Width").`;
+    if (field === "choices" && path.length === 4 && typeof at === "string") return `${where} is ${shownValue(at)}; each choice is an object with a value and a label: { value: ${shownValue(at)}, label: ${shownValue(at)} }.`;
+  }
+  const shown = shownValue(at);
+  return `${where}${shown ? ` ${shown}` : ""} ${issue.message}`;
+}
+
+/**
+ * The manifest a script declares, checked the one way every caller checks it:
+ * `defineScript` (so a run stops with these words) and the static check
+ * before a run (`scriptPreflight`, behind bim_check_output) both call this.
+ * Quantity bounds may be measures; they are stored in SI.
+ */
+export function checkScriptManifest(spec: ScriptManifestSpec): ScriptManifestCheck {
+  const rawParams = spec.parameters ?? {};
+  if (typeof rawParams !== "object" || rawParams === null || Array.isArray(rawParams)) {
+    const message = `defineScript parameters must be an object (got ${Array.isArray(rawParams) ? "an array" : rawParams === null ? "null" : typeof rawParams}).`;
+    return { ok: false, message, issues: [{ path: ["parameters"], words: message }] };
+  }
+  const parameters: Record<string, unknown> = {};
+  for (const [name, decl] of Object.entries(rawParams as Record<string, unknown>)) {
+    try {
+      parameters[name] = decl !== null && typeof decl === "object" && (decl as { type?: unknown }).type === "quantity" ? storedParameter(name, decl as ParameterDecl) : decl;
+    } catch (err) {
+      if (!(err instanceof ScriptDefinitionError)) throw err;
+      return { ok: false, message: err.message, issues: [{ path: ["parameters", name], words: err.message }] };
+    }
+  }
+  const declared = { kind: spec.kind, parameters, presets: spec.presets ?? [], reads: spec.reads ?? {} };
+  const parsed = scriptManifestSchema.safeParse(declared);
+  if (parsed.success) return { ok: true, manifest: parsed.data };
+  // One line per field: a union reports each of its branches, and the first says enough.
+  const seen = new Set<string>();
+  const issues: ScriptManifestIssue[] = [];
+  for (const i of parsed.error.issues) {
+    const words = manifestIssueWords(declared, i);
+    const key = i.path[0] === "parameters" && (i.path[2] === "type" || i.path.length === 2) ? `type:${String(i.path[1])}` : words;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    issues.push({ path: i.path, words });
+  }
+  return { ok: false, message: `This script's manifest isn't valid: ${issues.map((i) => i.words.replace(/\.$/, "")).join("; ")}.`, issues };
+}
+
 export function defineScript<P extends ParameterDecls = Record<string, never>>(spec: ScriptSpec<P>): ScriptDefinition {
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
     throw new ScriptDefinitionError(
@@ -99,15 +193,9 @@ export function defineScript<P extends ParameterDecls = Record<string, never>>(s
   if (typeof spec.run !== "function") {
     throw new ScriptDefinitionError(`defineScript needs a run(ctx, values) function.`);
   }
-  const rawParams = spec.parameters ?? ({} as P);
-  if (typeof rawParams !== "object" || Array.isArray(rawParams)) {
-    throw new ScriptDefinitionError(`defineScript parameters must be an object (got ${typeof rawParams}).`);
-  }
-  const parameters: Record<string, ScriptParameter> = {};
-  for (const [name, decl] of Object.entries(rawParams)) parameters[name] = storedParameter(name, decl);
-  const parsed = scriptManifestSchema.safeParse({ kind: spec.kind, parameters, presets: spec.presets ?? [], reads: spec.reads ?? {} });
-  if (!parsed.success) throw new ScriptDefinitionError(`This script's manifest isn't valid: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(top)"} ${i.message}`).join("; ")}.`);
-  const manifest = parsed.data;
+  const checked = checkScriptManifest(spec);
+  if (!checked.ok) throw new ScriptDefinitionError(checked.message);
+  const manifest = checked.manifest;
   return {
     manifest,
     ...(spec.notes ? { notes: spec.notes } : {}),

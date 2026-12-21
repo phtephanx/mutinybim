@@ -11,6 +11,7 @@
  * shorter family (and slot) that leaves room.
  */
 import { DEFAULT_SETTINGS, builtinPartType, commandIssueMessage, commandSchema, planCommit, straightPiece, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize } from "../src";
+import { fittingSlotWords, routeFittingsWords } from "../src/routing/fitting-choice-words";
 import "@permitzip/bim-pack-plumbing";
 import "@permitzip/bim-pack-electrical";
 
@@ -71,7 +72,7 @@ describe("#1253 a closet bend shortens the leg under a water closet", () => {
 
   it("a 16\" leg is refused with two long sweeps, naming the family and the shorter one that fits", () => {
     expect(refusal(m, closetLeg(16))).toBe(
-      `Leg 2 is 1'-4" long, but the two elbows there need 1'-8 13/16" (1/4 bend, long sweep). Move the point or pick a shorter fitting: fittings.drain_turn_vh = dwv.quarter_bend_short_sweep (1/4 bend, short sweep) leaves room.`,
+      `Leg 2 is 1'-4" long, but the two elbows there need 1'-8 13/16" (1/4 bend, long sweep). Move the point or pick a shorter fitting: fittings: { drain_turn_vh: { family: "dwv.quarter_bend_short_sweep" } } (1/4 bend, short sweep) leaves room.`,
     );
   });
 
@@ -139,4 +140,12 @@ describe("#1253 controls on the sibling paths", () => {
     expect(Object.values(done.elements).some((e) => e.kind === "run_fitting" && e.id.startsWith("emt") && e.family === "conduit.bend")).toBe(true);
     expect(refusal(m, run({ pipe_elbow_90: { family: "conduit.bend" } }))).toMatch(/^fittings\.pipe_elbow_90 isn't a slot a run that isn't pipe fills/);
   });
+});
+
+it("quotes extension keys consistently in single and grouped fitting suggestions", () => {
+  const choice = { slot: "alternate-turn", family: "example.turn", params: { "angle-deg": 45, mode: "short" } };
+  const slot = '"alternate-turn": { family: "example.turn", params: { "angle-deg": 45, mode: "short" } }';
+  expect(fittingSlotWords(choice)).toBe(slot);
+  expect(routeFittingsWords([choice])).toBe(`fittings: { ${slot} }`);
+  expect(fittingSlotWords({ slot: "__proto__", family: "example" })).toBe('["__proto__"]: { family: "example" }');
 });

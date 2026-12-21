@@ -98,6 +98,19 @@ export interface StoredObject {
   readonly body: ReadableStream<Uint8Array>;
 }
 
+/** Inclusive byte offsets, against a known immutable representation. */
+export interface ObjectRange {
+  readonly start: number;
+  readonly end: number;
+  readonly total: number;
+}
+
+/** Send exactly sizeBytes with the returned headers. The link cannot replace an existing object. */
+export interface SignedPut {
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
 /** Where a host keeps stored files. */
 export interface ObjectStore {
   /** Store bytes under `key`. With `ifAbsent`, an existing object is kept and `existed` is true. A failed write leaves `key` as it was. */
@@ -106,6 +119,10 @@ export interface ObjectStore {
   head(key: string): Promise<Result<ObjectInfo | null, ObjectStoreError>>;
   /** The stored bytes as a stream; null when nothing is stored under `key`. */
   get(key: string): Promise<Result<StoredObject | null, ObjectStoreError>>;
+  /** A partial stream with info.sizeBytes equal to the length of the returned slice. */
+  getRange?(key: string, range: ObjectRange): Promise<Result<StoredObject | null, ObjectStoreError>>;
+  /** A create-only direct upload for a host-chosen key. Verify the object before publishing. */
+  signPutUrl?(key: string, sizeBytes: number, expiresInSeconds: number): Promise<Result<SignedPut, ObjectStoreError>>;
   /** The stored bytes, read whole (records and other small files); null when nothing is stored under `key`. */
   getBytes(key: string, options?: GetBytesOptions): Promise<Result<Uint8Array | null, ObjectStoreError | ObjectTooLarge>>;
   /** One page of what is directly under a folder (`""` is the store's top), in key order. A folder that isn't there lists empty. */

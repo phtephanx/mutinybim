@@ -278,6 +278,35 @@ function stretchesOf(profile: readonly WallBodyPoint[]): Stretch[] {
   return out;
 }
 
+/**
+ * A level cut sits on the wall base at its midpoint, just as in elevationPieces.
+ * Each cut edge and each stretch of wall top are straight, so checking both
+ * ends of their common span catches low points even between the jambs.
+ */
+export function voidAboveWallTop(wall: Wall, hole: HostVoid): boolean {
+  const profile = wallBodyProfile(wall);
+  const span = spanOf(hole);
+  if (!profile) return span.hi > wall.height + 0.5;
+  const base = wallBaseAtMm(wall, (span.a + span.b) / 2);
+  for (const st of stretchesOf(profile)) {
+    if (st.b <= span.a || st.a >= span.b) continue;
+    for (let i = 0; i < hole.profile.length; i++) {
+      const p = hole.profile[i]!;
+      const q = hole.profile[(i + 1) % hole.profile.length]!;
+      // The two adjoining edges already test the ends of a vertical edge.
+      if (p.x === q.x) continue;
+      const left = Math.max(st.a, Math.min(p.x, q.x));
+      const right = Math.min(st.b, Math.max(p.x, q.x));
+      if (left > right) continue;
+      for (const x of [left, right]) {
+        const cut = base + p.y + (q.y - p.y) * (x - p.x) / (q.x - p.x);
+        if (cut > st.top + (x - st.ref) * st.topRise + 0.5) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Along-the-host ranges a plan shows as gaps: voids that span the cut height. */
 export function planGapsOf(elements: Elements, hostId: string, cutMm: number = PLAN_CUT_HEIGHT_MM): Array<{ readonly a: number; readonly b: number }> {
   const host = elements[hostId];

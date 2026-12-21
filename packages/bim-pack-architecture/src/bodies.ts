@@ -1,4 +1,4 @@
-import { hostLineOf, hostVoidRow, wallBaseAtMm, type BimElement, type ClassSolidPart, type ClassSolidsRow, type KindSolidContext, type Vec2 } from "@permitzip/bim-kernel";
+import { hostLineOf, hostVoidRow, openingCutOf, wallBaseAtMm, type BimElement, type ClassSolidPart, type ClassSolidsRow, type KindSolidContext, type Vec2 } from "@permitzip/bim-kernel";
 import { resolveDoorOperation, resolveDoorSide, WINDOW_PARTITIONING_KEY } from "./graphics";
 import { BOTTOM_RAIL_MM, DIVIDER_MM, FRAME_FACE_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
 import { GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY } from "./parameters";
@@ -39,6 +39,12 @@ interface Hole {
   /** World z of the void's sill and head. */
   readonly lo: number;
   readonly hi: number;
+  /**
+   * How far the hole reaches past the door or window toward the wall's start and end and above its head, mm
+   * (`OPENING_CUT_KEYS`); `a..b` and `lo..hi` are then its own size. The frame widens to fill that; a reach below is
+   * left open, as the floor's build-up runs through it.
+   */
+  readonly past: { readonly start: number; readonly end: number; readonly above: number };
   readonly wallMm: number;
   readonly frameMm: number;
   /** 1: opens to the wall's left; -1: its right. */
@@ -69,12 +75,21 @@ function holeOf(el: BimElement, ctx: KindSolidContext): Hole | null {
     lo = Math.min(lo, p.y);
     hi = Math.max(hi, p.y);
   }
+  // The hole can reach past the door or window itself: draw that at its own size, in a frame that fills the rest.
+  const cut = el.kind === "opening" ? openingCutOf(el, ctx.elements) : null;
+  if (cut) {
+    a += cut.start;
+    b -= cut.end;
+    lo += cut.below;
+    hi -= cut.above;
+  }
+  const past = { start: cut?.start ?? 0, end: cut?.end ?? 0, above: cut?.above ?? 0 };
   if (b - a < 2 * FRAME_FACE_MM + 1 || hi - lo < 2 * FRAME_FACE_MM + 1) return null;
   const u = { x: dx / len, y: dy / len };
   const wallMm = line.widthMm > 0 ? line.widthMm : FRAME_FACE_MM * 2;
   const frameMm = Math.min(positive(valueOf(el, ctx.elements, FRAME_DEPTH_KEY)) ?? wallMm, wallMm + 2 * SILL_PROUD_MM);
   const hostBaseMm = host ? wallBaseAtMm(host, (a + b) / 2) : 0;
-  return { start: line.start, u, n: { x: -u.y, y: u.x }, a, b, lo: ctx.floorMm + hostBaseMm + lo, hi: ctx.floorMm + hostBaseMm + hi, wallMm, frameMm, side: resolveDoorSide(el, ctx.elements) };
+  return { start: line.start, u, n: { x: -u.y, y: u.x }, a, b, lo: ctx.floorMm + hostBaseMm + lo, hi: ctx.floorMm + hostBaseMm + hi, past, wallMm, frameMm, side: resolveDoorSide(el, ctx.elements) };
 }
 
 /** A box in the wall: `s0..s1` along it, `d0..d1` across it from its centreline (toward its left), `z0..z1` up. */
@@ -88,9 +103,10 @@ function box(h: Hole, s0: number, s1: number, d0: number, d1: number, z0: number
 function frame(h: Hole, bottom: number, out: ClassSolidPart[]): void {
   const d = h.frameMm / 2;
   const f = FRAME_FACE_MM;
-  out.push(box(h, h.a, h.a + f, -d, d, bottom, h.hi));
-  out.push(box(h, h.b - f, h.b, -d, d, bottom, h.hi));
-  out.push(box(h, h.a + f, h.b - f, -d, d, h.hi - f, h.hi));
+  const top = h.hi + h.past.above;
+  out.push(box(h, h.a - h.past.start, h.a + f, -d, d, bottom, top));
+  out.push(box(h, h.b - f, h.b + h.past.end, -d, d, bottom, top));
+  out.push(box(h, h.a + f, h.b - f, -d, d, h.hi - f, top));
 }
 
 /** The moving panel, including the rails around the clear opening. Never
@@ -226,7 +242,7 @@ export const WINDOW_BODY: ClassSolidsRow = {
     const out: ClassSolidPart[] = [];
     const sillTop = h.lo + SILL_MM;
     const sillHalf = h.wallMm / 2 + SILL_PROUD_MM;
-    out.push(box(h, h.a, h.b, -sillHalf, sillHalf, h.lo, sillTop));
+    out.push(box(h, h.a - h.past.start, h.b + h.past.end, -sillHalf, sillHalf, h.lo, sillTop));
     frame(h, sillTop, out);
     const d = h.frameMm / 2;
     const f = FRAME_FACE_MM;

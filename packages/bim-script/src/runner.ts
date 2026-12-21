@@ -5,7 +5,7 @@ import type { ScriptDefinition } from "./define";
 import type { ScriptDecisionImpact, ScriptDetailImpact, ScriptOutput } from "./output";
 import type { ScriptRefusal } from "./refusal";
 import { evaluateSelfClashes, selfClashFailureMessage, type SelfClashOptions, type SelfClashReport } from "./self-clash";
-import { sliceAsModel, type ModelSlice } from "./slice";
+import { type ScriptAddOn, sliceAsModel, type ModelSlice } from "./slice";
 
 /**
  * Where scripts run (SCRIPTING-PROPOSAL §5.2). The kit defines the contract;
@@ -31,6 +31,15 @@ export interface RunnerLimits {
   readonly wallMs: number;
   readonly outputBytes: number;
 }
+
+/** Catalog only. Never send model data, saved scripts or permissions to discovery. */
+export interface DiscoveryRequest {
+  readonly discover: string;
+  readonly offset: number;
+  readonly addOns: readonly ScriptAddOn[];
+}
+
+export const DISCOVERY_CAPS = { memoryMb: 128, wallMs: 2500, outputBytes: 32 * 1024 } as const;
 
 export interface ScriptRunRequest {
   /** The module's source (imports only the kit; default export is `defineScript(...)`). */
@@ -82,6 +91,7 @@ export interface ScriptRunner {
   /** Stable id (`laptop`, `vercel-sandbox`, `acme-container`). */
   readonly id: string;
   readonly limits: RunnerLimits;
+  discover?(request: DiscoveryRequest): Promise<ScriptRunResult>;
   run(request: ScriptRunRequest): Promise<ScriptRunResult>;
 }
 
@@ -250,7 +260,7 @@ export function applySelfClashGuard(
   } catch {
     return result;
   }
-  if (!report.evaluated) return result;
+  if (!report.evaluated && !report.scopeWarning) return result;
   const fail = request.failOnSelfClash ?? defaults.failOnSelfClash ?? false;
   if (fail && report.total > 0) {
     return {

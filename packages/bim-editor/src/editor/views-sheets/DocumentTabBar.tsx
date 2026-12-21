@@ -1,7 +1,7 @@
 'use client'
 
 import { TooltipHint } from '../../ui/tooltip'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { ScrollStrip } from '@permitzip/bim-ui'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '../../ui/dropdown-menu'
 import { Box, Check, ChevronDown, FileText, LayoutDashboard, PanelsTopLeft, Scan, X } from 'lucide-react'
@@ -32,6 +32,15 @@ export function DocumentTabBar({
   const activeKey = openItemKey(active)
   const current = tabs.find(tab => sameOpen(tab.item, active))
   const activeRef = useRef<HTMLDivElement | null>(null)
+  const activeButton = useRef<HTMLButtonElement | null>(null)
+  const restoreFocus = useRef(false)
+  // A keyboard close removes the focused button, even for a background document.
+  // Wait for the parent to choose the remaining document before restoring focus.
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return
+    restoreFocus.current = false
+    activeButton.current?.focus()
+  }, [tabs.length])
   useEffect(() => {
     const node = activeRef.current
     if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -39,7 +48,7 @@ export function DocumentTabBar({
 
   return (
     <>
-      <ScrollStrip className="max-sm:hidden" label="open documents" role="tablist" aria-label="Open sheets and views" data-testid="document-tabs" rowClassName="gap-1 px-1.5">
+      <ScrollStrip className="max-sm:hidden" label="open documents" role="group" aria-label="Open sheets and views" data-testid="document-tabs" rowClassName="gap-1 px-1.5">
         {tabs.map((tab) => {
           const key = openItemKey(tab.item)
           const Icon = tab.item.kind === 'hub' ? LayoutDashboard : tab.item.kind === 'sheet' ? FileText : tab.item.kind === 'view' ? PanelsTopLeft : tab.item.mode === '3d' ? Box : Scan
@@ -55,8 +64,8 @@ export function DocumentTabBar({
               <TooltipHint text={tab.title}>
                 <Button
                   type="button"
-                  role="tab"
-                  aria-selected={on}
+                  ref={on ? activeButton : undefined}
+                  aria-current={on ? 'page' : undefined}
                   variant="ghost"
                   size="sm"
                   className={cn('h-7 min-w-0 flex-1 justify-start gap-2 px-2 text-xs', on ? 'font-semibold hover:bg-transparent' : 'text-muted-foreground')}
@@ -69,7 +78,17 @@ export function DocumentTabBar({
                 </Button>
               </TooltipHint>
               {tabs.length > 1 ? (
-                <Button type="button" variant="ghost" size="icon-sm" className="mr-0.5 size-5 shrink-0" aria-label={`Close ${tab.title}`} onClick={() => onClose(tab.item)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="mr-0.5 size-6 shrink-0"
+                  aria-label={`Close ${tab.title}`}
+                  onClick={(event) => {
+                    restoreFocus.current = event.detail === 0
+                    onClose(tab.item)
+                  }}
+                >
                   <X />
                 </Button>
               ) : null}
@@ -80,7 +99,7 @@ export function DocumentTabBar({
       {current && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className={cn("mr-1 h-7 gap-1 px-2 text-xs tabular-nums max-sm:mx-1 max-sm:h-9 max-sm:min-w-0 max-sm:flex-1 max-sm:bg-(--mutiny-subtle)", tabs.length < 2 && "sm:hidden")} aria-label="Switch document" title="Switch document">
+            <Button variant="ghost" size="sm" className={cn("mr-1 h-7 gap-1 px-2 text-xs tabular-nums max-sm:mx-1 max-sm:h-9 max-sm:min-w-0 max-sm:flex-1 max-sm:bg-(--mutiny-subtle)", tabs.length < 2 && "sm:hidden")} aria-label={`Switch document: ${current.label}, ${tabs.length} open`} title="Switch document">
               <span className="truncate sm:hidden">{current.label}</span>
               <span className="max-sm:hidden">{tabs.length}</span>
               <ChevronDown className="size-3.5" />

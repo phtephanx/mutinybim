@@ -94,7 +94,7 @@ describe("electrical plan symbols, wire trimming, draw order and scriptability",
   });
 
   it("circuit arcs trim cleanly at the outer edge of Schema-2 custom symbols and 2x4 troffers, and draw behind fixtures", () => {
-    const panel = builtinPartType("builtin:panelboard-225-480@2")!;
+    const panel = builtinPartType("builtin:panelboard-225-480@3")!;
     const troffer = builtinPartType("builtin:troffer-2x4-led@1")!;
 
     // Custom Schema-2 lighting fixture built via bim-script with paper-scaled symbol + white mask.

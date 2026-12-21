@@ -16,6 +16,7 @@ import { connectorEndsTable, type ConnectorEndsTable } from "./kinds/ends";
 import { hostedAt, type HostedAt } from "./kinds/hosted";
 import { storedField } from "./kinds";
 import { elementSlots, elementsOfKind } from "./store";
+import { instancesOfChangedPartTypes } from "./elements/types";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelState, type PartInstance, type Profile } from "./types";
 import type { KernelErrorCode } from "./model";
 import { instanceValueIssues, partTypeIssues, partValuesIssue, type PartTypeDefinition } from "./parts";
@@ -925,7 +926,7 @@ export function firstIssueAfter(base: ModelState, after: ModelState, changed: re
 type Elements = Readonly<Record<string, BimElement>>;
 
 /** Changed elements plus the taps they host and whatever points at them: everything whose checks could differ. */
-function affectedElements(net: NetworkIndex, base: Elements, model: Elements, changed: Iterable<string>): Set<ElementId> {
+function affectedElements(net: NetworkIndex, base: Elements, model: Elements, changed: readonly string[]): Set<ElementId> {
   const out = new Set<ElementId>();
   let assignments: ReturnType<typeof serviceLinksByRun> | undefined;
   for (const raw of changed) {
@@ -945,6 +946,15 @@ function affectedElements(net: NetworkIndex, base: Elements, model: Elements, ch
     // Served-from links keep both ends too.
     for (const n of serviceNeighbours(model[id])) out.add(n);
     for (const n of serviceNeighbours(base[id])) out.add(n);
+  }
+  // A type parameter can move a connected port without writing its instance.
+  // Check both halves of every affected link just as a direct edit would.
+  for (const part of instancesOfChangedPartTypes(base, model, changed)) {
+    out.add(part.id);
+    for (const n of routingNeighbours(part)) out.add(n);
+    for (const n of routingNeighbours(model[part.id])) out.add(n);
+    for (const n of serviceNeighbours(part)) out.add(n);
+    for (const n of serviceNeighbours(model[part.id])) out.add(n);
   }
   return out;
 }

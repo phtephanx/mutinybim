@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_SETTINGS, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
-import { InMemoryBranchHost, InMemoryCommitStore, Sequencer, SyncHub, builtinWebSocketFactory, type AgentSocketFactory, type HubConnection, type HubOptions } from "@permitzip/bim-sync";
+import { InMemoryBranchHost, InMemoryCommitStore, Sequencer, SyncHub, builtinWebSocketFactory, type AgentSocketFactory, type HubConnection, type HubOptions, type MergeApprovalSource } from "@permitzip/bim-sync";
 
 /**
  * Where the local tool server finds models: an in-memory model server in this
@@ -11,6 +11,8 @@ import { InMemoryBranchHost, InMemoryCommitStore, Sequencer, SyncHub, builtinWeb
 export interface LocalModelServer {
   /** The sync address sessions connect to. */
   readonly url: string;
+  /** Single-file hosts reopen the persisted representation for post-apply checks. */
+  readonly readSavedFile?: () => Promise<ModelState>;
   readonly socketFactory: AgentSocketFactory;
   readonly token?: string;
   /** Model ids this server is known to hold (in memory: the ones created so far). */
@@ -41,6 +43,12 @@ export interface InMemoryModelServerOptions extends Pick<HubOptions, "protocol">
   readonly seededModelsOnly?: boolean;
   /** Enable hosted branches (`branch_list`, `branch_create`, `branch_close`, branch sessions) via `InMemoryBranchHost`. */
   readonly branches?: boolean;
+  /**
+   * With `branches`: who reviews merges into each branch's parent, so the server previews and lands them
+   * (`branches:merge`). Absent: merges aren't reviewed here, and a merge proposal is refused.
+   */
+  readonly merges?: MergeApprovalSource;
+  readonly readSavedFile?: () => Promise<ModelState>;
   /** Saves a decided head before the model or the committed answer becomes visible. */
   readonly onCommit?: (model: ModelState) => void | Promise<void>;
 }
@@ -55,10 +63,11 @@ export function startInMemoryModelServer(options: InMemoryModelServerOptions = {
   const host = (model: ModelState): Promise<Hosted> => {
     const started = (async (): Promise<Hosted> => {
       if (options.branches) {
-        const branchHost = await InMemoryBranchHost.start(model, options);
+        const { merges, ...hubOptions } = options;
+        const branchHost = await InMemoryBranchHost.start(model, hubOptions, merges ?? null);
         return { sequencer: branchHost.main.sequencer, hub: branchHost.main.hub, branchHost };
       }
-      const { branches: _branches, ...hubOptions } = options;
+      const { branches: _branches, merges: _merges, ...hubOptions } = options;
       const store = new InMemoryCommitStore(model, [], options.onCommit);
       const sequencer = await Sequencer.start(store);
       return { sequencer, hub: new SyncHub(sequencer, hubOptions) };
@@ -107,6 +116,7 @@ export function startInMemoryModelServer(options: InMemoryModelServerOptions = {
   };
   return {
     url: IN_MEMORY_URL,
+    ...(options.readSavedFile ? { readSavedFile: options.readSavedFile } : {}),
     socketFactory,
     models: () => [...hosted.keys()],
     ...(options.seededModelsOnly ? { assertModel } : {}),

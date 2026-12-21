@@ -82,3 +82,72 @@ it('reuses the initial display but redraws for a changed phase, category view, o
   session.setCategoryView(null)
   expect(viewer.setAuthored).toHaveBeenCalledTimes(3)
 })
+
+const mockViewer = jest.fn()
+jest.mock('@permitzip/bim-viewer-3d', () => ({ ModelViewer3D: function () { return mockViewer() } }))
+
+async function openCanvas(live = true, linked = false) {
+  const viewer = { ...opening().viewer, setPaused: jest.fn() }
+  mockViewer.mockReturnValue(viewer)
+  const session = new ModelSession(
+    document.createElement('div'), { id: 'eng', name: 'Engineer', kind: 'human' },
+    { onPhase: jest.fn(), onModel: jest.fn(), onPresence: jest.fn(), onStatus: jest.fn(), onProblem: jest.fn() } as unknown as ConstructorParameters<typeof ModelSession>[2],
+    async () => null,
+  )
+  // Control the arrival of the first snapshot without opening a real socket.
+  const connect = jest.fn()
+  Object.assign(session, { connect, loadPartGeometry: jest.fn() })
+  const authority = live ? { modelId: 'sample', url: 'ws://localhost' } : null
+  const ref = { id: 'ref', label: 'Existing', discipline: 'architecture' as const, bytes: 12, url: '/existing', ifcPlacement: null }
+  await session.open({ authority, references: linked ? [ref] : [], deferReferences: linked })
+  expect(session.viewer).toBe(viewer)
+  expect(connect).toHaveBeenCalledTimes(live ? 1 : 0)
+  const receive = () => {
+    const model = { elements: {} }
+    Object.assign(session, { accepted: model, view: model })
+    Reflect.get(session, 'redraw').call(session)
+  }
+  return { session, viewer, receive }
+}
+
+it('holds the empty live canvas until the first plan or 3D model has been drawn', async () => {
+  const { viewer, receive } = await openCanvas()
+  expect(viewer.setPaused).toHaveBeenCalledWith(true)
+  receive()
+  expect(viewer.setAuthored.mock.invocationCallOrder[0]).toBeLessThan(viewer.setPaused.mock.invocationCallOrder[1] ?? 0)
+  expect(viewer.setPaused.mock.calls).toEqual([[true], [false]])
+  receive()
+  expect(viewer.setPaused).toHaveBeenCalledTimes(2)
+})
+
+it.each([[false, false], [false, true], [true, true]])('does not hold a reference or standalone canvas (live %s, linked %s)', async (live, linked) => {
+  const { viewer } = await openCanvas(live, linked)
+  expect(viewer.setPaused).not.toHaveBeenCalled()
+})
+
+it('keeps a retry paused under a sheet and draws when the person returns to the model', async () => {
+  const { session, receive } = await openCanvas()
+  const retry = { ...opening().viewer, setPaused: jest.fn() }
+  session.viewer = null
+  mockViewer.mockReturnValue(retry)
+  expect(session.retry3d()).toBe(retry)
+  expect(retry.setPaused).toHaveBeenCalledWith(true)
+  session.setCanvasCovered(true)
+  session.set2dDrawingActive(true)
+  receive()
+  expect(retry.setPaused).not.toHaveBeenCalledWith(false)
+  expect(retry.setAuthored).not.toHaveBeenCalled()
+  session.setCanvasCovered(false)
+  session.set2dDrawingActive(false)
+  expect(retry.setPaused).toHaveBeenLastCalledWith(false)
+  expect(retry.setAuthored).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the starting pause through a branch switch only until the first snapshot', async () => {
+  const { session, viewer, receive } = await openCanvas()
+  expect(session.reconnect({ modelId: 'branch', url: 'ws://localhost' })).toBeNull()
+  expect(viewer.setPaused).not.toHaveBeenCalledWith(false)
+  receive()
+  expect(session.reconnect({ modelId: 'main', url: 'ws://localhost' })).toBeNull()
+  expect(viewer.setPaused.mock.calls).toEqual([[true], [false]])
+})

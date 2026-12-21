@@ -4,8 +4,10 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { asRevision, DEFAULT_SETTINGS, executeCommand, unitSystemOf, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLE_SOURCES, type CampusFootprint, type CampusFootprintReviewResult } from "@permitzip/bim-script";
 import { runScriptThroughCoreTools, type CoreToolRun } from "../src/examples";
+import { withSuiteRunner } from "../testing/local-runner";
 
 const repoRoot = resolve(__dirname, "../../..");
+const runner = withSuiteRunner(repoRoot);
 const example = KIT_EXAMPLE_SOURCES["campus-footprint-handoff"]!;
 function report(run: CoreToolRun) {
   if (!run.ok) throw new Error(JSON.stringify({ checked: run.checked, preview: run.preview, applied: run.applied }));
@@ -23,7 +25,7 @@ function scaffoldSource(footprints: readonly CampusFootprint[]) {
 
 test("reuses actual Showcase studio and hall footprints on a clean shared datum without editing the flagship", async () => {
   const source = createShowcaseDemoModel("synthetic-showcase-campus");
-  const read = await runScriptThroughCoreTools(source, example, { repoRoot, apply: true, acceptReports: true });
+  const read = await runScriptThroughCoreTools(source, example, { repoRoot, runner, apply: true, acceptReports: true });
   const handoff = report(read) as CampusFootprintReviewResult;
   expect(handoff).toMatchObject({ state: "reviewed", source: { modelId: source.modelId, revision: source.revision }, datumLevelId: "L1",
     elevation: { kind: "length", value: 0 }, footprints: [
@@ -35,7 +37,7 @@ test("reuses actual Showcase studio and hall footprints on a clean shared datum 
   const target: ModelState = { modelId: "campus-scaffold", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const datum = apply(target, { type: "create_level", levelId: "level-1", name: "Campus shared datum", elevationMm: 125 });
   const scenario = scaffoldSource(handoff.footprints);
-  const options = { repoRoot, apply: true, acceptReports: true };
+  const options = { repoRoot, runner, apply: true, acceptReports: true };
   const plan = await runScriptThroughCoreTools(datum, scenario, options);
   expect(report(plan)).toMatchObject({ state: "reviewed", snapshot: { modelId: datum.modelId, revision: datum.revision } });
   expect(plan.model).toEqual(datum);
@@ -99,7 +101,7 @@ test("preserves fractional millimetres and rejects shifted slab faces on read an
     placement: { kind: "area", outline }, size: { thicknessMm: 152.4 } });
   const source = apply(studio, { type: "create_element", kind: "slab", elementId: "slab-dh-l1", levelId: "L1",
     placement: { kind: "area", outline: outline.map(({ x, y }) => ({ x: x + 5000, y })) }, size: { thicknessMm: 200 } });
-  const options = { repoRoot, apply: true, acceptReports: true };
+  const options = { repoRoot, runner, apply: true, acceptReports: true };
   const handoff = report(await runScriptThroughCoreTools(source, example, options)) as CampusFootprintReviewResult;
   if (handoff.state !== "reviewed") throw new Error(handoff.reason);
   const target = apply({ ...empty, modelId: "fractional-target" },

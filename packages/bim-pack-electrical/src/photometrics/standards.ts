@@ -20,6 +20,7 @@ export interface NormalLightingTarget {
 }
 
 export interface EgressLightingThresholds {
+  readonly durationMin: number;
   readonly initialAvgFc: number;
   readonly initialMinFc: number;
   readonly end90MinAvgFc: number;
@@ -29,6 +30,7 @@ export interface EgressLightingThresholds {
 
 /** NFPA 101 §7.9.2.1 & IBC §1008.3.5 egress illumination thresholds (floor plane Z = 0" AFF). */
 export const NFPA101_IBC_EGRESS_THRESHOLDS: EgressLightingThresholds = {
+  durationMin: 90,
   initialAvgFc: 1.0,
   initialMinFc: 0.1,
   end90MinAvgFc: 0.6,

@@ -466,6 +466,189 @@ describe("sampleCameraPath (kernel contract)", () => {
     expect(at1.atmosphere?.exposureOffset).toBeCloseTo(-0.1, 6);
     expect(at1.atmosphere?.emitterDimmer).toBeCloseTo(0.4, 6);
   });
+
+  it("lerps every numeric atmosphere field and switches flags and presets only at a key", () => {
+    const startAtmosphere: ViewAtmosphere = {
+      lightingPreset: "morning",
+      useSolarTime: false,
+      localTimeHours: 8,
+      dayOfYear: 100,
+      hdriMode: "golden_hour",
+      hdriUri: null,
+      hdriIntensity: 0.4,
+      hdriRotationDeg: -30,
+      hdriAsBackground: false,
+      exposureOffset: -1.0,
+      emitterDimmer: 0.2,
+      emitterColorTempK: 2700,
+      interiorSpotShadows: false,
+      siteContext: { terrain: true, imagery: false, massing: true, scatter: false },
+    };
+    const endAtmosphere: ViewAtmosphere = {
+      lightingPreset: "evening",
+      useSolarTime: true,
+      localTimeHours: 20,
+      dayOfYear: 200,
+      hdriMode: "custom",
+      hdriUri: "preset:dusk_city",
+      hdriIntensity: 2.0,
+      hdriRotationDeg: 90,
+      hdriAsBackground: true,
+      exposureOffset: 1.0,
+      emitterDimmer: 1.8,
+      emitterColorTempK: 5700,
+      interiorSpotShadows: true,
+      siteContext: { terrain: false, imagery: true, massing: false, scatter: true },
+    };
+    const path: CameraPath = {
+      id: "atmosphere-blend",
+      name: "Atmosphere Blend",
+      fps: 30,
+      loop: false,
+      keyframes: [
+        {
+          timeSec: 0,
+          eyeMm: { x: 0, y: 0, z: 1600 },
+          targetMm: { x: 5000, y: 0, z: 1500 },
+          fovDeg: 45,
+          easing: "linear",
+          atmosphere: startAtmosphere,
+        },
+        {
+          timeSec: 4,
+          eyeMm: { x: 4000, y: 0, z: 1600 },
+          targetMm: { x: 5000, y: 0, z: 1500 },
+          fovDeg: 45,
+          easing: "linear",
+          atmosphere: endAtmosphere,
+        },
+      ],
+    };
+
+    // Exact start keyframe
+    expect(sampleCameraPath(path, 0).atmosphere).toEqual(startAtmosphere);
+
+    // At timeSec = 1 (u = 0.25), 1.015 (u = 0.25375, rounds down), 1.025 (u = 0.25625, rounds up),
+    // 2 (u = 0.5), and 3.96 (u = 0.99): every numeric field interpolates smoothly while flags,
+    // presets, and URIs hold key 0.
+    for (const [timeSec, u, expectedDay, expectedTempK] of [
+      [1, 0.25, 125, 3450],
+      [1.015, 0.25375, 125, 3461],
+      [1.025, 0.25625, 126, 3469],
+      [2, 0.5, 150, 4200],
+      [3.96, 0.99, 199, 5670],
+    ] as const) {
+      const atm = sampleCameraPath(path, timeSec).atmosphere!;
+      expect(atm.localTimeHours).toBeCloseTo(8 + 12 * u, 6);
+      expect(atm.dayOfYear).toBe(expectedDay);
+      expect(Number.isInteger(atm.dayOfYear)).toBe(true);
+      expect(atm.hdriIntensity).toBeCloseTo(0.4 + 1.6 * u, 6);
+      expect(atm.hdriRotationDeg).toBeCloseTo(-30 + 120 * u, 6);
+      expect(atm.exposureOffset).toBeCloseTo(-1.0 + 2.0 * u, 6);
+      expect(atm.emitterDimmer).toBeCloseTo(0.2 + 1.6 * u, 6);
+      expect(atm.emitterColorTempK).toBe(expectedTempK);
+      expect(Number.isInteger(atm.emitterColorTempK)).toBe(true);
+
+      expect(atm.lightingPreset).toBe("morning");
+      expect(atm.useSolarTime).toBe(false);
+      expect(atm.hdriMode).toBe("golden_hour");
+      expect(atm.hdriUri).toBeNull();
+      expect(atm.hdriAsBackground).toBe(false);
+      expect(atm.interiorSpotShadows).toBe(false);
+      expect(atm.siteContext).toEqual(startAtmosphere.siteContext);
+    }
+
+    // Exact end keyframe switches flags, presets, and URIs to key 1
+    expect(sampleCameraPath(path, 4).atmosphere).toEqual(endAtmosphere);
+  });
+
+  it("holds key values when optional atmosphere fields are present on only one key", () => {
+    const path: CameraPath = {
+      id: "atmosphere-partial",
+      name: "Atmosphere Partial",
+      fps: 30,
+      loop: false,
+      keyframes: [
+        {
+          timeSec: 0,
+          eyeMm: { x: 0, y: 0, z: 1600 },
+          targetMm: { x: 5000, y: 0, z: 1500 },
+          fovDeg: 45,
+          easing: "linear",
+          atmosphere: { hdriIntensity: 0.5, emitterColorTempK: 3000 },
+        },
+        {
+          timeSec: 2,
+          eyeMm: { x: 2000, y: 0, z: 1600 },
+          targetMm: { x: 5000, y: 0, z: 1500 },
+          fovDeg: 45,
+          easing: "linear",
+          atmosphere: { dayOfYear: 250, hdriRotationDeg: 45, emitterColorTempK: null },
+        },
+        {
+          timeSec: 4,
+          eyeMm: { x: 4000, y: 0, z: 1600 },
+          targetMm: { x: 5000, y: 0, z: 1500 },
+          fovDeg: 45,
+          easing: "linear",
+          atmosphere: { emitterColorTempK: 4200 },
+        },
+      ],
+    };
+
+    const nearEnd = sampleCameraPath(path, 1.9).atmosphere!;
+    expect(nearEnd.hdriIntensity).toBe(0.5);
+    expect(nearEnd.dayOfYear).toBeUndefined();
+    expect(nearEnd.hdriRotationDeg).toBeUndefined();
+    expect(nearEnd.emitterColorTempK).toBe(3000);
+
+    const atEnd = sampleCameraPath(path, 2).atmosphere!;
+    expect(atEnd.hdriIntensity).toBeUndefined();
+    expect(atEnd.dayOfYear).toBe(250);
+    expect(atEnd.hdriRotationDeg).toBe(45);
+    expect(atEnd.emitterColorTempK).toBeNull();
+
+    // null -> number holds null until arriving at key 2
+    expect(sampleCameraPath(path, 3.9).atmosphere?.emitterColorTempK).toBeNull();
+    expect(sampleCameraPath(path, 4).atmosphere?.emitterColorTempK).toBe(4200);
+  });
+
+  it("preserves single-snapshot atmosphere fallback and wraps looping paths back to key 0", () => {
+    const firstAtm: ViewAtmosphere = { lightingPreset: "morning", hdriIntensity: 0.4 };
+    const lastAtm: ViewAtmosphere = { lightingPreset: "night", hdriIntensity: 1.6 };
+    const oneSidedPath: CameraPath = {
+      id: "atmosphere-one-sided",
+      name: "Atmosphere One Sided",
+      fps: 30,
+      loop: false,
+      keyframes: [
+        { timeSec: 0, eyeMm: { x: 0, y: 0, z: 1600 }, targetMm: { x: 1000, y: 0, z: 1500 }, fovDeg: 45 },
+        { timeSec: 2, eyeMm: { x: 2000, y: 0, z: 1600 }, targetMm: { x: 1000, y: 0, z: 1500 }, fovDeg: 45, atmosphere: firstAtm },
+        { timeSec: 4, eyeMm: { x: 4000, y: 0, z: 1600 }, targetMm: { x: 1000, y: 0, z: 1500 }, fovDeg: 45 },
+      ],
+    };
+    // Only key 1 carries atmosphere: both adjacent segments fall back to key 1's snapshot.
+    expect(sampleCameraPath(oneSidedPath, 0).atmosphere).toEqual(firstAtm);
+    expect(sampleCameraPath(oneSidedPath, 1).atmosphere).toEqual(firstAtm);
+    expect(sampleCameraPath(oneSidedPath, 3).atmosphere).toEqual(firstAtm);
+    expect(sampleCameraPath(oneSidedPath, 4).atmosphere).toEqual(firstAtm);
+
+    const loopingPath: CameraPath = {
+      id: "atmosphere-loop",
+      name: "Atmosphere Loop",
+      fps: 30,
+      loop: true,
+      keyframes: [
+        { timeSec: 0, eyeMm: { x: 0, y: 0, z: 1600 }, targetMm: { x: 1000, y: 0, z: 1500 }, fovDeg: 45, easing: "linear", atmosphere: firstAtm },
+        { timeSec: 4, eyeMm: { x: 4000, y: 0, z: 1600 }, targetMm: { x: 1000, y: 0, z: 1500 }, fovDeg: 45, easing: "linear", atmosphere: lastAtm },
+      ],
+    };
+    // Just before wrap holds key 0's discrete preset; exact wrap returns key 0.
+    const beforeWrap = sampleCameraPath(loopingPath, 3.96).atmosphere!;
+    expect(beforeWrap.lightingPreset).toBe("morning");
+    expect(beforeWrap.hdriIntensity).toBeCloseTo(0.4 + 1.2 * 0.99, 6);
+    expect(sampleCameraPath(loopingPath, 4).atmosphere).toEqual(firstAtm);
+  });
 });
 
 describe("clampStillDimensions", () => {

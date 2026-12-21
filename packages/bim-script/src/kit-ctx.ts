@@ -1,6 +1,8 @@
 import { ScriptRunError } from "./context";
 import { units } from "./define";
 import { acoustics } from "./kit-acoustics";
+import { anchorage } from "./kit-anchorage";
+import { pullRequests } from "./kit-pull-requests";
 import { branches } from "./kit-branches";
 import { building, equipment } from "./kit-building";
 import { checks } from "./kit-checks";
@@ -9,6 +11,7 @@ import { cost } from "./kit-cost";
 import { documents } from "./kit-documents";
 import { drafting } from "./kit-drafting";
 import { electrical } from "./kit-electrical";
+import { ifc } from "./kit-ifc";
 import { markups } from "./kit-markups";
 import { mechanical } from "./kit-mechanical";
 import { parts } from "./kit-parts";
@@ -16,6 +19,7 @@ import { plumbing } from "./kit-plumbing";
 import { rendering } from "./kit-rendering";
 import { routes } from "./kit-routes";
 import { schedule } from "./kit-schedule";
+import { sightlines } from "./kit-sightlines";
 import { thermal } from "./kit-thermal";
 import { KIT_ENTRIES } from "./reference";
 import { mayBeScriptContext } from "./working";
@@ -37,6 +41,7 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   routes,
   parts,
   acoustics,
+  anchorage,
   building,
   equipment,
   documents,
@@ -51,7 +56,10 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   thermal,
   civil,
   rendering,
+  sightlines,
+  ifc,
   branches,
+  pullRequests,
 };
 
 /** One namespace function that takes the script context first, with its parameter names as the reference declares them. */

@@ -49,8 +49,7 @@ function idsAt(value: unknown, key: string): ElementId[] {
   return out;
 }
 
-/** The elements a record stands on or serves through: hosts, a link's ends, an anchor. */
-export function recordRefs(el: BimElement): ElementId[] {
+function hostRefs(el: BimElement): ElementId[] {
   const out: ElementId[] = [];
   const hostId = idAt(el, "hostId");
   if (hostId) out.push(hostId);
@@ -59,6 +58,45 @@ export function recordRefs(el: BimElement): ElementId[] {
     const id = idAt(host, key);
     if (id) out.push(id);
   }
+  return out;
+}
+
+/**
+ * What a record stands on: its host, type, system and level, and the level
+ * its placement, anchor or partition names. Paper references (a markup's
+ * sheet, a tag's view) are left out: the kernel keeps such a record and
+ * reports it as orphaned (#1180), so a merge does the same.
+ */
+export function mergeReferencedIds(el: BimElement): ElementId[] {
+  const out = new Set(hostRefs(el));
+  if (el.kind === "part" && el.supportedRunId) out.add(el.supportedRunId);
+  for (const key of ["levelId", "typeId", "systemId"]) {
+    const id = idAt(el, key);
+    if (id) out.add(id);
+  }
+  const placement: unknown = "placement" in el ? Reflect.get(el, "placement") : undefined;
+  for (const key of ["levelId", "topLevelId"]) {
+    const id = idAt(placement, key);
+    if (id) out.add(id);
+  }
+  if (placement && typeof placement === "object") {
+    for (const key of ["topSurface", "baseSurface"]) {
+      const surface = idAt(Reflect.get(placement, key), "elementId");
+      if (surface) out.add(surface);
+    }
+  }
+  const anchor: unknown = "anchor" in el ? Reflect.get(el, "anchor") : undefined;
+  const anchored = idAt(anchor, "levelId");
+  if (anchored) out.add(anchored);
+  // A partition names its level by id (or, on older records, by name: a name never matches a removed id).
+  if (el.partition?.level) out.add(asElementId(el.partition.level));
+  out.delete(el.id);
+  return [...out];
+}
+
+/** The elements a record stands on or serves through: hosts, a link's ends, an anchor. */
+export function recordRefs(el: BimElement): ElementId[] {
+  const out = hostRefs(el);
   const source: unknown = "source" in el ? Reflect.get(el, "source") : undefined;
   const sourceId = idAt(source, "elementId");
   if (sourceId) out.push(sourceId);
@@ -94,11 +132,8 @@ export function mergeDependencies(records: ReadonlyMap<ElementId, BimElement | n
   for (const [id, record] of records) {
     if (record) {
       for (const ref of recordRefs(record)) add(id, ref);
-      // Newly created type/level/system records in the same merge must land before (or atomically with) their dependents.
-      for (const key of ["typeId", "levelId", "systemId"]) {
-        const ref = idAt(record, key);
-        if (ref) add(id, ref);
-      }
+      // Require the same physical supports that a removal would otherwise strand.
+      for (const ref of mergeReferencedIds(record)) add(id, ref);
       for (const ref of ctx.extraRefsOf?.(record) ?? []) add(id, ref);
     }
     for (const c of ctx.connectionsOf(id)) {

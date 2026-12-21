@@ -22,6 +22,7 @@ import {
   type ImportObjectEvidenceRow,
   type ImportSetAside,
   type ImportSource,
+  type MeshFileStore,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import type { Sequencer } from "../sequencer";
@@ -46,6 +47,11 @@ export interface ImportLandDeps {
   createBranch(input: { readonly name: string; readonly baseRevision: number; readonly createdBy: string }): Promise<BranchRef>;
   closeBranch(modelId: string): Promise<void>;
   openBranch(modelId: string): Promise<Pick<Sequencer, "head" | "submit"> & Partial<Pick<Sequencer, "upgradePolicy">>>;
+  /**
+   * Where this host keeps the model's mesh files (`MeshFileStore`). With one, a product whose shape is a free-form mesh
+   * may convert: every file the plan names is stored before any record lands. Without one, it stays linked.
+   */
+  readonly meshFiles?: Pick<MeshFileStore, "put">;
 }
 
 export interface ImportLandInput {
@@ -78,6 +84,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   const options = {
     model: input.main, referenceId: input.referenceId, sourceKey: input.sourceKey,
     ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}),
+    ...(deps.meshFiles ? { meshFiles: true } : {}),
   };
   let plan = planIfcImport(input.source, options);
   if (plan.records.length === 0 || plan.report.converted === 0) return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };
@@ -105,6 +112,17 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
       if (plan.report.converted === 0 || plan.records.length === 0) {
         await closeQuietly(deps, branch.modelId);
         return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };
+      }
+    }
+  }
+  // Every mesh file first: no part may land naming a file that isn't kept. A file that can't be stored stops the import.
+  if (plan.meshFiles && deps.meshFiles) {
+    for (const [digest, bytes] of plan.meshFiles) {
+      try {
+        await deps.meshFiles.put(digest, bytes);
+      } catch (err) {
+        await closeQuietly(deps, branch.modelId);
+        throw new ImportRefusal(`A mesh file couldn't be stored (${err instanceof Error ? err.message : String(err)}), so nothing was imported`);
       }
     }
   }

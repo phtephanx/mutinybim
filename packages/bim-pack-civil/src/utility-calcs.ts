@@ -1,5 +1,5 @@
 import { elementsOfKind, spaceAreaM2, type ModelState, type Space } from "@permitzip/bim-kernel";
-import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
+import { defineCalc, harmonPeakingFactor, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { MANNING_EQUATION, type CivilCitation } from "./citations";
 import { circularPartialFlow, type PartialFlowResult } from "./hec22";
@@ -472,15 +472,10 @@ function inferUseTypeFromSpace(space: Space, fallback: UtilityUseType): UtilityU
 
 /**
  * Harmon peaking factor `PF = 1 + 14 / (4 + sqrt(P))` where `population` is
- * equivalent persons (converted to thousands `P = population / 1000`).
+ * equivalent persons; the shared method from the add-on contract (one peak
+ * factor for one population, whichever add-on asks).
  */
-export function harmonPeakingFactor(population: number): { readonly raw: number; readonly clamped: number } {
-  const safePop = Math.max(1, population);
-  const pThousands = safePop / 1000;
-  const raw = 1 + 14 / (4 + Math.sqrt(pThousands));
-  const clamped = Math.min(4.0, Math.max(1.5, raw));
-  return { raw, clamped };
-}
+export { harmonPeakingFactor };
 
 /**
  * Computes site potable water and sanitary sewer average/peak demands from

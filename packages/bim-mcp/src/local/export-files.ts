@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ScriptFileExporter } from "../host";
+import type { PresentationRenderer } from "../render/job";
 import { exportScriptRequests } from "../scripts/export-files";
 
 /**
@@ -11,9 +12,10 @@ import { exportScriptRequests } from "../scripts/export-files";
  *
  * @param outDir - Folder the files are written under. Defaults to `<tmpdir>/mutinybim-exports`.
  * @param now - The clock that stamps each file name. Defaults to the system clock.
+ * @param renderer - Who makes presentation renders (a render machine's client). Defaults to a render job on this computer.
  * @returns The host's `exportFiles` hook.
  */
-export function localScriptFileExporter(outDir: string = path.join(/*turbopackIgnore: true*/ tmpdir(), "mutinybim-exports"), now: () => Date = () => new Date()): ScriptFileExporter {
+export function localScriptFileExporter(outDir: string = path.join(/*turbopackIgnore: true*/ tmpdir(), "mutinybim-exports"), now: () => Date = () => new Date(), renderer?: PresentationRenderer): ScriptFileExporter {
   const root = path.resolve(/*turbopackIgnore: true*/ outDir);
   return async (_extra, args, model, requests) => {
     const safeModel = (args.model_id || model.modelId || "model").replace(/[^A-Za-z0-9._-]/g, "_");
@@ -21,6 +23,7 @@ export function localScriptFileExporter(outDir: string = path.join(/*turbopackIg
     await mkdir(/*turbopackIgnore: true*/ dir, { recursive: true });
     return exportScriptRequests(model, requests, {
       project: { id: args.project_id || safeModel, name: args.model_id || model.modelId || "Building Model" },
+      ...(renderer ? { renderer } : {}),
       async persist(artifact) {
         const stamp = now().toISOString().replace(/[:.]/g, "-");
         // A batch saves back to back within one millisecond: the content hash keeps two files apart.

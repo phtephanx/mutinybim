@@ -20,7 +20,58 @@ export const CIVIL_MATERIAL = {
   darkBronzeMetal: "civil.dark_bronze_metal",
   crushedStone: "civil.crushed_stone",
   adaTactileYellow: "civil.ada_tactile_yellow",
+  waterPool: "civil.water_pool",
+  waterPond: "civil.water_pond",
+  waterFountain: "civil.water_fountain",
+  waterRetention: "civil.water_retention",
+  // Landscape library (landscape-library.ts): palms, shrubs, groundcover, amenities, scale figures.
+  palmTrunkSmooth: "civil.palm_trunk_smooth",
+  palmTrunkFibrous: "civil.palm_trunk_fibrous",
+  palmCrownshaft: "civil.palm_crownshaft",
+  foliagePalm: "civil.foliage_palm",
+  foliageDatePalm: "civil.foliage_date_palm",
+  foliageGrass: "civil.foliage_ornamental_grass",
+  foliageTropical: "civil.foliage_tropical",
+  groundcover: "civil.groundcover",
+  outdoorSling: "civil.outdoor_sling_fabric",
+  outdoorCanvas: "civil.outdoor_canvas",
+  teakWood: "civil.teak_wood",
+  castStone: "civil.cast_stone",
+  scaleFigure: "civil.scale_figure",
+  // Emissive dusk lighting: `emissive` is the glow colour, `emissiveIntensity` how bright the viewer draws it.
+  uplight2700k: "civil.uplight_2700k",
+  uplight3000k: "civil.uplight_3000k",
+  stringLightBulb: "civil.string_light_bulb",
+  poolLight: "civil.pool_light",
+  fireGlow: "civil.fire_glow",
 } as const;
+
+/** The emissive (self-lit) landscape materials, for dusk and night scenes. */
+export const CIVIL_EMISSIVE_MATERIAL_IDS: readonly string[] = [
+  CIVIL_MATERIAL.uplight2700k,
+  CIVIL_MATERIAL.uplight3000k,
+  CIVIL_MATERIAL.stringLightBulb,
+  CIVIL_MATERIAL.poolLight,
+  CIVIL_MATERIAL.fireGlow,
+];
+
+/**
+ * Open water, shared by every water body: refractive index 1.33, the density,
+ * heat capacity and conductivity of fresh water near 20 °C, and the plan water
+ * symbol. Each body differs only in colour, clarity and surface.
+ */
+const WATER_BODY = {
+  category: "water",
+  metalness: 0,
+  pattern: "water",
+  supportsPlacement: false,
+  ior: 1.33,
+  planCutHatch: "none",
+  surfaceHatch: "water",
+  thermalConductivityWPerMK: 0.6,
+  densityKgPerM3: 998,
+  specificHeatJPerKgK: 4182,
+} as const satisfies Partial<MaterialDef>;
 
 export const CIVIL_MATERIALS: readonly MaterialDef[] = [
   {
@@ -166,4 +217,81 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     planCutFill: "#e0b32b",
     planCutHatch: "solid",
   },
+  // Water bodies. Put one on a slab whose top is the water line: a pool or
+  // fountain basin is a recessed floor with this slab over it, a pond or
+  // retention basin a slab at its normal water level. Realistic views see
+  // through it to the basin floor; plans draw the water symbol inside it.
+  {
+    ...WATER_BODY,
+    id: CIVIL_MATERIAL.waterPool,
+    ripples: "gentle",
+    name: "Pool Water (Clear, Treated)",
+    color: "#3fa9cf",
+    roughness: 0.04,
+    transmission: 0.92,
+    planCutFill: "#e3f1f8",
+    reflectance: 0.04,
+    visibleTransmittance: 0.9,
+  },
+  {
+    ...WATER_BODY,
+    id: CIVIL_MATERIAL.waterPond,
+    ripples: "still",
+    name: "Pond Water (Natural, Still)",
+    color: "#2c4a3f",
+    roughness: 0.02,
+    transmission: 0.28,
+    planCutFill: "#dde8e3",
+    reflectance: 0.06,
+    visibleTransmittance: 0.25,
+  },
+  {
+    ...WATER_BODY,
+    id: CIVIL_MATERIAL.waterFountain,
+    ripples: "agitated",
+    name: "Fountain Water (Agitated)",
+    color: "#6cc3dc",
+    roughness: 0.16,
+    transmission: 0.75,
+    planCutFill: "#e6f3f8",
+    reflectance: 0.08,
+    visibleTransmittance: 0.7,
+  },
+  {
+    ...WATER_BODY,
+    id: CIVIL_MATERIAL.waterRetention,
+    ripples: "still",
+    name: "Retention Basin Water (Turbid Stormwater)",
+    color: "#5b5a3e",
+    roughness: 0.06,
+    transmission: 0.15,
+    planCutFill: "#e4e3da",
+    reflectance: 0.05,
+    visibleTransmittance: 0.12,
+  },
+  // Landscape library. Colours and surface values are authored by the
+  // MutinyBIM project (Apache-2.0, like this package); no vendor data.
+  { id: CIVIL_MATERIAL.palmTrunkSmooth, name: "Palm Trunk, Smooth Ringed (Grey)", category: "wood", color: "#b3ada1", roughness: 0.84, metalness: 0, pattern: "wood", planCutFill: "#bdb7ab", planCutHatch: "solid" },
+  { id: CIVIL_MATERIAL.palmTrunkFibrous, name: "Palm Trunk, Fibrous Leaf Bases", category: "wood", color: "#6f5d47", roughness: 0.95, metalness: 0, pattern: "wood", planCutFill: "#7d6a54", planCutHatch: "solid" },
+  { id: CIVIL_MATERIAL.palmCrownshaft, name: "Palm Crownshaft (Glossy Green)", category: "finish", color: "#5e8a3c", roughness: 0.5, metalness: 0, pattern: "foliage", planCutFill: "#7aa35a", planCutHatch: "solid" },
+  { id: CIVIL_MATERIAL.foliagePalm, name: "Palm Fronds", category: "finish", color: "#3b7a3a", roughness: 0.74, metalness: 0, pattern: "foliage", planCutFill: "#5c9a55", planCutHatch: "solid" },
+  { id: CIVIL_MATERIAL.foliageDatePalm, name: "Date Palm Fronds (Blue-Grey)", category: "finish", color: "#6f8f72", roughness: 0.78, metalness: 0, pattern: "foliage", planCutFill: "#8eaa90", planCutHatch: "solid" },
+  { id: CIVIL_MATERIAL.foliageGrass, name: "Ornamental Grass Blades and Plumes", category: "finish", color: "#a3a46b", roughness: 0.86, metalness: 0, pattern: "foliage", planCutFill: "#c2c290", planCutHatch: "solid" },
+  { id: CIVIL_MATERIAL.foliageTropical, name: "Tropical Broadleaf Foliage (Glossy)", category: "finish", color: "#2f6a2e", roughness: 0.55, metalness: 0, pattern: "foliage", planCutFill: "#4f8a4b", planCutHatch: "solid" },
+  { id: CIVIL_MATERIAL.groundcover, name: "Groundcover Planting (Low Spreading)", category: "finish", color: "#46773a", roughness: 0.9, metalness: 0, pattern: "foliage", planCutFill: "#7fae6f", planCutHatch: "solid", surfaceHatch: "diagonal" },
+  { id: CIVIL_MATERIAL.outdoorSling, name: "Outdoor Sling Fabric (Sand)", category: "fabric", color: "#d6cbb5", roughness: 0.82, metalness: 0, pattern: "fabric", sheen: 0.2, sheenColor: "#e8e0cf", planCutFill: "#ddd4c2", planCutHatch: "solid" },
+  { id: CIVIL_MATERIAL.outdoorCanvas, name: "Outdoor Canvas, Solution-Dyed (Natural)", category: "fabric", color: "#ece5d6", roughness: 0.8, metalness: 0, pattern: "fabric", sheen: 0.15, sheenColor: "#f4efe4", planCutFill: "#efe9dc", planCutHatch: "solid" },
+  { id: CIVIL_MATERIAL.teakWood, name: "Teak, Oiled", category: "wood", color: "#9a6a3f", roughness: 0.6, metalness: 0, pattern: "wood", planCutFill: "#a87a52", planCutHatch: "diagonal" },
+  { id: CIVIL_MATERIAL.castStone, name: "Cast Stone (Buff)", category: "masonry", color: "#bdb4a4", roughness: 0.88, metalness: 0, pattern: "stone", planCutFill: "#c6bead", planCutHatch: "diagonal" },
+  { id: CIVIL_MATERIAL.scaleFigure, name: "Scale Figure Massing (Matte White)", category: "finish", color: "#e3e2de", roughness: 0.92, metalness: 0, pattern: "solid", planCutFill: "#ecebe8", planCutHatch: "solid" },
+  // Self-lit materials. The 3D viewer sets a surface's emissive colour to
+  // `emissive` and multiplies it by `emissiveIntensity` (pbr-textures.ts);
+  // a value above 1 reads as a light source at dusk. The lamps take the
+  // blackbody colour of their correlated colour temperature; the pool light
+  // is a cool blue-white and the fire an ember orange.
+  { id: CIVIL_MATERIAL.uplight2700k, name: "Landscape Uplight Lens, Warm 2700K", category: "lighting", color: "#fff1dc", roughness: 0.2, metalness: 0, pattern: "glass", emissive: "#ffa957", emissiveIntensity: 2.4, planCutFill: "#fff1dc", planCutHatch: "none" },
+  { id: CIVIL_MATERIAL.uplight3000k, name: "Landscape Uplight Lens, Warm 3000K", category: "lighting", color: "#fff4e6", roughness: 0.2, metalness: 0, pattern: "glass", emissive: "#ffb46b", emissiveIntensity: 2.4, planCutFill: "#fff4e6", planCutHatch: "none" },
+  { id: CIVIL_MATERIAL.stringLightBulb, name: "String-Light Bulb, Filament 2200K", category: "lighting", color: "#fff0d0", roughness: 0.12, metalness: 0, opacity: 0.95, pattern: "glass", emissive: "#ff932c", emissiveIntensity: 3.0, planCutFill: "#fff0d0", planCutHatch: "none" },
+  { id: CIVIL_MATERIAL.poolLight, name: "Pool Light Lens, Cool Blue-White", category: "lighting", color: "#eef6ff", roughness: 0.15, metalness: 0, pattern: "glass", emissive: "#bfe0ff", emissiveIntensity: 2.0, planCutFill: "#eef6ff", planCutHatch: "none" },
+  { id: CIVIL_MATERIAL.fireGlow, name: "Fire Glow, Embers and Flame", category: "lighting", color: "#ff7a2a", roughness: 0.9, metalness: 0, pattern: "solid", emissive: "#ff6a1a", emissiveIntensity: 3.2, planCutFill: "#ffb27a", planCutHatch: "none" },
 ];

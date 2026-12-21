@@ -1,3 +1,4 @@
+import { unitSystemOf } from "../display-units";
 import { DEFAULT_DETAIL_SCALE, type DrawingItem } from "../documents";
 import { documentIndex } from "../commands/views";
 import { viewCrop } from "../crop";
@@ -70,7 +71,7 @@ function mergeBounds(acc: Box2 | null, pts: readonly Vec2[]): Box2 | null {
 function itemModelBounds(model: ModelState, view: ViewElement, item: DrawingItem): Box2 | null {
   const scale = view.props?.scale ?? DEFAULT_DETAIL_SCALE;
   if (item.shape === "text") {
-    return mergeBounds(null, noteCornersInModel(item, scale));
+    return mergeBounds(null, noteCornersInModel(item, scale, unitSystemOf(model)));
   }
   const detailBox = detailItemBounds(item, (p) => p);
   if (detailBox) return detailBox;
@@ -230,7 +231,7 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
   for (const item of items) {
     if (item.shape === "text") {
       noteCount += 1;
-      const drawn = noteDrawing(item, toPaper);
+      const drawn = noteDrawing(item, toPaper, undefined, unitSystemOf(model));
       if (drawn) {
         for (const [s, e] of drawn.leader) {
           leaderKeys.add(segKey(s, e));

@@ -108,7 +108,7 @@ import { useRedlineReview } from './use-redline-review'
 import { redlineReviewRequest, type RedlineReviewRequest } from './redline-review'
 import type { BranchChannel } from '../branches/useBranches'
 import { DEFAULT_MARKUP_BRUSH, SHEET_MARKUP_SHORTCUT, applyMarkupShortcut, hitTestMarkupStroke, recognizeSmartShape, simplifyMarkupStroke, type MarkupBrushState } from './markup-tools'
-import { printSheetPdf } from './print-sheet'
+import { printSheetPdf, type PrintBackgrounds } from './print-sheet'
 
 const NoteEditor = dynamic(() => import('./notes/NoteEditor').then((m) => m.NoteEditor), { ssr: false })
 const CalcBlockProperties = dynamic(() => import('../calc-sheets/CalcBlockProperties').then((m) => m.CalcBlockProperties), { ssr: false })
@@ -219,6 +219,8 @@ interface Props {
   readonly onActivity?: (activity: Presence['activity']) => void
   /** Linked-model linework per view id, drawn under each view as it prints. */
   readonly backgrounds?: ViewBackgrounds
+  readonly printBackgrounds?: PrintBackgrounds
+  readonly backgroundNotice?: string
   /** Show the printed PDF itself over the paper (same writer as Print PDF). */
   readonly printedPreview?: boolean
   /** Draft settings and the pending modify operation, shared with the ribbon; the canvas keeps its own when absent. */
@@ -356,7 +358,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
   const [printStatus, setPrintStatus] = useState<HTMLDivElement | null>(null)
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -2104,7 +2106,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
       if (!frame || !openView || rectMoved(d.start, d.rect) < 0.3) return
       const a = paperToModel(frame, { x: d.rect.min.x, y: d.rect.max.y })
       const b = paperToModel(frame, { x: d.rect.max.x, y: d.rect.min.y })
-      const crop = cropForWindow(openView, viewCrop(openView), { min: a, max: b })
+      const crop = cropForWindow(openView, viewCrop(openView), { min: a, max: b }, model)
       send({ type: 'set_view_crop', viewId: openView.id, crop }, `change the crop box of ${openView.name}`)
       return
     }
@@ -2437,6 +2439,11 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
   return (
     <div className="flex h-full min-h-0">
       <div className="relative flex min-w-0 flex-1 flex-col">
+        {target.kind === 'sheet' && backgroundNotice && (
+          <div className="shrink-0 border-b border-warning-300 bg-warning-50 px-3 py-1.5 text-xs text-warning-800" role="alert" data-testid="sheet-background-notice">
+            {backgroundNotice}
+          </div>
+        )}
         <DrawingTools>
           {!onToolChange && (
           <ToggleGroup type="single" size="sm" variant="outline" value={tool} onValueChange={(v) => v && setTool(tools.find((t) => t.tool === v)?.tool ?? 'select')} aria-label="Drawing tools">
@@ -2505,7 +2512,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
                           onSelect={() => {
                             if (target.kind !== 'sheet') return
                             checkMarkupOwners(true)
-                            void printSheetPdf(model, target.sheetId, sheetTitle, backgrounds, sheetImages?.source ?? null, undefined, {
+                            void printSheetPdf(model, target.sheetId, sheetTitle, printBackgrounds ?? backgrounds, sheetImages?.source ?? null, undefined, {
                               includeMarkups: true,
                               includeResolvedMarkups: markupBrush.showResolved,
                             })
@@ -5149,12 +5156,7 @@ function SectionMarkerLinks({
       const srcView = backRef ? model.elements[backRef.sourceViewId] : undefined
       const srcName = srcView?.kind === 'view' ? ` — ${srcView.name}` : ''
       const arrow = viewportNorthArrow(model, viewport, view)
-      const northCenter = arrow
-        ? {
-            x: layout.ruleEndX + NORTH_ARROW_RADIUS_MM + 8 + (viewport.northArrowOffsetMm?.x ?? 0),
-            y: layout.titleY + 7 + (viewport.northArrowOffsetMm?.y ?? 0),
-          }
-        : null
+      const northCenter = arrow ? layout.northArrowCenter : null
       out.push({
         key: `vptitle:${viewport.id}`,
         viewport,
@@ -5666,7 +5668,7 @@ function SectionMarkerLinks({
                   const deltaY = drag.curPaper.y - drag.originPaper.y
                   setDrag(null)
                   if (!wasMoved) return
-                  const curOff = vt.viewport.titleOffsetMm ?? { x: 0, y: 0 }
+                  const curOff = vt.layout.titleOffsetMm
                   submit(
                     { type: 'set_viewport_title', viewportId: vt.viewport.id, titleOffsetMm: { x: Math.round((curOff.x + deltaX) * 10) / 10, y: Math.round((curOff.y + deltaY) * 10) / 10 } },
                     `Move ${vt.view.name} title`,
@@ -5718,7 +5720,7 @@ function SectionMarkerLinks({
                     else onOpenView(vt.backRef!.sourceViewId)
                     return
                   }
-                  const curOff = vt.viewport.titleOffsetMm ?? { x: 0, y: 0 }
+                  const curOff = vt.layout.titleOffsetMm
                   submit(
                     { type: 'set_viewport_title', viewportId: vt.viewport.id, titleOffsetMm: { x: Math.round((curOff.x + deltaX) * 10) / 10, y: Math.round((curOff.y + deltaY) * 10) / 10 } },
                     `Move ${vt.view.name} title`,

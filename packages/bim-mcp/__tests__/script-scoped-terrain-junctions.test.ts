@@ -17,11 +17,17 @@ const landXml = `<LandXML version="1.2"><Units><Metric linearUnit="millimeter"/>
     <Faces><F>1 2 3</F><F>1 3 4</F></Faces>
   </Definition></Surface></Surfaces></LandXML>`;
 
-function site(withGrade: boolean) {
+function site(withGrade: boolean, withRoof = false) {
   const fixture = twoLevels("scoped-terrain-junctions");
   fixture.ok({ type: "civil.import_landxml_surfaces", landXml, levelId: "L2" });
+  if (withRoof) {
+    fixture.ok({ type: "create_level", levelId: "L3", name: "Roof", elevationMm: 7000 });
+    fixture.ok({ type: "create_element", kind: "architecture.roof", elementId: "roof", levelId: "L3",
+      placement: { kind: "area", outline: [{ x: -500, y: -500 }, { x: 6500, y: -500 }, { x: 6500, y: 500 }, { x: -500, y: 500 }] } });
+  }
   fixture.ok({ type: "create_element", kind: "wall", elementId: "wall", levelId: "L1",
-    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } }, size: { thicknessMm: 200, heightMm: 3000 } });
+    ...(withRoof && { topSurface: { to: "roof", elementId: "roof" } }),
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } }, size: { thicknessMm: 200, ...(!withRoof && { heightMm: 3000 }) } });
   fixture.ok({ type: "create_element_type", typeId: "window-type", name: "Window", forKinds: ["opening"], values: { "opening.sill_mm": 900 } });
   fixture.ok({ type: "create_hosted", kind: "opening", openingType: "window", elementId: "window", typeId: "window-type",
     hostId: "wall", s: 3100, side: 1, size: { widthMm: 900, heightMm: 1200 } });
@@ -38,8 +44,8 @@ const wallEdit = { type: "set_element_thickness", elementIds: ["wall"], thicknes
 const sillEdit = { type: "set_element_values", elementIds: ["window-type"], values: { "opening.sill_mm": 0 } } as const;
 const levelEdit = { type: "update_level", levelId: "L1", elevationMm: 300 } as const;
 
-async function preview(edit: typeof wallEdit | typeof sillEdit | typeof levelEdit, options: { grade?: boolean; offAreaWindow?: boolean } = {}) {
-  const model = site(!!options.grade);
+async function preview(edit: typeof wallEdit | typeof sillEdit | typeof levelEdit, options: { grade?: boolean; offAreaWindow?: boolean; withRoof?: boolean } = {}) {
+  const model = site(!!options.grade, options.withRoof);
   const models = startInMemoryModelServer();
   const window = model.elements.window!;
   const elements = options.offAreaWindow ? {
@@ -57,10 +63,10 @@ export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, p
   const client = new Client({ name: "scoped-terrain", version: "1.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([client.connect(a), server.connect(b)]);
-  async function report(scope: "all" | "touched", level?: string) {
+  async function report(scope: "all" | "touched", level?: string, checkLevel?: string) {
     const { content } = await client.callTool({ name: "bim_run_script", arguments: {
       project_id: "local", model_id: model.modelId, level, script: { source },
-      clashes: { scope, types: ["junctions"], detail: "full" },
+      clashes: { scope, types: ["junctions"], detail: "full", level: checkLevel },
     } });
     const response = JSON.parse((content as { text: string }[])[0]!.text) as { status: string; clashes: Record<string, unknown> };
     expect(response.status).toBe("previewed");
@@ -74,6 +80,12 @@ export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, p
     expect(await report("all", "Level 1")).toEqual({
       ...whole, warning: expect.stringContaining("limited to a level or zone"),
     });
+    if (options.withRoof) {
+      expect(await report("touched", "Level 2", "Level 1")).toEqual(full);
+      const level = await report("all", undefined, "Level 1");
+      expect(level.warning).toEqual(expect.stringContaining("limited to a level or zone"));
+      expect(await report("all", "Level 2", "Level 1")).toEqual(level);
+    }
     return full;
   } finally {
     await client.close();
@@ -98,4 +110,8 @@ it.each([false, true])("reports a changed type's sill even for an off-area openi
 
 it("reports the wall above the terrain when only its level moves", async () => {
   expect(await preview(levelEdit)).toMatchObject({ total: 1, findings: [{ rule: "civil.terrain_wall_contact", subject: "below-wall/0" }] });
+});
+
+it("follows a contact's wall to its roof on a third storey when checking another level", async () => {
+  expect(await preview(sillEdit, { withRoof: true })).toMatchObject({ total: 1, findings: [{ rule: "civil.terrain_wall_contact" }] });
 });

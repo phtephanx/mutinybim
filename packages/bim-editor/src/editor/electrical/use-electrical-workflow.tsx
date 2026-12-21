@@ -6,7 +6,7 @@ import { dockTitle } from '../schedule-tab/dock'
 import { useDockedSchedule } from '../schedule-tab/use-docked-schedule'
 import { Lightbulb, Plug, X } from 'lucide-react'
 import { elementsOfKind, type BimElement, type ModelState, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
-import { ADDON_UI, circuitTemplates, distributionEquipment, electricalConnections, polesForMembers, uncircuitedLoads, planCircuitDrop, planCircuitMove, planRemoveFromCircuits, type CircuitPlanResult } from '@permitzip/bim-pack-electrical'
+import { ADDON_UI, circuitTemplates, distributionEquipment, electricalConnections, modelElectricalCodeContext, polesForMembers, uncircuitedLoads, planCircuitDrop, planCircuitMove, planRemoveFromCircuits, type CircuitPlanResult } from '@permitzip/bim-pack-electrical'
 import type { NecEdition } from '@permitzip/bim-calc'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
@@ -174,7 +174,7 @@ function sameElementRefs(a: ReadonlyMap<string, BimElement> | null, b: ReadonlyM
  */
 export function useElectricalWorkflow(input: ElectricalWorkflowInput): ElectricalWorkflow {
   const { projectId, model, selectedIds, editBlocked, modelToolsBlocked, submit, place, activeTab, notify, openDiagram, select } = input
-  const nec = useNecRulesFrom(useEditorHost().data.codeAdoption, projectId)
+  const nec = useNecRulesFrom(useEditorHost().data.codeAdoption, projectId, model ? modelElectricalCodeContext(model) : null)
   const capacityTargets = useCapacityTargets(projectId)
   const [dialog, setDialog] = useState<DialogState>(null)
   const [dock, setDock] = useState<Dock>(null)

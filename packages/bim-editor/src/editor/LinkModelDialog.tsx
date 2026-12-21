@@ -1,5 +1,6 @@
 'use client'
 
+import { FileDropzone } from '@permitzip/bim-ui'
 import { useRef, useState } from 'react'
 import { HostLink as Link } from '@permitzip/bim-editor/host'
 import { toast } from 'sonner'
@@ -54,6 +55,7 @@ export function LinkModelDialog({ projectId, open, onOpenChange, revitModel, aut
   const [suppliedByName, setSuppliedByName] = useState('')
   const [disciplines, setDisciplines] = useState<readonly LinkedDiscipline[]>(['architecture'])
   const [contributor, setContributor] = useState({ organization: '', contact: '' })
+  const [processing, setProcessing] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -65,6 +67,7 @@ export function LinkModelDialog({ projectId, open, onOpenChange, revitModel, aut
   const exportRunning = autodeskExport !== null && isInProgress(autodeskExport.status)
 
   function close(next: boolean) {
+    if (processing) return
     if (!next && uploadRef.current) {
       uploadRef.current.cancel()
       return
@@ -90,12 +93,14 @@ export function LinkModelDialog({ projectId, open, onOpenChange, revitModel, aut
       uploadRef.current = handle
       await handle.done
       uploadRef.current = null
+      setProcessing(true)
       await completeUploadFrom(linked, projectId, started.versionId)
-      toast.success(`${file.name} uploaded. Converting it for the 3D view…`)
+      toast.success(`${file.name} uploaded. Check Linked models for its 3D status.`)
       onQueued()
       onOpenChange(false)
     } catch (err) {
       uploadRef.current = null
+      setProcessing(false)
       if (err instanceof UploadCancelled) {
         toast('Upload cancelled.')
         setProgress(null)
@@ -134,7 +139,7 @@ export function LinkModelDialog({ projectId, open, onOpenChange, revitModel, aut
           <DialogDescription>
             {replacing
               ? 'The new file becomes the current version. Earlier versions stay listed, and you can switch back.'
-              : "Linked models are shown read-only next to the new ductwork, so you can design around the architect's building."}
+              : "Linked models appear as read-only references alongside your design."}
           </DialogDescription>
         </DialogHeader>
 
@@ -202,9 +207,9 @@ export function LinkModelDialog({ projectId, open, onOpenChange, revitModel, aut
             <FieldGroup>
               <Field data-invalid={problem ? true : undefined}>
                 <FieldLabel htmlFor="link-model-file">IFC file</FieldLabel>
-                <Input
+                <FileDropzone
                   id="link-model-file"
-                  type="file"
+                  hint="IFC"
                   accept=".ifc"
                   disabled={uploading}
                   aria-invalid={problem ? true : undefined}
@@ -247,7 +252,7 @@ export function LinkModelDialog({ projectId, open, onOpenChange, revitModel, aut
               </Field>
               {uploading && (
                 <Field>
-                  <FieldLabel>Uploading… {Math.round((progress ?? 0) * 100)}%</FieldLabel>
+                  <FieldLabel>{processing ? 'Preparing the 3D view…' : 'Uploading… ' + Math.round((progress ?? 0) * 100) + '%'}</FieldLabel>
                   <Progress value={(progress ?? 0) * 100} aria-label="Upload progress" />
                 </Field>
               )}
@@ -271,8 +276,8 @@ export function LinkModelDialog({ projectId, open, onOpenChange, revitModel, aut
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => close(false)}>
-            {uploading ? 'Cancel upload' : 'Cancel'}
+          <Button variant="outline" disabled={processing} onClick={() => close(false)}>
+            {processing ? 'Processing…' : uploading ? 'Cancel upload' : 'Cancel'}
           </Button>
           {tab === 'autodesk' && sources.revitExport && revitModel ? (
             <Button onClick={() => void exportFromRevit()} disabled={exporting || exportBlockedReason !== null} title={exportBlockedReason ?? undefined}>
@@ -282,7 +287,7 @@ export function LinkModelDialog({ projectId, open, onOpenChange, revitModel, aut
           ) : tab === 'upload' && sources.ifcUpload ? (
             <Button onClick={() => void upload()} disabled={uploading || uploadBlockedReason !== null} title={uploadBlockedReason ?? undefined}>
               {uploading && <Spinner data-icon="inline-start" />}
-              {uploading ? 'Uploading…' : 'Upload and link'}
+              {processing ? 'Preparing…' : uploading ? 'Uploading…' : 'Upload and link'}
             </Button>
           ) : null}
         </DialogFooter>

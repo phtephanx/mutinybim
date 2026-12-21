@@ -1,4 +1,5 @@
 import {
+  ForkHistoryError,
   MODEL_SETTINGS_DISCIPLINE,
   MODEL_SETTINGS_MERGE_ID,
   approvalEvaluator,
@@ -34,7 +35,7 @@ import {
 import {
   netConnectionChanges,
 } from "@permitzip/bim-kernel/lineages";
-import type { HistoryReader } from "../branches/history";
+import { targetSinceFork, type HistoryReader, type MergeFork } from "../branches/history";
 import { MERGE_WORDS, type LandedPart, type MergePreview, type PreviewPart, type WaitingPart } from "./messages";
 
 /**
@@ -54,6 +55,12 @@ export interface MergeSides {
   readonly branchHistory: HistoryReader;
   /** The branch head, for coverage (classes, systems) and its topology. */
   readonly branchHead: ModelState;
+  /**
+   * Set when the branch's parent already merged into the target (`mainHistory`
+   * is then the target's line, not the parent's): the base is the branch's own
+   * line at its base revision, and the target's changes are read since `targetPin`.
+   */
+  readonly fork?: MergeFork;
 }
 
 export interface ApprovalSnapshot {
@@ -77,6 +84,8 @@ export interface MergeApprovalSource {
 /** Lands one part (or an atomic landing group) on Main as one ordinary revision attributed to the person (the store's commit path). */
 export interface MainLander {
   land(input: {
+    /** Exact reviewed parts in this group, for a host saving the receipt with the revision. */
+    readonly parts?: readonly Omit<LandedPart, "revision">[];
     readonly writes: readonly MergeWrite[];
     readonly add: readonly Connection[];
     readonly remove: readonly Connection[];
@@ -149,6 +158,15 @@ async function resolveSettings(
   return fallbackSettings(mainChanges, branchChanges, sides.branchHead.settings);
 }
 
+/** Settings at a fork across a merged parent: the branch line's at its base, the target's at its head. */
+async function forkSettings(sides: MergeSides, base: number, mainHead: number): Promise<{ readonly baseSettings: ModelSettings; readonly mainSettings: ModelSettings }> {
+  const baseAt = sides.branchHistory.settingsAt;
+  const mainAt = sides.mainHistory.settingsAt;
+  if (!baseAt || !mainAt) throw new ForkHistoryError("This model server can't read model settings at a past revision yet.");
+  const [baseSettings, mainSettings] = await Promise.all([baseAt(base), mainAt(mainHead)]);
+  return { baseSettings, mainSettings };
+}
+
 export interface ComputedMerge {
   readonly preview: MergePreview;
   /** Each part's digest now, from the held model. */
@@ -167,15 +185,18 @@ export interface ComputedMerge {
 export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot): Promise<ComputedMerge> {
   const base = sides.branch.baseRevision;
   const [mainHead, branchHead] = await Promise.all([sides.mainHistory.headRevision(), sides.branchHistory.headRevision()]);
-  const [mainChanges, branchChanges] = await Promise.all([sides.mainHistory.changesBetween(base, mainHead), sides.branchHistory.changesBetween(base, branchHead)]);
+  const fork = sides.fork ? await targetSinceFork({ fork: sides.fork, base, line: sides.branchHistory, target: sides.mainHistory, targetHead: mainHead }) : null;
+  const [mainChanges, branchChanges] = await Promise.all([fork ? fork.targetChanges : sides.mainHistory.changesBetween(base, mainHead), sides.branchHistory.changesBetween(base, branchHead)]);
   const onBranch = touchedIds(branchChanges);
-  const onMain = new Set(touchedIds(mainChanges));
+  const onMain = fork ? fork.touched : new Set(touchedIds(mainChanges));
   const both = [...new Set<ElementId>([...onBranch, ...onMain])];
+  // Across a merged parent the base is the branch's own line at its base revision, not the target's.
+  const baseLine = fork ? sides.branchHistory : sides.mainHistory;
   const [atBase, atMain, atBranch, { baseSettings, mainSettings }] = await Promise.all([
-    sides.mainHistory.elementsAt(base, both),
+    baseLine.elementsAt(base, both),
     sides.mainHistory.elementsAt(mainHead, both),
     sides.branchHistory.elementsAt(branchHead, onBranch),
-    resolveSettings(sides, base, mainHead, mainChanges, branchChanges),
+    fork ? forkSettings(sides, base, mainHead) : resolveSettings(sides, base, mainHead, mainChanges, branchChanges),
   ]);
   const read = (rec: Record<string, BimElement | null>) => (id: ElementId) => rec[id] ?? null;
   // Unchanged ids have the same value in both heads. Use the held branch
@@ -195,7 +216,7 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
     }
   }
   const merged = threeWayMerge(read(atBase), read(atMain), read(atBranch), onBranch, onMain, {
-    branch: netConnectionChanges(branchChanges, base, branchHead), main: netConnectionChanges(mainChanges, base, mainHead),
+    branch: netConnectionChanges(branchChanges, base, branchHead), main: fork ? fork.connections : netConnectionChanges(mainChanges, base, mainHead),
   }, docs);
   const branchSettings = sides.branchHead.settings;
   const settingsMerged = threeWayMergeSettings(baseSettings, mainSettings, branchSettings);
@@ -349,7 +370,11 @@ export async function applyMerge(
     const add = computed.connections.add.filter((c) => !landedAddedConnIds.has(c.id) && connectionEnds(c).some((id) => groupIds.has(id)));
     const remove = computed.connections.remove.filter((c) => !landedRemovedConnIds.has(c.id) && connectionEnds(c).some((id) => groupIds.has(id)));
     const label = `Merge ${sides.branch.name}: ${group.disciplines.map(labels).join(" + ")}`;
+    const groupParts = group.parts.map(part => ({
+      discipline: part.discipline, elementIds: part.elementIds, deltaDigest: computed.digestOf(part),
+    }));
     const result = await lander.land({
+      parts: groupParts,
       writes,
       add,
       remove,
@@ -368,9 +393,7 @@ export async function applyMerge(
     }
     for (const c of add) landedAddedConnIds.add(c.id);
     for (const c of remove) landedRemovedConnIds.add(c.id);
-    for (const part of group.parts) {
-      landed.push({ discipline: part.discipline, elementIds: part.elementIds, revision: result.revision, deltaDigest: computed.digestOf(part) });
-    }
+    for (const part of groupParts) landed.push({ ...part, revision: result.revision });
   }
   return { ok: true, landed, waiting, allLanded: waiting.length === 0 && landed.length === computed.parts.length };
 }

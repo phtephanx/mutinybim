@@ -20,6 +20,7 @@ import {
   DEFAULT_SETTINGS,
   drawFormTable,
   drawScheduleTable,
+  layoutScheduleTable,
   executeCommand,
   expandStructuredTableBlocks,
   fieldBlockTextBlock,
@@ -376,6 +377,27 @@ describe("SheetTableGraphics: Keynotes structured table rendering", () => {
 });
 
 describe("SheetTableGraphics: Schedules (V1, V2 list, and Form) + backwards compatibility", () => {
+  it.each(["box", "header_only", "none"] as const)("paints the %s schedule frame above every body tint", (border) => {
+    const rows = [["North"], ["A"], ["B"], ["South"], ["C"], ["D"]];
+    const table = layoutScheduleTable(
+      {
+        title: "Storage",
+        headings: ["Bay"],
+        rows,
+        rowStyles: ["group", "item", "item", "group", "item", "item"],
+        elementIds: rows.map(() => []),
+      },
+      { graphics: { border, zebraStripe: true, headerFill: "light" } },
+    );
+    const prims: Primitive[] = [];
+    drawScheduleTable(prims, table, { x: 10, y: 20 });
+    const fills = prims.filter((p) => p.kind === "fill");
+    expect(fills).toHaveLength(6); // Title, heading, two group bands and two striped rows.
+    const frame = prims.filter((p) => (p.kind === "rect" || p.kind === "line") && p.pen === "wide");
+    expect(frame.map((p) => p.kind)).toEqual(border === "none" ? [] : border === "box" ? ["rect"] : ["line", "line"]);
+    for (const stroke of frame) expect(prims.indexOf(stroke)).toBeGreaterThan(prims.indexOf(fills[fills.length - 1]!));
+  });
+
   it("V1 schedule preserves exact defaults when graphics is omitted and honors all graphics overrides", () => {
     const m = makeKeynoteModel();
     const baseDef: ScheduleDefinition = {

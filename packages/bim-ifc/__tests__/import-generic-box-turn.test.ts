@@ -17,8 +17,8 @@ const timeStamp = "2026-12-16T00:00:00";
 const ofKind = <K extends BimElement["kind"]>(els: readonly BimElement[], kind: K) => els.filter((e): e is Extract<BimElement, { kind: K }> => e.kind === kind);
 const UNSURE = "the importer could not verify a matching box, upright prism or cylinder";
 const TILTED = "it is a box tilted out of level, and a generic model here only turns about the vertical";
-const LYING = "it is a prism or cylinder lying on its side, and a generic model here only stands upright";
-const LEANING = "it is a prism or cylinder tilted out of plumb, and a generic model here only stands upright";
+const LYING = "it is a beam, column or member lying on its side, and a generic model here keeps those only upright";
+const LEANING = "it is a prism or cylinder tilted, neither plumb nor level, and a generic model here only stands upright or lies level";
 
 type V = readonly [number, number, number];
 
@@ -210,7 +210,7 @@ describe("importIfc: what isn't exactly a level box still stays linked", () => {
   });
 
   it.each<[string, (t: IfcText) => number, string]>([
-    // Exact prisms, but lying down: a part's extrusion only stands upright.
+    // Exact prisms, but lying down: a beam, column or member is left for steel framing, so it stays linked.
     ["a notched outline", (t) => t.extrude(t.polygon([[0, 0], [200, 0], [200, 90], [190, 90], [190, 100], [0, 100]]), 3000), LYING],
     ["a hollow section", (t) => t.extrude(t.add("IFCRECTANGLEHOLLOWPROFILEDEF", ".AREA.,$,$,100.,100.,5.,$,$"), 3000), UNSURE],
     ["an outline with a hole", (t) => {

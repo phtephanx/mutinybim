@@ -1,7 +1,7 @@
 import { lineLevelId } from "../joins/rows";
 import { elementsOfKind } from "../store";
 import type { BimElement, Column, ElementId, Level } from "../types";
-import type { LinePlacement, PointPlacement } from "./geometric";
+import type { LinePlacement, PointPlacement, SurfaceBinding } from "./geometric";
 
 /**
  * A line- or point-placed element whose top is tied to a level: its body runs
@@ -138,6 +138,41 @@ export function editableLinePlacement(el: BimElement, elements: Elements): LineP
   if (el.kind !== "wall" || p) return null;
   const levelId = lineLevelId(el, elements);
   return levelId === "" ? null : { kind: "line", levelId, start: el.start, end: el.end, startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "bottom" };
+}
+
+/** A line's new top: up to a level (an offset above it, negative below), or to a surface over it. */
+export type LineTop = { readonly topLevelId: ElementId; readonly offsetMm?: number } | { readonly surface: SurfaceBinding };
+
+/** A line's new base: on its level raised by an offset (both ends), or on a surface under it. */
+export type LineBase = { readonly offsetMm: number } | { readonly surface: SurfaceBinding };
+
+/** The line less its top: no level and no surface, so its height is the element's own. */
+export function withoutLineTop(p: LinePlacement): LinePlacement {
+  const { topLevelId: _level, topOffsetMm: _offset, topSurface: _surface, ...untied } = p;
+  return untied;
+}
+
+/**
+ * The line with its top replaced: a level or a surface, never both. Its
+ * base, ends, justification and roll stay. The editor's Top field and the
+ * script kit's `building.setWallTop` both build their placement here.
+ */
+export function withLineTop(p: LinePlacement, top: LineTop): LinePlacement {
+  const untied = withoutLineTop(p);
+  if ("surface" in top) return { ...untied, topSurface: top.surface };
+  return { ...untied, topLevelId: top.topLevelId, ...(top.offsetMm ? { topOffsetMm: top.offsetMm } : {}) };
+}
+
+/**
+ * The line with its base replaced: an offset sets both ends' heights above
+ * the level and drops a surface base; a surface base keeps the stored end
+ * offsets (the surface works them out). Its top, ends, justification and
+ * roll stay. Shared by the editor's Base field and `building.setWallBase`.
+ */
+export function withLineBase(p: LinePlacement, base: LineBase): LinePlacement {
+  const { baseSurface: _surface, ...rest } = p;
+  if ("surface" in base) return { ...rest, baseSurface: base.surface };
+  return { ...rest, startOffsetMm: base.offsetMm, endOffsetMm: base.offsetMm };
 }
 
 /** The level a tied element's top follows, or null when it isn't tied or the level is gone. */

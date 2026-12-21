@@ -121,6 +121,7 @@ export function showcaseDoorClearanceSheet(model: ModelState): readonly Command[
         { runs: [{ text: "2. The 2\" pipe at 8'-6\" crossing in front of P109-1 is above the 6'-8\" head, and the cabinet P109-C1 is 4 ft along the wall from the door: neither is reported." }] },
         { runs: [{ text: "3. P109-2, an interior door: its leaf swings into the laundry sink cabinet P109-C2, a WARNING (in its leaf swing and landing)." }] },
         { runs: [{ text: "Run it: checks.doorClearance(ctx), or checks.clashes(ctx, { types: [\"door_clearance\"] }); the door-clearance-mep script draws the same case. The Coordination panel lists the findings." }] },
+        { runs: [{ text: "Errors alone: checks.clashes(ctx, { types: [\"door_clearance\"], minSeverity: \"error\" }) keeps P109-1 and drops the P109-2 warning. minSeverity (min_severity in bim_run_script's clashes option) is \"error\", \"warning\" or \"info\". \"hard\" is a clash type, not a severity: it is refused with the values minSeverity takes." }] },
       ],
     },
   ];

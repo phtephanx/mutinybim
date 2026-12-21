@@ -11,13 +11,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## defineScript
 
-A script: its kind (part, layout or route), what it reads (defaults to {}), its typed parameters (defaults to {}), optional default provenance `notes` (`publicNote`, `privateNote`) and its run. The default export of every script.
+A script: its kind (part, layout or route), what it reads (defaults to {}), its typed parameters (defaults to {}), optional default provenance `notes` (`publicNote`, `privateNote`) and its run. The default export of every script. Parameters: each has a `type` (quantity, number, choice, boolean, text or part_type; `text` for words, there is no `string`) and a `label`; a choice's `choices` are objects `{ value, label }`, not plain strings. Parameter values arrive as run's second argument, `run(ctx, values)`, read as `values.<name>`; `ctx.params` and `ctx.parameters` are undefined. bim_check_output checks the declared parameters with the run's own words before a run (example: script-parameters).
 
 ```ts
 function defineScript<P extends Record<string, ParameterDecl> = Record<string, never>>(spec: { kind: "part" | "layout" | "route"; reads?: ScriptReads; parameters?: P; presets?: { id: string; label: string; values: Record<string, string | number | boolean> }[]; notes?: { publicNote?: string; privateNote?: string }; run(ctx: ScriptContext, values: ValuesOf<P>): void | Promise<void> }): ScriptDefinition
 ```
 
-Topics: script, start, parameters, reads, how to write
+Topics: script, start, parameters, reads, how to write, values, run(ctx, values), ctx.params, ctx.parameters, parameter types, choices, label
 
 <details><summary>Example script</summary>
 
@@ -26,10 +26,15 @@ import { defineScript, units, routes, parts, building, equipment, documents, mar
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
-  parameters: {},
-  run(ctx) {
-    ctx.label("One new level");
-    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });
+  parameters: {
+    name: { type: "text", label: "Level name", default: "Roof" },
+    use: { type: "choice", label: "Use", default: "roof", choices: [{ value: "roof", label: "Roof" }, { value: "floor", label: "Floor" }] },
+  },
+  // Values arrive here, as run's second argument; ctx has no params.
+  run(ctx, values) {
+    ctx.label(`One new level: ${values.name}`);
+    ctx.note({ publicNote: `Add the ${values.use} level ${values.name}.` });
+    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: values.name, elevationMm: 9000, buildingStory: values.use === "floor" });
   },
 });
 ```

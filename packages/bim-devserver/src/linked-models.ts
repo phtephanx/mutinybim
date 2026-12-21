@@ -435,6 +435,8 @@ export class LocalLinkedModels {
         url: `${LINKED_ROUTE}file/${v.id}.frag`,
         ifcPlacement: placementRows(r.adjustment),
         source: "linked",
+        // Converted elements name the version they came from; listing them all keeps older conversions matched to this link.
+        versionIds: r.versions.map((x) => x.id),
       }];
     });
   }

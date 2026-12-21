@@ -642,15 +642,31 @@ export function phasesCoexist(org: Organization, a: BimElement, b: BimElement): 
   if (!isOrganized(a) || !isOrganized(b)) return true;
   const ca = org.phaseIndex.get(phaseCreatedOf(org, a)) ?? 0;
   const cb = org.phaseIndex.get(phaseCreatedOf(org, b)) ?? 0;
-  return !goneBy(org, a, ca, cb) && !goneBy(org, b, cb, ca);
+  return lastStandingPhase(org, a, ca) >= cb && lastStandingPhase(org, b, cb) >= ca;
 }
 
-/** True when `el` (created at phase index `created`) is demolished before work created at `otherCreated` is built. */
-function goneBy(org: Organization, el: BimElement, created: number, otherCreated: number): boolean {
+/** Last phase in which the element stands during new work. Temporary work stands in its creation phase. */
+function lastStandingPhase(org: Organization, el: BimElement, created: number): number {
   const id = phaseDemolishedOf(org, el);
   const demolished = id === null ? undefined : org.phaseIndex.get(id);
-  if (demolished === undefined) return false;
-  return demolished < otherCreated || (demolished === otherCreated && created < demolished);
+  return demolished === undefined ? org.phases.length - 1 : Math.max(created, demolished - 1);
+}
+
+/**
+ * Whether a third element stands throughout the time two others stand together.
+ * For example, a sleeve or cut must already exist when the service and host
+ * first meet, and last until one of them goes. Empty overlaps give no cover.
+ * Omit the second element to require coverage throughout the first one's life.
+ */
+export function phaseCoversOverlap(org: Organization, cover: BimElement, a: BimElement, b: BimElement = a): boolean {
+  if (!isOrganized(a) || !isOrganized(b) || !isOrganized(cover)) return false;
+  const ca = org.phaseIndex.get(phaseCreatedOf(org, a)) ?? 0;
+  const cb = a === b ? ca : org.phaseIndex.get(phaseCreatedOf(org, b)) ?? 0;
+  const cc = org.phaseIndex.get(phaseCreatedOf(org, cover)) ?? 0;
+  const start = Math.max(ca, cb);
+  const lastA = lastStandingPhase(org, a, ca);
+  const end = a === b ? lastA : Math.min(lastA, lastStandingPhase(org, b, cb));
+  return start <= end && cc <= start && lastStandingPhase(org, cover, cc) >= end;
 }
 
 function statusAt(created: number, demolished: number | undefined, at: number): PhaseStatus | "future" | "gone" {
@@ -679,6 +695,14 @@ export interface DisplayContext {
   readonly phaseFilterId?: string;
   /** Per group: show, halftone or hide. Absent groups use their default visibility. */
   readonly groupDisplay?: Readonly<Record<string, GroupVisibility>>;
+  /**
+   * 4D playback in the live model only: work planned to start after this
+   * day (YYYY-MM-DD) hides and work under way draws halftone
+   * (`plannedStateResolver`). Drawings and saved views never read it.
+   */
+  readonly plannedDate?: string;
+  /** Opt in to following linked phases during live playback. Otherwise keep the view phase. */
+  readonly followPlannedPhase?: boolean;
 }
 
 export function displayContextOf(view: ViewElement | null | undefined): DisplayContext {

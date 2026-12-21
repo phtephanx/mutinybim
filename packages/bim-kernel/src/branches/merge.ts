@@ -26,9 +26,12 @@ import type { DrawingItem, Viewport } from "../documents";
 import { noteText } from "../annotation/rich-text";
 import { textBlockFor } from "../annotation/text-note";
 import { parseStructuredBlockTable } from "../drawing/table-blocks";
-import { readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
+import { DEFAULT_BRANCH_APPROVALS, readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
 import type { ElementCoverage } from "../responsibility/types";
-import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
+import { danglingReferenceConflicts, mergeElementName } from "./merge-refs";
+export { mergeElementName } from "./merge-refs";
+import { identifyMergeConflicts } from "./merge-conflict-summary";
+import { boundedConflict, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeSideNames, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
 
 const IGNORED_MERGE_KEYS = new Set(["version", "authoredRev"]);
 
@@ -228,25 +231,31 @@ export function sameMergeContent(a: BimElement | null, b: BimElement | null): bo
   return content(a) === content(b);
 }
 
-function textField(el: BimElement | null, key: "mark" | "name" | "label"): string | null {
-  if (el === null || !(key in el)) return null;
-  const value: unknown = Reflect.get(el, key);
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+/** Branch-to-branch words: name both branches and settle with resolutions, then preview again. */
+const PREVIEW_AGAIN = "then preview the merge again";
+
+function settleWords(id: ElementId, ours: string, theirs: string): string {
+  return `Resolve ${id} with "ours" to ${ours}, "theirs" to ${theirs}, or "custom", ${PREVIEW_AGAIN}.`;
 }
 
-/** What people call an element in a conflict: its mark, name or label, else its kind and id. */
-export function mergeElementName(el: BimElement | null, id: ElementId): string {
-  const named = textField(el, "mark") ?? textField(el, "name") ?? textField(el, "label");
-  if (named) return named;
-  return el ? `${el.kind.replace(/_/g, " ")} ${id}` : id;
-}
-
-function conflictWords(id: ElementId, base: BimElement | null, main: BimElement | null, branch: BimElement | null): string {
+function conflictWords(id: ElementId, base: BimElement | null, main: BimElement | null, branch: BimElement | null, sides?: MergeSideNames): string {
   const name = mergeElementName(branch ?? main ?? base, id);
+  if (sides) {
+    const { receiving: r, incoming: i } = sides;
+    if (main === null && base !== null) return `${name} was removed on ${r} since the merge base, but ${i} changed it. ${settleWords(id, "leave it removed", `bring back the copy on ${i}`)}`;
+    if (branch === null && base !== null) return `${i} removes ${name}, but ${r} changed it since the merge base. ${settleWords(id, `keep the copy on ${r}`, "remove it")}`;
+    const did = base === null ? "added" : "changed";
+    return `${r} and ${i} both ${did} ${name}, differently. ${settleWords(id, `keep the one on ${r}`, `take the one on ${i}`)}`;
+  }
   if (main === null && base !== null) return `${name} was removed on Main after this branch started, but this branch changed it. Remove it on the branch too, or put it back on Main, then propose again.`;
   if (branch === null && base !== null) return `This branch removes ${name}, but Main changed it since the branch started. Keep it on the branch, or remove it on Main, then propose again.`;
   if (base === null) return `Main and this branch both added ${name}, differently. Make them match on the branch, then propose again.`;
   return `Main and this branch both changed ${name}, differently. Make the branch match Main or redo the change on the branch, then propose again.`;
+}
+
+/** How words name the receiving side, the incoming side and where to fix the incoming side. Absent sides: Main. */
+function sideNames(sides: MergeSideNames | undefined): { readonly r: string; readonly i: string; readonly onI: string } {
+  return sides ? { r: sides.receiving, i: sides.incoming, onI: `on ${sides.incoming}` } : { r: "Main", i: "this branch", onI: "on the branch" };
 }
 
 function endKey(ref: ConnectorRef): string {
@@ -265,6 +274,7 @@ function mergeConnections(
   onBranch: ConnectionChanges,
   onMain: ConnectionChanges,
   conflicts: MergeConflict[],
+  sides?: MergeSideNames,
 ): { add: Connection[]; remove: Connection[] } {
   const mainAddedByEnd = new Map<string, Connection>();
   for (const c of onMain.added) {
@@ -277,13 +287,21 @@ function mergeConnections(
     if (onMain.added.some((m) => m.id === c.id || sameEnds(m, c))) continue;
     const gone = [c.a.elementId, c.b.elementId].find((id) => main(id) === null && base(id) !== null);
     if (gone) {
-      conflicts.push({ elementId: gone, kind: "connection", words: `This branch connects to ${mergeElementName(base(gone), gone)}, which was removed on Main since. Reconnect on the branch, then propose again.` });
+      const goneName = mergeElementName(base(gone), gone);
+      const words = sides
+        ? `${sides.incoming} connects to ${goneName}, which was removed on ${sides.receiving} since the merge base. Reconnect on ${sides.incoming}, ${PREVIEW_AGAIN}.`
+        : `This branch connects to ${goneName}, which was removed on Main since. Reconnect on the branch, then propose again.`;
+      conflicts.push({ elementId: gone, kind: "connection", words });
       continue;
     }
     const clash = [c.a, c.b].map((end) => mainAddedByEnd.get(endKey(end))).find((m) => m !== undefined && !sameEnds(m, c));
     if (clash) {
       const id = c.a.elementId;
-      conflicts.push({ elementId: id, kind: "connection", words: `Main and this branch both connected ${mergeElementName(main(id), id)} at the same place, to different things. Make the branch match Main, then propose again.` });
+      const clashName = mergeElementName(main(id), id);
+      const words = sides
+        ? `${sides.receiving} and ${sides.incoming} both connected ${clashName} at the same place, to different things. Make ${sides.incoming} match ${sides.receiving}, ${PREVIEW_AGAIN}.`
+        : `Main and this branch both connected ${clashName} at the same place, to different things. Make the branch match Main, then propose again.`;
+      conflicts.push({ elementId: id, kind: "connection", words });
       continue;
     }
     add.push(c);
@@ -520,16 +538,18 @@ function duplicateViewportWords(
   existingView: ViewElement | null,
   sheetLabel: string,
   reason: DuplicateViewportReason,
+  sides?: MergeSideNames,
 ): string {
+  const { r, i, onI } = sideNames(sides);
   const theirsName = candidateView ? `"${candidateView.name}"` : candidate.viewId;
   const oursName = existingView ? `"${existingView.name}"` : existing.viewId;
   if (reason === "same_view") {
-    return `Main already placed ${oursName} (viewport ${existing.id}); adding viewport ${candidate.id} from this branch would place the same view twice. Remove the duplicate on the branch or resolve the conflict before merging.`;
+    return `${r} already placed ${oursName} (viewport ${existing.id}); adding viewport ${candidate.id} from ${i} would place the same view twice. Remove the duplicate ${onI} or resolve the conflict before merging.`;
   }
   if (reason === "duplicate_schedule_on_sheet") {
-    return `Main already placed matching schedule ${oursName} (viewport ${existing.id}) on ${sheetLabel}; adding ${theirsName} (viewport ${candidate.id}) from this branch would duplicate it on the same sheet. Remove the duplicate on the branch or resolve the conflict before merging.`;
+    return `${r} already placed matching schedule ${oursName} (viewport ${existing.id}) on ${sheetLabel}; adding ${theirsName} (viewport ${candidate.id}) from ${i} would duplicate it on the same sheet. Remove the duplicate ${onI} or resolve the conflict before merging.`;
   }
-  return `Main already placed schedule ${oursName} (viewport ${existing.id}) at an overlapping position on ${sheetLabel}; adding ${theirsName} (viewport ${candidate.id}) from this branch would stack two schedules on top of each other. Reposition or remove the duplicate on the branch, or resolve the conflict before merging.`;
+  return `${r} already placed schedule ${oursName} (viewport ${existing.id}) at an overlapping position on ${sheetLabel}; adding ${theirsName} (viewport ${candidate.id}) from ${i} would stack two schedules on top of each other. Reposition or remove the duplicate ${onI}, or resolve the conflict before merging.`;
 }
 
 /**
@@ -547,7 +567,9 @@ export function threeWayMerge(
   changedOnMain: ReadonlySet<ElementId> | readonly ElementId[],
   connections?: { readonly branch: ConnectionChanges; readonly main: ConnectionChanges },
   mainElements?: Iterable<BimElement>,
+  sides?: MergeSideNames,
 ): ThreeWayMerge {
+  const { r: receiving, i: incoming, onI: onIncoming } = sideNames(sides);
   const mainSet: ReadonlySet<ElementId> = changedOnMain instanceof Set ? changedOnMain : new Set(changedOnMain);
   const writes: MergeWrite[] = [];
   const alreadyOnMain: ElementId[] = [];
@@ -601,7 +623,7 @@ export function threeWayMerge(
               elementId: id,
               kind: "duplicate_document",
               duplicateOfElementId: dup.id,
-              words: `Main already has a matching schedule view "${dup.name}" (${dup.id}); adding "${theirs.name}" (${id}) from this branch would create a duplicate schedule. Remove the duplicate on the branch or resolve the conflict before merging.`,
+              words: `${receiving} already has a matching schedule view "${dup.name}" (${dup.id}); adding "${theirs.name}" (${id}) from ${incoming} would create a duplicate schedule. Remove the duplicate ${onIncoming} or resolve the conflict before merging.`,
             });
             continue;
           }
@@ -616,7 +638,7 @@ export function threeWayMerge(
               elementId: id,
               kind: "duplicate_document",
               duplicateOfElementId: dupVp.viewport.id,
-              words: duplicateViewportWords(theirs, branchView, dupVp.viewport, lookupMainView(dupVp.viewport.viewId), sheetLabel, dupVp.reason),
+              words: duplicateViewportWords(theirs, branchView, dupVp.viewport, lookupMainView(dupVp.viewport.viewId), sheetLabel, dupVp.reason, sides),
             });
             continue;
           }
@@ -635,7 +657,7 @@ export function threeWayMerge(
                 elementId: id,
                 kind: "duplicate_document",
                 duplicateOfElementId: dupSheetView.id,
-                words: `Main already placed matching schedule "${dupSheetView.name}" (${dupSheetView.id}) on ${sheetLabel}; adding "${branchView.name}" (viewport ${id}) from this branch would duplicate it on the same sheet. Remove the duplicate on the branch or resolve the conflict before merging.`,
+                words: `${receiving} already placed matching schedule "${dupSheetView.name}" (${dupSheetView.id}) on ${sheetLabel}; adding "${branchView.name}" (viewport ${id}) from ${incoming} would duplicate it on the same sheet. Remove the duplicate ${onIncoming} or resolve the conflict before merging.`,
               });
               continue;
             }
@@ -671,7 +693,7 @@ export function threeWayMerge(
           elementId: id,
           kind,
           fields: graphFields,
-          words: conflictWords(id, baseEl, ours, theirs),
+          words: conflictWords(id, baseEl, ours, theirs, sides),
         });
         continue;
       }
@@ -699,11 +721,11 @@ export function threeWayMerge(
         elementId: id,
         kind,
         fields: fieldConflicts,
-        words: conflictWords(id, baseEl, ours, theirs),
+        words: conflictWords(id, baseEl, ours, theirs, sides),
       });
       continue;
     }
-    conflicts.push({ elementId: id, kind, words: conflictWords(id, baseEl, ours, theirs) });
+    conflicts.push({ elementId: id, kind, words: conflictWords(id, baseEl, ours, theirs, sides) });
   }
   if (writes.some((w) => isPlacement(w.record))) {
     const delta = new Map(writes.map((w) => [w.elementId, w.record] as const));
@@ -716,14 +738,21 @@ export function threeWayMerge(
       for (let i = autoMerged.length - 1; i >= 0; i--) if (blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
     }
   }
-  const merged = connections ? mergeConnections(base, main, connections.branch, connections.main, conflicts) : { add: [], remove: [] };
+  // #1402: a removal one side makes must not strand records the other side still uses.
+  const refs = danglingReferenceConflicts({ base, ours: main, changedOnOurs: mainSet, writes, alreadyConflicting: new Set(conflicts.map((c) => c.elementId)), ...(sides ? { sides } : {}) });
+  if (refs.conflicts.length > 0) {
+    conflicts.push(...refs.conflicts);
+    for (let i = writes.length - 1; i >= 0; i--) if (refs.blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
+    for (let i = autoMerged.length - 1; i >= 0; i--) if (refs.blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+  }
+  const merged = connections ? mergeConnections(base, main, connections.branch, connections.main, conflicts, sides) : { add: [], remove: [] };
   return {
     writes,
     addConnections: merged.add,
     removeConnections: merged.remove,
     alreadyOnMain,
     ...(autoMerged.length > 0 ? { autoMerged } : {}),
-    conflicts,
+    conflicts: identifyMergeConflicts(conflicts.map(boundedConflict), (id) => branch(id) ?? main(id) ?? base(id)),
   };
 }
 
@@ -741,10 +770,36 @@ export function resolveThreeWayMerge(
   resolutions: readonly MergeResolution[],
   connections?: { readonly branch: ConnectionChanges; readonly main: ConnectionChanges },
   mainElements?: Iterable<BimElement>,
+  sides?: MergeSideNames,
 ): ThreeWayMerge {
   // A caller may pass a one-shot iterator. Keep it available for checking custom placements.
   const documents = mainElements && resolutions.length > 0 && !Array.isArray(mainElements) ? [...mainElements] : mainElements;
-  const initial = threeWayMerge(base, main, branch, changedOnBranch, changedOnMain, connections, documents);
+  const initial = threeWayMerge(base, main, branch, changedOnBranch, changedOnMain, connections, documents, sides);
+  return resolveMergeConflicts(initial, { base, main, branch, changedOnMain, resolutions, ...(documents ? { mainElements: documents } : {}), ...(sides ? { sides } : {}) });
+}
+
+/**
+ * Settles the conflicts of a `threeWayMerge` result already computed (the
+ * same inputs it was computed from) with `resolutions`, the same way
+ * `resolveThreeWayMerge` does. For a caller that also reads the unresolved
+ * result, so the merge isn't computed twice. `mainElements` is read more than
+ * once: pass an array, never a one-shot iterator. Pass the same `sides` the
+ * merge was computed with, so the words name the same branches.
+ */
+export function resolveMergeConflicts(
+  initial: ThreeWayMerge,
+  input: {
+    readonly base: ElementAt;
+    readonly main: ElementAt;
+    readonly branch: ElementAt;
+    readonly changedOnMain: ReadonlySet<ElementId> | readonly ElementId[];
+    readonly resolutions: readonly MergeResolution[];
+    readonly mainElements?: Iterable<BimElement>;
+    readonly sides?: MergeSideNames;
+  },
+): ThreeWayMerge {
+  const { base, main, branch, changedOnMain, resolutions, sides } = input;
+  const documents = input.mainElements;
   if (resolutions.length === 0 || initial.conflicts.length === 0) return initial;
 
   const byElement = new Map<ElementId, MergeResolution[]>();
@@ -789,7 +844,7 @@ export function resolveThreeWayMerge(
               sameValue({ ...record, points: theirs.points }, theirs))
           );
           if (!valid) {
-            remainingConflicts.push({ ...conflict, words: "Supply the complete schedule, viewport or relocated table with its original id, or keep Main." });
+            remainingConflicts.push({ ...conflict, words: `Supply the complete schedule, viewport or relocated table with its original id, or keep ${sides ? `the copy on ${sides.receiving} ("ours")` : "Main"}.` });
             continue;
           }
         }
@@ -860,23 +915,33 @@ export function resolveThreeWayMerge(
     const deleted = new Set(writes.filter(({ record }) => !record || ("deleted" in record && record.deleted)).map((w) => w.elementId));
     const retained: ElementAt = (id) => deleted.has(id) ? null : main(id);
     const retainedDocs = documents && deleted.size ? [...documents].filter((el) => !deleted.has(el.id)) : documents;
-    const rechecked = threeWayMerge(base, retained, readProposed, chosen.filter((id) => !blocked.has(id)), changedOnMain, undefined, retainedDocs);
+    const rechecked = threeWayMerge(base, retained, readProposed, chosen.filter((id) => !blocked.has(id)), changedOnMain, undefined, retainedDocs, sides);
     for (const c of rechecked.conflicts) blocked.add(c.elementId);
     for (const c of rechecked.conflicts) {
-      remainingConflicts.push({ ...c, words: c.words + " Keeping the branch copy still creates a duplicate. Choose Main or change the branch document first." });
+      const still = sides
+        ? ` Keeping the copy on ${sides.incoming} still creates a duplicate. Choose "ours" or change the document on ${sides.incoming} first.`
+        : " Keeping the branch copy still creates a duplicate. Choose Main or change the branch document first.";
+      remainingConflicts.push({ ...c, words: c.words + still });
     }
     for (let i = writes.length - 1; i >= 0; i--) {
       if (blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
     }
   }
 
+  // A resolution that takes a removal back ("theirs") still can't strand what the receiving side uses (#1402).
+  const refs = danglingReferenceConflicts({ base, ours: main, changedOnOurs: changedOnMain, writes, alreadyConflicting: new Set(remainingConflicts.map((c) => c.elementId)), ...(sides ? { sides } : {}) });
+  if (refs.conflicts.length > 0) {
+    remainingConflicts.push(...refs.conflicts);
+    for (let i = writes.length - 1; i >= 0; i--) if (refs.blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
+    for (let i = autoMerged.length - 1; i >= 0; i--) if (refs.blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+  }
   return {
     writes,
     addConnections: initial.addConnections,
     removeConnections: initial.removeConnections,
     alreadyOnMain,
     ...(autoMerged.length > 0 ? { autoMerged } : {}),
-    conflicts: remainingConflicts,
+    conflicts: identifyMergeConflicts(remainingConflicts.map(boundedConflict), (id) => branch(id) ?? main(id) ?? base(id)),
   };
 }
 
@@ -923,6 +988,7 @@ const MODEL_SETTINGS_KEYS = [
   "requirementsSources",
   "strictProvenance",
   "unitSystem",
+  "branchApprovals",
 ] as const;
 
 type ModelSettingsKey = (typeof MODEL_SETTINGS_KEYS)[number];
@@ -933,6 +999,7 @@ function normalizeSettingValue(settings: ModelSettings, key: ModelSettingsKey): 
   const raw = settings[key];
   if (key === "unitSystem") return raw ?? "imperial";
   if (key === "strictProvenance") return raw ?? false;
+  if (key === "branchApprovals") return raw ?? DEFAULT_BRANCH_APPROVALS;
   return raw;
 }
 
@@ -959,6 +1026,7 @@ export function threeWayMergeSettings(
   ours: ModelSettings,
   theirs: ModelSettings,
   resolutions: readonly MergeResolution[] = [],
+  sides?: MergeSideNames,
 ): SettingsMergeResult {
   const resList = resolutions.filter((r) => r.elementId === MODEL_SETTINGS_MERGE_ID);
   const wholeRes = resList.find((r) => !r.field);
@@ -969,6 +1037,9 @@ export function threeWayMergeSettings(
   const conflictFields: MergeFieldConflict[] = [];
 
   for (const key of MODEL_SETTINGS_KEYS) {
+    // The target owns its approval policy. A branch snapshot may predate
+    // revocation on Main and must never carry permission through a merge.
+    if (key === "branchApprovals") continue;
     const bNorm = normalizeSettingValue(base, key);
     const oNorm = normalizeSettingValue(ours, key);
     const tNorm = normalizeSettingValue(theirs, key);
@@ -1028,12 +1099,14 @@ export function threeWayMergeSettings(
 
   const conflict: MergeConflict | null =
     conflictFields.length > 0
-      ? {
+      ? boundedConflict<MergeConflict>({
           elementId: MODEL_SETTINGS_MERGE_ID,
           kind: "both_modified",
           fields: conflictFields,
-          words: `Main and this branch both changed model settings (${conflictFields.map((f) => f.path).join(", ")}), differently. Reconcile them on the branch, then propose again.`,
-        }
+          words: sides
+            ? `${sides.receiving} and ${sides.incoming} both changed model settings (${conflictFields.map((f) => f.path).join(", ")}), differently. Resolve ${MODEL_SETTINGS_MERGE_ID} with "ours" to keep the settings on ${sides.receiving}, "theirs" to take those on ${sides.incoming}, or "custom", ${PREVIEW_AGAIN}.`
+            : `Main and this branch both changed model settings (${conflictFields.map((f) => f.path).join(", ")}), differently. Reconcile them on the branch, then propose again.`,
+        })
       : null;
 
   if (conflict) {
@@ -1051,6 +1124,13 @@ export function threeWayMergeSettings(
   };
 }
 
+/** `model` with the stored records already in place: the landing's starting point (they stay touched, so they are written and derived). */
+function withStoredRecords(model: ModelState, writes: readonly MergeWrite[], stored: ReadonlySet<ElementId>): ModelState {
+  const elements = draftElements(model.elements);
+  for (const w of writes) if (w.record !== null && stored.has(w.elementId)) elements[w.elementId] = w.record;
+  return { ...model, elements };
+}
+
 /** Deterministic approval digest for a branch's `ModelSettings` change. */
 export function settingsDeltaDigest(baseRevision: number, settings: ModelSettings): string {
   return sha256HexOf(canonicalize({ baseRevision, settings: readModelSettings(settings), v: 1 }));
@@ -1061,12 +1141,20 @@ export function settingsDeltaDigest(baseRevision: number, settings: ModelSetting
  * replace Main's (or remove them), and the branch's connections are made and
  * cut. Every element written is read from Main first, so the commit's read
  * set refuses it when Main moved on underneath.
+ *
+ * `asStored` names writes the receiving line already stores exactly as written
+ * (a rebase carrying a branch's own record that Main never changed; never a
+ * removal). The landing starts from Main with those records in place, so the
+ * edit gates read them as stored records: a value they already carried
+ * round-trips, they are derived like any write, and an issue they already
+ * have stays open instead of refusing. They are not read from Main.
  */
 export function landMergePart(
   main: ModelState,
   writes: readonly MergeWrite[],
   connections: { readonly add: readonly Connection[]; readonly remove: readonly Connection[] } = { add: [], remove: [] },
   settings?: ModelSettings,
+  asStored: readonly ElementId[] = [],
 ): ExecuteResult {
   const nextSettings = settings !== undefined ? readModelSettings(settings) : undefined;
   const settingsChanged = nextSettings !== undefined && changedSettingsKeys(main.settings, nextSettings).length > 0;
@@ -1097,12 +1185,19 @@ export function landMergePart(
     return finish(reader, working, [], [], () => [], {});
   }
 
-  const workingBase: ModelState = settingsChanged && nextSettings !== undefined ? { ...main, settings: nextSettings } : main;
+  const settled: ModelState = settingsChanged && nextSettings !== undefined ? { ...main, settings: nextSettings } : main;
+  const recorded = asStored.length > 0 ? new Set(writes.filter((w) => w.record !== null).map((w) => w.elementId)) : null;
+  const stored = new Set(recorded ? asStored.filter((id) => recorded.has(id)) : []);
+  const workingBase = stored.size > 0 ? withStoredRecords(settled, writes, stored) : settled;
   const reader = new TrackedReader(workingBase);
   const working = draftElements(workingBase.elements);
   const touched: ElementId[] = [];
   const removed: ElementId[] = [];
   for (const w of writes) {
+    if (stored.has(w.elementId)) {
+      touched.push(w.elementId);
+      continue;
+    }
     const current = reader.find(w.elementId);
     if (w.record === null) {
       if (current) {
@@ -1119,9 +1214,10 @@ export function landMergePart(
     removedIds: removed,
     removedConnections: connections.remove.filter((c) => live.has(c.id)),
     addedConnections: connections.add.filter((c) => !live.has(c.id)),
+    ...(stored.size > 0 ? { storedIds: [...stored] } : {}),
   });
   if (!landed.ok) return landed;
-  const phase = mergedPhaseOrderProblem(main, landed.model, [...touched, ...removed]);
+  const phase = mergedPhaseOrderProblem(stored.size > 0 ? workingBase : main, landed.model, [...touched, ...removed]);
   if (phase) return { ok: false, error: { code: "invalid_value", message: `This merge would leave an invalid phase order. ${phase.message} Change the element's phases or their order, then merge again.`, elementIds: [phase.id] } };
   return landed;
 }

@@ -136,6 +136,17 @@ describe("part-check-advisory-warnings & endType discoverability", () => {
     }
   });
 
+  it("keeps sheet-value warnings visible beside connector advice on a generated part preview", async () => {
+    const script = { source: "// @sheet-values M-101\n" + CUSTOM_END_TYPE_PART_SCRIPT, reads: {} };
+    const check = await client.callTool({ name: "bim_check_output", arguments: { model_id: "demo", script } });
+    const preview = await client.callTool({ name: "bim_run_script", arguments: { model_id: "demo", script } });
+    const body = (result: typeof check) => JSON.parse((result.content as { text: string }[])[0]!.text);
+    const typed = expect.objectContaining({ rule: "sheet_values", code: "typed_sheet_value", message: expect.stringContaining("units.in(32)") });
+    expect(body(check).warnings).toContainEqual(typed);
+    expect(body(preview)).toMatchObject({ status: "previewed", kind: "part_types", warnings: expect.arrayContaining([typed]) });
+    expect(body(preview).checks[0].warnings).toEqual(expect.arrayContaining([expect.stringContaining("custom.proprietary_flare")]));
+  }, 120_000);
+
   it("advisory unknown_end_type warnings surface in preview, approval gate, and save response without blocking bim_save_part_type", async () => {
     approvalSummaries.length = 0;
     const preview = await client.callTool({

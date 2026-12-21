@@ -1,8 +1,9 @@
 'use client'
 
 import { ChevronDown } from 'lucide-react'
-import { LINE_WEIGHTS, REFERENCE_DISPLAY_PRESETS, REFERENCE_PRESET_LABEL, MAX_REFERENCE_TRANSPARENCY_PCT, type LineWeight, type ReferenceCategoryDisplay, type ReferenceDisplayPreset } from '@permitzip/bim-kernel'
+import { isOverheadReferenceCategory, LINE_WEIGHTS, REFERENCE_DISPLAY_PRESETS, REFERENCE_PRESET_LABEL, MAX_REFERENCE_TRANSPARENCY_PCT, type LineWeight, type ReferenceCategoryDisplay, type ReferenceDisplayPreset } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
+import { Checkbox } from '../../ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../ui/collapsible'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
@@ -45,7 +46,7 @@ export function LinkedModelDisplaySelect({ display, referenceId, label, disabled
   const { preset } = display.entry(referenceId)
   const id = `linked-display-${referenceId}`
   return (
-    <Field orientation="horizontal" className="gap-2" data-testid="linked-model-display">
+    <Field className="min-w-0 gap-1" data-testid="linked-model-display">
       <FieldLabel htmlFor={id} className="shrink-0 text-xs font-normal text-muted-foreground">
         In {display.targetLabel}
       </FieldLabel>
@@ -56,8 +57,8 @@ export function LinkedModelDisplaySelect({ display, referenceId, label, disabled
           if (isPreset(value)) display.setPreset(referenceId, label, value)
         }}
       >
-        <SelectTrigger id={id} size="sm" className="h-7 min-w-32 text-xs" aria-label={`How ${label} draws in ${display.targetLabel}`} title={disabledReason ?? PRESET_HINT[preset]}>
-          <SelectValue />
+        <SelectTrigger id={id} size="sm" className="h-8 w-full min-w-0 text-xs" aria-label={`How ${label} draws in ${display.targetLabel}`} title={disabledReason ?? PRESET_HINT[preset]}>
+          <SelectValue>{REFERENCE_PRESET_LABEL[preset]}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
@@ -86,6 +87,7 @@ export const LINKED_CATEGORY_CHOICES: readonly { readonly category: string; read
   { category: 'IFCWINDOW', label: 'Windows' },
   { category: 'IFCSLAB', label: 'Floors' },
   { category: 'IFCROOF', label: 'Roofs' },
+  { category: 'IFCPLATE', label: 'Plates' },
   { category: 'IFCCOVERING', label: 'Ceilings and finishes' },
   { category: 'IFCCOLUMN', label: 'Columns' },
   { category: 'IFCFURNISHINGELEMENT', label: 'Furniture' },
@@ -210,19 +212,38 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                   <FieldGroup className="gap-1 pl-2">
                     {LINKED_CATEGORY_CHOICES.map((c) => {
                       const id = `linked-cat-${r.id}-${c.category}`
-                      const choice = categoryChoice(stored?.categories?.[c.category])
+                      const category = stored?.categories?.[c.category]
+                      const choice = categoryChoice(category)
+                      const overhead = display.surface === '3d' && isOverheadReferenceCategory(c.category)
+                      const showOverhead = overhead && category?.visible === true
                       return (
                         <Field key={c.category} orientation="horizontal" className="justify-between gap-2">
                           <FieldContent>
                             <FieldLabel htmlFor={id} className="text-xs font-normal">
                               {c.label}
                             </FieldLabel>
+                            {overhead && choice !== 'hidden' && (
+                              <FieldLabel className="text-xs font-normal">
+                                <Checkbox
+                                  checked={showOverhead}
+                                  disabled={!canEdit}
+                                  aria-label={`Print overhead ${c.label.toLowerCase()} of ${r.label}`}
+                                  onCheckedChange={(checked) => {
+                                    const style = categoryOverride(choice)
+                                    display.setCategory(r.id, r.label, c.category, checked === true ? { ...style, visible: true } : style)
+                                  }}
+                                />
+                                Print overhead
+                              </FieldLabel>
+                            )}
                           </FieldContent>
                           <Select
                             value={choice}
                             disabled={!canEdit}
                             onValueChange={(value) => {
-                              if (isCategoryChoice(value) && value !== choice) display.setCategory(r.id, r.label, c.category, categoryOverride(value))
+                              if (!isCategoryChoice(value) || value === choice) return
+                              const style = categoryOverride(value)
+                              display.setCategory(r.id, r.label, c.category, showOverhead && value !== 'hidden' ? { ...style, visible: true } : style)
                             }}
                           >
                             <SelectTrigger id={id} size="sm" className="h-7 w-32 text-xs" aria-label={`${c.label} of ${r.label}`}>

@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
+import { emergencyPowerOnEnable } from './emergency-sync'
 import type { SubmitCommand } from '../views-sheets/types'
 
 const CONTROL_TYPES = ['line_voltage', '0-10v', 'dali', 'low_voltage', 'wireless'] as const
@@ -85,7 +86,7 @@ function currentEmergencyMode(model: ModelState, part: PartInstance): EmergencyM
 }
 
 /** Map Controls dialog EmergencyMode onto photometric `electrical.emergency_mode` + `electrical.egress_fixture`, preserving existing generator/inverter backing. */
-function photometricEmergencyValues(model: ModelState, part: PartInstance, nextMode: EmergencyMode): Record<string, string | boolean> {
+function photometricEmergencyValues(model: ModelState, part: PartInstance, nextMode: EmergencyMode): Record<string, string | boolean | null> {
   if (nextMode === 'none') {
     return {
       'electrical.emergency_mode': 'none',
@@ -93,11 +94,8 @@ function photometricEmergencyValues(model: ModelState, part: PartInstance, nextM
     }
   }
   const type = model.elements[part.typeId]
-  const typeVals = type?.kind === 'part_type' ? type.definition.typeValues : undefined
-  const existing = part.values['electrical.emergency_mode'] ?? typeVals?.['electrical.emergency_mode']
-  const preserved = existing === 'generator_circuit' || existing === 'inverter' ? existing : 'battery_pack'
   return {
-    'electrical.emergency_mode': preserved,
+    'electrical.emergency_mode': emergencyPowerOnEnable(part, type?.kind === 'part_type' ? type.definition : null, model.elements),
     'electrical.egress_fixture': true,
   }
 }

@@ -35,7 +35,7 @@ describe("Nov 24 huddle electrical features", () => {
     let model = emptyModel("m-sld");
     model = run(model, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
     const types = electricalStarterTypes("1.0.0");
-    const panelDef = types.find((t) => t.id === "builtin:panelboard-225-mcb@2")!.definition;
+    const panelDef = types.find((t) => t.id === "builtin:panelboard-225-mcb@3")!.definition;
     const rtuDef = {
       familyName: "Rooftop unit",
       typeName: "RTU",
@@ -140,7 +140,7 @@ describe("Nov 24 huddle electrical features", () => {
     model = run(model, { type: "create_level", levelId: "l1", name: "Level 1", elevationMm: 0 });
     model = run(model, { type: "create_level", levelId: "roof", name: "Roof", elevationMm: 4000 });
     const types = electricalStarterTypes("1.0.0");
-    const panelDef = types.find((t) => t.id === "builtin:panelboard-225-480@2")!.definition;
+    const panelDef = types.find((t) => t.id === "builtin:panelboard-225-480@3")!.definition;
     const discDef = types.find((t) => t.id === "builtin:disconnect-nf-30-480@1")!.definition;
     const rtuDef = {
       familyName: "Rooftop unit",
@@ -222,7 +222,7 @@ describe("Nov 24 huddle electrical features", () => {
     let model = emptyModel("wall-fillet-test");
     model = run(model, { type: "create_level", levelId: "l1", name: "Level 1", elevationMm: 0 });
     const types = electricalStarterTypes("1.0.0");
-    const panelDef = types.find((t) => t.id === "builtin:panelboard-225-mcb@2")!.definition;
+    const panelDef = types.find((t) => t.id === "builtin:panelboard-225-mcb@3")!.definition;
     const dupDef = types.find((t) => t.id === "builtin:gfci-receptacle@1")!.definition;
     model = run(model, {
       type: "add_architecture",
@@ -333,7 +333,7 @@ describe("Nov 24 huddle electrical features", () => {
     let model = emptyModel("m-feeder-loads");
     model = run(model, { type: "create_level", levelId: "l1", name: "Level 1", elevationMm: 0 });
     const types = electricalStarterTypes("1.0.0");
-    const panelDef = types.find((t) => t.id === "builtin:panelboard-225-mcb@2")!.definition;
+    const panelDef = types.find((t) => t.id === "builtin:panelboard-225-mcb@3")!.definition;
     const recDef = types.find((t) => t.id === "builtin:gfci-receptacle@1")!.definition;
     model = run(model, { type: "place_part", partId: "mdp", typeId: "pt-mdp", partType: panelDef, levelId: "l1", position: { x: 0, y: 0 }, mark: "MDP" });
     model = run(model, { type: "place_part", partId: "lp1", typeId: "pt-lp1", partType: panelDef, levelId: "l1", position: { x: 5000, y: 0 }, mark: "LP-1" });

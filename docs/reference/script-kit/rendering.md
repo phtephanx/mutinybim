@@ -6,11 +6,16 @@ Photorealistic PBR material inspection and multi-face finish assignment, glTF/GL
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`rendering.materials`](#renderingmaterials): Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs) with optional pattern or search filter.
+- [`rendering.materials`](#renderingmaterials): Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern, search or `emissive: true` (self-lit dusk materials) filter.
 - [`rendering.material`](#renderingmaterial): Looks up one registered PBR material by id or case-insensitive name/alias, returning null if unknown.
-- [`rendering.layerSets`](#renderinglayersets): Lists registered multi-layer material assemblies (`kernel.material_layer_set`) with total thickness, ISO 6946 R-value / U-value, and exterior/interior finish material ids.
-- [`rendering.setMaterial`](#renderingsetmaterial): Validates a registered material id and assigns `values["material.id"]` on one or more elements.
-- [`rendering.setLayerSet`](#renderingsetlayerset): Validates a registered `kernel.material_layer_set` id and assigns (or clears with null) `values["material.layer_set"]` on one or more elements, driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
+- [`rendering.layerSets`](#renderinglayersets): Lists registered multi-layer material assemblies (`kernel.material_layer_set`), then the model's own project layer sets (`project: true`), with total thickness, ISO 6946 R-value / U-value, exterior/interior finish material ids, and any layer material with no conductivity.
+- [`rendering.setMaterial`](#renderingsetmaterial): Validates a registered material id and assigns `values["material.id"]` on any number of elements (sent 500 ids per edit).
+- [`rendering.setLayerSet`](#renderingsetlayerset): Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
+- [`rendering.defineMaterial`](#renderingdefinematerial): Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence.
+- [`rendering.defineLayerSet`](#renderingdefinelayerset): Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`).
+- [`rendering.libraryEntry`](#renderinglibraryentry): The material library save body for one of the model's own materials: the definition, credit and licence, never the project.
+- [`rendering.removeMaterial`](#renderingremovematerial): Deletes one of the model's own materials.
+- [`rendering.removeLayerSet`](#renderingremovelayerset): Deletes one of the model's own layer sets.
 - [`rendering.setFaceMaterials`](#renderingsetfacematerials): Assigns per-face PBR materials (exterior/interior wall faces, top/bottom slab faces, primary finish, and exteriorSide) on one or more elements.
 - [`rendering.attachVisualAsset`](#renderingattachvisualasset): Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact.
 - [`rendering.realisticView`](#renderingrealisticview): Creates a saved perspective 3D view with `visualStyle: "realistic"`, exact eye/target camera coordinates, and optional persisted lighting/atmosphere (lightingPreset, localTimeHours, dayOfYear, exposureOffset, or full ViewAtmosphere).
@@ -24,25 +29,27 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.setViewAtmosphere`](#renderingsetviewatmosphere): Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.
 - [`rendering.stillSpec`](#renderingstillspec): Validates and builds a deterministic high-resolution still render specification (1080p/1440p/4K UHD, PNG/JPEG/WebP or 16-bit HDR EXR, realtime or progressive studio/path-traced samples).
 - [`rendering.cameraPath`](#renderingcamerapath): Validates and builds a smooth multi-keyframe Catmull-Rom `CameraPath` with typed eye/target coordinates, FOV, easing, and optional solar/atmosphere transitions for flythrough previews and video export.
+- [`rendering.renderStill`](#renderingrenderstill): Renders a final still on the server from the saved revision: path traced on the CPU (sun, sky, soft shadows, indirect light; glowing emissive materials draw bright and light the scene, so a dusk or night still shows its lights), saved as a PNG export row with `download_url` like a GLB.
+- [`rendering.renderFlythrough`](#renderingrenderflythrough): Renders a camera path on the server as a ZIP of path-traced PNG frames (with `flythrough.json` and an ffmpeg line), saved as an export row with `download_url`.
 - [`rendering.saveFlythrough`](#renderingsaveflythrough): Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target), travel and hold seconds, a caption per shot, full-frame title cards and a soundtrack address.
 - [`rendering.flythroughs`](#renderingflythroughs): Lists the model's saved presentation flythroughs with their video length, shots (label, caption, time, hold, camera), title cards and soundtrack.
 - [`rendering.setMaterialUv`](#renderingsetmaterialuv): Sets or clears per-element texture UV scale, offset, and rotation overrides (`material.uv_*`) to align brick courses, tile joints, or wood grain in 3D rendering.
 - [`rendering.importSiteBuildingsGeoJson`](#renderingimportsitebuildingsgeojson): Ingests a WGS84 GeoJSON FeatureCollection of surrounding building footprints into `site.visualContext.surroundingMassing`, parsing OSM height/levels tags and anchoring to `site.location` + `trueNorthDeg`.
-- [`rendering.importSiteDemGrid`](#renderingimportsitedemgrid): Converts a WGS84 gridded DEM elevation raster into a native `civil.grading_surface` TIN anchored to `site.location`.
-- [`rendering.setSiteImageryGeoBounds`](#renderingsetsiteimagerygeobounds): Maps a georeferenced ortho/aerial image URI and WGS84 bounding box into `site.visualContext.imageryDrape`.
+- [`rendering.importSiteDemGrid`](#renderingimportsitedemgrid): Import a WGS84 DEM as a Civil grading surface.
+- [`rendering.setSiteImageryGeoBounds`](#renderingsetsiteimagerygeobounds): Anchors a georeferenced aerial/ortho photo to the site (`site.visualContext.imageryDrape`): it drapes on the grading surface/terrain in 3D, draws under a floor plan's linework where `documents.setView(ctx, plan, { siteImagery: { opacityPct, halftone } })` switches it on, and prints on that plan's sheets with its credit line.
 - [`rendering.addSurfaceDecal`](#renderingaddsurfacedecal): Places or updates a projected 3D surface decal (signage, artwork, striping, or pavement marking) on `site.visualContext.decals`.
 - [`rendering.removeSurfaceDecal`](#renderingremovesurfacedecal): Removes a projected 3D surface decal by id from `site.visualContext.decals`.
 - [`rendering.setMaterialPlanarReflection`](#renderingsetmaterialplanarreflection): Enables, tunes, or clears real-time planar reflections (`material.planar_reflection` + opacity) on one or more elements (mirrors, water basins, polished floors).
 
 ## rendering.materials
 
-Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs) with optional pattern or search filter.
+Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern, search or `emissive: true` (self-lit dusk materials) filter. Thermal fields (conductivity, density, specific heat, solar reflectance, emittance) come along when set. Filter by water to inspect ripples and placement settings (example water-features).
 
 ```ts
 materials(ctx: ScriptContext, filter?: RenderingMaterialFilter): readonly RenderingMaterialInfo[]
 ```
 
-Topics: rendering, pbr, materials, textures, realistic, clearcoat, sheen
+Topics: rendering, pbr, materials, textures, realistic, clearcoat, sheen, water, water material, emissive, glow, dusk
 
 <details><summary>Example script</summary>
 
@@ -89,7 +96,7 @@ export default defineScript({
 
 ## rendering.layerSets
 
-Lists registered multi-layer material assemblies (`kernel.material_layer_set`) with total thickness, ISO 6946 R-value / U-value, and exterior/interior finish material ids.
+Lists registered multi-layer material assemblies (`kernel.material_layer_set`), then the model's own project layer sets (`project: true`), with total thickness, ISO 6946 R-value / U-value, exterior/interior finish material ids, and any layer material with no conductivity.
 
 ```ts
 layerSets(ctx: ScriptContext, filter?: RenderingLayerSetFilter): readonly RenderingLayerSetInfo[]
@@ -116,13 +123,13 @@ export default defineScript({
 
 ## rendering.setMaterial
 
-Validates a registered material id and assigns `values["material.id"]` on one or more elements.
+Validates a registered material id and assigns `values["material.id"]` on any number of elements (sent 500 ids per edit).
 
 ```ts
 setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void
 ```
 
-Topics: rendering, material, assign, finish, pbr
+Topics: rendering, material, assign, finish, pbr, water, pool water
 
 <details><summary>Example script</summary>
 
@@ -144,7 +151,7 @@ export default defineScript({
 
 ## rendering.setLayerSet
 
-Validates a registered `kernel.material_layer_set` id and assigns (or clears with null) `values["material.layer_set"]` on one or more elements, driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
+Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
 
 ```ts
 setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void
@@ -164,6 +171,386 @@ export default defineScript({
     const lv = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
     const w = building.wall(ctx, { level: lv, from: { x: units.m(0), y: units.m(0) }, to: { x: units.m(6), y: units.m(0) }, height: units.m(3), thickness: units.mm(200) });
     rendering.setLayerSet(ctx, w, "architecture.ext_wall_cedar_rainscreen");
+  },
+});
+```
+
+</details>
+
+## rendering.defineMaterial
+
+Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). Returns its id.
+
+```ts
+defineMaterial(ctx: ScriptContext, spec: RenderingProjectMaterialSpec): string
+```
+
+Topics: project material, custom material, define material, new material, finish, stucco, stone, tile, wood, pbr, r per inch, conductivity, cool roof, solar reflectance, emittance, license, credit
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Project materials and assemblies: a model's own finishes and layered
+ * wall and roof types, made in the moment with no add-on and no code change.
+ *
+ * The script saves five project materials (render look plus thermal data),
+ * builds two project layer sets from them and from add-on materials:
+ *
+ * 1. a white stucco on CMU wall with continuous insulation outboard of the
+ *    block, checked against a declared continuous-insulation target;
+ * 2. a cool roof: a white single-ply membrane over polyiso on a concrete
+ *    deck, checked against declared solar reflectance and emittance targets.
+ *
+ * It draws a small sample pavilion (four walls and a flat roof) off to the
+ * side of whatever is in the model, assigns the two assemblies, and reports
+ * each assembly's R-value and U-factor from the materials' conductivity
+ * (ISO 6946 with air films). The walls render with the stucco and the roof
+ * with the membrane: the outer layer of the assembly is the surface.
+ *
+ * Last it builds the library save body for the stucco: what "Save to my
+ * library" in the Material panel sends, with the credit and licence and
+ * nothing about this project. A script never writes a library itself.
+ *
+ * The targets below are declared inputs for the example, not code values:
+ * take the figures from the energy code the project's jurisdiction adopted.
+ *
+ * Run it: `npm run example -- project-materials-assemblies`.
+ */
+import { building, defineScript, rendering, units } from "@permitzip/bim-script";
+
+const { m, mm, in: inch } = units;
+
+/** Declared targets (illustrative): verify against the adopted energy code. */
+const TARGETS = { wallContinuousInsulationR: 5, roofSolarReflectance: 0.65, roofThermalEmittance: 0.75 } as const;
+const CREDIT = { author: "Example designer", license: "Apache-2.0" } as const;
+
+/** The pavilion sits west of x = -40 m so it never lands on an existing building. */
+const at = (x: number, y: number) => ({ x: m(-52 + x), y: m(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: m(0) });
+
+    // 1. The project's own materials. Colours, roughness and a procedural pattern at a real tile size for the
+    //    renderer; conductivity (or R per inch, as data sheets print it), density and specific heat for energy.
+    const stucco = rendering.defineMaterial(ctx, {
+      id: "project.white_stucco", name: "White lime stucco, sand finish", category: "finish",
+      color: "#f1ede4", roughness: 0.92, pattern: "concrete", tile: m(1.2), relief: 0.6,
+      rPerInch: 0.2, densityKgPerM3: 1860, specificHeatJPerKgK: 840, solarReflectance: 0.78, thermalEmittance: 0.9,
+      provenance: CREDIT,
+    });
+    const barrier = rendering.defineMaterial(ctx, {
+      id: "project.fluid_air_barrier", name: "Fluid-applied air barrier", category: "membrane",
+      color: "#3d5a80", roughness: 0.6, thermalConductivityWPerMK: 0.2, densityKgPerM3: 1100, specificHeatJPerKgK: 1500,
+    });
+    const xps = rendering.defineMaterial(ctx, {
+      id: "project.xps_ci", name: "XPS continuous insulation board", category: "insulation",
+      color: "#9fc6e8", roughness: 0.8, pattern: "insulation", rPerInch: 5, densityKgPerM3: 30, specificHeatJPerKgK: 1500,
+    });
+    const membrane = rendering.defineMaterial(ctx, {
+      id: "project.cool_roof_membrane", name: "White single-ply cool roof membrane", category: "roofing",
+      color: "#f4f6f5", roughness: 0.55, thermalConductivityWPerMK: 0.16, densityKgPerM3: 1200, specificHeatJPerKgK: 1500,
+      solarReflectance: 0.82, thermalEmittance: 0.9, provenance: CREDIT,
+    });
+    const polyiso = rendering.defineMaterial(ctx, {
+      id: "project.polyiso_roof", name: "Polyiso roof insulation", category: "insulation",
+      color: "#e8d9a8", roughness: 0.85, pattern: "insulation", rPerInch: 5.7, densityKgPerM3: 32, specificHeatJPerKgK: 1470,
+    });
+
+    // 2. Two assemblies, exterior (or top) layer first. Layers may mix project and add-on materials.
+    const wallSet = rendering.defineLayerSet(ctx, {
+      id: "project.stucco_cmu_ci", name: "White stucco, 1.5 in. XPS ci, 8 in. CMU",
+      layers: [
+        { material: stucco, thickness: mm(22), function: "finish" },
+        { material: xps, thickness: inch(1.5), function: "insulation" },
+        { material: barrier, thickness: mm(1), function: "air_barrier" },
+        { material: "architecture.cmu_concrete", thickness: mm(194), function: "structure" },
+        { material: "architecture.gypsum_partition", thickness: mm(16), function: "finish" },
+      ],
+      provenance: CREDIT,
+    });
+    const roofSet = rendering.defineLayerSet(ctx, {
+      id: "project.cool_roof_polyiso", name: "Cool roof, 4 in. polyiso, concrete deck",
+      layers: [
+        { material: membrane, thickness: mm(1.5), function: "membrane" },
+        { material: polyiso, thickness: inch(4), function: "insulation" },
+        { material: "architecture.concrete_slab", thickness: mm(150), function: "structure" },
+      ],
+      provenance: CREDIT,
+    });
+
+    // 3. A sample pavilion with both assemblies on it.
+    const corners = [at(0, 0), at(12, 0), at(12, 8), at(0, 8)];
+    const walls = corners.map((from, i) => building.wall(ctx, { level, from, to: corners[(i + 1) % 4]!, height: m(3.6), thickness: mm(255) }));
+    const roof = building.roof(ctx, { level, form: "flat", points: corners, baseOffset: m(3.6), thickness: mm(250) });
+    rendering.setLayerSet(ctx, walls, wallSet);
+    rendering.setLayerSet(ctx, roof, roofSet);
+
+    // 4. R and U from the materials, and the declared targets.
+    const wall = building.assemblyThermal(ctx, wallSet);
+    const roofR = building.assemblyThermal(ctx, roofSet);
+    const ci = building.assemblyThermal(ctx, [{ materialId: xps, thickness: inch(1.5) }], { includeAirFilms: false });
+    if (ci.rImperial === null) {
+      throw new Error(`Cannot check continuous insulation until conductivity is supplied for ${ci.missingThermalMaterials.join(", ")}.`);
+    }
+    const cool = rendering.material(ctx, membrane);
+    const checks = {
+      wallContinuousInsulation: { rImperial: ci.rImperial, target: TARGETS.wallContinuousInsulationR, meets: ci.rImperial >= TARGETS.wallContinuousInsulationR },
+      roofSolarReflectance: { value: cool?.solarReflectance, target: TARGETS.roofSolarReflectance, meets: (cool?.solarReflectance ?? 0) >= TARGETS.roofSolarReflectance },
+      roofThermalEmittance: { value: cool?.thermalEmittance, target: TARGETS.roofThermalEmittance, meets: (cool?.thermalEmittance ?? 0) >= TARGETS.roofThermalEmittance },
+    };
+    if (!Object.values(checks).every((c) => c.meets)) throw new Error(`An assembly misses its declared target: ${JSON.stringify(checks)}`);
+
+    ctx.report("Assemblies", {
+      wall: { id: wallSet, rImperial: wall.rImperial, uValueImperial: wall.uValueImperial, missing: wall.missingThermalMaterials },
+      roof: { id: roofSet, rImperial: roofR.rImperial, uValueImperial: roofR.uValueImperial, missing: roofR.missingThermalMaterials },
+      checks,
+      note: "Targets are declared inputs for this example; verify each against the adopted energy code.",
+    });
+    ctx.report("Project materials", rendering.materials(ctx, { query: "project." }).map((x) => ({ id: x.id, name: x.name, k: x.thermalConductivityWPerMK })));
+
+    // 5. What "Save to my library" sends for the stucco: the definition, credit and licence, never this project.
+    ctx.report("Library entry", rendering.libraryEntry(ctx, stucco));
+
+    const rating = (r: number | null) => r === null ? "R-value unknown" : `R-${r}`;
+    ctx.label(`Project assemblies: stucco ci wall ${rating(wall.rImperial)}, cool roof ${rating(roofR.rImperial)}`);
+    ctx.note({ publicNote: "Saves five project materials and two project assemblies, and draws a sample pavilion that uses them." });
+  },
+});
+```
+
+</details>
+
+## rendering.defineLayerSet
+
+Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`). A built-in set's layers (`rendering.layerSets`) copy straight in. Assign it with `rendering.setLayerSet`; the outer layer is the rendered surface and the layers give R and U. Returns its id.
+
+```ts
+defineLayerSet(ctx: ScriptContext, spec: RenderingProjectLayerSetSpec): string
+```
+
+Topics: project assembly, layer set, wall assembly, roof assembly, floor assembly, wall type, roof type, continuous insulation, ci, air barrier, r-value, u-value, energy code
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Project materials and assemblies: a model's own finishes and layered
+ * wall and roof types, made in the moment with no add-on and no code change.
+ *
+ * The script saves five project materials (render look plus thermal data),
+ * builds two project layer sets from them and from add-on materials:
+ *
+ * 1. a white stucco on CMU wall with continuous insulation outboard of the
+ *    block, checked against a declared continuous-insulation target;
+ * 2. a cool roof: a white single-ply membrane over polyiso on a concrete
+ *    deck, checked against declared solar reflectance and emittance targets.
+ *
+ * It draws a small sample pavilion (four walls and a flat roof) off to the
+ * side of whatever is in the model, assigns the two assemblies, and reports
+ * each assembly's R-value and U-factor from the materials' conductivity
+ * (ISO 6946 with air films). The walls render with the stucco and the roof
+ * with the membrane: the outer layer of the assembly is the surface.
+ *
+ * Last it builds the library save body for the stucco: what "Save to my
+ * library" in the Material panel sends, with the credit and licence and
+ * nothing about this project. A script never writes a library itself.
+ *
+ * The targets below are declared inputs for the example, not code values:
+ * take the figures from the energy code the project's jurisdiction adopted.
+ *
+ * Run it: `npm run example -- project-materials-assemblies`.
+ */
+import { building, defineScript, rendering, units } from "@permitzip/bim-script";
+
+const { m, mm, in: inch } = units;
+
+/** Declared targets (illustrative): verify against the adopted energy code. */
+const TARGETS = { wallContinuousInsulationR: 5, roofSolarReflectance: 0.65, roofThermalEmittance: 0.75 } as const;
+const CREDIT = { author: "Example designer", license: "Apache-2.0" } as const;
+
+/** The pavilion sits west of x = -40 m so it never lands on an existing building. */
+const at = (x: number, y: number) => ({ x: m(-52 + x), y: m(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: m(0) });
+
+    // 1. The project's own materials. Colours, roughness and a procedural pattern at a real tile size for the
+    //    renderer; conductivity (or R per inch, as data sheets print it), density and specific heat for energy.
+    const stucco = rendering.defineMaterial(ctx, {
+      id: "project.white_stucco", name: "White lime stucco, sand finish", category: "finish",
+      color: "#f1ede4", roughness: 0.92, pattern: "concrete", tile: m(1.2), relief: 0.6,
+      rPerInch: 0.2, densityKgPerM3: 1860, specificHeatJPerKgK: 840, solarReflectance: 0.78, thermalEmittance: 0.9,
+      provenance: CREDIT,
+    });
+    const barrier = rendering.defineMaterial(ctx, {
+      id: "project.fluid_air_barrier", name: "Fluid-applied air barrier", category: "membrane",
+      color: "#3d5a80", roughness: 0.6, thermalConductivityWPerMK: 0.2, densityKgPerM3: 1100, specificHeatJPerKgK: 1500,
+    });
+    const xps = rendering.defineMaterial(ctx, {
+      id: "project.xps_ci", name: "XPS continuous insulation board", category: "insulation",
+      color: "#9fc6e8", roughness: 0.8, pattern: "insulation", rPerInch: 5, densityKgPerM3: 30, specificHeatJPerKgK: 1500,
+    });
+    const membrane = rendering.defineMaterial(ctx, {
+      id: "project.cool_roof_membrane", name: "White single-ply cool roof membrane", category: "roofing",
+      color: "#f4f6f5", roughness: 0.55, thermalConductivityWPerMK: 0.16, densityKgPerM3: 1200, specificHeatJPerKgK: 1500,
+      solarReflectance: 0.82, thermalEmittance: 0.9, provenance: CREDIT,
+    });
+    const polyiso = rendering.defineMaterial(ctx, {
+      id: "project.polyiso_roof", name: "Polyiso roof insulation", category: "insulation",
+      color: "#e8d9a8", roughness: 0.85, pattern: "insulation", rPerInch: 5.7, densityKgPerM3: 32, specificHeatJPerKgK: 1470,
+    });
+
+    // 2. Two assemblies, exterior (or top) layer first. Layers may mix project and add-on materials.
+    const wallSet = rendering.defineLayerSet(ctx, {
+      id: "project.stucco_cmu_ci", name: "White stucco, 1.5 in. XPS ci, 8 in. CMU",
+      layers: [
+        { material: stucco, thickness: mm(22), function: "finish" },
+        { material: xps, thickness: inch(1.5), function: "insulation" },
+        { material: barrier, thickness: mm(1), function: "air_barrier" },
+        { material: "architecture.cmu_concrete", thickness: mm(194), function: "structure" },
+        { material: "architecture.gypsum_partition", thickness: mm(16), function: "finish" },
+      ],
+      provenance: CREDIT,
+    });
+    const roofSet = rendering.defineLayerSet(ctx, {
+      id: "project.cool_roof_polyiso", name: "Cool roof, 4 in. polyiso, concrete deck",
+      layers: [
+        { material: membrane, thickness: mm(1.5), function: "membrane" },
+        { material: polyiso, thickness: inch(4), function: "insulation" },
+        { material: "architecture.concrete_slab", thickness: mm(150), function: "structure" },
+      ],
+      provenance: CREDIT,
+    });
+
+    // 3. A sample pavilion with both assemblies on it.
+    const corners = [at(0, 0), at(12, 0), at(12, 8), at(0, 8)];
+    const walls = corners.map((from, i) => building.wall(ctx, { level, from, to: corners[(i + 1) % 4]!, height: m(3.6), thickness: mm(255) }));
+    const roof = building.roof(ctx, { level, form: "flat", points: corners, baseOffset: m(3.6), thickness: mm(250) });
+    rendering.setLayerSet(ctx, walls, wallSet);
+    rendering.setLayerSet(ctx, roof, roofSet);
+
+    // 4. R and U from the materials, and the declared targets.
+    const wall = building.assemblyThermal(ctx, wallSet);
+    const roofR = building.assemblyThermal(ctx, roofSet);
+    const ci = building.assemblyThermal(ctx, [{ materialId: xps, thickness: inch(1.5) }], { includeAirFilms: false });
+    if (ci.rImperial === null) {
+      throw new Error(`Cannot check continuous insulation until conductivity is supplied for ${ci.missingThermalMaterials.join(", ")}.`);
+    }
+    const cool = rendering.material(ctx, membrane);
+    const checks = {
+      wallContinuousInsulation: { rImperial: ci.rImperial, target: TARGETS.wallContinuousInsulationR, meets: ci.rImperial >= TARGETS.wallContinuousInsulationR },
+      roofSolarReflectance: { value: cool?.solarReflectance, target: TARGETS.roofSolarReflectance, meets: (cool?.solarReflectance ?? 0) >= TARGETS.roofSolarReflectance },
+      roofThermalEmittance: { value: cool?.thermalEmittance, target: TARGETS.roofThermalEmittance, meets: (cool?.thermalEmittance ?? 0) >= TARGETS.roofThermalEmittance },
+    };
+    if (!Object.values(checks).every((c) => c.meets)) throw new Error(`An assembly misses its declared target: ${JSON.stringify(checks)}`);
+
+    ctx.report("Assemblies", {
+      wall: { id: wallSet, rImperial: wall.rImperial, uValueImperial: wall.uValueImperial, missing: wall.missingThermalMaterials },
+      roof: { id: roofSet, rImperial: roofR.rImperial, uValueImperial: roofR.uValueImperial, missing: roofR.missingThermalMaterials },
+      checks,
+      note: "Targets are declared inputs for this example; verify each against the adopted energy code.",
+    });
+    ctx.report("Project materials", rendering.materials(ctx, { query: "project." }).map((x) => ({ id: x.id, name: x.name, k: x.thermalConductivityWPerMK })));
+
+    // 5. What "Save to my library" sends for the stucco: the definition, credit and licence, never this project.
+    ctx.report("Library entry", rendering.libraryEntry(ctx, stucco));
+
+    const rating = (r: number | null) => r === null ? "R-value unknown" : `R-${r}`;
+    ctx.label(`Project assemblies: stucco ci wall ${rating(wall.rImperial)}, cool roof ${rating(roofR.rImperial)}`);
+    ctx.note({ publicNote: "Saves five project materials and two project assemblies, and draws a sample pavilion that uses them." });
+  },
+});
+```
+
+</details>
+
+## rendering.libraryEntry
+
+The material library save body for one of the model's own materials: the definition, credit and licence, never the project. Writes nothing: a person saves it from the Material panel ("Save to my library", their own library across their projects). A `community` body is a proposal for the open library that a maintainer reviews: it needs an author and Apache-2.0.
+
+```ts
+libraryEntry(ctx: ScriptContext, id: string, opts?: RenderingLibraryEntryOptions): Readonly<Record<string, unknown>>
+```
+
+Topics: material library, save to library, promote material, share material, community library, public library, license, apache-2.0, credit, author
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const id = rendering.defineMaterial(ctx, { id: "project.terracotta_tile", name: "Terracotta clay tile", color: "#b5603a", pattern: "tile", tile: units.mm(300), thermalConductivityWPerMK: 1, provenance: { author: "Example designer", license: "Apache-2.0" } });
+    ctx.report("Personal library body", rendering.libraryEntry(ctx, id));
+    ctx.report("Community proposal", rendering.libraryEntry(ctx, id, { scope: "community" }));
+  },
+});
+```
+
+</details>
+
+## rendering.removeMaterial
+
+Deletes one of the model's own materials. Refused, naming what uses it, while an element, a type, a part body or a project layer set names it.
+
+```ts
+removeMaterial(ctx: ScriptContext, id: string): void
+```
+
+Topics: delete material, remove material, project material
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const id = rendering.defineMaterial(ctx, { id: "project.sample_paint", name: "Sample paint", color: "#5b7b6f" });
+    rendering.removeMaterial(ctx, id);
+    ctx.report("Removed", rendering.material(ctx, id) === null);
+  },
+});
+```
+
+</details>
+
+## rendering.removeLayerSet
+
+Deletes one of the model's own layer sets. Refused, naming what uses it, while an element or a type names it.
+
+```ts
+removeLayerSet(ctx: ScriptContext, id: string): void
+```
+
+Topics: delete layer set, remove assembly, project layer set
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const id = rendering.defineLayerSet(ctx, { id: "project.sample_wall", name: "Sample wall", layers: [{ material: "architecture.cmu_concrete", thickness: units.mm(194), function: "structure" }] });
+    rendering.removeLayerSet(ctx, id);
+    ctx.report("Left", rendering.layerSets(ctx, { query: "project." }).length);
   },
 });
 ```
@@ -273,13 +660,13 @@ export default defineScript({
 
 ## rendering.walkthroughPreset
 
-Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk.
+Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk. Optional walkProfile sets probe bands above the floor and a maximum step. Samples can miss thin obstacles.
 
 ```ts
 walkthroughPreset(ctx: ScriptContext, spec: RenderingWalkthroughPresetSpec): string
 ```
 
-Topics: rendering, walkthrough, game walk, first-person, camera, interior, realistic
+Topics: rendering, walkthrough, game walk, low body, walk profile, probe bands, step height, walkProfile, maxStep, first-person, camera, interior, realistic
 
 <details><summary>Example script</summary>
 
@@ -290,11 +677,13 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    const lv = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
-    building.room(ctx, { level: lv, number: "101", name: "Reception", outline: [{ x: units.m(0), y: units.m(0) }, { x: units.m(8), y: units.m(0) }, { x: units.m(8), y: units.m(6) }, { x: units.m(0), y: units.m(6) }] });
+    ctx.note({ publicNote: "Preview a low-body approach in an example room." });
+    const lv = building.level(ctx, { name: "Walk preview", elevation: units.m(0) });
+    const roomId = building.room(ctx, { level: lv, number: "101", name: "Reception", outline: [{ x: units.m(0), y: units.m(0) }, { x: units.m(8), y: units.m(0) }, { x: units.m(8), y: units.m(6) }, { x: units.m(0), y: units.m(6) }] });
     const viewId = rendering.walkthroughPreset(ctx, {
-      roomName: "Reception",
-      eyeHeight: units.m(1.68),
+      roomId,
+      eyeHeight: units.m(1.2),
+      walkProfile: { bands: [units.mm(50), units.mm(740)], maxStep: units.mm(13) },
       lookDirectionDeg: 35,
     });
     ctx.report("Walkthrough view", { viewId });
@@ -595,6 +984,72 @@ export default defineScript({
 
 </details>
 
+## rendering.renderStill
+
+Renders a final still on the server from the saved revision: path traced on the CPU (sun, sky, soft shadows, indirect light; glowing emissive materials draw bright and light the scene, so a dusk or night still shows its lights), saved as a PNG export row with `download_url` like a GLB. Name a saved 3D view, give eye and target, or pass `stillSpec`'s result; set time of day, preset and exposure. `timeOfDay` reads on `dayOfYear` (default the view's, else 172, June 21, when 18:00 is still daylight at most sites): for a winter dusk give both, such as `timeOfDay: 16.5, dayOfYear: 355`. Over a size, samples or time limit it is refused in words. A render still running after about 40 s answers `status: "pending"`: send the same call again to read the file. The trace runs at the server's lowest processor priority, so other runs on the server stay quick; when the server gives it less than half the processor time its threads ask (a busy or throttled machine), the file's warnings, and a render stopped at the time limit, say so. A host that renders on a render machine of its own refuses in words when that machine is busy or out of reach: nothing is saved; send the call again in a minute. Modeled parts are traced from their solids, as the 3D viewer draws them; if the server can't load its solid geometry engine, the file's warnings say so.
+
+```ts
+renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo
+```
+
+Topics: rendering, render, still, final render, presentation render, path tracing, pathtracer, path traced, photorealistic, image, png, picture, hero shot, time of day, sun, exposure, download, export image, dusk, night, emissive, glow, lights, pending
+
+Search phrases: render a still, final quality render, path traced still, presentation render, dusk render with lights, long render pending
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["view"] },
+  parameters: {},
+  run(ctx) {
+    const entry = rendering.realisticView(ctx, { name: "Entry at dusk", eye: [units.ft(-30), units.ft(-40), units.ft(6)], target: [units.ft(20), units.ft(10), units.ft(8)] });
+    const still = rendering.renderStill(ctx, { view: entry, width: 1280, height: 720, samples: 32, timeOfDay: 16.5, dayOfYear: 355, exposure: 0.3, fileName: "entry-dusk.png" });
+    ctx.report("Still", still);
+  },
+});
+```
+
+</details>
+
+## rendering.renderFlythrough
+
+Renders a camera path on the server as a ZIP of path-traced PNG frames (with `flythrough.json` and an ffmpeg line), saved as an export row with `download_url`. Glowing emissive materials light the frames as in a still. Frames, fps, size and samples are capped; over a cap it is refused in words. A render still running after about 40 s answers `status: "pending"`: send the same call again to read the file.
+
+```ts
+renderFlythrough(ctx: ScriptContext, spec: RenderFlythroughSpec): RenderJobInfo
+```
+
+Topics: rendering, render, flythrough, fly-through, animation, video, frames, image sequence, png sequence, zip, camera path, path tracing, download, mp4, webm
+
+Search phrases: render a flythrough, render camera path frames
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const path = rendering.cameraPath(ctx, {
+      name: "Approach",
+      keyframes: [
+        { timeSec: 0, eye: [units.ft(-80), units.ft(-60), units.ft(30)], target: [units.ft(20), units.ft(10), units.ft(8)] },
+        { timeSec: 4, eye: [units.ft(-20), units.ft(-50), units.ft(8)], target: [units.ft(20), units.ft(10), units.ft(8)] },
+      ],
+    });
+    const video = rendering.renderFlythrough(ctx, { path, width: 640, height: 360, samples: 4, fps: 12, timeOfDay: 10 });
+    ctx.report("Flythrough", video);
+  },
+});
+```
+
+</details>
+
 ## rendering.saveFlythrough
 
 Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target), travel and hold seconds, a caption per shot, full-frame title cards and a soundtrack address. It is stored on a 3D view that Render Export lists, previews and exports as WebM with captions burned in and the soundtrack mixed in. Returns the view id; the same id replaces it.
@@ -715,7 +1170,7 @@ export default defineScript({
 
 ## rendering.importSiteDemGrid
 
-Converts a WGS84 gridded DEM elevation raster into a native `civil.grading_surface` TIN anchored to `site.location`.
+Import a WGS84 DEM as a Civil grading surface. A complete demSource grid keeps every point, source resolution and sample spacing. Open-Elevation stays at 7 by 7. The opt-in Copernicus GLO-30 DSM targets 30 m with 7 to 61 samples per axis. Both are approximate and unsuitable for survey. Missing coverage withholds terrain. Use site-dem-grid for the offline C-001 comparison.
 
 ```ts
 importSiteDemGrid(ctx: ScriptContext, demGrid: DemElevationGrid, opts?: ImportSiteDemGridOptions): { readonly surfaceId: string; readonly pointCount: number }
@@ -723,18 +1178,44 @@ importSiteDemGrid(ctx: ScriptContext, demGrid: DemElevationGrid, opts?: ImportSi
 
 Topics: rendering, site, context, dem, terrain, elevation, tin, grading
 
+Search phrases: site elevation grid, live DEM, terrain grid spacing, import terrain, open elevation, sample existing ground, DEM resolution, ridge profile, SRTM terrain
+
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+// Run with npm run example -- site-dem-grid. This fixed, synthetic DEM
+// matches the sampling exercise on C-001. It never contacts a provider.
+import { defineScript, rendering } from "@permitzip/bim-script";
+
 export default defineScript({
   kind: "layout",
-  reads: {},
   parameters: {},
+  reads: { levels: true, kinds: ["site", "civil.grading_surface"] },
   run(ctx) {
-    const demGrid = { cols: 2, rows: 2, boundsWgs84: { south: 37.5404, west: -77.4364, north: 37.541, east: -77.4356 }, elevationsM: [0, 0.5, 0.2, 0.8] };
-    const res = rendering.importSiteDemGrid(ctx, demGrid, { origin: { latitudeDeg: 37.5407, longitudeDeg: -77.436 }, name: "Existing Ground (DEM)", role: "existing" });
-    ctx.report("DEM TIN points", res.pointCount);
+    const id = "dem-ridge-fixture";
+    ctx.label("Compare terrain spacing on a synthetic ridge");
+    if (ctx.model.find(id)) {
+      ctx.report("Existing example retained", id);
+      return;
+    }
+    ctx.note({ publicNote: "Add the synthetic C-001 ridge as a proposed example surface. No surveyed elevations are implied." });
+    const ridge = [40, 42, 45, 48, 51, 49, 50, 53, 76, 66, 54, 50, 47, 43, 40, 39, 38, 39, 40, 42, 43];
+    const grid = {
+      cols: 21, rows: 21,
+      boundsWgs84: { south: 42.99729955341574, west: -80.00367913219884, north: 43.00270044658426, east: -79.99632086780116 },
+      elevationsM: Array.from({ length: 21 }, (_, r) => ridge.map(z => z + (r - 10) / 10)).flat(),
+      demSource: { kind: "synthetic" as const, provider: "Synthetic ridge", resolutionM: 30, spacingM: 30 },
+    };
+    const surface = rendering.importSiteDemGrid(ctx, grid, {
+      id, origin: { latitudeDeg: 43, longitudeDeg: -80 }, name: "C-001 ridge example", role: "proposed",
+    });
+    const peakM = Math.max(...ridge);
+    const coarsePeakM = Math.max(...Array.from({ length: 7 }, (_, k) => {
+      const i = k * 20 / 6;
+      const left = ridge[Math.floor(i)]!;
+      return left + (ridge[Math.ceil(i)]! - left) * (i % 1);
+    }));
+    ctx.report("Centre profile", { ...surface, peakM, coarsePeakM, missedRiseM: peakM - coarsePeakM });
   },
 });
 ```
@@ -743,13 +1224,13 @@ export default defineScript({
 
 ## rendering.setSiteImageryGeoBounds
 
-Maps a georeferenced ortho/aerial image URI and WGS84 bounding box into `site.visualContext.imageryDrape`.
+Anchors a georeferenced aerial/ortho photo to the site (`site.visualContext.imageryDrape`): it drapes on the grading surface/terrain in 3D, draws under a floor plan's linework where `documents.setView(ctx, plan, { siteImagery: { opacityPct, halftone } })` switches it on, and prints on that plan's sheets with its credit line. Give a north-up image's `boundsWgs84`, or a grid-north-up image's `boundsProjected` in the site CRS (State Plane ftUS, UTM m; `projectedOrigin` when the model has no shared coordinates). The picture turns by `-trueNorthDeg`. `uri`: https:// (served with CORS), /-relative, or a data:image/png|jpeg URI up to 200 000 characters. Carry `attribution`, `provider`, `capturedOn`, `license`. Use public-domain imagery (USDA NAIP, USGS, county orthos); Google Maps/Earth imagery may not be copied in: a future `google.map_tiles` provider needs the firm's own Map Tiles API key and Google's terms (streamed, never stored). Worked example: `site-aerial-drape`.
 
 ```ts
 setSiteImageryGeoBounds(ctx: ScriptContext, spec: SiteImageryGeoBoundsSpec): SiteImageryDrape
 ```
 
-Topics: rendering, site, context, imagery, ortho, aerial, satellite, wgs84
+Topics: rendering, site, context, imagery, ortho, orthophoto, aerial, satellite, wgs84, naip, google maps, google earth, map tiles, photorealistic, drape, terrain, underlay, site plan, state plane, projected, survey, basemap
 
 <details><summary>Example script</summary>
 
@@ -757,10 +1238,12 @@ Topics: rendering, site, context, imagery, ortho, aerial, satellite, wgs84
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: {},
+  reads: { levels: true },
   parameters: {},
   run(ctx) {
-    rendering.setSiteImageryGeoBounds(ctx, { origin: { latitudeDeg: 37.5407, longitudeDeg: -77.436 }, uri: "https://example.com/site-ortho.jpg", boundsWgs84: { south: 37.539, west: -77.438, north: 37.542, east: -77.434 }, opacity: 0.9 });
+    rendering.setSiteImageryGeoBounds(ctx, { origin: { latitudeDeg: 37.5407, longitudeDeg: -77.436 }, uri: "https://example.com/site-ortho.jpg", boundsWgs84: { south: 37.539, west: -77.438, north: 37.542, east: -77.434 }, opacity: 0.9, attribution: "USDA NAIP 2023, public domain", provider: "usgs.naip", capturedOn: "2023-06", license: "public-domain" });
+    const plan = documents.planView(ctx, { level: "Site", name: "Site Plan - Aerial", scale: 240 });
+    documents.setView(ctx, plan, { siteImagery: { opacityPct: 55, halftone: true } });
   },
 });
 ```

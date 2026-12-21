@@ -7,6 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { Socket } from "node:net";
 import { join } from "node:path";
 import { SCRIPT_CHILD_FILE, childEnv, childNodeArgs, clampLimits, clipRunMessage, exitWords, type ChildLine, type ScriptRunnerLimits, type ScriptRunnerRequestFile } from "./protocol";
 
@@ -29,15 +30,25 @@ const HEAP_LIMIT = /Reached heap limit|JavaScript heap out of memory/;
 const STDERR_KEEP = 8 * 1024;
 
 export function superviseRun(run: ScriptRunnerRequestFile["run"], options: SuperviseOptions): Promise<SupervisedResult> {
+  return prepareRun(options, "discover" in run).run(run);
+}
+
+/** Start loading the kit now. No deadline or input until a caller claims this child. */
+export function prepareRun(options: SuperviseOptions, discovery = false) {
   const { limits } = options;
-  const started = performance.now();
+  let started = performance.now();
   const ms = () => Math.round(performance.now() - started);
   const args = childNodeArgs(limits, options.childFile);
+  if (discovery) args.push("--discovery");
   const env = childEnv();
   options.onSpawn?.(args, env);
-  return new Promise((resolve) => {
-    // The child must get an empty environment; the app program's ProcessEnv (Next) declares NODE_ENV required, which an empty one isn't.
-    const child = spawn(options.nodePath, args, { env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(options.nodePath, args, { env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"] });
+  // An idle standby must not keep a stdio host alive after its client disconnects.
+  child.unref();
+  for (const pipe of child.stdio) if (pipe instanceof Socket) pipe.unref();
+  let request: ScriptRunnerRequestFile["run"] | undefined;
+  let send: (() => void) | undefined;
+  const result = new Promise<SupervisedResult>((resolve) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stderr = "";
@@ -61,11 +72,15 @@ export function superviseRun(run: ScriptRunnerRequestFile["run"], options: Super
         return done({ ok: false, code: "runner_error", message: "the script process printed something that isn't a result", ms: ms() });
       }
       if ("ready" in msg) {
+        if (readySeen) return done({ ok: false, code: "runner_error", message: "Unexpected second ready signal", ms: ms() });
         readySeen = true;
         // The memory cap is only real if V8 took it; refuse to run rather than run uncapped.
         if (msg.heapLimitMb > limits.memoryMb + 64) return done({ ok: false, code: "runner_error", message: `heap limit ${Math.round(msg.heapLimitMb)} MB, over the ${limits.memoryMb} MB cap`, ms: ms() });
-        timer = setTimeout(() => done(HEAP_LIMIT.test(stderr) ? overMemory() : { ok: false, code: "cap_time", message: `stopped after ${limits.wallMs} ms`, ms: ms() }), limits.wallMs);
-        child.stdin.end(JSON.stringify(run));
+        send = () => {
+          timer = setTimeout(() => done(HEAP_LIMIT.test(stderr) ? overMemory() : { ok: false, code: "cap_time", message: `stopped after ${limits.wallMs} ms`, ms: ms() }), limits.wallMs);
+          child.stdin.end(JSON.stringify(request));
+        };
+        if (request) send();
         return;
       }
       if (!msg.ok) {
@@ -108,6 +123,18 @@ export function superviseRun(run: ScriptRunnerRequestFile["run"], options: Super
       done({ ok: false, code: "runner_error", message: exitWords(code, signal, stderr, readySeen), ms: ms() });
     });
   });
+  return {
+    run(job: ScriptRunnerRequestFile["run"]) {
+      if (request) throw new Error("This script process already has a request.");
+      started = performance.now();
+      child.ref();
+      for (const pipe of child.stdio) if (pipe instanceof Socket) pipe.ref();
+      request = job;
+      send?.();
+      return result;
+    },
+    dispose() { child.kill("SIGKILL"); },
+  };
 }
 
 function isRequestFile(value: unknown): value is ScriptRunnerRequestFile {

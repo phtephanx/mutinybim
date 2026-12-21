@@ -5,6 +5,8 @@ import type { Vec2 } from "../types";
 import { crossingsWith, curveLength, curveOf, dist, endsOf, intersect, paramOf, piecePoints, withEndMoved, type Curve } from "./detail-curves";
 import { EndIndex, type EndName } from "./detail-lines";
 import { upgradeForEdit, type MigrationStep } from "./drafting-migrations";
+import { derivedId } from "../derived-id";
+import { DETAIL_GROUP_MAX_LENGTH } from "../ids";
 
 /**
  * Modify tools for drafting, following BIM drafting-view conventions: pure
@@ -410,7 +412,7 @@ function planOffset(items: readonly DrawingItem[], op: Extract<ModifyOp, { op: "
     const it = legacy[0];
     const out = offsetPolyline(it, d, op.side);
     if (typeof out === "string") return { ok: false, reason: out };
-    const step: ModifyStep = copy ? { type: "add_drawing_item", itemId: `${idPrefix}-${it.id}`.slice(0, 200), shape: "polyline", points: out, ...styleOf(it), ...(it.closed !== undefined ? { closed: it.closed } : {}) } : { type: "update_drawing_item", itemId: it.id, points: out };
+    const step: ModifyStep = copy ? { type: "add_drawing_item", itemId: derivedId(`${idPrefix}-${it.id}`), shape: "polyline", points: out, ...styleOf(it), ...(it.closed !== undefined ? { closed: it.closed } : {}) } : { type: "update_drawing_item", itemId: it.id, points: out };
     return { ok: true, steps: [step], summary: `Offset the polyline by ${Math.round(d)}` };
   }
   const curves: Array<{ it: DrawingItem; c: Curve }> = [];
@@ -459,7 +461,7 @@ function planOffset(items: readonly DrawingItem[], op: Extract<ModifyOp, { op: "
     const points = it.shape === "circle" ? curvePoints(it, c) : t.t1 - t.t0 < T_EPS ? null : piecePoints(c, t.t0, t.t1);
     if (!points) return;
     const ccw = it.shape === "arc" ? { ccw: it.ccw !== false } : {};
-    steps.push(copy ? { type: "add_drawing_item", itemId: `${idPrefix}-${it.id}`.slice(0, 200), shape: it.shape, points, ...styleOf(it), ...ccw } : { type: "update_drawing_item", itemId: it.id, points, ...ccw });
+    steps.push(copy ? { type: "add_drawing_item", itemId: derivedId(`${idPrefix}-${it.id}`), shape: it.shape, points, ...styleOf(it), ...ccw } : { type: "update_drawing_item", itemId: it.id, points, ...ccw });
   });
   if (steps.length === 0) return { ok: false, reason: "At that distance the offset pieces vanish. Use a smaller distance." };
   const what = items.length === 1 ? `the ${items[0]?.shape ?? "line"}` : `${items.length} joined elements`;
@@ -512,7 +514,7 @@ function planFilletArc(items: readonly DrawingItem[], radius: number, idPrefix: 
     steps: [
       { type: "update_drawing_item", itemId: l1.id, points: keepOrder(l1, far1, t1) },
       { type: "update_drawing_item", itemId: l2.id, points: keepOrder(l2, far2, t2) },
-      { type: "add_drawing_item", itemId: `${idPrefix}-fillet`.slice(0, 200), shape: "arc", points: [center, t1, t2], ccw, ...styleOf(l1) },
+      { type: "add_drawing_item", itemId: derivedId(`${idPrefix}-fillet`), shape: "arc", points: [center, t1, t2], ccw, ...styleOf(l1) },
     ],
     summary: `Fillet the corner with a ${Math.round(radius)} radius arc`,
   };
@@ -536,7 +538,7 @@ function planChamfer(items: readonly DrawingItem[], op: Extract<ModifyOp, { op: 
     steps: [
       { type: "update_drawing_item", itemId: l1.id, points: keepOrder(l1, far1, p1) },
       { type: "update_drawing_item", itemId: l2.id, points: keepOrder(l2, far2, p2) },
-      { type: "add_drawing_item", itemId: `${idPrefix}-chamfer`.slice(0, 200), shape: "line", points: [p1, p2], ...styleOf(l1) },
+      { type: "add_drawing_item", itemId: derivedId(`${idPrefix}-chamfer`), shape: "line", points: [p1, p2], ...styleOf(l1) },
     ],
     summary: `Chamfer the corner ${Math.round(d1)}${d2 !== d1 ? ` by ${Math.round(d2)}` : ""}`,
   };
@@ -563,7 +565,7 @@ function planSplit(it: DrawingItem, c: Curve, op: Extract<ModifyOp, { op: "split
     ok: true,
     steps: [
       { type: "update_drawing_item", itemId: it.id, points: first.points },
-      { type: "add_drawing_item", itemId: `${idPrefix}-${it.id}`.slice(0, 200), shape: it.shape, points: second.points, ...styleOf(it), ...(it.detailGroup ? { detailGroup: it.detailGroup } : {}), ...(second.ccw !== undefined ? { ccw: second.ccw } : {}) },
+      { type: "add_drawing_item", itemId: derivedId(`${idPrefix}-${it.id}`), shape: it.shape, points: second.points, ...styleOf(it), ...(it.detailGroup ? { detailGroup: it.detailGroup } : {}), ...(second.ccw !== undefined ? { ccw: second.ccw } : {}) },
     ],
     summary,
   };
@@ -606,7 +608,7 @@ export function planModify(items: readonly DrawingItem[], operation: ModifyOp, i
       for (let k = 1; k < operation.count; k++) {
         const prefix = `${idPrefix}-${k}`;
         steps.push({ type: "copy_drawing_items", itemIds: items.map((i) => i.id), offset: mul(operation.delta, k), idPrefix: prefix });
-        if (operation.group) for (const it of items) steps.push({ type: "update_drawing_item", itemId: `${prefix}-${it.id}`.slice(0, 200), detailGroup: `${idPrefix}-g${k}`.slice(0, 120) });
+        if (operation.group) for (const it of items) steps.push({ type: "update_drawing_item", itemId: derivedId(`${prefix}-${it.id}`), detailGroup: derivedId(`${idPrefix}-g${k}`, DETAIL_GROUP_MAX_LENGTH) });
       }
       return { ok: true, steps, summary: `Array ${what} ${operation.count} times${operation.group ? ", each copy a group" : ""}` };
     }
@@ -643,7 +645,7 @@ export function planModify(items: readonly DrawingItem[], operation: ModifyOp, i
           const next = transformItem(it, t.f, t.turn, t.flips);
           const ccw = it.shape === "arc" && t.flips ? it.ccw === false : it.ccw;
           if (makesCopies) {
-            steps.push({ type: "add_drawing_item", itemId: `${idPrefix}-${k}-${it.id}`.slice(0, 200), shape: it.shape, points: next.points, ...(it.lineStyle ? { lineStyle: it.lineStyle } : {}), ...(ccw !== undefined ? { ccw } : {}), ...(it.closed !== undefined ? { closed: it.closed } : {}), ...(next.component ? { component: next.component } : {}), ...(it.fill ? { fill: it.fill } : {}), ...(it.batt ? { batt: it.batt } : {}), ...(it.category ? { category: it.category } : {}), ...(grouped ? { detailGroup: `${idPrefix}-g${k}`.slice(0, 120) } : it.detailGroup ? { detailGroup: it.detailGroup } : {}) });
+            steps.push({ type: "add_drawing_item", itemId: derivedId(`${idPrefix}-${k}-${it.id}`), shape: it.shape, points: next.points, ...(it.lineStyle ? { lineStyle: it.lineStyle } : {}), ...(ccw !== undefined ? { ccw } : {}), ...(it.closed !== undefined ? { closed: it.closed } : {}), ...(next.component ? { component: next.component } : {}), ...(it.fill ? { fill: it.fill } : {}), ...(it.batt ? { batt: it.batt } : {}), ...(it.category ? { category: it.category } : {}), ...(grouped ? { detailGroup: derivedId(`${idPrefix}-g${k}`, DETAIL_GROUP_MAX_LENGTH) } : it.detailGroup ? { detailGroup: it.detailGroup } : {}) });
           } else {
             changes.push({ before: it, points: next.points, ...(it.shape === "arc" && ccw !== undefined ? { ccw } : {}), ...(next.component ? { component: next.component } : {}) });
           }

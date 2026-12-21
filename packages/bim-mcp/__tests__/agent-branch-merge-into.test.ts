@@ -13,12 +13,14 @@ import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BranchRef } from "@permitzip/bim-kernel";
+import { AgentSession, agentActor } from "@permitzip/bim-sync";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
 import {
   CORE_TOOL_BUDGET,
   LOCAL_SCHEMAS,
   createBimToolServer,
+  parentLineMergedIntoMain,
   resolveMergeIntoTargets,
 } from "@permitzip/bim-mcp";
 import {
@@ -83,6 +85,26 @@ describe("resolveMergeIntoTargets (#1339)", () => {
   });
 });
 
+describe("parentLineMergedIntoMain (re-parent on merge)", () => {
+  const p = ref({ branchId: "p", modelId: "m~p", name: "Rooms" });
+  const c = ref({ branchId: "c", modelId: "m~c", name: "Rooms and ceilings", parentBranchId: "p" });
+  const d = ref({ branchId: "d", modelId: "m~d", name: "Ceiling heights", parentBranchId: "c" });
+
+  it("goes to Main for a branch of Main, and for one whose every parent already merged", () => {
+    expect(parentLineMergedIntoMain(p, [p])).toBe(true);
+    expect(parentLineMergedIntoMain(c, [{ ...p, state: "merged" }, c])).toBe(true);
+    expect(parentLineMergedIntoMain(d, [{ ...p, state: "merged" }, { ...c, state: "merged" }, d])).toBe(true);
+  });
+
+  it("stays on the parent while it is open, closed without merging, or not in the list", () => {
+    expect(parentLineMergedIntoMain(c, [p, c])).toBe(false);
+    expect(parentLineMergedIntoMain(c, [{ ...p, state: "closed" }, c])).toBe(false);
+    expect(parentLineMergedIntoMain(c, [c])).toBe(false);
+    // C merged into P, P still open: D goes to P, not Main.
+    expect(parentLineMergedIntoMain(d, [p, { ...c, state: "merged" }, d])).toBe(false);
+  });
+});
+
 describe("branch to branch through the core MCP tools (#1339)", () => {
   let models: LocalModelServer;
   let approve = true;
@@ -137,9 +159,11 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     const mainBefore = await models.head(model_id);
     const a = await apply(script('branches.create(ctx, { name: "Unified set" });'));
     const aId = (a.branch as { id: string }).id;
+    await apply(script('branches.checkout(ctx, { target: "Unified set" });'));
     await apply(level("lvl-shared", "Shared", 3000));
     const b = await apply(script('branches.create(ctx, { name: "Plumbing", from: "Unified set" });'));
     expect(b).toMatchObject({ status: "saved", branch_result: "started" });
+    await apply(script('branches.checkout(ctx, { target: "Plumbing" });'));
     const bId = (b.branch as { id: string }).id;
     const listed = await report('ctx.report("list", branches.list(ctx)); ctx.report("current", branches.current(ctx));');
     expect(listed.list).toContainEqual(expect.objectContaining({ id: bId, parentId: aId }));
@@ -165,6 +189,17 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     expect((preview.apply_with as { args: { changes: unknown } }).args.changes).toEqual({ creates: 1, edits: 0, deletes: 1 });
     expect((await models.head(`${model_id}~${aId}`))?.revision).toBe(aBefore?.revision);
 
+    // Closing a branch is a separate side effect. Show it both before and at approval.
+    const closing = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified set", closeSource: true });') } });
+    expect(closing.message).toContain('also close "Plumbing"');
+    approve = false;
+    try {
+      expect(await call("bim_apply_output", (closing.apply_with as { args: Body }).args)).toMatchObject({ status: "not_approved", nothing_changed: true });
+      expect(prompts.at(-1)).toContain("close the source branch");
+    } finally {
+      approve = true;
+    }
+
     // A decline lands nothing; approving lands one revision.
     const count = prompts.length;
     approve = false;
@@ -176,8 +211,27 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     expect(prompts[count]).toContain("into branch \"Unified set\"");
     expect(prompts[count]).toContain("1 new, 0 changed, 1 removed");
     expect((await models.head(`${model_id}~${aId}`))?.revision).toBe(aBefore?.revision);
+    const bBefore = await models.head(`${model_id}~${bId}`);
     const merged = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
     expect(merged).toMatchObject({ status: "saved", action: "merge_into", branch_result: "merged", merge_into: { status: "merged", revision: (aBefore?.revision ?? 0) + 1 } });
+    expect(merged.merge_into).toMatchObject({ source: { id: bId }, target: { id: aId } });
+    expect(merged.landed_on).toEqual({ model_id: `${model_id}~${aId}`, branch: { id: aId, name: "Unified set" } });
+
+    // A second client follows the receipt, while the first stays on its source.
+    const observer = await AgentSession.open({
+      url: models.url, token: "local", socketFactory: models.socketFactory,
+      actor: agentActor("reviewer", "read-back", "Independent reviewer"),
+      modelId: (merged.landed_on as { model_id: string }).model_id,
+    });
+    try {
+      expect(observer.revision()).toBe((aBefore?.revision ?? 0) + 1);
+      expect(observer.model().elements["lvl-plumb"]).toBeDefined();
+      expect(observer.model().elements["lvl-a"]).toBeDefined();
+    } finally {
+      observer.close();
+    }
+    expect((await report('ctx.report("source", branches.current(ctx));')).source).toMatchObject({ id: bId });
+    expect((await models.head(`${model_id}~${bId}`))?.revision).toBe(bBefore?.revision);
     const aAfter = await models.head(`${model_id}~${aId}`);
     expect(aAfter?.revision).toBe((aBefore?.revision ?? 0) + 1);
     expect(aAfter?.elements["lvl-plumb"]).toBeDefined();
@@ -194,16 +248,75 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
   it("reports a conflict with ids and fields, then settles it with resolutions", async () => {
     const a = await apply(script('branches.create(ctx, { name: "Unified 2" });'));
     const aId = (a.branch as { id: string }).id;
+    await apply(script('branches.checkout(ctx, { target: "Unified 2" });'));
     await apply(level("lvl-c", "Base", 3000));
     await apply(script('branches.create(ctx, { name: "Mech 2", from: "Unified 2" });'));
+    await apply(script('branches.checkout(ctx, { target: "Mech 2" });'));
     await apply(rename("lvl-c", "From mech"));
     await apply(rename("lvl-c", "From unified"), { branch: aId });
     const conflict = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified 2" });') } });
-    expect(conflict).toMatchObject({ status: "has_issues", merge_into: { status: "conflict", conflicts: [expect.objectContaining({ elementId: "lvl-c", fields: [expect.objectContaining({ path: "name", ours: "From unified", theirs: "From mech" })] })] } });
+    expect(conflict).toMatchObject({ status: "has_issues", merge_into: { status: "conflict", conflicts: [expect.objectContaining({ elementId: "lvl-c", elementKind: "level", elementName: "From mech", kind: "both_modified", fields: [{ path: "name", base: "Base", ours: "From unified", theirs: "From mech" }] })] } });
     expect(conflict.apply_with).toBeUndefined();
     const settled = await apply(script('branches.mergeInto(ctx, { target: "Unified 2", resolutions: [{ elementId: "lvl-c", field: "name", choose: "theirs" }] });'));
     expect(settled).toMatchObject({ status: "saved", branch_result: "merged" });
     expect((await models.head(`${model_id}~${aId}`))?.elements["lvl-c"]).toMatchObject({ name: "From mech" });
+  }, 240_000);
+
+  it("previews an element pinned on the target as locked_on_target (no apply offered); ours keeps it and the rest lands", async () => {
+    const all = "{ all: true }";
+    const a = await apply(script('branches.create(ctx, { name: "Unified 4" });'));
+    const aId = (a.branch as { id: string }).id;
+    await apply(script('branches.checkout(ctx, { target: "Unified 4" });'));
+    await apply(level("lvl-g4", "Ground 4", 0));
+    await apply(script('ctx.edit({ type: "create_element", kind: "wall", elementId: "wall-front-4", levelId: "lvl-g4", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } }, size: { thicknessMm: 150 } });', all));
+    await apply(script('branches.create(ctx, { name: "Facade 4", from: "Unified 4" });'));
+    await apply(script('branches.checkout(ctx, { target: "Facade 4" });'));
+    await apply(script('ctx.edit({ type: "set_element_thickness", elementIds: ["wall-front-4"], thicknessMm: 300 });', all));
+    await apply(level("lvl-canopy-4", "Canopy 4", 4200));
+    // The unified set pins the wall after the facade branch started (building.lock: existing conditions, "Pinned by script").
+    const pin = script('building.lock(ctx, "wall-front-4");', all).replace("{ defineScript, branches }", "{ defineScript, branches, building }");
+    await apply(pin, { branch: aId });
+    const aBefore = await models.head(`${model_id}~${aId}`);
+
+    const locked = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified 4" });') } });
+    expect(locked).toMatchObject({
+      status: "has_issues",
+      merge_into: { status: "conflict", creates: ["lvl-canopy-4"], edits: [], conflicts: [expect.objectContaining({ elementId: "wall-front-4", kind: "locked_on_target", lock: expect.objectContaining({ kind: "existing", reason: "Pinned by script" }) })] },
+      message: expect.stringContaining("building.unlock"),
+    });
+    expect(locked.apply_with).toBeUndefined();
+
+    const kept = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified 4", resolutions: [{ elementId: "wall-front-4", choose: "ours" }, { elementId: "wall-elsewhere", choose: "ours" }] });') } });
+    expect(kept).toMatchObject({
+      status: "previewed",
+      merge_into: { status: "preview", conflicts: [], resolutions: [expect.objectContaining({ elementId: "wall-front-4", outcome: "applied" }), expect.objectContaining({ elementId: "wall-elsewhere", outcome: "unmatched" })] },
+      message: expect.stringContaining("1 matched nothing in this merge (wall-elsewhere)"),
+    });
+    expect(await call("bim_apply_output", (kept.apply_with as { args: Body }).args)).toMatchObject({ status: "saved", branch_result: "merged" });
+    const aAfter = await models.head(`${model_id}~${aId}`);
+    expect(aAfter?.revision).toBe((aBefore?.revision ?? 0) + 1);
+    expect(aAfter?.elements["lvl-canopy-4"]).toBeDefined();
+    expect(aAfter?.elements["wall-front-4"]).toMatchObject({ thickness: 150, locked: { state: "existing" } });
+  }, 240_000);
+
+  it("a record removed on the target branch conflicts in words that name the target, never Main", async () => {
+    const a = await apply(script('branches.create(ctx, { name: "Unified 5" });'));
+    const aId = (a.branch as { id: string }).id;
+    await apply(script('branches.checkout(ctx, { target: "Unified 5" });'));
+    await apply(level("lvl-d", "Gone on unified", 3000));
+    await apply(script('branches.create(ctx, { name: "Mech 5", from: "Unified 5" });'));
+    await apply(script('branches.checkout(ctx, { target: "Mech 5" });'));
+    await apply(rename("lvl-d", "Kept by mech"));
+    await apply(script('ctx.edit({ type: "delete_elements", ids: ["lvl-d"], policy: "disconnect" });', "{ levels: true }"), { branch: aId });
+    const conflict = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified 5" });') } });
+    expect(conflict).toMatchObject({ status: "has_issues", merge_into: { status: "conflict", conflicts: [expect.objectContaining({ elementId: "lvl-d", kind: "deleted_on_main" })] } });
+    const words = (conflict.merge_into as { conflicts: { words: string }[] }).conflicts[0]!.words;
+    expect(words).toBe('Kept by mech was removed on "Unified 5" since the merge base, but "Mech 5" changed it. Resolve lvl-d with "ours" to leave it removed, "theirs" to bring back the copy on "Mech 5", or "custom", then preview the merge again.');
+    expect(conflict.apply_with).toBeUndefined();
+    // The advice works: "theirs" brings the level back on the target.
+    const settled = await apply(script('branches.mergeInto(ctx, { target: "Unified 5", resolutions: [{ elementId: "lvl-d", choose: "theirs" }] });'));
+    expect(settled).toMatchObject({ status: "saved", branch_result: "merged" });
+    expect((await models.head(`${model_id}~${aId}`))?.elements["lvl-d"]).toMatchObject({ name: "Kept by mech" });
   }, 240_000);
 
   it("refuses Main as a target in the kit, in a raw output, and leaves Main unchanged", async () => {
@@ -221,6 +334,7 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     const a = await apply(script('branches.create(ctx, { name: "Unified 3" });'));
     const aId = (a.branch as { id: string }).id;
     await apply(script('branches.create(ctx, { name: "Elec 3", from: "Unified 3" });'));
+    await apply(script('branches.checkout(ctx, { target: "Elec 3" });'));
     await apply(level("lvl-parent", "Parent level", 4000), { branch: aId });
     const rebased = await apply(script("branches.rebase(ctx);"));
     expect(rebased).toMatchObject({ status: "saved", branch_result: "rebased" });

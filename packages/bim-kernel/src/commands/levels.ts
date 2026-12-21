@@ -9,6 +9,7 @@ import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { tiedHeightMm, tiedToAny, topTieOf, withTiedHeight } from "../placement/top-tie";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { peerReads } from "../elements/feature";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /** How a refusal names an element: its kind and id (wall arch-wall-3). */
 const elementLabel = (el: BimElement): string => `${el.kind.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())} ${el.id}`;
@@ -44,7 +45,7 @@ const SAME_FLOOR_MM = 5;
 /** Changes smaller than this are not moves (a storey's elevation is rounded to its export's unit). */
 const MOVE_EPS_MM = 0.5;
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const nameSchema = z.string().trim().min(1).max(40);
 const elevationSchema = z.number().finite().min(-1_000_000).max(1_000_000);
 
@@ -266,7 +267,7 @@ function standsOn(el: BimElement, levelId: ElementId): boolean {
 }
 
 /** A copy of an element that named the level by `from`, naming it `to` instead; null when it doesn't name it. */
-function renamedOn(el: BimElement, from: string, to: string): BimElement | null {
+export function renameLevelReferences(el: BimElement, from: string, to: string): BimElement | null {
   let next: BimElement | null = null;
   if (el.partition && el.partition.level === from && el.partition !== GLOBAL_PARTITION) next = { ...el, partition: { ...el.partition, level: to } };
   if (el.kind === "view" && el.props) {
@@ -355,7 +356,7 @@ function applyLevelChanges(reader: TrackedReader, working: Record<string, BimEle
       for (const el of all) {
         if (el.id === c.level.id) continue;
         const current = working[el.id] ?? el;
-        const next = renamedOn(current, from, c.name);
+        const next = renameLevelReferences(current, from, c.name);
         if (!next) continue;
         reader.get(el.id);
         working[el.id] = next;

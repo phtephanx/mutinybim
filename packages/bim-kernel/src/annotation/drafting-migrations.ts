@@ -2,6 +2,7 @@ import type { DrawingItem } from "../documents";
 import { currentSchemaVersion, registerSchemaStep, schemaVersionOf } from "../schema-version/registry";
 import type { AnchorRef } from "./annotations";
 import { rectangleLines } from "./detail-lines";
+import { derivedId } from "../derived-id";
 
 /**
  * Versioned upgrades of stored drafting. Old documents keep loading and
@@ -55,7 +56,7 @@ export interface Upgrade {
 }
 
 /** The id of side `k` (0..3) of an upgraded rectangle. */
-export const rectSideId = (rectId: string, k: number) => `${rectId}~s${k}`.slice(0, 200);
+export const rectSideId = (rectId: string, k: number) => derivedId(`${rectId}~s${k}`);
 
 /**
  * Upgrade the named items (and only those) to the current schema. Returns a

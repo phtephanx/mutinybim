@@ -4,6 +4,7 @@ import { estimateTextWidthMm } from "../drawing/table-blocks";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { ModelState, Vec2 } from "../types";
+import { SHEET_IMAGE_MAX_URI_CHARS, readInlinePicture } from "../drawing/inline-picture";
 
 /**
  * Figures on a sheet: a live chart drawn from the model at every print, the
@@ -37,16 +38,37 @@ export const sheetFigureSchema = z.discriminatedUnion("kind", [
       kind: z.literal("image"),
       image: z
         .object({
-          /** Where the host keeps the picture: the host's workspace file id, a file path in standalone. */
-          fileId: z.string().trim().min(1).max(400),
+          /** Where the host keeps the picture: the host's workspace file id, a file path in standalone. Absent: the picture is `uri`. */
+          fileId: z.string().trim().min(1).max(400).optional(),
+          /**
+           * The picture kept in the model (`inline-picture.ts`): a `data:image/png;base64,…` or
+           * `data:image/jpeg;base64,…` URI of at most `SHEET_IMAGE_MAX_URI_CHARS`. A script places one
+           * this way; it prints with no workspace file. Give `fileId` or `uri`, not both.
+           */
+          uri: z.string().min(1).max(SHEET_IMAGE_MAX_URI_CHARS).optional(),
           /** What it is called, for the properties panel and a picture that can't be loaded. */
           name: z.string().trim().min(1).max(200),
           mime: z.enum(SHEET_IMAGE_MIMES),
         })
-        .strict(),
+        .strict()
+        .superRefine((image, ctx) => {
+          if ((image.fileId === undefined) === (image.uri === undefined)) {
+            ctx.addIssue({ code: "custom", message: "A picture needs its workspace file (fileId) or the picture itself (uri), not both." });
+            return;
+          }
+          if (image.uri === undefined) return;
+          const read = readInlinePicture(image.uri);
+          if ("problem" in read) ctx.addIssue({ code: "custom", path: ["uri"], message: read.problem });
+          else if (read.mime !== image.mime) ctx.addIssue({ code: "custom", path: ["mime"], message: `The picture is a ${read.mime === "image/png" ? "PNG" : "JPEG"}; set mime to ${read.mime}.` });
+        }),
     })
     .strict(),
 ]);
+
+/** Whether a figure keeps its picture in the model (gated behind `SHEET_INLINE_IMAGES_FEATURE`). */
+export function figureNeedsInlineImages(figure: SheetFigureSpec | undefined): boolean {
+  return figure?.kind === "image" && figure.image.uri !== undefined;
+}
 
 export type SheetFigureSpec = z.infer<typeof sheetFigureSchema>;
 
@@ -56,8 +78,23 @@ export interface SheetImage {
   readonly fileId: string;
   readonly name: string;
   readonly mime: (typeof SHEET_IMAGE_MIMES)[number];
+  /** Top-left of the picture's paper-axis bounding box. */
   readonly at: Vec2;
   readonly size: Vec2;
+  /**
+   * A picture the model points at directly (a site aerial: `https://`, `/...`
+   * or a `data:image/...` URI) instead of a host workspace file. Screens show
+   * it as is; print reads its bytes from the URI.
+   */
+  readonly uri?: string;
+  /** A turned picture's paper corners (top-left, top-right, bottom-left of the picture). Absent: it fills `at`/`size` square to the paper. */
+  readonly corners?: { readonly tl: Vec2; readonly tr: Vec2; readonly bl: Vec2 };
+  /** Paper-mm polygon the picture is cut to (a plan viewport's crop). Absent: not cut. */
+  readonly clip?: readonly Vec2[];
+  /** 0.1–1. Absent: 1. A screened picture over white paper prints lighter. */
+  readonly opacity?: number;
+  /** Print and show it in greys (a halftone site aerial). */
+  readonly grayscale?: boolean;
 }
 
 /** A figure's frame from its two points, top-left and size. */

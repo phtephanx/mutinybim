@@ -6,6 +6,7 @@
  * A merge is never a change order and never carries a cost: a part lands on
  * Main as ordinary revisions attributed to the person who pressed Merge.
  */
+import { boundedWords } from "../words";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelSettings } from "../types";
 
 /** Synthetic element id representing `ModelState.settings` in merge parts, conflicts, and resolutions. */
@@ -13,6 +14,14 @@ export const MODEL_SETTINGS_MERGE_ID: ElementId = asElementId("__model_settings_
 
 /** Discipline key for governed `ModelState.settings` changes (routed to the project lead). */
 export const MODEL_SETTINGS_DISCIPLINE = "model_settings";
+
+/** Longest conflict words: the merge contracts store them under this. */
+export const MERGE_CONFLICT_WORDS_MAX = 1000;
+
+/** A conflict whose words fit `MERGE_CONFLICT_WORDS_MAX` (cut at a space, never mid-id). */
+export function boundedConflict<C extends { readonly words: string }>(conflict: C): C {
+  return conflict.words.length <= MERGE_CONFLICT_WORDS_MAX ? conflict : { ...conflict, words: boundedWords(conflict.words, MERGE_CONFLICT_WORDS_MAX) };
+}
 
 /** One discipline's share of a merge, and the responsibilities that approve it. */
 export interface MergePart {
@@ -31,17 +40,44 @@ export interface MergeFieldConflict {
   readonly theirs: unknown;
 }
 
-export type MergeConflictKind = "both_modified" | "deleted_on_main" | "deleted_on_branch" | "both_added" | "connection" | "duplicate_document";
+export type MergeConflictKind = "both_modified" | "deleted_on_main" | "deleted_on_branch" | "both_added" | "connection" | "duplicate_document" | "locked_on_target";
+
+/**
+ * What holds an element a merge would change on the receiving side, so the
+ * landing would be refused. `kind` is the element's own lock state
+ * (`existing` conditions, `issued` work, or a newer state kept as stored), or
+ * an organization lock: the element is in the locked elements (`element`), in
+ * a locked group (`group`) or in a locked category (`category`).
+ */
+export interface MergeTargetLock {
+  readonly kind: "existing" | "issued" | "element" | "group" | "category" | (string & {});
+  /** Why it was locked, in the words of whoever locked it ("Pinned by user"). */
+  readonly reason?: string;
+  /** Who locked it (the actor id), when the lock records it. */
+  readonly by?: string;
+  /** When, ISO 8601, when the lock records it. */
+  readonly at?: string;
+  /** The locked group's name or category's label. */
+  readonly name?: string;
+}
 
 /** An element both sides changed differently, with both plain words and structured field-level details for agents & UIs. */
 export interface MergeConflict {
   readonly elementId: ElementId;
+  /** The element's record kind (`"wall"`, `"level"`, `"view"`), when the merge read its record. */
+  readonly elementKind?: string;
+  /** The element's mark, name or label, when it has one. */
+  readonly elementName?: string;
   readonly words: string;
   readonly kind?: MergeConflictKind;
   /** Structured per-field differences when both sides modified or added the element. */
   readonly fields?: readonly MergeFieldConflict[];
   /** On `duplicate_document` conflicts, the existing Main element id that this branch element duplicates or overlaps. */
   readonly duplicateOfElementId?: ElementId;
+  /** On a removal that would leave records pointing at nothing (#1402): the records that still use it, or the removed records a carried record uses. */
+  readonly dependentIds?: readonly ElementId[];
+  /** The receiving side's lock on this element (`locked_on_target`, or a conflict whose element is also locked there): the landing would be refused. */
+  readonly lock?: MergeTargetLock;
 }
 
 /** One explicit resolution supplied by a person or AI agent to settle a merge conflict. */
@@ -52,6 +88,21 @@ export interface MergeResolution {
   readonly choose: "ours" | "theirs" | "custom";
   /** Required when `choose === "custom"`. */
   readonly value?: unknown;
+}
+
+/**
+ * What became of one supplied resolution. `applied`: it settled a conflict,
+ * or (`ours` on the whole element) kept the receiving side's copy of an
+ * element the merge would otherwise change. `not_applied`: it names an
+ * element this merge changes, but it changed nothing (`words` says why).
+ * `unmatched`: nothing in this merge has that id.
+ */
+export interface MergeResolutionOutcome {
+  readonly elementId: ElementId;
+  readonly field?: string;
+  readonly choose: MergeResolution["choose"];
+  readonly outcome: "applied" | "not_applied" | "unmatched";
+  readonly words: string;
 }
 
 export interface MergeProposal {
@@ -65,6 +116,20 @@ export interface MergeProposal {
 
 /** An element at one revision: the record, `null` when it doesn't exist there. */
 export type ElementAt = (id: ElementId) => BimElement | null;
+
+/**
+ * How a merge's conflict words name its two sides. Absent: a merge into Main,
+ * whose words say "Main" and "this branch" and end in "propose again". A
+ * branch-to-branch merge names both branches and settles a conflict with
+ * resolutions (`ours` = receiving, `theirs` = incoming, or `custom`), then a
+ * fresh preview.
+ */
+export interface MergeSideNames {
+  /** The receiving side ("ours") as people name it, e.g. `"Unified set"`. */
+  readonly receiving: string;
+  /** The incoming side ("theirs") as people name it, e.g. `"Option B"`. */
+  readonly incoming: string;
+}
 
 /** Connections a side made and cut since the base revision. */
 export interface ConnectionChanges {

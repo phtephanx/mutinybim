@@ -1,3 +1,4 @@
+import { round } from "./geometry";
 import { GLOBAL_LEVEL, hasPartitionLevel, partitionMembers } from "./partition";
 import { elementValues } from "./store";
 import type { Level, ModelState } from "./types";
@@ -160,4 +161,16 @@ export function viewModelLevel(model: LevelSource, level: string | undefined, el
  */
 export function viewFloorMm(model: LevelSource, level: string | undefined, elevationMm?: number): number | null {
   return viewModelLevel(model, level, elevationMm)?.elevationMm ?? elevationMm ?? null;
+}
+
+/** A level-relative point after changing its reference level, shared by edits and script readback. */
+export function positionOnNewLevel(
+  from: Pick<Level, "elevationMm">,
+  to: Pick<Level, "elevationMm">,
+  oldOffsetMm: number,
+  keep: "offset" | "elevation",
+): { readonly offsetMm: number; readonly elevationMm: number; readonly dz: number } {
+  const oldElevation = from.elevationMm + oldOffsetMm;
+  const offsetMm = keep === "offset" ? oldOffsetMm : round(oldElevation - to.elevationMm);
+  return { offsetMm, elevationMm: round(to.elevationMm + offsetMm), dz: round(to.elevationMm + offsetMm - oldElevation) };
 }

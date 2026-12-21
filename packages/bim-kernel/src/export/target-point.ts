@@ -150,26 +150,35 @@ export function exportTo(target: string, input: ExportTargetInput): ExportedArti
     // registered writer sees the model, including writers added by other packs.
     const model = modelForFileWriter(input.model);
     const out = def.write(model === input.model ? input : { ...input, model });
-    return {
-      bytes: out.bytes,
-      row: {
-        target: def.id,
-        targetLabel: def.label,
-        modelId: input.model.modelId,
-        revision: input.model.revision,
-        scope: input.scope,
-        fileName: out.fileName,
-        mediaType: def.mediaType,
-        byteLength: out.bytes.byteLength,
-        digest: payloadDigest(out.bytes),
-        timeStamp: input.timeStamp,
-        summary: out.summary,
-        warnings: out.warnings,
-        counts: out.counts ?? {},
-        ...(out.meshManifest ? { meshManifest: out.meshManifest } : {}),
-      },
-    };
+    return describeExport(def, input, out);
   });
+}
+
+/** Give a host-rendered file the same provenance and payload digest as synchronous export targets. */
+export function describeExport(
+  def: Pick<ExportTargetDef, "id" | "label" | "mediaType">,
+  input: ExportTargetInput,
+  out: ExportTargetOutput,
+): ExportedArtifact {
+  return {
+    bytes: out.bytes,
+    row: {
+      target: def.id,
+      targetLabel: def.label,
+      modelId: input.model.modelId,
+      revision: input.model.revision,
+      scope: input.scope,
+      fileName: out.fileName,
+      mediaType: def.mediaType,
+      byteLength: out.bytes.byteLength,
+      digest: payloadDigest(out.bytes),
+      timeStamp: input.timeStamp,
+      summary: out.summary,
+      warnings: out.warnings,
+      counts: out.counts ?? {},
+      ...(out.meshManifest ? { meshManifest: out.meshManifest } : {}),
+    },
+  };
 }
 
 /** Conformance: a writer gives the same bytes twice for one input. The problem in words, or null. */

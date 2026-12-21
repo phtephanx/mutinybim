@@ -78,6 +78,7 @@ describe("civil pack contract", () => {
       "civil.esc_perimeter_control_missing",
       "civil.landscape_compliance",
       "civil.swept_path_conflict",
+      "civil.swept_path_terrain",
     ]);
     expect(inside.calcs).toEqual([
       "civil.rational_runoff",
@@ -137,8 +138,10 @@ describe("civil pack contract", () => {
     // can add a class without changing the Civil contract.
     const classIds = set.packItems(CLASS_POINT).map((c) => c.id);
     const classesIn = (namespace: string) => classIds.filter((id) => id.startsWith(namespace + "."));
+    expect(classesIn("civil")).toEqual(expect.arrayContaining(["civil.water_body", "civil.basin_base", "civil.site_surface"]));
     expect(classesIn("arch")).toContain("arch.rafter_insulation");
     expect(classesIn("struct")).toEqual(expect.arrayContaining(["struct.beam_precast", "struct.column_precast"]));
+    expect(classesIn("struct")).toEqual(expect.arrayContaining(["struct.pile", "struct.pile_cap"]));
     expect(classesIn("electrical").sort()).toEqual([
       "electrical.lighting_control", "electrical.receptacle", "electrical.transformer",
     ]);
@@ -146,7 +149,7 @@ describe("civil pack contract", () => {
       { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 3 },
       { packId: "architecture", packName: "Architecture", version: "1.0.0", count: classesIn("arch").length },
       { packId: "struct", packName: "Structural", version: "0.1.0", count: classesIn("struct").length },
-      { packId: "civil", packName: "Civil", version: "0.1.0", count: 45 },
+      { packId: "civil", packName: "Civil", version: "0.1.0", count: 48 },
     ]);
   });
 

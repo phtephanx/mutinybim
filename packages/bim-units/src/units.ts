@@ -25,6 +25,7 @@ const LENGTH = dim({ L: 1 });
 const AREA = dim({ L: 2 });
 const VOLUME = dim({ L: 3 });
 const SECOND_MOMENT = dim({ L: 4 });
+const WARPING = dim({ L: 6 });
 const MASS = dim({ M: 1 });
 const TIME = dim({ T: 1 });
 const ANGLE = dim({ A: 1 });
@@ -125,6 +126,9 @@ const LIST: readonly UnitDefinition[] = [
   unit("mm4", "Millimetres to the fourth", SECOND_MOMENT, 1e-12, "mm⁴", { ucum: "mm4", aliases: ["mm^4", "mm⁴"] }),
   unit("cm4", "Centimetres to the fourth", SECOND_MOMENT, 1e-8, "cm⁴", { ucum: "cm4", aliases: ["cm^4", "cm⁴"] }),
   unit("in4", "Inches to the fourth", SECOND_MOMENT, IN ** 4, "in⁴", { ucum: "[in_i]4", aliases: ["in^4", "in⁴"] }),
+  unit("mm6", "Millimetres to the sixth", WARPING, 1e-18, "mm⁶", { ucum: "mm6", aliases: ["mm^6", "mm⁶"] }),
+  unit("cm6", "Centimetres to the sixth", WARPING, 1e-12, "cm⁶", { ucum: "cm6", aliases: ["cm^6", "cm⁶"] }),
+  unit("in6", "Inches to the sixth", WARPING, IN ** 6, "in⁶", { ucum: "[in_i]6", aliases: ["in^6", "in⁶"] }),
 
   unit("kg", "Kilograms", MASS, 1, "kg", { ucum: "kg", ifc: ["MASSUNIT", "KILO GRAM"] }),
   unit("g", "Grams", MASS, 1e-3, "g", { ucum: "g", ifc: ["MASSUNIT", "GRAM"] }),

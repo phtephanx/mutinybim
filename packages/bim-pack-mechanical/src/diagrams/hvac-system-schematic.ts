@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  appendDiagramTitleAndNotes,
   composePartSchematic,
   elementsOfKind,
   oneLineItemsExtent,
@@ -1361,17 +1362,8 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
     }
   }
 
-  if (hints.title) {
-    const baseExtent = oneLineItemsExtent(items);
-    items.push({
-      shape: "text",
-      at: pt(baseExtent.min.x, baseExtent.max.y + 10),
-      widthMm: Math.max(60, baseExtent.max.x - baseExtent.min.x),
-      lines: [{ text: hints.title.toUpperCase(), bold: true }],
-      nodeId: "title",
-      role: "note",
-    });
-  }
+  // The title prints where every diagram's does (the kernel's shared block).
+  if (hints.title) appendDiagramTitleAndNotes(items, { title: hints.title, titleMinWidthMm: 60 });
 
   return {
     items,

@@ -12,7 +12,7 @@
  * Fails on the old code by the count: it re-put every element of the model
  * on any level edit (`reput` equals the model's element count there).
  */
-import { asElementId, type BimElement } from "@permitzip/bim-kernel";
+import { asElementId, withUpgradePolicy, type BimElement } from "@permitzip/bim-kernel";
 import { IndexState } from "../src/index-state";
 import { FT, IN, Model, SUPPLY } from "./fixtures";
 
@@ -100,5 +100,22 @@ describe("c5s lint index: level edits", () => {
     const reput = new Set(put.mock.calls.map(([el]) => el.id));
     expect([...reput].sort()).toEqual(["lvl-roof", "rtu-roof", "slab-b"]);
     expect(state.body("rtu-roof")?.box.min.z).toBeGreaterThan(25 * FT);
+  });
+
+  it("a level move carries the beams and columns on it", () => {
+    const m = new Model();
+    withUpgradePolicy(() => true, () => {
+      m.ok({ type: "create_element", elementId: "b", kind: "beam", levelId: "lvl-roof", size: { widthMm: 200, depthMm: 400 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 20 * FT, y: 0 } } });
+      m.ok({ type: "create_element", elementId: "c", kind: "column", levelId: "lvl-roof", size: { widthMm: 200, depthMm: 200, heightMm: 2000 }, placement: { kind: "point", position: { x: 10 * FT, y: 0 } } });
+    });
+    const state = new IndexState(m.head.elements);
+    state.buildAll();
+    const changed = m.ok({ type: "update_level", levelId: "lvl-roof", elevationMm: 26 * FT });
+    state.apply(m.head.elements, changed);
+    const fresh = new IndexState(m.head.elements);
+    fresh.buildAll();
+    expect(snapshot(state, ["b", "c"])).toEqual(snapshot(fresh, ["b", "c"]));
+    expect(state.body("b")?.box.max.z).toBeCloseTo(26 * FT, 6);
+    expect(state.body("c")?.box.min.z).toBeCloseTo(26 * FT, 6);
   });
 });

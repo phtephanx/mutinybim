@@ -104,12 +104,20 @@ describe("reads: editing the hardware set re-checks its doors per edit", () => {
           const res = executeCommand(m, commandSchema.parse(raw));
           if (!res.ok) throw new Error(res.error.message);
           const after = { ...res.model, revision: (m.revision + 1) as Revision };
-          return { after, block: lintEdit(engine, { before: m, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } }) };
+          const block = lintEdit(engine, {
+            before: m, after,
+            changedIds: [...res.changedIds, ...res.removedIds].map(String),
+            options: { config: DEFAULT_LINT_CONFIG },
+            // This test checks invalidation on both edits. The lint budget suite checks timing.
+            budgetMs: Number.POSITIVE_INFINITY,
+          });
+          return { after, block };
         };
         const a = step(before, saveSet("HW-1", { closingDevice: "none" }, "HW-1"));
         expect(a.block.status).toBe("ok");
         expect(a.block.new.map((f) => f.rule)).toContain(R.closer);
         const b = step(a.after, saveSet("HW-1", {}, "HW-1"));
+        expect(b.block.status).toBe("ok");
         expect(b.block.resolved.some((id) => id.startsWith(R.closer))).toBe(true);
       }),
     );

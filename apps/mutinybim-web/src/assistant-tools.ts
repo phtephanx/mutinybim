@@ -31,6 +31,7 @@
  *   a change asks the person here first, exactly as for their own models.
  *   Other families don't reach linked models.
  */
+import { scriptPlans, type HostedPlans } from "./ifc-plan-backgrounds";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -41,24 +42,29 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitResultSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { canonicalJson, parseBranchModelId, type Command } from "@permitzip/bim-kernel";
-import { approvalIoFromRequest, createActiveBranchStore, createBimToolServer, exportScriptRequests, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, renderScriptRequests, sessionBranchActions, type ApprovalDecision, type ApprovalGate, type CoreSchemas, type BimToolHost, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
+import { approvalIoFromRequest, branchRuleApplies, createActiveBranchStore, createApplyLedger, createBimToolServer, exportScriptRequests, familySlug, listSessionBranches, LOCAL_SCHEMAS, MERGE_REVIEWS_UNAVAILABLE_MESSAGE, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, renderScriptRequests, sessionBranchActions, type ApprovalDecision, type BranchActions, type BranchProposalInfo, type ApprovalGate, type ApprovalIo, type CoreSchemas, type BimToolHost, type PinnedSheetAccess, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper, type PresentationRenderer } from "@permitzip/bim-mcp";
 import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
 import { localDrawingSetToolsHost } from "@permitzip/bim-mcp-packs/drawings/local";
+import { scriptPullRequestSchema, type MergeProposalChecks } from "@permitzip/bim-script";
+import type { ModelStore } from "./models";
 import type { AgentEditResult, AgentSocketFactory } from "@permitzip/bim-sync";
 import { agentActorId } from "@permitzip/bim-sync";
 import { requestedPlanReview, type RequestedPlanReview } from "./approval-feedback";
 import { buildScriptApprovalPlan } from "./approval-plan";
-import { APPROVAL_WAIT_MS, type ApprovalBook, type LandingOutcome, type PendingApproval } from "./assistant-approvals";
+import { APPROVAL_KEEP_MS, APPROVAL_WAIT_MS, type ApprovalBook, type LandingOutcome, type PendingApproval } from "./assistant-approvals";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
 import { permitsTool } from "./cli-grant";
 import { bearerChallenge, exchangeToken, protectedResourceMetadata, authorizationServerMetadata, registerClient, toolPathOf, verifyAccessToken, type AssistantGrant, type AssistantAuthOptions } from "./assistant-auth";
 import type { AssistantSessionRow, Db, ModelAccess, ModelRow, UserRow } from "./db";
 import { isLinkedAlias, linkedRefusal, type LinkedHosts } from "./linked-hosts";
+import { isBearerExport, modelExportKind } from "./model-files";
 import type { SaveModelExportInput, SavedModelExport } from "./model-file-store";
 import type { HostedScripts } from "./script-sandbox";
+import { placementScript, placementHelp, type PlacementHost } from "./ifc-placement-script";
 import { digest } from "./secrets";
+import { MergeRefusal, stale } from "./hosted-pull-access";
 
 /** What a model connection can do to the side that opened it. */
 export interface ModelEndpoint {
@@ -82,24 +88,35 @@ export interface AssistantToolsOptions {
   readonly approvals: ApprovalBook;
   readonly landNotePublication?: (item: PendingApproval, person: UserRow) => Promise<LandingOutcome | null>;
   readonly attach: AttachModel;
+  readonly mergesFor?: ModelStore["mergesFor"];
   /** Retain work that may outlive the HTTP response until app shutdown drains it. */
   readonly track?: (work: Promise<unknown>) => void;
   /** Does the verified person hold edit rights on this exact copy? Null when they cannot read it. */
-  readonly canEditCopy?: (personId: string, modelId: string, base: ModelAccess) => Promise<{ readonly canWrite: boolean; readonly role: string; readonly name: string } | null>;
+  readonly canEditCopy?: (personId: string, modelId: string, base: ModelAccess) => Promise<{ readonly canWrite: boolean; readonly role: string; readonly name: string; readonly openProposalLine?: boolean } | null>;
   readonly keepCopyExportBasis?: (modelId: string, revision: number) => Promise<boolean>;
   readonly modelHead?: (modelId: string) => Promise<import("@permitzip/bim-kernel").ModelState | null>;
   /** Can this copy use the shared file destination? */
   readonly canPublishFilesFrom?: (modelId: string) => Promise<boolean>;
   /** Where scripts run (the sealed box on the hosted server). */
   readonly scripts: HostedScripts;
+  readonly ifcPlans?: HostedPlans;
+  readonly ifcRegistrationEmpty?: (modelId: string) => Promise<boolean>;
+  readonly ifcPlacement?: PlacementHost;
+  readonly ifcSurfaces?: ReturnType<typeof import("./ifc-surfaces").hostedSurfaces>;
   /** How long a tool call waits for an answer on the approvals page before leaving it there (default 50 s). */
   readonly approvalWaitMs?: number;
+  /** How long bim_apply_output works before it answers pending (default from bim-mcp, under an assistant's 60 s). */
+  readonly applyAnswerMs?: number;
   /** Models on linked hosts (absent: none). */
   readonly linked?: LinkedHosts;
   /** Where a person's printed and issued sets go (absent: plain files under their folder, listed nowhere). */
   readonly setFiles?: (personId: string) => DrawingSetFilesFor;
   /** Stores 3D/BIM script exports in the model's Files list and returns their authenticated download links. */
   readonly saveExport?: (input: SaveModelExportInput) => Promise<SavedModelExport>;
+  /** Advertise the bearer header only when the file routes accept it. */
+  readonly bearerExportDownloads?: boolean;
+  /** Who makes presentation renders (the render machine's client); absent: a render job on this machine. */
+  readonly renderer?: PresentationRenderer;
   /** Optional host-side executor for `ctx.analyze` / `thermal.runEnergyPlus` script requests. */
   readonly runAnalyses?: ScriptAnalysisRunner;
   /** Client IP lookup (uses Fly-Client-IP behind a trusted proxy). */
@@ -142,6 +159,8 @@ function resultText(result: { content?: readonly { type: string; text?: string }
 }
 
 const BODY_LIMIT = 4 * 1024 * 1024;
+/** Shown beside an eligible export's `download_url`: the file route takes this server's own bearer token. */
+const DOWNLOAD_AUTH = "Send this tool server's Authorization: Bearer header only to its own origin.";
 /** Sessions kept open in memory per person; older ones close and come back from the database when used. */
 const SESSIONS_PER_PERSON = 10;
 const SESSION_IDLE_MS = 60 * 60_000;
@@ -172,8 +191,14 @@ function hostedExportDestinationIssue(modelId: string | undefined): string | und
   if (modelId.includes("~") && !parseBranchModelId(modelId)) return "Give the exact copy to receive these hosted files.";
   return undefined;
 }
+const COPY_LINKS_UNVERIFIED = "Linked models are read on Main or on an open proposal you can edit, with every copy up to Main an open proposal. Linked clashes on this copy are unverified.";
 const NOT_YOURS = "That model isn't in your account or shared with you. It may have been deleted, or its owner stopped sharing it.";
 const viewOnlyWords = (name: string) => `You can only view “${name}”: its owner shared it with you as view-only, so nothing was changed. Ask the owner for edit access.`;
+
+/** Checks the editor's store saved with a proposal, in the shape scripts read on `branch.proposal.checks`. */
+function isMergeChecks(checks: unknown): checks is MergeProposalChecks {
+  return typeof checks === "object" && checks !== null && "version" in checks && "checks" in checks && "words" in checks;
+}
 
 function baseModelOf(modelId: string): string {
   return parseBranchModelId(modelId)?.baseModelId ?? modelId;
@@ -234,6 +259,33 @@ function commandDetails(command: Command): string[] {
 
 /** Requests the person approved on the approvals page while the tool call now running waited; settled when that call ends. */
 const approvedInCall = new AsyncLocalStorage<Set<string>>();
+
+/** Calls that answered pending, by their request: how to settle what they approved once the apply ends. */
+const settleWhenEnded = new WeakMap<object, (result: unknown) => Promise<void>>();
+/** An apply that ended before its call's pending answer was handed back. */
+const endedFirst = new WeakMap<object, unknown>();
+
+async function settleApply(extra: unknown, result: unknown): Promise<void> {
+  if (typeof extra !== "object" || extra === null) return;
+  const settleIt = settleWhenEnded.get(extra);
+  settleWhenEnded.delete(extra);
+  if (settleIt) await settleIt(result);
+  else endedFirst.set(extra, result);
+}
+
+function isPendingAnswer(result: unknown): boolean {
+  if (typeof result !== "object" || result === null) return false;
+  const first = (result as { readonly content?: readonly { type: string; text?: string }[] }).content?.[0];
+  if (first?.type !== "text" || !first.text?.trimStart().startsWith("{")) return false;
+  try {
+    // Losing access hides the link, but the original request still needs to
+    // settle against the actual outcome, not the refusal to show its status.
+    const body = JSON.parse(first.text) as { status?: unknown; apply_pending?: unknown };
+    return body.status === "pending" || (body.status === "refused" && body.apply_pending === true);
+  } catch {
+    return false;
+  }
+}
 
 const NOT_APPLIED_STATUSES = new Set(["refused", "conflict", "not_approved", "stale_preview", "has_issues", "stopped", "not_saved_yet"]);
 
@@ -372,6 +424,12 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   const origin = auth.origin;
   const allowedHost = new URL(origin).host;
   const sessions = new Map<string, Session>();
+  // A reconnect creates a fresh MCP server and run id, even when the grant
+  // is unchanged. Keep only pending work and its bounded receipts here.
+  const pendingApplies = createApplyLedger({
+    ...(options.applyAnswerMs !== undefined ? { answerMs: options.applyAnswerMs } : {}),
+    ended: settleApply,
+  });
   const prepareSession = keyedQueue();
   /** One forwarded script run (or landing) at a time per person, like their runs here. */
   const inTurn = keyedQueue();
@@ -471,15 +529,17 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
    * otherwise the approvals page (shown by the assistant as a link when it
    * can open links), waiting a little under a minute.
    */
-  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly plan?: RequestedPlanReview; readonly includeDetailsInPrompt?: boolean; readonly browserOnly?: boolean }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
+  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly plan?: RequestedPlanReview; readonly includeDetailsInPrompt?: boolean; readonly browserOnly?: boolean; readonly waiting?: ApprovalIo["waiting"]; readonly answeredPending?: ApprovalIo["answeredPending"] }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
     const extra = asExtra(extraValue);
     const elicitation = server.server.getClientCapabilities()?.elicitation;
     const canForm = Boolean(elicitation) && (Boolean(elicitation?.form) || !elicitation?.url);
-    if (canForm && !spec.plan && !spec.browserOnly) {
+    const askInBox = canForm && !spec.plan && !spec.browserOnly;
+    const boxQuestion = () => [`MutinyBIM: ${clientName} wants to make this change in “${spec.modelName}”: ${spec.summary}.`, ...(spec.includeDetailsInPrompt ? spec.details : (spec.elicitationDetails ?? [])), "Approve?"].join("\n");
+    // A call that can answer pending (bim_apply_output) gets the approvals link at once and asks in the box beside it.
+    if (askInBox && !spec.waiting) {
       try {
         const askedAt = Date.now();
-        const extraLines = spec.includeDetailsInPrompt ? spec.details : (spec.elicitationDetails ?? []);
-        const said = await approvalIoFromRequest(extraValue).confirm([`MutinyBIM: ${clientName} wants to make this change in “${spec.modelName}”: ${spec.summary}.`, ...extraLines, "Approve?"].join("\n"));
+        const said = await approvalIoFromRequest(extraValue).confirm(boxQuestion());
         if (said === "approved") return { answer: "approved" };
         // A "no" faster than anyone can read came from the assistant, not the person (some never show the box): ask on the approvals page.
         if (said === "declined" && Date.now() - askedAt >= INSTANT_DECLINE_MS) return { answer: "declined" };
@@ -493,19 +553,30 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     if (pending && recipient && recipient !== spec.plan?.recipientGrant) return { answer: "waiting", item: pending };
     const item = pending ?? (await approvals.create({ userId: person.id, clientName, modelId: spec.modelId, modelName: spec.modelName, summary: spec.summary, details: spec.details, kind: spec.kind, key: spec.key, ...(spec.plan ? { landing: spec.plan } : {}) }));
     const link = `${origin}/approvals/${item.id}`;
-    if (elicitation?.url && extra.sendRequest) {
+    spec.waiting?.({ url: link, message: `Waiting for ${person.display_name} to approve it at ${link}` });
+    if (askInBox && spec.waiting) {
+      // The person may answer in the box or on the page: the box's answer is recorded on the page, so one answer decides.
+      const askedAt = Date.now();
+      void approvalIoFromRequest(extraValue).confirm(boxQuestion()).then(async (said) => {
+        if (said === "approved") await approvals.answer(person.id, item.id, true);
+        else if (said === "declined" && Date.now() - askedAt >= INSTANT_DECLINE_MS) await approvals.answer(person.id, item.id, false);
+      }).catch((err: unknown) => console.error("[mutinybim-web] the assistant's approval box failed; the approvals page still asks", { userId: person.id, err }));
+    } else if (elicitation?.url && extra.sendRequest) {
       extra
         .sendRequest({ method: "elicitation/create", params: { mode: "url", elicitationId: item.id, url: link, message: `Approve or decline ${clientName}'s change to “${spec.modelName}” in MutinyBIM.` } }, ElicitResultSchema)
         .catch((err: unknown) => console.error("[mutinybim-web] asking the assistant to open the approval link failed", { err }));
     }
     const progressToken = extra._meta?.progressToken;
     const waitMs = options.approvalWaitMs ?? APPROVAL_WAIT_MS;
-    const answer = await approvals.wait(item, waitMs, (waitedMs) => {
+    const tick = (waitedMs: number) => {
       if (progressToken === undefined || !extra.sendNotification) return;
       extra
         .sendNotification({ method: "notifications/progress", params: { progressToken, progress: Math.round(waitedMs / 1000), total: Math.round(waitMs / 1000), message: `Waiting for ${person.display_name} to approve at ${link}` } })
         .catch((err: unknown) => console.error("[mutinybim-web] sending approval progress failed", { err }));
-    });
+    };
+    let answer = await approvals.wait(item, waitMs, tick);
+    // The tool already answered pending with the link: keep waiting while the page keeps the request, so an approval lands it.
+    if (answer === "timeout" && spec.answeredPending?.()) answer = await approvals.wait(item, Math.max(0, item.createdAt + APPROVAL_KEEP_MS - Date.now()), () => {});
     if (elicitation?.url && extra.sendNotification && answer !== "timeout") {
       extra.sendNotification({ method: "notifications/elicitation/complete", params: { elicitationId: item.id } }).catch((err: unknown) => console.error("[mutinybim-web] closing the approval link failed", { err }));
     }
@@ -556,6 +627,33 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const library = new MemoryScriptLibrary(person.id);
     const { cli } = grant;
     const accessTo = (modelId: string) => accessToCopy(person.id, modelId, cli?.kind === "branch");
+    async function canReadProposalLinks(modelId: string, baseModelId: string) {
+      const main = await db.accessTo(person.id, baseModelId);
+      const copy = main && await options.canEditCopy?.(person.id, modelId, main.access);
+      return copy?.openProposalLine === true && copy.canWrite && await db.assistantGrantExists(grant.grantId);
+    }
+    function nativeSheetGuard(modelId: string) {
+      const branch = parseBranchModelId(modelId);
+      const empty = options.ifcRegistrationEmpty;
+      if (!branch || cli || !options.ifcPlans || !empty) return undefined;
+      const admitted = () => canReadProposalLinks(modelId, branch.baseModelId);
+      return async () => {
+        try { return await admitted() && await empty(branch.baseModelId) && await admitted(); }
+        catch { return false; }
+      };
+    }
+    // The script runner knows which copy was read. Only this host can open its parent's IFC.
+    function planSource(modelId: string, pinned?: PinnedSheetAccess) {
+      const read = options.ifcPlans;
+      const branch = parseBranchModelId(modelId);
+      if (!pinned) return !cli && !branch ? read : undefined;
+      if (!read || cli || !branch || modelId !== pinned.modelId) throw new Error("Pinned plan unavailable.");
+      const fromMain: HostedPlans = async (copy, cut, allowed) => {
+        if (copy !== modelId || !await pinned.verify()) throw new Error("Pinned plan unavailable.");
+        return read(branch.baseModelId, cut, allowed, pinned.revisions);
+      };
+      return fromMain;
+    }
     async function includePrivateNotes(_extra: unknown, _projectId: string, modelId: string): Promise<boolean> {
       if (cli) return false;
       // A model's team/personal view or edit grant is not an internal-note grant.
@@ -608,9 +706,12 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const approvalsGate: ApprovalGate = {
       mode: "elicitation",
       pinBaseRevision: true,
-      async decide(extra, proposal) {
+      // #1401: a waiting approval survives disjoint work by others on the same model or branch; overlaps stay stale.
+      rebaseUnchangedOutput: true,
+      async decide(extra, proposal, io) {
         const modelId = proposal.modelId ?? "";
-        if (cli && (!await db.assistantGrantExists(grant.grantId) || cli.kind === "read" || modelId !== cli.target || !proposal.outputEvidence || proposal.exportDetails)) {
+        if (!await db.assistantGrantExists(grant.grantId)) return { approved: false, message: "This assistant is no longer connected." };
+        if (cli && (cli.kind === "read" || modelId !== cli.target || !proposal.outputEvidence || proposal.exportDetails)) {
           return { approved: false, message: "This grant cannot approve that output." };
         }
         // A library save (a script's part types) changes no model: only the person's own library.
@@ -629,7 +730,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           ...displayed,
           ...proposal.outputEvidence,
         } : displayed;
-        const key = createHash("sha256").update(canonicalJson(cli ? { grantId: grant.grantId, binding } : binding)).digest("hex");
+        const key = createHash("sha256").update(canonicalJson(cli || proposal.pullComment ? { grantId: grant.grantId, binding } : binding)).digest("hex");
         async function reviewReturned(): Promise<ApprovalDecision | undefined> {
           if (!proposal.outputEvidence) return undefined;
           const returned = await approvals.returnedReview(person.id, key);
@@ -642,32 +743,147 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         }
         const prior = await reviewReturned();
         if (prior) return prior;
+        // Enabling unattended work does not overturn an explicit return for changes.
+        if (found && branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
         const inCall = proposal.previewBinding ? approvedInCall.getStore() : undefined;
         const retry = await inTurn(person.id, () => approvals.takeApprovedRetry(person.id, key, inCall !== undefined));
         if (retry) {
           inCall?.add(retry.id);
+          if (!await db.assistantGrantExists(grant.grantId)) return { approved: false, message: "This assistant is no longer connected." };
           return { approved: true, by: "person" };
         }
         const asked = await askPerson(server(), extra, person, grant.clientName, {
           modelId, modelName: where, summary: proposal.summary, details: [...(proposal.reasons ?? []), ...(proposal.exportDetails ?? [])],
           ...(proposal.exportDetails ? { elicitationDetails: proposal.exportDetails } : {}), kind: "retry", key,
-          ...(proposal.planReview && proposal.outputEvidence ? { plan: { format: "script-plan/v1", baseRevision: proposal.outputEvidence.baseRevision, plan: proposal.planReview, recipientGrant: grant.grantId } } : {}),
-          includeDetailsInPrompt: Boolean(proposal.previewBinding), browserOnly: !!cli,
+          ...(proposal.planReview && proposal.outputEvidence ? { plan: { format: "script-plan/v1", baseRevision: proposal.outputEvidence.baseRevision, plan: proposal.planReview, recipientGrant: grant.grantId, ...(proposal.touchedIds ? { touchedIds: proposal.touchedIds } : {}) } } : {}),
+          includeDetailsInPrompt: Boolean(proposal.previewBinding), browserOnly: !!cli || proposal.pullComment,
+          ...(io.waiting ? { waiting: io.waiting } : {}),
+          ...(io.answeredPending ? { answeredPending: io.answeredPending } : {}),
         });
-        if (cli && !await db.assistantGrantExists(grant.grantId)) {
-          return { approved: false, message: "This CLI grant ended while awaiting approval." };
+        // A pending apply can outlive its MCP session. A page approval cannot
+        // restore a disconnected assistant's permission to change a model.
+        if (!await db.assistantGrantExists(grant.grantId)) {
+          return { approved: false, message: "This assistant was disconnected while awaiting approval." };
         }
         const returned = await reviewReturned();
         if (returned) return returned;
         if (asked.answer === "approved") return { approved: true, by: "person" };
-        if (asked.answer === "declined") return { approved: false, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
+        if (asked.answer === "declined") return { approved: false, declined: true, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
         return { approved: false, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
       },
+    };
+
+    // The signed-in grant supplies identity. The same service as the editor
+    // authorizes both copies and serializes publication at the reviewed version.
+    const review = async (modelId: string, request: unknown, mayComment: boolean) => {
+      const base = baseModelOf(modelId);
+      const current = async () => {
+        if (cli || !await db.assistantGrantExists(grant.grantId)) return false;
+        const target = await accessTo(modelId);
+        return !!target && (!mayComment || target.access !== "view");
+      };
+      if (!await current()) throw new Error(NOT_YOURS);
+      const merges = await options.mergesFor?.(base);
+      if (!merges) throw new Error(NOT_YOURS);
+      return merges.forAgent({ userId: person.id, actorId, actorName: grant.clientName, mayComment, current }, request);
+    };
+
+    // The editor's review store. An approved script saves the proposal the editor's
+    // Propose merge would save for this person, with the assistant recorded as acting for them.
+    async function proposalStore(modelId: string) {
+      if (cli) return null;
+      const merges = await options.mergesFor?.(baseModelOf(modelId));
+      if (!merges) return null;
+      const current = async () => {
+        if (!await db.assistantGrantExists(grant.grantId)) return false;
+        const found = await accessTo(modelId);
+        return !!found && found.access !== "view";
+      };
+      return { merges, login: { userId: person.id, actorId, actorName: grant.clientName, mayComment: false, current } };
+    }
+    // A refusal names the parent only when this person can see it.
+    const refusedBy = (branchName: string, parentName?: string) => (err: unknown) => {
+      if (!(err instanceof MergeRefusal)) throw err;
+      return { status: "refused" as const, message: err.status === 404 || err.status === 401
+        ? `No proposal was made. Proposing “${branchName}” needs edit access to it and to ${parentName ?? "its parent"}. Ask the model's owner for access.`
+        : err.message === stale().message ? "No proposal was made: the branch or its parent changed after the preview. Preview the proposal again."
+        : `No proposal was made. ${err.message}` + (err.pullId
+          ? ` A script reads its blockers and conflicts with reads: { pullRequests: "${err.pullId}" } and pullRequests.conflicts(ctx).` : "") };
+    };
+    const sessionBranches = sessionBranchActions(activeBranches);
+    const branchActions: BranchActions = async (extra, projectId) => {
+      const own = await sessionBranches(extra, projectId);
+      if (cli) return own;
+      return {
+        ...own,
+        async planProposal({ session }) {
+          const branch = session.branch();
+          if (!branch) return { status: "refused", message: "Cannot propose a merge from Main. Create or switch to a hosted branch first." };
+          const store = await proposalStore(branch.modelId);
+          if (!store) return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
+          try {
+            const { pin, targetName, parts, conflicts, checks, refreshes } = await store.merges.planForAgent(store.login, branch.branchId);
+            return {
+              status: "planned",
+              plan: {
+                branchId: pin.branchId, branchName: pin.branchName, targetName, targetId: pin.targetId, baseRevision: pin.baseRevision,
+                branchHead: pin.branchHead, targetHead: pin.mainHead, conflicts, checksWords: checks.words,
+                parts: parts.map(p => ({ discipline: p.discipline, elementIds: p.elementIds, deltaDigest: p.deltaDigest })),
+                ...(refreshes ? { refreshes } : {}),
+                ...(pin.pull ? { pull: pin.pull } : {}),
+              },
+            };
+          } catch (err) {
+            // The list carries each visible copy's parent. A directly shared copy may be absent from it.
+            const visible = await listSessionBranches(session);
+            const source = visible.find(b => b.modelId === branch.modelId);
+            const parent = source?.parentBranchId ? visible.find(b => b.branchId === source.parentBranchId) : undefined;
+            return refusedBy(branch.name, !source ? undefined : source.parentBranchId ? parent && `“${parent.name}”` : "Main")(err);
+          }
+        },
+        async proposeMerge({ session, plan, summary }) {
+          const branch = session.branch();
+          // Only a plan the person approved is saved. The store refuses one that is no longer current.
+          if (!branch || !plan || plan.branchId !== branch.branchId) return { status: "refused", message: "The branch changed during approval. Preview the proposal again." };
+          const store = await proposalStore(branch.modelId);
+          if (!store) return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
+          try {
+            const saved = await store.merges.proposeForAgent(store.login, {
+              branchId: plan.branchId, branchName: plan.branchName, ...(plan.targetId ? { targetId: plan.targetId } : {}), baseRevision: plan.baseRevision,
+              branchHead: plan.branchHead, mainHead: plan.targetHead, digests: plan.parts.map(p => p.deltaDigest),
+              ...(plan.pull ? { pull: plan.pull } : {}),
+            }, summary);
+            const done = saved.refreshed ? `Updated the proposal to merge “${plan.branchName}” into ${plan.targetName}` : `Proposed merging “${plan.branchName}” into ${plan.targetName}`;
+            return {
+              status: "proposed", proposalId: saved.id, refreshed: saved.refreshed,
+              message: `${done} for review (Rev ${plan.branchHead} against ${plan.targetName} Rev ${plan.targetHead}), as ${person.display_name} through ${grant.clientName}. ` +
+                `Reviewers see it in the editor under Checklist › Merges waiting for you. Nothing was approved or applied: ${plan.targetName} changes only when the merge is reviewed and landed.` +
+                (plan.checksWords ? ` Automated checks: ${plan.checksWords}` : ""),
+            };
+          } catch (err) { return refusedBy(plan.branchName)(err); }
+        },
+        async proposals({ session }) {
+          const store = await proposalStore(session.model().modelId);
+          if (!store) return { waiting: [], complete: false };
+          try {
+            const waiting = await store.merges.waitingForAgent(store.login);
+            // Other proposals may sit on branches this person can't review, so a branch without one stays unknown.
+            return { complete: false, waiting: waiting.map((p): BranchProposalInfo => ({
+              branchId: p.branchId, id: p.id, state: p.state, proposedAt: p.proposedAt, branchHead: p.branchHead, mainHead: p.mainHead,
+              ...(p.summary ? { summary: p.summary } : {}), ...(isMergeChecks(p.checks) ? { checks: p.checks } : {}),
+            })) };
+          } catch (err) {
+            if (err instanceof MergeRefusal) return { waiting: [], complete: false };
+            throw err;
+          }
+        },
+      };
     };
 
     const keptScripts = keptScriptsOf(person);
 
     const runner: ScriptRunnerHost = {
+      ...(options.scripts.discover ? { discover: options.scripts.discover.bind(options.scripts, person.id) } : {}),
       async run(request) {
         const result = await options.scripts.run(person.id, request);
         if (result.ok && cli) {
@@ -690,7 +906,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       withArea: models.withArea,
       async edit(tool, extra, args, editArgs, build, afterSave) {
         const found = await accessTo(args.model_id);
-        if (!found) return refused(NOT_YOURS, args.model_id);
+        if (!found || !await db.assistantGrantExists(grant.grantId)) return refused(NOT_YOURS, args.model_id);
         if (found.access === "view") return refused(viewOnlyWords(found.model.name), args.model_id);
         return models.edit(tool, extra, args, editArgs, build, afterSave);
       },
@@ -703,12 +919,61 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         return ready.ok ? { ok: true } : { ok: false, reason: ready.reason };
       },
       approvals: approvalsGate,
+      ...(options.applyAnswerMs !== undefined ? { applyAnswerMs: options.applyAnswerMs } : {}),
+      canReadApplyResult: () => db.assistantGrantExists(grant.grantId),
+      applyEnded: settleApply,
+      ...(!cli ? { applyResume: { ledger: pendingApplies, scopeId: grant.grantId } } : {}),
       reviewScriptPlan: buildScriptApprovalPlan,
       includePrivateNotes,
       reads: { includePrivateNotes },
+      ...(options.ifcSurfaces && !cli ? {
+        linkedSurfaces: async (_extra: unknown, _project: string, modelId?: string, points?: readonly { xMm: number; yMm: number }[], pins?: readonly string[]) => {
+          const branch = modelId && parseBranchModelId(modelId);
+          if (modelId && branch && options.canEditCopy) {
+            // The linked models are registered on Main. A proposal reads them through its line of
+            // open proposals: pinned to the revisions the script names, or as registered now.
+            let admitted = false;
+            const read = await options.ifcSurfaces!(branch.baseModelId, async () => {
+              admitted = await canReadProposalLinks(modelId, branch.baseModelId);
+              return admitted;
+            }, points, pins ?? "current");
+            return admitted ? read : { sources: [], note: COPY_LINKS_UNVERIFIED };
+          }
+          if (!modelId || branch || pins) {
+            return { sources: [], note: COPY_LINKS_UNVERIFIED };
+          }
+          return options.ifcSurfaces!(modelId, async () =>
+            !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId), points);
+        },
+      } : {}),
       ...(cli ? {} : { previews: () => keptScripts }),
-      branches: sessionBranchActions(activeBranches),
-      renderImages: (_extra, _args, model, requests, context) => renderScriptRequests(model, requests, context?.linkedSources ? { linked3d: context.linkedSources } : {}),
+      branches: branchActions,
+      pullRequests: cli || !options.mergesFor ? undefined : {
+        async read(modelId, selection) {
+          const result = await review(modelId, selection === true ? { action: "pullList" } : { action: "pullGet", id: selection, live: true }, false);
+          const rows = selection === true ? result.pulls : result.pull?.id === selection ? [result.pull] : [];
+          const copy = parseBranchModelId(modelId);
+          const visible = copy ? rows.filter(p => p.branchId === copy.branchId) : rows;
+          if (selection !== true && !visible.length) throw new Error(NOT_YOURS);
+          return visible.map(p => scriptPullRequestSchema.parse(p));
+        },
+        async comment(modelId, { id, version, body, threadId, anchor, purpose }) {
+          const result = await review(modelId, { action: "pullComment", id, version, body, threadId, anchor, purpose }, true);
+          if (!result.pull || result.pull.id !== id || result.pull.version <= version) throw new Error("Unconfirmed comment");
+          return { id, version: result.pull.version };
+        },
+      },
+      renderImages: async (_extra, args, model, requests, context) => {
+        const id = model.modelId;
+        const read = context?.pinnedSheet || args.model_id === id ? planSource(id, context?.pinnedSheet) : undefined;
+        const allowed = context?.pinnedSheet?.verify ?? (async () => !!await accessTo(id) && await db.assistantGrantExists(grant.grantId));
+        const images = await renderScriptRequests(model, requests, {
+          ...(context?.linkedSources ? { linked3d: context.linkedSources } : {}),
+          ...(read ? { loadBackgrounds: views => scriptPlans(model, views, read, allowed) } : {}),
+        });
+        if (read && !await allowed()) throw new Error("The model is no longer available.");
+        return images;
+      },
       ...(options.runAnalyses ? { runAnalyses: options.runAnalyses } : {}),
       ...(options.saveExport
         ? {
@@ -720,16 +985,31 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
               if (modelId !== model.modelId) throw new Error("The generated file's source is not the selected model or copy.");
               const authorizeDownload = async () => {
                 const found = await accessTo(modelId);
-                if (!found) throw new Error(NOT_YOURS);
+                if (!found || !await db.assistantGrantExists(grant.grantId)) throw new Error(NOT_YOURS);
                 if (context?.approvedWrite && found.access === "view") throw new Error(viewOnlyWords(found.model.name));
+                return found.model.name;
               };
-              await authorizeDownload();
+              const modelName = await authorizeDownload();
               if (parseBranchModelId(modelId) && !await options.keepCopyExportBasis?.(modelId, model.revision)) {
                 throw new Error("The copy's exact saved revision is no longer available. Preview the export again.");
               }
+              const read = planSource(modelId, context?.pinnedSheet);
+              const verifySource = context?.pinnedSheet?.verify ?? nativeSheetGuard(modelId);
+              const allowed = verifySource ?? (async () => !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId));
               return exportScriptRequests(model, requests, {
+                ...(requests.some(r => r.target === "pdf") ? { project: { id: modelId, name: modelName } } : {}),
+                ...(options.renderer ? { renderer: options.renderer } : {}),
+                async loadBackgrounds(views) {
+                  if (!options.ifcPlans) return {};
+                  if (!read) {
+                    if (await verifySource?.()) return {};
+                    throw new Error("Use a web assistant on Main or pin reads.linkedRevisions on an open proposal.");
+                  }
+                  return scriptPlans(model, views, read, allowed);
+                },
                 async persist(artifact) {
                   await authorizeDownload();
+                  if (artifact.request.target === "pdf" && !await allowed()) throw new Error(NOT_YOURS);
                   const saved = await options.saveExport!({
                     personId: person.id,
                     modelId,
@@ -741,8 +1021,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
                     sha256: artifact.sha256,
                     revision: artifact.revision,
                     approvedWrite: context?.approvedWrite === true,
+                    ...(artifact.request.target === "pdf" && verifySource ? { verifySource } : {}),
                   });
-                  return { downloadUrl: saved.downloadUrl };
+                  const acceptsBearer = options.bearerExportDownloads && (!cli || cli.target === modelId)
+                    && isBearerExport(modelExportKind(artifact.request.target), artifact.mime);
+                  return { downloadUrl: saved.downloadUrl, ...(acceptsBearer ? { downloadAuth: DOWNLOAD_AUTH } : {}) };
                 },
               });
             },
@@ -841,9 +1124,19 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       return made;
     });
     const { cli } = grant;
+    const placement = !cli && options.ifcPlacement && options.modelHead ? placementScript({
+      ...options.ifcPlacement, projectId: HOSTED_PROJECT_ID, person, grantId: grant.grantId, runId, approvals: host.approvals,
+      async access(model) {
+        if (isLinkedAlias(model)) return null;
+        const found = await accessToCopy(person.id, model);
+        return found && await db.assistantGrantExists(grant.grantId) ? found.access : null;
+      },
+      revision: async model => (await options.modelHead?.(model))?.revision,
+    }) : undefined;
     const instructions = cli ? "Use the authorized model ID. Script edits require approval in the browser." :
       `Hosted MutinyBIM at ${origin}, signed in as ${person.display_name}. ${await modelsLine(person)}${linkedWords ? ` ${linkedWords}` : ""} This app has no projects: leave project_id out where you can, and where a tool needs one pass ${HOSTED_PROJECT_ID}. ` +
       `Scripts run ${options.scripts.where}: preview with bim_run_script, then land the result with bim_apply_output. ` +
+      (placement ? placementHelp + " " : "") +
       `Every change asks ${person.display_name} first: in your approval box if you have one, otherwise on ${origin}/approvals. Models shared view-only can be read, never changed.`;
     const linkedTool = aroundTool;
     // Not every assistant shows its model the instructions above, so the model list is also one call away.
@@ -861,8 +1154,14 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           for (const id of approved) await approvals.settle(person.id, id, why === null, words);
         };
         try {
-          const result: unknown = await approvedInCall.run(approved, () => (routed as (a: unknown, e: unknown) => unknown)(args, extra));
-          await settle(notApplied(result));
+          const result: unknown = await approvedInCall.run(approved, () => placement?.(name, args, extra) ?? (routed as (a: unknown, e: unknown) => unknown)(args, extra));
+          // Still running (bim_apply_output answered pending): what it approved is settled when it ends.
+          if (isPendingAnswer(result) && typeof extra === "object" && extra !== null) {
+            const already = endedFirst.get(extra);
+            endedFirst.delete(extra);
+            if (already !== undefined) await settle(notApplied(already));
+            else settleWhenEnded.set(extra, async (ended) => settle(notApplied(ended)));
+          } else await settle(notApplied(result));
           return result;
         } catch (err) {
           if (approved.size > 0) console.error("[mutinybim-web] a tool call failed after its change was approved", { tool: name, userId: person.id, err });
@@ -901,7 +1200,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     }) } : {};
     made = createBimToolServer({
       host,
-      schemas: HOSTED_SCHEMAS,
+      schemas: placement ? { ...HOSTED_SCHEMAS, scripts: { project_id: LOCAL_SCHEMAS.scripts.project_id.describe(placementHelp) } } : HOSTED_SCHEMAS,
       runsWhere: options.scripts.where,
       instructions,
       families: [...new Set([family, ...turnedOn].filter((f) => f.length > 0))],

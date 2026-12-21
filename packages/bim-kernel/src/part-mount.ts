@@ -56,13 +56,13 @@ export function mountedGeometry(prims: readonly ResolvedPrimitive[], mount: Part
         return { kind: "cylinder", center: mountPoint(mount, p.center), radius: p.radius, height: p.height, axis: mountAxis(mount, p.axis), ...mat };
       case "extrusion": {
         if (mount === "turned_over") return { kind: "extrusion", profile: p.profile.map((q) => ({ x: q.x, y: -q.y })), z: -(p.z + p.height), height: p.height, ...mat };
-        // An extrusion stood on its side is no longer upright: its bounding box stands in for it.
-        const xs = p.profile.map((q) => q.x);
-        const ys = p.profile.map((q) => q.y);
-        const min: Vec3 = [Math.min(...xs), Math.min(...ys), p.z];
-        const max: Vec3 = [Math.max(...xs), Math.max(...ys), p.z + p.height];
-        const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-        return { kind: "box", center: mountPoint(mount, center), size: mountExtent(mount, [max[0] - min[0], max[1] - min[1], max[2] - min[2]]), ...mat };
+        // Stood on its side, it lies along x: (u, v, t) → (−t, v, u), so its outline becomes the cross-section.
+        return { kind: "lying_extrusion", section: p.profile.map((q) => ({ y: q.y, z: q.x })), x: -(p.z + p.height), length: p.height, ...mat };
+      }
+      case "lying_extrusion": {
+        // A type's `oriented_extrusion`: its own frame turned with the part (a mount is a turn about the part's point).
+        const f = p.frame ?? { x: [1, 0, 0] as Vec3, y: [0, 1, 0] as Vec3, z: [0, 0, 1] as Vec3 };
+        return { ...p, frame: { x: mountPoint(mount, f.x), y: mountPoint(mount, f.y), z: mountPoint(mount, f.z) } };
       }
     }
   });

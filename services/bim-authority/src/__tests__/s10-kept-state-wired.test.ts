@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 10 S10: the model server keeps and adopts the validation state K9
  * wrote (`pg-store.ts` kept-state section). Without a build key nothing is

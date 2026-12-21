@@ -1,4 +1,5 @@
 import {
+  PART_CONNECTOR_LIMIT,
   partTypeDefinitionSchema,
   partTypeIssues,
   type ParamDef,
@@ -480,10 +481,15 @@ export function convertRevitType(record: RevitTypeRecord, sample: RevitInstanceS
   const connectors: PartConnector[] = [];
   const notes: ConverterConnectorNote[] = [];
   if (sample?.connectors && sample.connectors.length > 0 && origin) {
-    sample.connectors.forEach((c, i) => {
+    for (const [i, c] of sample.connectors.entries()) {
       const converted = connectorFrom(c, i, origin, rotation, classification, hint, notes);
-      if (converted && connectors.length < 24) connectors.push(converted);
-    });
+      if (!converted) continue;
+      if (connectors.length === PART_CONNECTOR_LIMIT) {
+        warnings.push(`Only the first ${PART_CONNECTOR_LIMIT} connectors were imported. Review additional connections in the original family.`);
+        break;
+      }
+      connectors.push(converted);
+    }
   } else if (category === "air_terminal") {
     const flowName = instanceSide.byRevitName.get("flow") ?? typeSide.byRevitName.get("flow");
     connectors.push({

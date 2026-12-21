@@ -14,7 +14,8 @@ const lavSheet = "https://techcomm.kohler.com/techcomm/pdf/K-2210_spec_US-CA_Koh
 const sinkSheet = "https://www.elkayfiles.com/spec-sheets/lr2522_spec.pdf";
 const sinkY = 314.5, lavY = 315;
 const sinkWidth = 24.375 * inch, sinkDepth = 21.375 * inch;
-const bowlWidth = 21 * inch, bowlDepth = 15.75 * inch;
+export const kitchenetteBowl = { bowl_length_in: 21, bowl_width_in: 15.75, bowl_depth_in: 7.75, bowl_count: 1 } as const;
+const bowlWidth = kitchenetteBowl.bowl_length_in * inch, bowlDepth = kitchenetteBowl.bowl_width_in * inch;
 const ovalWidth = 432, ovalDepth = 356;
 const lavPitch = 3.6 * 304.8;
 
@@ -117,7 +118,7 @@ export function basin(lav: boolean): Pick<PartTypeDefinition, "geometry" | "symb
     cylinder(steel, 0, drainY, 685, mm("connection_size", .5), 6);
     symbol.push({ kind: "polyline", points: outline, closed: true, pen: "thin" });
   } else {
-    const y = sinkY + inch, r = 1.75 * inch, gauge = 1.2, h = 7.75 * inch;
+    const y = sinkY + inch, r = 1.75 * inch, gauge = 1.2, h = kitchenetteBowl.bowl_depth_in * inch;
     const w = bowlWidth, d = bowlDepth, z = deck - h;
     const outline: [number, number][] = [];
     for (let i = 0; i < 4; i++) {

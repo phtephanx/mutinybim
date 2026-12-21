@@ -6,6 +6,7 @@ import {
   elementsOfKind,
   elementValues,
   groupIdOf,
+  isFloorAreaSlab,
   measuredValue,
   organizationOf,
   phaseCreatedOf,
@@ -406,7 +407,7 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
   const zero: string[] = [];
   const demolished: string[] = [];
   for (const el of elementsOfKind(elements, "slab")) {
-    if (!inScope(el)) continue;
+    if (!inScope(el) || !isFloorAreaSlab(elements, el)) continue;
     if (phaseDemolishedOf(org, el) !== null) {
       demolished.push(el.id);
       continue;

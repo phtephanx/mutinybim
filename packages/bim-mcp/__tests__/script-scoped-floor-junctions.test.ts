@@ -32,6 +32,9 @@ const editScript = defineScript({ kind: "layout", reads: {}, parameters: {}, run
 const BRANCH_SOURCE = `import { branches, defineScript } from "@permitzip/bim-script";
 export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.create(ctx, { name: "Option B" }); } });`;
 const branchScript = defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.create(ctx, { name: "Option B" }); } });
+const CHECKOUT_SOURCE = `import { branches, defineScript } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.checkout(ctx, { target: "Option B" }); } });`;
+const checkoutScript = defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.checkout(ctx, { target: "Option B" }); } });
 const slabEdit = { type: "set_element_thickness", elementIds: ["slab"], thicknessMm: 60 } as const;
 const SLAB_EDIT_SOURCE = `import { defineScript } from "@permitzip/bim-script";
 export default defineScript({ kind: "layout", reads: { kinds: ["slab"] }, parameters: {}, run(ctx) {
@@ -201,7 +204,7 @@ it("reads the off-area slab on the branch the preview names when the thread is o
   const fixture = baseFixture(false);
   const models = startInMemoryModelServer({ branches: true });
   await models.seed({ ...fixture.head, settings: { ...fixture.head.settings, unitSystem: "metric" } });
-  let script: typeof branchScript | typeof editScript = branchScript;
+  let script: typeof branchScript | typeof checkoutScript | typeof editScript = branchScript;
   const run = async (request: ScriptRunRequest) => ({ ok: true as const, output: await runScript(script, request), ms: 1, bytes: 100 });
   const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto", runner: { id: "capture", limits: RUNNER_CONTRACT, run } });
   const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS });
@@ -213,9 +216,14 @@ it("reads the off-area slab on the branch the preview names when the thread is o
     return JSON.parse((content as { text: string }[])[0]!.text) as Record<string, unknown>;
   };
   try {
-    // Starting a branch moves this thread onto it.
+    // Starting a branch leaves this thread where it is; checking it out moves the thread onto it.
     const started = await call("bim_run_script", { script: { source: BRANCH_SOURCE } });
     expect(await call("bim_apply_output", (started.apply_with as { args: Record<string, unknown> }).args)).toMatchObject({
+      status: "saved", thread: "not_switched",
+    });
+    script = checkoutScript;
+    const checkedOut = await call("bim_run_script", { script: { source: CHECKOUT_SOURCE } });
+    expect(await call("bim_apply_output", (checkedOut.apply_with as { args: Record<string, unknown> }).args)).toMatchObject({
       status: "saved", thread: "switched",
     });
     script = editScript;

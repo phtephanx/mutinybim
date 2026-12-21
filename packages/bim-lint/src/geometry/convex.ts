@@ -30,6 +30,8 @@ export interface Convex {
   readonly normals: readonly P3[];
   /** Unit edge directions. */
   readonly edges: readonly P3[];
+  /** For sectioning: two matching rings, or the original triangle indices. */
+  readonly topology?: "loft" | ArrayLike<number>;
 }
 
 export interface Aabb {
@@ -48,6 +50,11 @@ const len = (a: P3): number => Math.hypot(a.x, a.y, a.z);
 function unit(a: P3): P3 | null {
   const l = len(a);
   return l > 1e-9 ? scale(a, 1 / l) : null;
+}
+
+/** Oriented unit normal, or null for a numerically degenerate triangle. */
+export function triangleNormal(a: P3, b: P3, c: P3): P3 | null {
+  return unit(cross(sub(b, a), sub(c, a)));
 }
 
 /** Adds a direction unless it (or its opposite) is already there. */
@@ -85,7 +92,7 @@ export function loftConvex(r0: readonly P3[], r1: readonly P3[], options?: { pre
     include(edges, unit(sub(b1, a1)));
     include(edges, unit(along));
   }
-  return { points: [...r0, ...r1], normals, edges };
+  return { points: [...r0, ...r1], normals, edges, topology: "loft" };
 }
 
 /**
@@ -111,7 +118,7 @@ export function hullConvex(points: readonly P3[], indices: ArrayLike<number>): C
     const b = points[ib];
     const c = points[ic];
     if (!a || !b || !c) continue;
-    const n = unit(cross(sub(b, a), sub(c, a)));
+    const n = triangleNormal(a, b, c);
     const ti = triNormal.length;
     triNormal.push(n);
     near(normals, n);
@@ -130,7 +137,53 @@ export function hullConvex(points: readonly P3[], indices: ArrayLike<number>): C
     const b = points[q];
     if (a && b) near(edges, unit(sub(b, a)));
   }
-  return { points, normals, edges };
+  return { points, normals, edges, topology: indices };
+}
+
+/**
+ * Support points of a convex solid between two parallel planes. The clipped
+ * hull consists of original vertices inside the band and intersections of
+ * its edges with each plane. Walk the topology once, including triangle
+ * diagonals (their cuts are redundant but harmless). Without topology keep
+ * the full piece so a containment test errs on the side of reporting it.
+ * Contact tolerance ignores a flush piece but never shrinks a crossing.
+ */
+export function pointsInBand(piece: Convex, depth: (p: P3) => number, half: number, contactMm: number): readonly P3[] {
+  const { points, topology } = piece;
+  let lo = Infinity, hi = -Infinity;
+  const depths = points.map((p) => {
+    const d = depth(p);
+    lo = Math.min(lo, d);
+    hi = Math.max(hi, d);
+    return d;
+  });
+  if (hi <= -half + contactMm || lo >= half - contactMm) return [];
+  if (!topology || (lo >= -half && hi <= half)) return points;
+  const out = points.filter((_, i) => Math.abs(depths[i]!) <= half);
+  const cut = (i: number, j: number) => {
+    const a = depths[i]!, b = depths[j]!;
+    const at = (d: number) => add(points[i]!, scale(sub(points[j]!, points[i]!), (d - a) / (b - a)));
+    if (Math.min(a, b) < -half && Math.max(a, b) > -half) out.push(at(-half));
+    if (Math.min(a, b) < half && Math.max(a, b) > half) out.push(at(half));
+  };
+  if (topology === "loft") {
+    const n = points.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      cut(i, j);
+      cut(i + n, j + n);
+      cut(i, i + n);
+    }
+  } else {
+    for (let i = 0; i + 2 < topology.length; i += 3) {
+      const a = topology[i]!, b = topology[i + 1]!, c = topology[i + 2]!;
+      if (!points[a] || !points[b] || !points[c]) return points;
+      cut(a, b);
+      cut(b, c);
+      cut(c, a);
+    }
+  }
+  return out;
 }
 
 /** An upright prism over a convex plan outline (counter-clockwise or not), from z0 to z1. */
@@ -143,6 +196,26 @@ export function prismConvex(outline: ReadonlyArray<{ readonly x: number; readonl
 
 export function boxConvex(b: Aabb): Convex {
   const { min, max } = b;
+  // Opposite edges of an axis-aligned box repeat the same three directions.
+  // Use the first occurrences in loft order, including its normalization.
+  const x = max.x - min.x, y = max.y - min.y, z = max.z - min.z;
+  // Leave degenerate dimensions and overflowing face products to the general loft.
+  if (x > 0 && y > 0 && z > 0 && Number.isFinite(x * y + x * z + y * z)) {
+    const ring = (h: number) => [
+      p3(min.x, min.y, h), p3(max.x, min.y, h), p3(max.x, max.y, h), p3(min.x, max.y, h),
+    ];
+    const points = [...ring(min.z), ...ring(max.z)];
+    const dx = sub(points[1]!, points[0]!);
+    const dy = sub(points[2]!, points[1]!);
+    const dz = sub(points[4]!, points[0]!);
+    const cap = unit(cross(dx, sub(points[2]!, points[0]!)));
+    const front = unit(cross(dx, dz));
+    const side = unit(cross(dy, dz));
+    const ex = unit(dx), ez = unit(dz), ey = unit(dy);
+    if (cap && front && side && ex && ez && ey) {
+      return { points, topology: "loft", normals: [cap, front, side], edges: [ex, ez, ey] };
+    }
+  }
   return prismConvex(
     [
       { x: min.x, y: min.y },
@@ -240,21 +313,26 @@ export function penetration(a: Convex, b: Convex): number {
   const ap = a.points;
   const bp = b.points;
   let least = Infinity;
-  for (const n of a.normals) {
+  for (let i = 0; i < a.normals.length; i++) {
+    const n = a.normals[i]!;
     const overlap = axisOverlap(ap, bp, n.x, n.y, n.z);
     if (overlap < least) least = overlap;
     if (!(overlap > 0)) return least;
   }
-  for (const n of b.normals) {
+  for (let i = 0; i < b.normals.length; i++) {
+    const n = b.normals[i]!;
     const overlap = axisOverlap(ap, bp, n.x, n.y, n.z);
     if (overlap < least) least = overlap;
     if (!(overlap > 0)) return least;
   }
-  for (const ea of a.edges) {
-    for (const eb of b.edges) {
+  for (let i = 0; i < a.edges.length; i++) {
+    const ea = a.edges[i]!;
+    for (let j = 0; j < b.edges.length; j++) {
+      const eb = b.edges[j]!;
       let cx = ea.y * eb.z - ea.z * eb.y;
       let cy = ea.z * eb.x - ea.x * eb.z;
       let cz = ea.x * eb.y - ea.y * eb.x;
+      if (cx === 0 && cy === 0 && cz === 0) continue;
       let l = Math.hypot(cx, cy, cz);
       // Near parallel or antiparallel, direct products nearly cancel.
       // (a + b) × (b - a) = 2(a × b) uses a small vector instead, so
@@ -281,14 +359,16 @@ export function penetration(a: Convex, b: Convex): number {
 function axisOverlap(ap: readonly P3[], bp: readonly P3[], x: number, y: number, z: number): number {
   let a0 = Infinity;
   let a1 = -Infinity;
-  for (const p of ap) {
+  for (let i = 0; i < ap.length; i++) {
+    const p = ap[i]!;
     const d = p.x * x + p.y * y + p.z * z;
     if (d < a0) a0 = d;
     if (d > a1) a1 = d;
   }
   let b0 = Infinity;
   let b1 = -Infinity;
-  for (const p of bp) {
+  for (let i = 0; i < bp.length; i++) {
+    const p = bp[i]!;
     const d = p.x * x + p.y * y + p.z * z;
     if (d < b0) b0 = d;
     if (d > b1) b1 = d;
@@ -303,7 +383,8 @@ function axisOverlap(ap: readonly P3[], bp: readonly P3[], x: number, y: number,
 function support(c: Convex, d: P3): P3 {
   let best = c.points[0] as P3;
   let bestDot = dot(best, d);
-  for (const p of c.points) {
+  for (let i = 1; i < c.points.length; i++) {
+    const p = c.points[i]!;
     const v = dot(p, d);
     if (v > bestDot) {
       bestDot = v;
@@ -372,44 +453,43 @@ function closestOnTetra(a: P3, b: P3, c: P3, d: P3): Closest | null {
   };
   let best: Closest | null = null;
   let bestD = Infinity;
-  const faces: Array<[P3, P3, P3, P3]> = [
-    [a, b, c, d],
-    [a, c, d, b],
-    [a, d, b, c],
-    [b, d, c, a],
-  ];
-  for (const [p, q, r, s] of faces) {
-    if (!outside(p, q, r, s)) continue;
+  const check = (p: P3, q: P3, r: P3, s: P3): void => {
+    if (!outside(p, q, r, s)) return;
     const cl = closestOnTriangle(p, q, r);
     const dd = dot(cl.point, cl.point);
     if (dd < bestD) {
       bestD = dd;
       best = cl;
     }
-  }
+  };
+  check(a, b, c, d);
+  check(a, c, d, b);
+  check(a, d, b, c);
+  check(b, d, c, a);
   return best; // null: the origin is inside
 }
 
 /** Exact distance between two convex pieces; 0 when they touch or overlap. */
 export function distance(a: Convex, b: Convex): number {
   const minkowski = (d: P3): P3 => sub(support(a, d), support(b, scale(d, -1)));
-  let simplex: P3[] = [minkowski(p3(1, 0, 0))];
-  let v = simplex[0] as P3;
+  let v = minkowski(p3(1, 0, 0));
+  let simplex: readonly P3[] = [v];
   for (let iter = 0; iter < 64; iter++) {
     const vv = dot(v, v);
     if (vv < 1e-12) return 0;
     const w = minkowski(scale(v, -1));
     if (vv - dot(v, w) <= 1e-9 * vv + 1e-9) return Math.sqrt(vv);
-    simplex = [...simplex, w];
+    // The retained vertices come first. Pass the new support point last
+    // without copying the simplex to append it and again to reduce it.
     let cl: Closest | null;
-    if (simplex.length === 2) cl = closestOnSegment(simplex[0] as P3, simplex[1] as P3);
-    else if (simplex.length === 3) cl = closestOnTriangle(simplex[0] as P3, simplex[1] as P3, simplex[2] as P3);
-    else cl = closestOnTetra(simplex[0] as P3, simplex[1] as P3, simplex[2] as P3, simplex[3] as P3);
+    if (simplex.length === 1) cl = closestOnSegment(simplex[0]!, w);
+    else if (simplex.length === 2) cl = closestOnTriangle(simplex[0]!, simplex[1]!, w);
+    else cl = closestOnTetra(simplex[0]!, simplex[1]!, simplex[2]!, w);
     if (!cl) return 0;
     const next = cl.point;
     if (dot(next, next) >= vv - 1e-12) return Math.sqrt(Math.min(vv, dot(next, next)));
     v = next;
-    simplex = [...cl.keep];
+    simplex = cl.keep;
   }
   return Math.sqrt(dot(v, v));
 }

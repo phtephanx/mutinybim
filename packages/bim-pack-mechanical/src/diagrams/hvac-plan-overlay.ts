@@ -5,6 +5,8 @@ import {
   bagMeasure,
   elementsOfKind,
   fittingBody,
+  liftTextOverColour,
+  overlayLabelWriter,
   loadAnchorOf,
   peerReads,
   spaceOutlines,
@@ -581,7 +583,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
     const spaces = elementsOfKind(ctx.model.elements, "space").filter((s) => !levelId || s.levelId === levelId);
     let minVal = Number.POSITIVE_INFINITY;
     let maxVal = 0;
-    const labels: { pt: Vec2; text: string }[] = [];
+    const labels: { pt: Vec2; text: string; outline: readonly Vec2[] }[] = [];
     for (const sp of spaces) {
       const outlines = spaceOutlines(ctx.model.elements, sp).filter((o) => o.length >= 3);
       if (outlines.length === 0) continue;
@@ -591,12 +593,13 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
       if (density < minVal) minVal = density;
       if (density > maxVal) maxVal = density;
       const c = polygonCentroid(outlines[0]!);
-      labels.push({ pt: ctx.toPaper(c), text: `${density.toFixed(1)} Btu/h·ft²` });
+      labels.push({ pt: ctx.toPaper(c), outline: outlines[0]!, text: `${density.toFixed(1)} Btu/h·ft²` });
     }
     if (labels.length === 0) return;
     if (showLabels) {
+      const writeLabel = overlayLabelWriter(ctx.prims, ctx.scale, ctx.window);
       for (const lbl of labels) {
-        ctx.prims.push({
+        writeLabel({
           kind: "text",
           at: { x: lbl.pt.x, y: lbl.pt.y + 3.4 },
           text: lbl.text,
@@ -605,7 +608,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
           bold: true,
           color: "#7f1d1d",
           mask: true,
-        });
+        }, lbl.outline.map(ctx.toPaper));
       }
     }
     if (showLegend) {
@@ -642,6 +645,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
         if (!levelId || sp.levelId === levelId) bySpaceId.set(sp.id, val);
       }
     }
+    const writeLabel = showLabels ? overlayLabelWriter(ctx.prims, ctx.scale, ctx.window) : undefined;
     let count = 0;
     for (const [spId, val] of bySpaceId) {
       const sp = ctx.model.elements[spId];
@@ -649,9 +653,9 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
       const outlines = spaceOutlines(ctx.model.elements, sp).filter((o) => o.length >= 3);
       if (outlines.length === 0) continue;
       count += 1;
-      if (showLabels) {
+      if (writeLabel) {
         const c = ctx.toPaper(polygonCentroid(outlines[0]!));
-        ctx.prims.push({
+        writeLabel({
           kind: "text",
           at: { x: c.x, y: c.y + 3.4 },
           text: `${val >= 0 ? "+" : ""}${val.toFixed(2)} CFM/ft²`,
@@ -660,7 +664,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
           bold: true,
           color: val >= 0 ? "#9a3412" : "#1e3a8a",
           mask: true,
-        });
+        }, outlines[0]!.map(ctx.toPaper));
       }
     }
     if (count > 0 && showLegend) {
@@ -706,6 +710,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
   if (segments.length === 0 && fittings.length === 0) return;
 
   const DUCT_INSET = 0.84;
+  const colourFrom = ctx.prims.length;
 
   if (hints.mode === "duct_velocity") {
     let maxVel = DUCT_HIGH_VELOCITY_FPM;
@@ -798,6 +803,9 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
       });
     }
 
+    // The size labels sitting on the ducts stay readable.
+    liftTextOverColour(ctx.prims, colourFrom);
+
     if (showLegend) {
       drawLegendCard(ctx, {
         title: "Duct Air Velocity",
@@ -888,6 +896,9 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
       .filter((r): r is SystemPressureReport => Boolean(r && r.calculable && r.requiredEspPa > 0))
       .sort((a, b) => b.requiredEspPa - a.requiredEspPa);
     const gov = reports[0] ?? null;
+    // The size labels sitting on the ducts stay readable.
+    liftTextOverColour(ctx.prims, colourFrom);
+
     if (showLegend) {
       drawLegendCard(ctx, {
         title: "Duct Critical Path",

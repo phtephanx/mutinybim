@@ -34,6 +34,7 @@ interface AirConnector {
   readonly id: string;
   readonly systemKind: string;
   readonly out: boolean;
+  readonly openAsDesigned: boolean;
 }
 
 function airConnectors(elements: Elements, part: PartInstance): AirConnector[] {
@@ -42,7 +43,7 @@ function airConnectors(elements: Elements, part: PartInstance): AirConnector[] {
   const air = airServices();
   return resolveConnectors(def, part.values)
     .filter((c) => c.domain === "duct" && air.has(c.systemKind))
-    .map((c) => ({ id: c.id, systemKind: c.systemKind, out: def.connectors.find((d) => d.id === c.id)?.flowDirection === "out" }));
+    .map((c) => ({ id: c.id, systemKind: c.systemKind, openAsDesigned: c.openAsDesigned === true, out: def.connectors.find((d) => d.id === c.id)?.flowDirection === "out" }));
 }
 
 function isRole(v: unknown): v is AirSourceRole {
@@ -75,6 +76,12 @@ export const mechanicalAdapter: TradeAdapter = {
 
   connectors(elements, part) {
     return airConnectors(elements, part).map((c) => c.id);
+  },
+
+  inferMemberConnector(elements, source, member) {
+    const offered = new Set(airConnectors(elements, source).map((c) => c.systemKind));
+    const candidates = airConnectors(elements, member).filter((c) => !c.openAsDesigned && offered.has(c.systemKind));
+    return candidates.length === 1 ? candidates[0]!.id : undefined;
   },
 
   positionsNeeded() {

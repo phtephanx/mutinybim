@@ -302,6 +302,12 @@ export interface RecordFlythroughOptions<F extends FlythroughTimelineFrame = Fly
   readonly audioTracks?: readonly MediaStreamTrack[];
   /** Called once, right after recording starts, so a soundtrack can start with the first frame. */
   readonly onRecordingStart?: () => void;
+  /**
+   * `"frames"` mode: each PNG frame is handed here as it is rendered and is
+   * not kept in the result (`frames` comes back empty). A long flythrough's
+   * frames are megabytes each; keeping them all can run the tab out of memory.
+   */
+  readonly onFrame?: (frame: FlythroughFrame) => void | Promise<void>;
 }
 
 interface OverlayCanvas extends StreamCapableCanvas {
@@ -506,11 +512,9 @@ export async function recordFlythroughTimeline<F extends FlythroughTimelineFrame
         canvas && typeof canvas.toDataURL === "function"
           ? canvas.toDataURL("image/png")
           : "";
-      frames.push({
-        index: i,
-        timeSec: frame.pose.timeSec,
-        dataUrl,
-      });
+      const rendered: FlythroughFrame = { index: i, timeSec: frame.pose.timeSec, dataUrl };
+      if (opts?.onFrame) await opts.onFrame(rendered);
+      else frames.push(rendered);
 
       onProgress?.({
         frameIndex: i,

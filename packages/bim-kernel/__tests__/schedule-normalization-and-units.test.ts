@@ -10,6 +10,29 @@ import {
 import { openScheduleWithFallback } from "../src/schedules/engine";
 
 describe("scheduleV2 normalization & parameter-unit guard", () => {
+  it("accepts every class in a 100-class source and rejects the 101st without truncation", () => {
+    const request = (classes: string[]) => ({
+      type: "create_view", viewId: "view-sched-classes", name: "Inventory", viewType: "schedule",
+      props: {
+        scheduleV2: {
+          name: "Inventory",
+          source: { kind: "classes", classes, includeSubclasses: true },
+          columns: [{ id: "mark", kind: "field", path: "mark" }],
+          filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+          presentation: { kind: "list" }, display: { textSizeMm: 2.38, emptyText: "NONE" },
+        },
+      },
+    });
+    const classes = Array.from({ length: 100 }, (_, i) => `sample.class_${i}`);
+    const parsed = commandSchema.parse(request(classes));
+    expect(parsed).toMatchObject({ props: { scheduleV2: { source: { classes } } } });
+    const overflow = commandSchema.safeParse(request([...classes, "sample.extra"]));
+    expect(overflow.success).toBe(false);
+    if (!overflow.success) {
+      expect(overflow.error.issues[0]).toMatchObject({ code: "too_big", path: ["props", "scheduleV2", "source", "classes"] });
+    }
+  });
+
   it("normalizes filter op aliases, group boolean defaults, group direction -> sort, and aggregate count without relationship", () => {
     const parsed = commandSchema.parse({
       type: "create_view",

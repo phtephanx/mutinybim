@@ -5,6 +5,7 @@ import {
   draftElements,
   finish,
   guard,
+  isLiveElement,
   refuse,
   TrackedReader,
   type BimElement,
@@ -15,11 +16,12 @@ import {
   type Vec2,
 } from "@permitzip/bim-kernel";
 import type { PackCommandDef } from "@permitzip/bim-pack/runtime";
-import { NON_GRADING_FEATURE_LINE_ROLES, readFeatureLines, resolveFeatureLinePoints, type FeatureLine } from "./feature-lines";
+import { readSpotElevation, SPOT_ELEVATION_KIND, type SpotElevation } from "./spot-elevations";
+import { decodeFeatureLineRecord, NON_GRADING_FEATURE_LINE_ROLES, readFeatureLines, resolveFeatureLinePoints, type FeatureLine } from "./feature-lines";
 import {
   GRADING_SURFACE_KIND,
   gradingSurfaceRecord,
-  readGradingSurfaces,
+  decodeGradingRecord,
   type GradingSurface,
   type SurfaceRole,
   type TinFace,
@@ -1231,12 +1233,14 @@ export function compositeSurfaces(
     }
   }
 
+  const sourceNotice = [...new Set([baseSurface.sourceNotice, overlaySurface.sourceNotice].filter(Boolean))].join("\n");
   return {
     id,
     name,
     role,
     linearUnit,
     sourceLinearUnit: linearUnit,
+    ...(sourceNotice ? { sourceNotice } : {}),
     points: combinedPts,
     faces: combinedFaces,
   };
@@ -1448,11 +1452,8 @@ export function rebuildDirtyRegion(
 
   return {
     surface: {
-      id: existingTin.id,
-      name: existingTin.name,
-      role: existingTin.role,
+      ...existingTin,
       linearUnit,
-      sourceLinearUnit: existingTin.sourceLinearUnit,
       points: outPts,
       faces: outFaces,
     },
@@ -1478,6 +1479,7 @@ const spotPointSchema = z
 export const buildGradingSurfaceCommandSchema = z
   .object({
     type: z.literal(BUILD_GRADING_SURFACE),
+    sourceNotice: z.string().trim().min(1).max(2048).optional(),
     id: z.string().trim().min(1).max(120).optional(),
     name: z.string().trim().min(1).max(120),
     role: z.enum(["existing", "proposed", "unassigned"]).optional(),
@@ -1486,6 +1488,8 @@ export const buildGradingSurfaceCommandSchema = z
     featureLineIds: z.array(z.string().trim().min(1).max(120)).optional(),
     /** Additional spot elevations in model mm. */
     spotPoints: z.array(spotPointSchema).optional(),
+    /** Spot elevation element ids (`civil.spot_elevation`) whose points become TIN vertices. Absent: none. */
+    spotElevationIds: z.array(z.string().trim().min(1).max(120)).optional(),
     /** Optional building-pad exclusion hole polygons (model mm). */
     padExclusions: z.array(z.array(vec2Schema).min(3)).optional(),
     /** Optional outer clipping polygon (model mm). */
@@ -1500,6 +1504,28 @@ export const buildGradingSurfaceCommandSchema = z
 
 export type BuildGradingSurfaceCommand = z.output<typeof buildGradingSurfaceCommandSchema>;
 
+function verifySpotVertices(surface: GradingSurface, named: ReadonlyMap<string, SpotElevation>, composite: boolean): void {
+  const matched = new Set<string>();
+  for (const point of surface.points) {
+    // compositeSurfaces prefixes the overlay's point ids to distinguish them from the base.
+    if (composite && !point.id.startsWith("ov-")) continue;
+    const id = composite ? point.id.slice(3) : point.id;
+    const spot = named.get(id);
+    if (!spot) continue;
+    const errorMm = Math.hypot(to(point.easting, "mm") - spot.xMm, to(point.northing, "mm") - spot.yMm, to(point.elevation, "mm") - spot.elevationMm);
+    // Allow floating-point conversion noise only, never the TIN's geometric merge tolerance.
+    if (matched.has(id) || !(errorMm <= 1e-6)) {
+      refuse("invalid_value", `Spot elevation ${id} conflicts with another vertex. Check the id, position and height.`, [asElementId(id)]);
+    }
+    matched.add(id);
+  }
+  for (const id of named.keys()) {
+    if (!matched.has(id)) {
+      refuse("invalid_value", `Spot elevation ${id} did not form its own vertex. Check for coincident points or a boundary that clips the spot.`, [asElementId(id)]);
+    }
+  }
+}
+
 function executeBuildGradingSurface(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = buildGradingSurfaceCommandSchema.safeParse(command);
   if (!parsed.success) {
@@ -1513,20 +1539,30 @@ function executeBuildGradingSurface(model: ModelState, command: PackCommand): Ex
   if (existing && String(existing.kind) !== GRADING_SURFACE_KIND) {
     refuse("already_exists", `Element ID ${id} already belongs to a ${existing.kind}. Choose a different grading surface ID.`, [id]);
   }
-  // Explicitly empty for DEM-only imports. Avoid a model-wide scan in that case.
-  const featureLines = data.featureLineIds?.length === 0 ? [] : readFeatureLines(model.elements).featureLines;
-  let selectedLines: readonly FeatureLine[];
+  // Explicit choices must track only the supplied elements, including the empty DEM-only case.
+  const selectedLines: FeatureLine[] = [];
   if (data.featureLineIds !== undefined) {
-    const byId = new Map(featureLines.map((fl) => [fl.id, fl]));
-    const picked: FeatureLine[] = [];
     for (const fid of data.featureLineIds) {
-      const fl = byId.get(fid);
-      if (!fl) refuse("element_not_found", `Feature line ${fid} does not exist in the model.`);
-      picked.push(fl);
+      const el = reader.find(asElementId(fid));
+      const decoded = isLiveElement(el) ? decodeFeatureLineRecord(el) : null;
+      if (!decoded?.ok) refuse("element_not_found", `Feature line ${fid} does not exist in the model.`);
+      selectedLines.push(decoded.featureLine);
     }
-    selectedLines = picked;
   } else {
-    selectedLines = featureLines.filter((fl) => !NON_GRADING_FEATURE_LINE_ROLES.has(fl.role));
+    for (const line of readFeatureLines(model.elements).featureLines) {
+      if (!NON_GRADING_FEATURE_LINE_ROLES.has(line.role)) selectedLines.push(line);
+    }
+  }
+
+  const spotPoints = [...(data.spotPoints ?? [])];
+  const named = new Map<string, SpotElevation>();
+  for (const sid of data.spotElevationIds ?? []) {
+    if (named.has(sid)) continue;
+    const el = reader.find(asElementId(sid));
+    const spot = isLiveElement(el) && String(el.kind) === SPOT_ELEVATION_KIND ? readSpotElevation(el) : null;
+    if (!spot) refuse("element_not_found", `Spot elevation ${sid} does not exist in the model. Place it first, or leave it out of spotElevationIds.`, [asElementId(sid)]);
+    named.set(sid, spot);
+    spotPoints.push({ id: spot.id, xMm: spot.xMm, yMm: spot.yMm, elevationMm: spot.elevationMm });
   }
 
   const role: SurfaceRole = data.role ?? "proposed";
@@ -1537,7 +1573,7 @@ function executeBuildGradingSurface(model: ModelState, command: PackCommand): Ex
     name: data.name,
     role,
     linearUnit,
-    ...(data.spotPoints ? { points: data.spotPoints } : {}),
+    ...(spotPoints.length > 0 ? { points: spotPoints } : {}),
     breaklines: selectedLines,
     ...(data.padExclusions ? { padExclusions: data.padExclusions } : {}),
     ...(data.outerBoundary ? { outerBoundary: data.outerBoundary } : {}),
@@ -1550,13 +1586,17 @@ function executeBuildGradingSurface(model: ModelState, command: PackCommand): Ex
   }
 
   if (data.compositeBaseSurfaceId !== undefined) {
-    const { surfaces } = readGradingSurfaces(model.elements);
-    const base = surfaces.find((s) => s.id === data.compositeBaseSurfaceId);
-    if (!base) {
+    const record = reader.find(asElementId(data.compositeBaseSurfaceId));
+    const base = isLiveElement(record) ? decodeGradingRecord(record) : null;
+    if (!base?.ok) {
       refuse("element_not_found", `Composite base surface ${data.compositeBaseSurfaceId} does not exist in the model.`);
     }
-    built = compositeSurfaces(base, built, { id: targetId, name: data.name, role, linearUnit });
+    built = compositeSurfaces(base.surface, built, { id: targetId, name: data.name, role, linearUnit });
   }
+
+  // A named survey or design value must still be a unique vertex after deduplication,
+  // breakline priority, boundary clipping and optional overlay stitching.
+  if (named.size) verifySpotVertices(built, named, data.compositeBaseSurfaceId !== undefined);
 
   const working = draftElements(model.elements);
   const levelInfo = data.levelId
@@ -1566,7 +1606,7 @@ function executeBuildGradingSurface(model: ModelState, command: PackCommand): Ex
       })()
     : undefined;
 
-  working[id] = gradingSurfaceRecord(id, built, levelInfo);
+  working[id] = gradingSurfaceRecord(id, data.sourceNotice ? { ...built, sourceNotice: data.sourceNotice } : built, levelInfo);
 
   return finish(reader, working, [id], [], () => [], {
     summary: [

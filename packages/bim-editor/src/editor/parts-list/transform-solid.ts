@@ -1,5 +1,5 @@
 import {
-  localBounds, pointInPolygon, resolveConnectors, resolveGeometry,
+  localBounds, orientedExtrusionFrame, pointInPolygon, resolveConnectors, resolveGeometry,
   type Dim, type PartConnector, type PartTypeDefinition as Definition,
 } from '@permitzip/bim-kernel'
 import { shifted } from './catalog-resize'
@@ -18,17 +18,30 @@ export function solidDepth(s: Solid, p: readonly [number, number, number]) {
     const radial = Math.hypot(...axes.map(i => i === k ? 0 : p[i] - s.center[i]))
     return Math.min(s.radius - radial, s.height / 2 - Math.abs(p[k] - s.center[k]))
   }
+  // A lying extrusion (a part stood on its side, or a solid pushed along its own direction) is a prism along x of its
+  // own frame: its section in (y, z). The point is read in that frame first.
+  if (s.kind === 'lying_extrusion') {
+    const section = s.section.map((q) => ({ x: q.y, y: q.z }))
+    const f = s.frame
+    const own = (v: readonly [number, number, number]) => p[0] * v[0] + p[1] * v[1] + p[2] * v[2]
+    const [t, a, b] = f ? [own(f.x), own(f.y), own(f.z)] : [p[0], p[1], p[2]]
+    return prismDepth(section, s.x, s.length, [a, b, t])
+  }
+  return prismDepth(s.profile, s.z, s.height, p)
+}
+
+function prismDepth(profile: readonly { x: number; y: number }[], z0: number, height: number, p: readonly [number, number, number]) {
   const [x, y, z] = p
   let near = Infinity
-  for (const [i, a] of s.profile.entries()) {
-    const b = s.profile[(i + 1) % s.profile.length]!
+  for (const [i, a] of profile.entries()) {
+    const b = profile[(i + 1) % profile.length]!
     const dx = b.x - a.x, dy = b.y - a.y
     const length2 = dx * dx + dy * dy
     if (!length2) continue
     const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / length2))
     near = Math.min(near, Math.hypot(x - a.x - t * dx, y - a.y - t * dy))
   }
-  return Math.min(z - s.z, s.z + s.height - z, pointInPolygon({ x, y }, s.profile) ? near : -near)
+  return Math.min(z - z0, z0 + height - z, pointInPolygon({ x, y }, profile) ? near : -near)
 }
 
 // There is no stored owner id for a port. Only carry an anchor when its
@@ -60,10 +73,19 @@ export function moveSolid(def: Definition, index: number, delta: Vector): Partia
   const g = def.geometry[index]
   if (!g || def.model || !delta.every(Number.isFinite) || !delta.some(Boolean)) return {}
   const translate = ([x, y, z]: Position): Position => [shifted(x, delta[0]), shifted(y, delta[1]), shifted(z, delta[2])]
+  const moveConnector = (c: PartConnector) => ({ ...c, position: translate(c.position) })
+  if (g.kind === 'oriented_extrusion') {
+    // Its outline and start are measured in its own frame: the move, read along that frame's axes.
+    const f = orientedExtrusionFrame(g.axis)
+    if (!f) return movement(def, index, { ...g, z: shifted(g.z, delta[2]), profile: g.profile.map(([x, y]) => [shifted(x, delta[0]), shifted(y, delta[1])]) }, moveConnector)
+    const along = (v: readonly [number, number, number]) => delta[0] * v[0] + delta[1] * v[1] + delta[2] * v[2]
+    const [a, b, t] = [along(f.y), along(f.z), along(f.x)]
+    return movement(def, index, { ...g, z: shifted(g.z, t), profile: g.profile.map(([x, y]) => [shifted(x, a), shifted(y, b)]) }, moveConnector)
+  }
   return movement(def, index, g.kind === 'extrusion' ? {
     ...g, z: shifted(g.z, delta[2]),
     profile: g.profile.map(([x, y]) => [shifted(x, delta[0]), shifted(y, delta[1])]),
-  } : { ...g, center: translate(g.center) }, c => ({ ...c, position: translate(c.position) }))
+  } : { ...g, center: translate(g.center) }, moveConnector)
 }
 
 // Keep a single linear driver editable, including negative scale. Use the
@@ -92,7 +114,8 @@ export function sumDimensions(terms: [Dim, number][]): Dim {
 
 export function turnSolid(def: Definition, index: number, clockwise: boolean): Partial<Definition> {
   const g = def.geometry[index]
-  if (!g || def.model) return {}
+  // A solid pushed along its own direction isn't turned here: its outline would have to be read in a turned frame.
+  if (!g || def.model || g.kind === 'oriented_extrusion') return {}
   const sign = clockwise ? 1 : -1
   let cx: Dim, cy: Dim
   if (g.kind === 'extrusion') {

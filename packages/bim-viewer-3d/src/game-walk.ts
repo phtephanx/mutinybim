@@ -11,6 +11,19 @@ import type { CameraModeClaim } from "./viewer";
  * exported separately for deterministic Node unit testing without a DOM.
  */
 
+/** Return the allowed XZ displacement in metres. Treat the live camera and scratch delta as read-only. */
+export type HorizontalResolver = ((
+  origin: THREE.Vector3,
+  desiredDelta: THREE.Vector3,
+  colliders: readonly THREE.Object3D[],
+  radiusM: number,
+  spatialIndex: ColliderSpatialIndex | undefined,
+  footY: number,
+) => THREE.Vector3) & {
+  /** Preferred travel between ground samples. Omit for one sweep per frame. */
+  readonly supportIntervalM?: number;
+};
+
 export interface GameWalkConfig {
   /** Standing eye height above finished floor in metres (default 1.65 m). */
   readonly eyeHeightM: number;
@@ -24,6 +37,8 @@ export interface GameWalkConfig {
   readonly collisionRadiusM: number;
   /** Maximum climbable stair riser / threshold step height in metres (default 0.45 m). */
   readonly maxStepUpM: number;
+  /** Overrides the default eye-level wall slide. Ground snapping still uses maxStepUpM. */
+  readonly resolveHorizontal?: HorizontalResolver;
   /** Mouse look angular sensitivity in radians per CSS pixel (default 0.0022). */
   readonly lookSensitivity: number;
 }
@@ -40,6 +55,7 @@ export const DEFAULT_GAME_WALK_CONFIG: GameWalkConfig = {
 
 const MAX_PITCH_RAD = THREE.MathUtils.degToRad(82);
 const MAX_STEP_DELTA_SEC = 0.1;
+const MAX_SUPPORT_STEPS = 8;
 const MAX_GROUND_DROP_M = 24;
 const RAY_EPS = 1e-3;
 const GROUND_SMOOTH_RATE = 18;
@@ -197,6 +213,7 @@ const SHARED_GROUND_ORIGIN = new THREE.Vector3();
 const SHARED_HORIZ_RAYCASTER = new THREE.Raycaster();
 const SHARED_HORIZ_ORIGIN = new THREE.Vector3();
 const SHARED_NORMAL_MATRIX = new THREE.Matrix3();
+const SHARED_INSTANCE_WORLD = new THREE.Matrix4();
 
 function isPickableCollider(obj: THREE.Object3D): boolean {
   let cur: THREE.Object3D | null = obj;
@@ -266,15 +283,16 @@ interface HorizontalSweepHit {
 
 function sweepHorizontalRays(
   originX: number,
-  originY: number,
+  probeHeights: readonly number[],
   originZ: number,
   dir: THREE.Vector3,
-  maxDistance: number,
+  moveLen: number,
   radius: number,
   colliders: readonly THREE.Object3D[],
-  recursive = true,
+  recursive: boolean,
+  maxStepY?: number,
 ): HorizontalSweepHit | null {
-  const probeHeights = originY >= 1.0 ? [originY, originY - 0.45] : [originY, originY + 0.35];
+  const maxDistance = moveLen + radius + RAY_EPS;
   const perpX = -dir.z;
   const perpZ = dir.x;
   const shoulderOffset = radius * 0.72;
@@ -302,8 +320,20 @@ function sweepHorizontalRays(
 
         const worldNormal = new THREE.Vector3();
         if (hit.face) {
-          SHARED_NORMAL_MATRIX.getNormalMatrix(hit.object.matrixWorld);
+          let world = hit.object.matrixWorld;
+          if (maxStepY !== undefined && hit.instanceId !== undefined && hit.object instanceof THREE.InstancedMesh) {
+            hit.object.getMatrixAt(hit.instanceId, SHARED_INSTANCE_WORLD);
+            world = SHARED_INSTANCE_WORLD.premultiply(world);
+          }
+          SHARED_NORMAL_MATRIX.getNormalMatrix(world);
           worldNormal.copy(hit.face.normal).applyMatrix3(SHARED_NORMAL_MATRIX);
+          // A band can meet a ramp inside the body's clearance radius. Let the
+          // ground probe handle floor-like faces within reach at the end of
+          // this move. Keep looking for a blocking face behind the ramp.
+          if (maxStepY !== undefined && worldNormal.y > Math.hypot(worldNormal.x, worldNormal.z)) {
+            const risePerMetre = -worldNormal.dot(dir) / worldNormal.y;
+            if (py + (moveLen - hit.distance) * risePerMetre <= maxStepY) continue;
+          }
           worldNormal.y = 0;
         }
         if (worldNormal.lengthSq() < 1e-6) {
@@ -341,6 +371,41 @@ export function resolveHorizontalSlide(
   radiusM: number = DEFAULT_GAME_WALK_CONFIG.collisionRadiusM,
   spatialIndex?: ColliderSpatialIndex,
 ): THREE.Vector3 {
+  const y = origin.y;
+  return slideAtHeights(origin, desiredDelta, colliders, radiusM, spatialIndex, y >= 1.0 ? [y, y - 0.45] : [y, y + 0.35]);
+}
+
+export interface BandedHorizontalOptions {
+  /** Discrete ray heights above the foot in mm. Thin objects between samples can be missed. */
+  readonly bands: readonly number[];
+  /** Inclusive step-over limit in mm. Set maxStepUpM separately for vertical snapping. */
+  readonly maxStepMm: number;
+}
+
+/** Replace eye-level probes with a foot-relative profile, keeping shoulder and corner sweeps. */
+export function bandedHorizontalResolver({ bands, maxStepMm }: BandedHorizontalOptions): HorizontalResolver {
+  if (!Number.isFinite(maxStepMm) || maxStepMm < 0 || bands.some(h => !Number.isFinite(h) || h < 0)) {
+    throw new RangeError("Walk probe heights and step limit must be finite non-negative millimetres");
+  }
+  // Sample just above the climbable edge even when the first body ray is much higher.
+  // One micrometre clears float32 box edges without using the full 1 mm wall backoff.
+  const offsets = [maxStepMm / 1000 + 1e-6, ...bands.filter(h => h > maxStepMm).map(h => h / 1000)];
+  const resolve: HorizontalResolver = (origin, delta, colliders, radiusM, spatialIndex, footY) =>
+    slideAtHeights(origin, delta, colliders, radiusM, spatialIndex, offsets.map(h => footY + h), footY + maxStepMm / 1000);
+  // Aim for one step of rise on a 1:10 slope, leaving headroom on a 1:12 ramp.
+  // This controls sampling only. Each sweep still enforces the full curb check.
+  return Object.assign(resolve, { supportIntervalM: 10 * maxStepMm / 1000 });
+}
+
+function slideAtHeights(
+  origin: THREE.Vector3,
+  desiredDelta: THREE.Vector3,
+  colliders: readonly THREE.Object3D[],
+  radiusM: number,
+  spatialIndex: ColliderSpatialIndex | undefined,
+  probeHeights: readonly number[],
+  maxStepY?: number,
+): THREE.Vector3 {
   const horiz = new THREE.Vector3(desiredDelta.x, 0, desiredDelta.z);
   const moveLen = horiz.length();
   if (!Number.isFinite(moveLen) || moveLen < 1e-6) {
@@ -357,13 +422,14 @@ export function resolveHorizontalSlide(
 
   const primaryHit = sweepHorizontalRays(
     origin.x,
-    origin.y,
+    probeHeights,
     origin.z,
     moveDir,
-    moveLen + radius + RAY_EPS,
+    moveLen,
     radius,
     active,
     !useIndex,
+    maxStepY,
   );
   if (!primaryHit) {
     return horiz;
@@ -393,13 +459,14 @@ export function resolveHorizontalSlide(
   const slideDir = slide.clone().divideScalar(slideLen);
   const slideHit = sweepHorizontalRays(
     origin.x + advance.x,
-    origin.y,
+    probeHeights,
     origin.z + advance.z,
     slideDir,
-    slideLen + radius + RAY_EPS,
+    slideLen,
     radius,
     active,
     !useIndex,
+    maxStepY,
   );
 
   if (!slideHit) {
@@ -466,6 +533,7 @@ export class GameWalkController {
   private pitch = 0;
   private lookDirty = false;
   private footY = 0;
+  private supportY = 0;
   private currentEyeHeight: number;
   private readonly velocity = new THREE.Vector3();
   private readonly heldKeys = new Set<WalkKey>();
@@ -580,6 +648,7 @@ export class GameWalkController {
       this.footY = snappedGround;
       camera.position.y = this.footY + this.currentEyeHeight;
     }
+    this.supportY = this.footY;
     this.groundSettled = true;
   }
 
@@ -691,21 +760,40 @@ export class GameWalkController {
       this.collidersDirty = false;
     }
 
+    // Foot-relative probes need the actual surface. Camera smoothing can lag
+    // farther behind a rising ramp than the entire step allowance.
+    let probeFootY = this.config.resolveHorizontal ? this.supportY : this.footY;
     let movedHoriz = false;
     if (this.velocity.lengthSq() > 0) {
       this.scratchStepDelta.copy(this.velocity).multiplyScalar(dt);
-      const safeDelta = resolveHorizontalSlide(
-        camera.position,
-        this.scratchStepDelta,
-        colliders,
-        this.config.collisionRadiusM,
-        this.spatialIndex,
-      );
-      if (Math.abs(safeDelta.x) > 1e-6 || Math.abs(safeDelta.z) > 1e-6) {
+      const resolveHorizontal = this.config.resolveHorizontal ?? resolveHorizontalSlide;
+      const interval = this.config.resolveHorizontal?.supportIntervalM;
+      const steps = interval !== undefined && interval > 0
+        ? Math.min(MAX_SUPPORT_STEPS, Math.max(1, Math.ceil(this.scratchStepDelta.length() / interval)))
+        : 1;
+      if (steps > 1) this.scratchStepDelta.divideScalar(steps);
+      for (let i = 0; i < steps; i++) {
+        const safeDelta = resolveHorizontal(
+          camera.position,
+          this.scratchStepDelta,
+          colliders,
+          this.config.collisionRadiusM,
+          this.spatialIndex,
+          probeFootY,
+        );
+        if (Math.abs(safeDelta.x) <= 1e-6 && Math.abs(safeDelta.z) <= 1e-6) break;
         camera.position.x += safeDelta.x;
         camera.position.z += safeDelta.z;
         movedHoriz = true;
         this.groundSettled = false;
+        // Only the probes follow intermediate support. Ease the camera once per frame below.
+        if (i + 1 < steps) {
+          const support = resolveGroundHeight(camera.position, probeFootY, colliders, this.config.maxStepUpM, this.spatialIndex);
+          if (support !== null) {
+            probeFootY = support;
+            this.supportY = support;
+          }
+        }
       }
     }
 
@@ -713,12 +801,13 @@ export class GameWalkController {
     if (movedHoriz || !this.groundSettled) {
       const groundY = resolveGroundHeight(
         camera.position,
-        this.footY,
+        probeFootY,
         colliders,
         this.config.maxStepUpM,
         this.spatialIndex,
       );
       if (groundY !== null) {
+        this.supportY = groundY;
         const groundAlpha = 1 - Math.exp(-dt * GROUND_SMOOTH_RATE);
         if (Math.abs(groundY - this.footY) < 1e-3) {
           this.footY = groundY;
@@ -732,7 +821,7 @@ export class GameWalkController {
     }
 
     // Smooth standing <-> crouched eye height transition
-    const targetEyeHeight = this.crouched ? this.config.crouchEyeHeightM : this.config.eyeHeightM;
+    const targetEyeHeight = this.crouched ? Math.min(this.config.crouchEyeHeightM, this.config.eyeHeightM) : this.config.eyeHeightM;
     if (Math.abs(targetEyeHeight - this.currentEyeHeight) < 1e-3) {
       this.currentEyeHeight = targetEyeHeight;
     } else {

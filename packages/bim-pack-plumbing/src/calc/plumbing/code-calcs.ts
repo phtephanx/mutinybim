@@ -773,10 +773,10 @@ const greaseInput = z
 
 export const greaseInterceptorCalc = defineCalc({
   id: "plumbing.grease_interceptor",
-  version: "1.1.0",
+  version: "1.1.1",
   domain: "plumbing",
   title: "Grease interceptor flow and retention",
-  summary: "Required flow rating by the PDI G101 fixture-volume method (volume × fill factor / drain-down time) and the grease retention capacity from Table 1003.3.5.1 (twice the rating over 100 gpm); checks a rated unit. Given an interceptor in the model, sizes from the fixtures piped to it. Never names a product.",
+  summary: "Required flow rating by the PDI G101 fixture-volume method (volume × fill factor / drain-down time) and the grease retention capacity from Table 1003.3.5.1 (twice the rating over 100 gpm); checks a rated unit. Given an interceptor in the model, sizes from its drain loads. A sink can use the live sheet’s numeric bowl_length_in, bowl_width_in, bowl_depth_in and bowl_count for one load covering all bowls. Never names a product.",
   codeFamily: "ipc",
   needsModel: false,
   input: greaseInput,
@@ -793,7 +793,8 @@ export const greaseInterceptorCalc = defineCalc({
       if (!piped) return { values: [], steps: [], issues: [{ severity: "error", message: ctx.model ? `No grease interceptor ${input.interceptor_id} in this model.` : "Give the model to size from what is piped to the interceptor, or list the fixtures.", cite: [pdi] }], detail: null };
       fixtures = piped.fixtures;
       steps.push({ label: "Fixtures", detail: `${piped.loadIds.length} fixture${piped.loadIds.length === 1 ? " drains" : "s drain"} through ${piped.interceptorName}`, cite: [pdi] });
-      for (const m of piped.missing) issues.push({ severity: "warning", message: `${m} drains through ${piped.interceptorName} but has no bowl size; give its compartment length, width and depth (or volume) to count it.`, cite: [pdi] });
+      for (const m of piped.missing) issues.push({ severity: "error", message: `${m} drains through ${piped.interceptorName}. Check its bowl dimensions in inches or volume in gallons, compartment count and units before sizing.`, cite: [pdi] });
+      if (piped.missing.length > 0) return { values: [], steps, issues, detail: null };
       if (fixtures.length === 0) return { values: [], steps, issues: [...issues, { severity: "error", message: `Nothing with a bowl size drains through ${piped.interceptorName} yet: pipe the kitchen fixtures to its inlet, or name it as their source.`, cite: [pdi] }], detail: null };
     }
     for (const f of fixtures) {
@@ -806,6 +807,7 @@ export const greaseInterceptorCalc = defineCalc({
       volume += v;
       steps.push({ label: f.label, detail: `${f.quantity} × ${f.compartments} compartment${f.compartments === 1 ? "" : "s"} × ${round(each, 2)} gal = ${round(v, 1)} gal`, cite: [pdi] });
     }
+    if (issues.length > 0) return { values: [], steps, issues, detail: null };
     const gpm = (volume * input.fill_factor) / input.drain_down_min;
     const row = TABLE_1003_3_5_1.find((r) => r.gpm >= gpm - 1e-9);
     const lb = gpm > 100 ? 2 * gpm : (row?.lb ?? 2 * gpm);

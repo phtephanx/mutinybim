@@ -85,6 +85,7 @@ import {
   publicationDraftSchema,
   publicationRegistryKey,
 } from "../project-publication";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Commands that edit groups, phases and phase filters, set the active group
@@ -94,7 +95,7 @@ import {
  * `deleted` flag so undo brings it back with its id.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const name = z.string().trim().min(1).max(80);
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colours are #rrggbb");
 const MAX_ORGANIZATION_IDS = 50000;
@@ -121,7 +122,7 @@ const tagStyleExtras = {
   /** Opaque paper-white background mask behind the tag head. */
   mask: z.boolean().optional(),
   /** Model Text Type id; "" clears on update. */
-  textStyleId: z.string().max(200).optional(),
+  textStyleId: z.string().max(ELEMENT_ID_MAX_LENGTH).optional(),
   /** Side-by-side compartment templates (e.g. `["{mark}", "{value}"]`); [] clears on update. */
   columns: z.array(z.string().trim().min(1).max(120)).max(6).readonly().optional(),
 };

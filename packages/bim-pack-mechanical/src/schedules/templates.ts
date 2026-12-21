@@ -49,7 +49,7 @@ export const AIR_DEVICE_SCHEDULE = list(
     field("type_name", "TYPE"),
     param("neck_diameter", "NECK"),
     param("face_size", "FACE"),
-    field("cfm", "CFM", { total: true }),
+    field("cfm", "{unit}", { total: true }),
     field("vendor.manufacturer", "MANUFACTURER", { hideWhenEmpty: true }),
     field("vendor.model", "MODEL", { hideWhenEmpty: true }),
     field("room", "ROOM", { hideWhenEmpty: true }),

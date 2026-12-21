@@ -11,12 +11,15 @@ import {
   closePath,
   degrees,
   endPath,
+  fill,
   lineTo,
   moveTo,
   popGraphicsState,
   pushGraphicsState,
   rgb,
   setDashPattern,
+  setFillingGrayscaleColor,
+  setGraphicsState,
   setLineCap,
   setLineJoin,
   setLineWidth,
@@ -28,6 +31,7 @@ import {
   MARKUP_LABEL_COLOR,
   MARKUP_LABEL_FRAME_MM,
   STANDARD_SHEET_CAP_RATIO,
+  TEXT_TONE_GREY,
   TONE_GREY,
   collectConnectedSolidLineChain,
   detectCircularFill,
@@ -113,6 +117,8 @@ export function fetchSceneFonts(fetchImpl: typeof fetch = fetch): SceneFontSourc
 export interface PdfPrintOptions {
   /** Where a firm title block's fonts come from. Absent: fetched from the paths the title block names. */
   readonly sceneFonts?: SceneFontSource;
+  /** Reads a picture the model points at by URI (a plan's site aerial at an https URL). Absent: `fetch`. `data:` URIs never fetch. */
+  readonly fetchImage?: (uri: string) => Promise<Uint8Array>;
   /** Every colour printed black, as a black-only plotter prints it. */
   readonly monochrome?: boolean;
   /**
@@ -196,7 +202,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   };
   const winAnsi = new WinAnsiWriter();
   const black = rgb(0, 0, 0);
-  const toneColor = (tone: Tone | undefined, color?: string) => (tone && tone !== "ink" ? rgb(TONE_GREY[tone], TONE_GREY[tone], TONE_GREY[tone]) : color && !print.monochrome ? hexColor(color) : black);
+  const toneColor = (tone: Tone | undefined, color?: string, greys: Record<Tone, number> = TONE_GREY) => (tone && tone !== "ink" ? rgb(greys[tone], greys[tone], greys[tone]) : color && !print.monochrome ? hexColor(color) : black);
   // A firm title block's faces: embedded subset with a deterministic 6-letter ISO 32000-1 §9.6.4
   // subset tag derived from the glyphs drawn on this sheet, preventing BaseFont collisions when
   // mergeSheetPdfs combines multiple sheets into one drawing set while keeping single sheets deterministic.
@@ -235,6 +241,10 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
 
   // Pictures sit under the linework, stretched to their frames as placed.
   for (const im of scene.images ?? []) {
+    if (im.uri !== undefined) {
+      await drawUriPicture(doc, page, im, { x, y, height, regular, monochrome: print.monochrome === true, fetchImage: print.fetchImage });
+      continue;
+    }
     if (!images) throw new Error(`This sheet has a picture (${im.name}), and pictures can't be loaded here, so it can't be printed`);
     let bytes: Uint8Array;
     try {
@@ -447,7 +457,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
         const maskPath = pts.map((q, i) => `${i === 0 ? "M" : "L"}${q.px.toFixed(3)} ${(height - q.py).toFixed(3)}`).join(" ") + " Z";
         page.drawSvgPath(maskPath, { x: 0, y: height, color: rgb(1, 1, 1), borderWidth: 0 });
       }
-      const textColor = safeHref && !print.monochrome ? hexColor("#1d4ed8") : toneColor(p.tone, p.color);
+      const textColor = safeHref && !print.monochrome ? hexColor("#1d4ed8") : toneColor(p.tone, p.color, TEXT_TONE_GREY);
       if (rotateDeg) {
         // Paper turns clockwise with y down; PDF turns counter-clockwise with y up. The anchor shift turns with the words.
         const a = (-rotateDeg * Math.PI) / 180;
@@ -517,4 +527,97 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   }
 
   return { bytes: await doc.save({ useObjectStreams: false }), embeddedDetails, substitutedText: winAnsi.substituted };
+}
+
+
+/** A `data:image/...;base64,...` URI's bytes, or null for any other URI. */
+export function dataUriBytes(uri: string): Uint8Array | null {
+  const m = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=]+)$/i.exec(uri);
+  if (!m) return null;
+  const bin = atob(m[1]!);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** PNG or JPEG by its first bytes (what a PDF can embed as is), else null. */
+export function sniffPictureType(bytes: Uint8Array): "png" | "jpeg" | null {
+  if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "png";
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+  return null;
+}
+
+async function uriPictureBytes(uri: string, fetchImage: ((uri: string) => Promise<Uint8Array>) | undefined): Promise<Uint8Array> {
+  const inline = dataUriBytes(uri);
+  if (inline) return inline;
+  if (!/^(?:https:\/\/|\/(?!\/))/.test(uri)) throw new Error("only https://, /-relative and data: pictures print");
+  if (fetchImage) return fetchImage(uri);
+  const res = await fetch(uri);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/**
+ * A picture the model points at by URI (a plan's site aerial): placed by its
+ * paper corners (turned with the plan), cut to its viewport's crop, screened
+ * by its opacity, and greyed for a halftone or a black-only print (a
+ * Saturation-blend grey wash keeps the picture's lightness). One that can't be
+ * read prints as its crop outline with the reason, never silently missing.
+ */
+async function drawUriPicture(
+  doc: PDFDocument,
+  page: ReturnType<PDFDocument["addPage"]>,
+  im: NonNullable<SheetScene["images"]>[number],
+  ctx: {
+    readonly x: (mm: number) => number;
+    readonly y: (mm: number) => number;
+    readonly height: number;
+    readonly regular: PDFFont;
+    readonly monochrome: boolean;
+    readonly fetchImage?: (uri: string) => Promise<Uint8Array>;
+  },
+): Promise<void> {
+  const { x, y } = ctx;
+  const clipPts = im.clip && im.clip.length >= 3 ? im.clip : [im.at, { x: im.at.x + im.size.x, y: im.at.y }, { x: im.at.x + im.size.x, y: im.at.y + im.size.y }, { x: im.at.x, y: im.at.y + im.size.y }];
+  const tracePath = () => [moveTo(x(clipPts[0]!.x), y(clipPts[0]!.y)), ...clipPts.slice(1).map((q) => lineTo(x(q.x), y(q.y))), closePath()];
+  let embedded: Awaited<ReturnType<PDFDocument["embedPng"]>>;
+  try {
+    const bytes = await uriPictureBytes(im.uri!, ctx.fetchImage);
+    const kind = sniffPictureType(bytes);
+    if (!kind) throw new Error("it is not a PNG or JPEG");
+    embedded = kind === "png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    page.pushOperators(pushGraphicsState(), setLineWidth(0.5), setDashPattern([3, 2], 0), ...tracePath(), stroke(), popGraphicsState());
+    page.drawText(`${im.name}: not printed (${reason})`.slice(0, 160), { x: x(clipPts[0]!.x) + 4, y: y(clipPts[0]!.y) - 10, size: 7, font: ctx.regular, color: rgb(0.4, 0.4, 0.4) });
+    return;
+  }
+  const c = im.corners ?? { tl: im.at, tr: { x: im.at.x + im.size.x, y: im.at.y }, bl: { x: im.at.x, y: im.at.y + im.size.y } };
+  const tl = { x: x(c.tl.x), y: y(c.tl.y) };
+  const tr = { x: x(c.tr.x), y: y(c.tr.y) };
+  const bl = { x: x(c.bl.x), y: y(c.bl.y) };
+  const width = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+  const tall = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+  const angle = (Math.atan2(tr.y - tl.y, tr.x - tl.x) * 180) / Math.PI;
+  const washed = im.grayscale === true || ctx.monochrome;
+  page.pushOperators(pushGraphicsState(), ...tracePath(), clip(), endPath());
+  // A Saturation wash blends with what is under it. Over the page's empty
+  // backdrop it would fill the screened picture's see-through half with the
+  // wash's grey and print it darker than the photo itself, so a greyed
+  // picture is screened over paper white first, as the plan shows it.
+  if (washed) page.pushOperators(setFillingGrayscaleColor(1), ...tracePath(), fill());
+  page.drawImage(embedded, {
+    x: bl.x,
+    y: bl.y,
+    width,
+    height: tall,
+    ...(Math.abs(angle) > 1e-9 ? { rotate: degrees(angle) } : {}),
+    ...(im.opacity !== undefined && im.opacity < 1 ? { opacity: im.opacity } : {}),
+  });
+  if (washed) {
+    const wash = doc.context.obj({ Type: "ExtGState", BM: "Saturation" });
+    const gs = page.node.newExtGState("GSSat", doc.context.register(wash));
+    page.pushOperators(pushGraphicsState(), setGraphicsState(gs), setFillingGrayscaleColor(0.5), ...tracePath(), fill(), popGraphicsState());
+  }
+  page.pushOperators(popGraphicsState());
 }

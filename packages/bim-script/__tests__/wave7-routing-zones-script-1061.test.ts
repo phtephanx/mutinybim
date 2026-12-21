@@ -149,6 +149,55 @@ const PROJECT_RULE: RoutingZoneRule = {
 };
 
 describe("wave7 routing-zone script helpers (#1061)", () => {
+  it("rechecks the named pair after a wall moves and limits the report to requested segments", async () => {
+    const initial = baseModel();
+    const rule: RoutingZoneRule = { ...PROJECT_RULE, allowedZones: ["service_chase"],
+      serviceChases: [{ wallIds: ["w-stud", "w-cmu"], maxGapMm: 150, clearanceMm: 10 }] };
+    let id = "";
+    const place = defineScript({
+      kind: "route", reads: { all: true }, parameters: {},
+      run(ctx) {
+        checks.setRoutingZoneRules(ctx, [rule]);
+        const pipe = (y: number) => routes.along(ctx, {
+          level: "L1", domain: "pipe", system: { id: "sys-cw", kind: "domestic_cold_water", name: "Cold water" },
+          size: routes.pipe(units.in(1), "copper"), height: units.mm(1200),
+          points: [1000, 6000].map(x => ({ x: units.mm(x), y: units.mm(y) })),
+        }).segment(1);
+        id = pipe(1135);
+        pipe(2300);
+      },
+    });
+    const edits = await runScript(place, { slice: sliceModel(initial, place.manifest.reads), values: {}, scriptHash: "place-chase" });
+    expect(edits.kind).toBe("edits");
+    if (edits.kind !== "edits") return;
+    const model = applyCommands(initial, edits.batches);
+    expect(organizationOf(model).routingZoneRules).toEqual([rule]);
+    const audit = async (m: ModelState) => {
+      let report: RoutingZoneReport | undefined;
+      const read = defineScript({
+        kind: "layout", reads: { levels: true, kinds: ["wall", "run_segment", "mep_system"] }, parameters: {},
+        run(ctx) {
+          report = checks.routingZones(ctx, { segmentIds: [id], onlyRuleIds: [rule.id] });
+          ctx.report("chase", report);
+        },
+      });
+      await runScript(read, { slice: sliceModel(m, read.manifest.reads), values: {}, scriptHash: "read-chase" });
+      return report;
+    };
+    // The distant room wall cannot serve as a chase. At y=1310 its near face is 1210.
+    expect(await audit(model)).toMatchObject({ checkedSegments: 1, violations: [{ segmentId: id }] });
+    const far = model.elements["w-cmu"] as Wall;
+    const near = { ...far, start: { ...far.start, y: 1310 }, end: { ...far.end, y: 1310 } };
+    const moved = { ...model, elements: { ...model.elements, [near.id]: near } };
+    expect(await audit(moved)).toMatchObject({ checkedSegments: 1, violations: [] });
+    const removed = { ...near, phaseCreated: "phase-existing", phaseDemolished: "phase-new" };
+    expect(await audit({ ...moved, elements: { ...moved.elements, [near.id]: removed } }))
+      .toMatchObject({ checkedSegments: 1, violations: [{ segmentId: id }] });
+    // Missing named walls cannot grant containment on a partial read.
+    const { [near.id]: _missing, ...partial } = moved.elements;
+    expect(await audit({ ...moved, elements: partial })).toMatchObject({ violations: [{ segmentId: id }] });
+  });
+
   it("configures project rules via checks.setRoutingZoneRules, routes pipes, and evaluates checks.routingZones end-to-end", async () => {
     const initial = baseModel();
     let inlineReport: RoutingZoneReport | null = null;

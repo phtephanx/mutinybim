@@ -49,6 +49,8 @@ export interface GeoBoundingBoxWgs84 {
 
 /** Row-major (north-to-south, west-to-east) gridded elevation raster in metres. */
 export interface DemElevationGrid {
+  /** Tagged grids are complete. Source resolution can differ from the sampling interval. */
+  readonly demSource?: { readonly kind: "live" | "synthetic"; readonly provider: string; readonly resolutionM: number; readonly spacingM: number; readonly surface?: "DSM" | "DTM"; readonly notice?: string };
   readonly cols: number;
   readonly rows: number;
   readonly boundsWgs84: GeoBoundingBoxWgs84;
@@ -58,6 +60,20 @@ export interface DemElevationGrid {
   readonly datumOffsetM?: number;
   /** Optional sentinel value indicating missing elevation samples (e.g. `-9999`). */
   readonly nodataValue?: number;
+}
+
+/** Preserve live provenance on the native surface through editor, kit and pack imports. */
+export function demSurfaceProperties(grid: DemElevationGrid, name?: string): { name: string; sourceNotice?: string } {
+  const source = grid.demSource;
+  if (!source) return { name: name ?? "Existing Ground (DEM)" };
+  const spacing = `${source.spacingM.toFixed(1)} m spacing`;
+  const provider = source.provider.trim().slice(0, 42);
+  const warning = source.kind === "live" ? " · approximate, not survey" : "";
+  const label = source.kind === "live"
+    ? `Live DEM · ${provider} ≈${source.resolutionM} m${source.surface ? " " + source.surface : ""} · ${spacing}`
+    : `Synthetic DEM · ${provider} ${source.resolutionM} m · ${spacing}${name ? " · " + name : ""}`;
+  // The name is a short display string. Keep the provider's entire credit separately.
+  return { name: label.slice(0, 120 - warning.length) + warning, ...(source.notice ? { sourceNotice: source.notice } : {}) };
 }
 
 /** Local model-space elevation sample point ready for TIN surface builders. */
@@ -81,6 +97,16 @@ export interface SiteContextProviderBundle {
   readonly previewOnly?: boolean;
   readonly buildingsGeoJson?: unknown;
   readonly demGrid?: DemElevationGrid;
+  /** Included even when incomplete coverage prevents returning a grid. */
+  readonly demCoverage?: {
+    readonly dimension: number;
+    readonly spacingM: number;
+    readonly requested: number;
+    readonly attempted: number;
+    readonly received: number;
+    readonly batches: number;
+    readonly status: "complete" | "partial" | "unavailable" | "timeout" | "quota" | "denied";
+  };
   readonly imagery?: SiteContextImageryPayload;
   readonly attribution?: string;
   readonly provider?: string;
@@ -184,7 +210,7 @@ export interface IngestMassingGeoJsonOptions {
 
 /** Options controlling DEM grid sampling to local TIN input points. */
 export interface IngestDemGridOptions {
-  /** Maximum samples along either axis (default 24 -> up to 576 vertices / ~1058 triangles). */
+  /** Maximum samples per axis on untagged grids (default 24). Tagged grids keep every sample. */
   readonly maxGridDim?: number;
   /** Optional ID prefix for generated sample points (default `"dem"`). */
   readonly idPrefix?: string;
@@ -317,42 +343,122 @@ export function webMercatorTileBoundsWgs84(z: number, x: number, y: number): Geo
   return { south, west, north, east };
 }
 
-/** Map a geo-referenced imagery URI + WGS84 bounding box to a local-site `SiteImageryDrape`. */
+/** Credit and source facts carried with a site imagery drape (`SiteImageryDrape`). */
+export interface SiteImageryCredit {
+  readonly attribution?: string;
+  readonly provider?: string;
+  readonly capturedOn?: string;
+  readonly license?: string;
+}
+
+/** Options shared by the site imagery drape builders. */
+export interface SiteImageryDrapeOptions extends SiteImageryCredit {
+  /** Blend opacity, clamped to [0.05, 1]. */
+  readonly opacity?: number;
+}
+
+function drapeFromCentre(
+  uri: string,
+  centre: Vec2,
+  widthMm: number,
+  heightMm: number,
+  rotationDeg: number,
+  opts: SiteImageryDrapeOptions | undefined,
+): SiteImageryDrape {
+  const w = Math.max(widthMm, 1000);
+  const h = Math.max(heightMm, 1000);
+  const opacity = opts?.opacity !== undefined && Number.isFinite(opts.opacity)
+    ? Math.max(0.05, Math.min(1, opts.opacity))
+    : undefined;
+  const turn = Number.isFinite(rotationDeg) ? Math.round(rotationDeg * 10000) / 10000 : 0;
+  const credit = (key: keyof SiteImageryCredit) => {
+    const v = opts?.[key]?.trim();
+    return v ? { [key]: v } : {};
+  };
+  return {
+    uri,
+    boundsMm: {
+      minX: roundMm(centre.x - w / 2),
+      minY: roundMm(centre.y - h / 2),
+      maxX: roundMm(centre.x + w / 2),
+      maxY: roundMm(centre.y + h / 2),
+    },
+    ...(opacity !== undefined ? { opacity } : {}),
+    ...(turn !== 0 ? { rotationDeg: turn } : {}),
+    ...credit("attribution"),
+    ...credit("provider"),
+    ...credit("capturedOn"),
+    ...credit("license"),
+  };
+}
+
+/**
+ * Map a north-up, geo-referenced (equirectangular) image and its WGS84
+ * bounding box to a local-site `SiteImageryDrape`: the picture's centre lands
+ * where its centre is on the ground, its width and height are its true ground
+ * size at that latitude, and it turns by `-trueNorthDeg` so north stays north
+ * on a site whose plan north is not true north.
+ */
 export function buildSiteImageryDrapeFromGeoBounds(
   uri: string,
   boundsWgs84: GeoBoundingBoxWgs84,
   origin: SiteGeoOrigin,
-  opts?: { readonly opacity?: number },
+  opts?: SiteImageryDrapeOptions,
 ): SiteImageryDrape {
-  const corners = [
-    wgs84ToLocalSiteMm(boundsWgs84.south, boundsWgs84.west, origin),
-    wgs84ToLocalSiteMm(boundsWgs84.south, boundsWgs84.east, origin),
-    wgs84ToLocalSiteMm(boundsWgs84.north, boundsWgs84.west, origin),
-    wgs84ToLocalSiteMm(boundsWgs84.north, boundsWgs84.east, origin),
-  ];
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const c of corners) {
-    if (c.x < minX) minX = c.x;
-    if (c.y < minY) minY = c.y;
-    if (c.x > maxX) maxX = c.x;
-    if (c.y > maxY) maxY = c.y;
-  }
-  const opacity = opts?.opacity !== undefined && Number.isFinite(opts.opacity)
-    ? Math.max(0.05, Math.min(1, opts.opacity))
-    : undefined;
-  return {
-    uri,
-    boundsMm: {
-      minX: roundMm(minX),
-      minY: roundMm(minY),
-      maxX: roundMm(Math.max(maxX, minX + 1000)),
-      maxY: roundMm(Math.max(maxY, minY + 1000)),
-    },
-    ...(opacity !== undefined ? { opacity } : {}),
+  const midLat = (boundsWgs84.south + boundsWgs84.north) / 2;
+  const centre = wgs84ToLocalSiteMm(midLat, (boundsWgs84.west + boundsWgs84.east) / 2, origin);
+  const { metersPerDegLat, metersPerDegLon } = metersPerDegreeAtLat(midLat);
+  const widthMm = Math.abs(boundsWgs84.east - boundsWgs84.west) * metersPerDegLon * 1000;
+  const heightMm = Math.abs(boundsWgs84.north - boundsWgs84.south) * metersPerDegLat * 1000;
+  return drapeFromCentre(uri, centre, widthMm, heightMm, -(origin.trueNorthDeg ?? 0), opts);
+}
+
+/** A grid-north-up image's bounding box in the site's projected CRS (State Plane, UTM), in the CRS's linear unit. */
+export interface ProjectedImageryBounds {
+  readonly minEasting: number;
+  readonly minNorthing: number;
+  readonly maxEasting: number;
+  readonly maxNorthing: number;
+  /** The CRS's linear unit. Absent: the site CRS's `linearUnit`, else metres. */
+  readonly unit?: "m" | "ft" | "ftUS";
+}
+
+/** Millimetres per projected-CRS linear unit. */
+export function projectedUnitMm(unit: "m" | "ft" | "ftUS"): number {
+  return unit === "m" ? 1000 : unit === "ft" ? FEET_TO_MM : 1_200_000 / 3937;
+}
+
+/**
+ * Map a grid-north-up image whose bounding box is in the site's projected CRS
+ * to a local-site `SiteImageryDrape` through the site's shared coordinates
+ * (`basePointShared` is the project base point's easting/northing in mm). The
+ * picture turns by `-trueNorthDeg`, the same turn `sharedToModel` applies.
+ */
+export function buildSiteImageryDrapeFromProjectedBounds(
+  uri: string,
+  bounds: ProjectedImageryBounds,
+  site: {
+    readonly basePoint: { readonly x: number; readonly y: number };
+    readonly basePointShared: { readonly eastWest: number; readonly northSouth: number };
+    readonly trueNorthDeg: number;
+    readonly crs?: { readonly linearUnit?: string };
+  },
+  opts?: SiteImageryDrapeOptions,
+): SiteImageryDrape {
+  const siteUnit = site.crs?.linearUnit;
+  const unit = bounds.unit ?? (siteUnit === "ft" || siteUnit === "ftUS" || siteUnit === "m" ? siteUnit : "m");
+  const k = projectedUnitMm(unit);
+  const e = ((bounds.minEasting + bounds.maxEasting) / 2) * k - site.basePointShared.eastWest;
+  const n = ((bounds.minNorthing + bounds.maxNorthing) / 2) * k - site.basePointShared.northSouth;
+  // sharedToModel: rotate (e, n) by -trueNorthDeg about the base point.
+  const a = (-site.trueNorthDeg * Math.PI) / 180;
+  const centre = {
+    x: site.basePoint.x + e * Math.cos(a) - n * Math.sin(a),
+    y: site.basePoint.y + e * Math.sin(a) + n * Math.cos(a),
   };
+  const widthMm = Math.abs(bounds.maxEasting - bounds.minEasting) * k;
+  const heightMm = Math.abs(bounds.maxNorthing - bounds.minNorthing) * k;
+  return drapeFromCentre(uri, centre, widthMm, heightMm, -site.trueNorthDeg, opts);
 }
 
 function parseLengthMmFromTag(raw: unknown): number | null {
@@ -650,6 +756,16 @@ export function ingestDemGridToLocalPoints(
 } {
   const cols = Math.floor(grid.cols);
   const rows = Math.floor(grid.rows);
+  const { south, west, north, east } = grid.boundsWgs84;
+  // Never silently decimate a complete live grid or triangulate across a missing live sample.
+  if (grid.demSource && (cols !== grid.cols || rows !== grid.rows || cols < 2 || rows < 2 || cols > 64 || rows > 64 ||
+      !(south >= -90 && north <= 90 && south < north && west >= -180 && east <= 180 && west < east) ||
+      !Number.isFinite(grid.datumOffsetM ?? 0) || !grid.demSource.provider?.trim() ||
+      !Number.isFinite(grid.demSource.spacingM) || grid.demSource.spacingM <= 0 ||
+      !Number.isFinite(grid.demSource.resolutionM) || grid.demSource.resolutionM <= 0 ||
+      grid.elevationsM.length !== cols * rows)) {
+    throw new Error("A tagged DEM requires a complete grid up to 64 by 64 and positive resolution and spacing.");
+  }
   if (cols < 2 || rows < 2 || grid.elevationsM.length < cols * rows) {
     return {
       points: [],
@@ -658,14 +774,13 @@ export function ingestDemGridToLocalPoints(
       sampledRows: 0,
     };
   }
-  const maxDim = Math.max(2, Math.min(64, Math.floor(opts?.maxGridDim ?? 24)));
+  const maxDim = grid.demSource ? 64 : Math.max(2, Math.min(64, Math.floor(opts?.maxGridDim ?? 24)));
   const sampledCols = Math.min(cols, maxDim);
   const sampledRows = Math.min(rows, maxDim);
   const idPrefix = opts?.idPrefix ?? "dem";
   const siteElevMm = origin.elevationMm ?? 0;
   const datumOffsetM = grid.datumOffsetM ?? 0;
 
-  const { south, west, north, east } = grid.boundsWgs84;
   const points: LocalDemSamplePoint[] = [];
   let minX = Infinity;
   let minY = Infinity;
@@ -681,8 +796,11 @@ export function ingestDemGridToLocalPoints(
       const srcCol = Math.min(cols - 1, Math.round(vc * (cols - 1)));
       const lon = west + vc * (east - west);
       const elevM = grid.elevationsM[srcRow * cols + srcCol];
-      if (typeof elevM !== "number" || !Number.isFinite(elevM)) continue;
-      if (grid.nodataValue !== undefined && Math.abs(elevM - grid.nodataValue) < 1e-6) continue;
+      if (typeof elevM !== "number" || !Number.isFinite(elevM) ||
+          (grid.nodataValue !== undefined && Math.abs(elevM - grid.nodataValue) < 1e-6)) {
+        if (grid.demSource) throw new Error("A tagged DEM requires a complete grid without missing elevations.");
+        continue;
+      }
       const local = wgs84ToLocalSiteMm(lat, lon, origin);
       const elevMm = roundMm((elevM + datumOffsetM) * 1000 - siteElevMm);
       if (local.x < minX) minX = local.x;

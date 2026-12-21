@@ -197,6 +197,7 @@ function populateFrom3dScope(
   opts: { readonly unit: ExportUnit; readonly detail: ExportDetail; readonly centerAtOrigin?: boolean; readonly mode: "3d" | "2d" },
 ): { readonly entities: number; readonly faces: number; readonly edges: number; readonly objects: number; readonly warnings: readonly string[] } {
   const scene = extractExportScene(model, scope, {
+    doublePrecision: true,
     detail: opts.detail,
     ...(opts.centerAtOrigin !== undefined ? { centerAtOrigin: opts.centerAtOrigin } : {}),
   });

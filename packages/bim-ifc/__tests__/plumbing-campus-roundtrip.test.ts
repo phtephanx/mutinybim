@@ -1,45 +1,11 @@
 /** @jest-environment node */
 import { landImport, withUpgradePolicy, type BimElement, type Level } from "@permitzip/bim-kernel";
-import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { exportIfc, importIfc, readIfcSource } from "../src";
+import { foreignCampus, nativeDrain } from "./plumbing-campus-fixtures";
+import { importIfc, readIfcSource } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 const SOURCE = { sourceId: "foreign-plumbing", label: "Synthetic plumbing", disciplines: ["plumbing"], collectObjectEvidence: true };
 const PLAN = { referenceId: "foreign-plumbing", sourceKey: "foreign-plumbing", ...SOURCE };
-
-/** A foreign campus has repeated storey and system names but separate occurrences. */
-function foreignCampus(worksElevationMm = 7000, plantName = "Ground") {
-  const t = IfcText.start();
-  function storey(key: string, origin: readonly [number, number, number], name = "Ground") {
-    const buildingPlacement = t.place(null, t.axis3(origin));
-    const building = t.add("IFCBUILDING", `${t.guid()},$,'${key}',$,$,#${buildingPlacement},$,$,.ELEMENT.,$,$,$`);
-    const placement = t.place(buildingPlacement, t.axis3([0, 0, 0]));
-    const level = t.add("IFCBUILDINGSTOREY", `${t.guid()},$,'${name}',$,$,#${placement},$,$,.ELEMENT.,0.`);
-    t.add("IFCRELAGGREGATES", [t.guid(), "$", "$", "$", "#" + t.project, "(#" + building + ")"].join(","));
-    t.add("IFCRELAGGREGATES", [t.guid(), "$", "$", "$", "#" + building, "(#" + level + ")"].join(","));
-    t.storeyPlacements.set(key, placement);
-    t.storeys.set(key, level);
-  }
-  storey("Annex", [0, 0, 0]);
-  storey("Works", [18000, 0, worksElevationMm]);
-  storey("Plant", [42000, 0, 13000], plantName);
-  const sweep = () => t.body([t.extrude(t.circle(22.225 / 2), 3000, t.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]))]);
-  const pipe = (building: string, name: string, y: number) => t.product(building, "IFCPIPESEGMENT", name, [100, y, 500], sweep(), ".RIGIDSEGMENT.");
-  const a = pipe("Annex", "Annex editable", 0);
-  const b = pipe("Works", "Works editable", 0);
-  const c = pipe("Plant", "Plant editable", 0);
-  const missing = pipe("Works", "Works no material", 1200);
-  t.product("Works", "IFCSANITARYTERMINAL", "Works basin", [500, 3000, 900],
-    t.body([t.extrude(t.rect(480, 430), 200)]), ".WASHHANDBASIN.", { tag: "WORKS-LAV-1" });
-  const accessory = t.product("Works", "IFCPIPEFITTING", "Works unfamiliar item", [0, 2500, 500],
-    t.body([t.extrude(t.circle(35), 100)]), ".USERDEFINED.", { objectType: "Synthetic one-off fitting" });
-  t.assign(t.system("Domestic Water", "DOMESTICCOLDWATER"), [a]);
-  t.assign(t.system("Domestic Water", "DOMESTICCOLDWATER"), [b, missing, accessory]);
-  t.assign(t.system("Domestic Water", "DOMESTICCOLDWATER"), [c]);
-  const material = t.add("IFCMATERIAL", "'Copper - Type L',$,$");
-  t.add("IFCRELASSOCIATESMATERIAL", [t.guid(), "$", "$", "$", "(#" + a + ",#" + b + ",#" + c + ")", "#" + material].join(","));
-  return t.text();
-}
 
 function planned(text: string, model = hostModel([{ id: "host-ground", name: "Ground", elevationMm: 0 }])) {
   const source = readIfcSource(text, SOURCE);
@@ -149,15 +115,7 @@ it("matches a previously brought-in floor by its source ID even if the native le
 });
 
 it("lands editable native drainage with its material, system and modeled pitch independently of the foreign controls", () => {
-  const m = new Log(hostModel());
-  const size = { shape: "pipe", nominalMm: 101.6, material: "pvc" } as const;
-  withUpgradePolicy(() => true, () => m.ok({ type: "route_run", idPrefix: "native-drain", levelId: "L1", domain: "pipe", size,
-    elevationMm: 600, system: { id: "native-sanitary", kind: "sanitary" },
-    points: [{ x: 0, y: 0 }, { x: 6000, y: 0 }], slopeInPerFt: 0.25, flow: "with_points" }));
-  const original = m.head.elements["native-drain-s1"];
-  if (original?.kind !== "run_segment") throw new Error("Missing native drain.");
-  const output = exportIfc({ model: m.head, project: { id: "0a9eff1d-a746-40b5-8d0b-a350f6529687", name: "Synthetic own drain" },
-    timeStamp: "2026-12-06T00:00:00Z" });
+  const { output, original, size } = nativeDrain();
   const host = hostModel([]);
   const plan = importIfc(output.text, { model: host, ...PLAN, label: "Synthetic own drain" });
   const landed = withUpgradePolicy(() => true, () => landImport(host, plan.records));

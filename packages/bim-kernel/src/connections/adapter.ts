@@ -35,6 +35,8 @@ export interface TradeAdapter {
   source(elements: Elements, part: PartInstance): SourceInfo | null;
   /** Connectors of a part this trade can serve, for choosing one when the sender didn't. */
   connectors(elements: Elements, part: PartInstance): string[];
+  /** Choose one of several member ports only when the source makes it unambiguous. Explicit choices take precedence. */
+  inferMemberConnector?(elements: Elements, source: PartInstance, member: PartInstance): string | undefined;
   /** Positions a member takes at a numbered source (poles), or null when it does not say. */
   positionsNeeded(elements: Elements, member: MemberCandidate, role: ServiceRole): number | null;
   /** Why the source can't serve this member through `positions`, in plain words; null when it can. */

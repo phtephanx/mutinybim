@@ -14,6 +14,7 @@ import {
   frameForViewport,
   isKind,
   planCommit,
+  withUpgradePolicy,
   type CropBox3d,
   type ModelState,
   type Primitive,
@@ -76,6 +77,11 @@ describe("3D clipping primitives", () => {
     expect(c?.[1].x).toBeCloseTo(1000, 6);
     expect(clipSegment3({ x: -500, y: 500, z: 2000 }, { x: 1500, y: 500, z: 2000 }, planes)).toBeNull();
   });
+  test("a near-parallel edge within crop tolerance cannot project past its endpoints", () => {
+    const kept = { x: -0.9e-6, y: 500, z: 500 };
+    const poly = clipPolygon3([kept, { x: -1.1e-6, y: 600, z: 500 }, { x: -1.1e-6, y: 500, z: 600 }], planes);
+    expect(poly).toEqual([kept]);
+  });
   test("a polygon is cut back to the box", () => {
     const poly = clipPolygon3([{ x: -500, y: -500, z: 500 }, { x: 1500, y: -500, z: 500 }, { x: 1500, y: 1500, z: 500 }, { x: -500, y: 1500, z: 500 }], planes);
     expect(poly.length).toBe(4);
@@ -121,6 +127,24 @@ describe("hidden lines from a 3D camera take the shortcuts only where they are e
 });
 
 describe("3D views on sheets", () => {
+  test("the saved view prints its own framing in ink and respects an explicit category override", () => {
+    // Clip below the demo duct so every projected edge belongs to the beam.
+    const beam = withUpgradePolicy(() => true, () => commit(base(), { type: "create_element", elementId: "test-beam", kind: "beam", levelId: "lvl-1",
+      classId: "struct.beam_steel", size: { widthMm: 200, depthMm: 400 }, baseOffsetMm: 1200,
+      placement: { kind: "line", start: { x: 1000, y: 0 }, end: { x: 5000, y: 0 } } }));
+    const saved = place(beam, { type: "create_3d_view", viewId: "v-3d", name: "Framing", camera: TOP,
+      cropBox: box({ x: 0, y: -1000, z: 0 }, { x: 6000, y: 1000, z: 1600 }) });
+    const tones = (props: object) => {
+      const model = withUpgradePolicy(() => true, () => commit(saved, { type: "set_view_properties", viewId: "v-3d", props }));
+      return new Set(viewLines(model).map(line => line.tone ?? "ink"));
+    };
+    expect(new Set(viewLines(saved).map(line => line.tone))).toEqual(new Set(["halftone"]));
+    expect(tones({ discipline: "structure" })).toEqual(new Set(["ink"]));
+    expect(tones({ discipline: "mechanical" })).toEqual(new Set(["halftone"]));
+    expect(tones({ discipline: "structure", categoryOverrides: { structure: { halftone: true } } })).toEqual(new Set(["halftone"]));
+    expect(tones({ discipline: "mechanical", categoryOverrides: { structure: { halftone: false } } })).toEqual(new Set(["ink"]));
+  });
+
   test("the box's heights crop on the sheet: a box below the duct prints nothing of it", () => {
     const around = place(base(), { type: "create_3d_view", viewId: "v-3d", name: "Trunk", camera: TOP, cropBox: box({ x: -5 * FT, y: -5 * FT, z: 0 }, { x: 45 * FT, y: 5 * FT, z: 14 * FT }) });
     expect(viewLines(around).length).toBeGreaterThan(0);

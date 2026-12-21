@@ -1,5 +1,6 @@
 import { IFC_IMPORT_RULE_POINT, rectangleAxis, roundPlan, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
 import { measureIn } from "@permitzip/bim-units";
+import { RAILING_KIND } from "./railing";
 import { ROOF_KIND, roofFacets, STAIR_KIND, stairGeometry, stairLayout, stairTread, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
 
 /**
@@ -614,5 +615,21 @@ export const STAIR_IMPORT_RULE: ImportRuleDef = {
   },
 };
 
-export const ARCHITECTURE_IMPORT_RULES: readonly ImportRuleDef[] = [ROOF_IMPORT_RULE, STAIR_IMPORT_RULE];
+/** Why a railing the railing class takes stays linked (see `RAILING_IMPORT_RULE`). */
+export const GUARDRAIL_LINKED = "the file marks it a guardrail, and a guardrail here is drawn from a plan path and an infill style, which the file doesn't give";
+
+/**
+ * Railings. A railing here is a level plan path drawn with its own posts and rails (`railing.ts`); a file gives only
+ * the shape, and that drawing would never match it. So a railing the railing class doesn't take (no predefined type,
+ * a handrail, a balustrade) comes in through the generic model as its exact pieces, when it is one box, prism or
+ * cylinder. One it takes (GUARDRAIL) stays linked, saying what is missing.
+ */
+export const RAILING_IMPORT_RULE: ImportRuleDef = {
+  id: "architecture.railing",
+  label: "Railings",
+  forKinds: [RAILING_KIND],
+  convert: () => fail(GUARDRAIL_LINKED),
+};
+
+export const ARCHITECTURE_IMPORT_RULES: readonly ImportRuleDef[] = [ROOF_IMPORT_RULE, STAIR_IMPORT_RULE, RAILING_IMPORT_RULE];
 export { IFC_IMPORT_RULE_POINT };

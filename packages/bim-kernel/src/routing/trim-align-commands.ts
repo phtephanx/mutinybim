@@ -30,6 +30,7 @@ import { ELBOW_FITTING, type MepSystem, type RunFitting, type RunPoint, type Run
 import { PIPE_TURN_TOLERANCE_DEG, runLabel } from "./validate";
 import { moveTrimEnd } from "./trim-end";
 import { executeAxisTrimExtend } from "./trim-axis";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Trade-neutral run trim/extend and element alignment commands:
@@ -52,7 +53,7 @@ import { executeAxisTrimExtend } from "./trim-axis";
  *     `move_wall`) to a reference element's centerline, X, Y, or elevation.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const trimAlignCommandSchemas = [
   z.object({

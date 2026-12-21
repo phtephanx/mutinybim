@@ -37,7 +37,7 @@ export {
   type PackSetOptions,
   type PointContributor,
 } from "./set";
-export { activePackSet, bindModelPacks, modelPackSet, modelStatePackSet, setModelStateBinder, unbindModelPacks, withModelPacks, withModelStatePacks, withPackSet, type ModelPackState, type ModelStateBinder } from "./scope";
+export { activePackSet, bindModelPacks, modelPackSet, modelStatePackSet, setModelStateBinder, unbindModelPacks, withDefaultModelStatePacks, withModelPacks, withModelStatePacks, withPackSet, type ModelPackState, type ModelStateBinder } from "./scope";
 export {
   ELECTRICAL_MANIFEST,
   FIRST_PARTY_MANIFESTS,

@@ -2,6 +2,7 @@ import {
   fittingFamilies,
   isStoredPipeSpec,
   pipeProducts,
+  routeFittingSlotsFor,
   type FittingChoice,
   type FittingSlot,
   type PipeMaterial,
@@ -13,6 +14,7 @@ import {
 import { MM_PER_IN } from './placement'
 import { DEFAULT_ROUTE_DUCT_DESIGN, type RouteDuctDesign } from './route-design'
 import type { RiseStyle } from './route-rise'
+import { systemKindOfChoice } from './route-slope'
 
 export type RouteKind = 'duct' | 'pipe'
 export type DuctShape = 'rect' | 'round'
@@ -100,25 +102,27 @@ export function elbowFamiliesFor(c: RouteChoices) {
 }
 
 /** Takeoff (tap, tee, wye) families for a branch of this domain and shape. */
-export function takeoffFamiliesFor(c: RouteChoices) {
+export function takeoffFamiliesFor(c: RouteChoices, kind: SystemKind | null = systemKindOfChoice(c.system, [], systemKindsFor(c.kind))) {
+  // The generic tee picker cannot choose a drain branch by its angle and flow.
+  if (c.kind === 'pipe' && (!kind || !routeFittingSlotsFor('pipe', kind).includes('pipe_tee'))) return []
   if (c.kind === 'duct') return fittingFamilies().filter((f) => f.domain === 'duct' && (f.fittingTypes.includes('tap') || f.fittingTypes.includes('tee') || f.fittingTypes.includes('wye')) && f.shapes.includes(c.shape))
   if (c.kind === 'pipe') return fittingFamilies().filter((f) => f.domain === 'pipe' && (f.fittingTypes.includes('tap') || f.fittingTypes.includes('tee') || f.fittingTypes.includes('wye')) && f.shapes.includes('pipe'))
   return []
 }
 
 /** The fittings the route asks for over its system's defaults: the elbow and takeoff picks, or the chosen pipe type's own fittings. */
-export function routeFittings(c: RouteChoices, pipeTypes: RoutePipeTypes | null = null): Partial<Record<FittingSlot, FittingChoice>> {
+export function routeFittings(c: RouteChoices, pipeTypes: RoutePipeTypes | null = null, kind?: SystemKind): Partial<Record<FittingSlot, FittingChoice>> {
   const out: Partial<Record<FittingSlot, FittingChoice>> = {}
   if (c.kind === 'pipe') {
     const base = pipeTypes?.fittings(c) ?? {}
     const next: Partial<Record<FittingSlot, FittingChoice>> = { ...base }
     if (c.elbowFamily && elbowFamiliesFor(c).some((f) => f.id === c.elbowFamily)) next.pipe_elbow_90 = { family: c.elbowFamily }
-    if (c.takeoffFamily && takeoffFamiliesFor(c).some((f) => f.id === c.takeoffFamily)) next.pipe_tee = { family: c.takeoffFamily }
+    if (c.takeoffFamily && takeoffFamiliesFor(c, kind).some((f) => f.id === c.takeoffFamily)) next.pipe_tee = { family: c.takeoffFamily }
     return next
   }
   if (c.kind !== 'duct') return out
   if (c.elbowFamily && elbowFamiliesFor(c).some((f) => f.id === c.elbowFamily)) out[c.shape === 'round' ? 'elbow_round' : 'elbow_rect'] = { family: c.elbowFamily }
-  if (c.takeoffFamily && takeoffFamiliesFor(c).some((f) => f.id === c.takeoffFamily)) out[c.shape === 'round' ? 'branch_round' : 'branch_rect'] = { family: c.takeoffFamily }
+  if (c.takeoffFamily && takeoffFamiliesFor(c, kind).some((f) => f.id === c.takeoffFamily)) out[c.shape === 'round' ? 'branch_round' : 'branch_rect'] = { family: c.takeoffFamily }
   return out
 }
 

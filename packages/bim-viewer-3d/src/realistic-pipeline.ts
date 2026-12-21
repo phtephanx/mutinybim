@@ -179,6 +179,39 @@ function applyAtmosphericUniforms(sky: Sky, params: AtmosphericParams, sunDir: T
 }
 
 /**
+ * Reflection environments a `PhysicalSkyController` keeps baked at once.
+ * Each is a mipmapped HalfFloat cube (about 4 MB of GPU memory and a few
+ * dozen framebuffers); older ones are disposed, least recently used first.
+ */
+export const DEFAULT_SKY_ENVIRONMENT_CACHE_MAX = 6;
+
+/**
+ * Sun angle step, in degrees, at which the sky's reflection environment is
+ * baked again. It is finer than the bake's own blur (sigma 0.04 rad, about
+ * 2.3°), so a step never shows, while a flythrough that moves the sun every
+ * frame (solar time eased between shots) bakes a few dozen environments
+ * instead of one per frame.
+ */
+export const SKY_ENVIRONMENT_SUN_STEP_DEG = 1;
+
+/** The part of `THREE.PMREMGenerator` the sky uses (injectable for tests). */
+export interface SkyPmremGeneratorLike {
+  fromScene(scene: THREE.Scene, sigma?: number): THREE.WebGLRenderTarget;
+  dispose(): void;
+}
+
+export interface PhysicalSkyControllerOptions {
+  /** Baked reflection environments kept before the least recently used is disposed (default 6, at least 2). */
+  readonly maxEnvironments?: number;
+  /** PMREM generator factory (unit tests pass a fake). */
+  readonly pmremFactory?: (renderer: THREE.WebGLRenderer) => SkyPmremGeneratorLike;
+}
+
+function quantizeDeg(deg: number, step: number): number {
+  return Math.round(deg / step) * step;
+}
+
+/**
  * Manages a Preetham physical sky dome (`Sky`, radius 4500) and caches PMREM
  * environment reflection maps baked from the live sky dome (with `RoomEnvironment`
  * fallback). Automatically dims the sky dome in night/blackout presets so dark
@@ -190,11 +223,26 @@ export class PhysicalSkyController {
   private userVisible = true;
   private lastPresetVisible = true;
   private readonly sunVec = new THREE.Vector3();
+  private readonly envSunVec = new THREE.Vector3();
+  /** Baked environments by sky key, least recently used first. */
   private readonly envCache = new Map<string, THREE.WebGLRenderTarget>();
-  private pmrem: THREE.PMREMGenerator | null = null;
+  private readonly maxEnvironments: number;
+  private readonly pmremFactory: (renderer: THREE.WebGLRenderer) => SkyPmremGeneratorLike;
+  private pmrem: SkyPmremGeneratorLike | null = null;
   private pmremRenderer: THREE.WebGLRenderer | null = null;
   private hdriLoader: HdriEnvironmentLoader | null = null;
   private disposed = false;
+
+  constructor(options?: PhysicalSkyControllerOptions) {
+    const max = options?.maxEnvironments;
+    this.maxEnvironments = max !== undefined && Number.isFinite(max) ? Math.max(2, Math.floor(max)) : DEFAULT_SKY_ENVIRONMENT_CACHE_MAX;
+    this.pmremFactory = options?.pmremFactory ?? ((renderer) => new THREE.PMREMGenerator(renderer));
+  }
+
+  /** How many baked reflection environments are alive (bounded by `maxEnvironments`). */
+  cachedEnvironmentCount(): number {
+    return this.envCache.size;
+  }
 
   private ensureSky(): Sky {
     if (!this.sky) {
@@ -211,7 +259,7 @@ export class PhysicalSkyController {
     return this.sky;
   }
 
-  private ensurePmrem(renderer: THREE.WebGLRenderer): THREE.PMREMGenerator | null {
+  private ensurePmrem(renderer: THREE.WebGLRenderer): SkyPmremGeneratorLike | null {
     if (this.pmrem && this.pmremRenderer === renderer) return this.pmrem;
     if (this.pmrem) {
       this.pmrem.dispose();
@@ -219,11 +267,21 @@ export class PhysicalSkyController {
       this.pmremRenderer = null;
     }
     try {
-      this.pmrem = new THREE.PMREMGenerator(renderer);
+      this.pmrem = this.pmremFactory(renderer);
       this.pmremRenderer = renderer;
       return this.pmrem;
     } catch {
       return null;
+    }
+  }
+
+  /** Keep a baked environment as the most recently used, disposing the least recently used past the cap. */
+  private storeEnvironment(key: string, rt: THREE.WebGLRenderTarget): void {
+    this.envCache.set(key, rt);
+    while (this.envCache.size > this.maxEnvironments) {
+      const oldest = this.envCache.keys().next().value as string;
+      this.envCache.get(oldest)?.dispose();
+      this.envCache.delete(oldest);
     }
   }
 
@@ -232,18 +290,27 @@ export class PhysicalSkyController {
     config: ScenePresetConfig,
     style: RenderStyleDef,
     params: AtmosphericParams,
-    sunDir: THREE.Vector3,
   ): THREE.Texture | null {
     const envSource = style.environment ?? "sky";
     if (envSource === "none") return null;
 
+    // Bake at the sun angle rounded to the step, so the key and the baked image agree
+    // and a sun moving every frame reuses one environment per step.
+    const azimuthDeg = quantizeDeg(config.sunAzimuthDeg, SKY_ENVIRONMENT_SUN_STEP_DEG);
+    const elevationDeg = quantizeDeg(params.elevationDeg, SKY_ENVIRONMENT_SUN_STEP_DEG);
     const key =
       envSource === "room"
         ? "room"
-        : `${envSource}:${config.preset}:${config.sunAzimuthDeg.toFixed(1)}:${params.elevationDeg.toFixed(1)}:${params.turbidity.toFixed(2)}:${params.rayleigh.toFixed(2)}:${params.mieCoefficient.toFixed(4)}:${params.mieDirectionalG.toFixed(2)}`;
+        : `${envSource}:${config.preset}:${azimuthDeg.toFixed(1)}:${elevationDeg.toFixed(1)}:${params.turbidity.toFixed(2)}:${params.rayleigh.toFixed(2)}:${params.mieCoefficient.toFixed(4)}:${params.mieDirectionalG.toFixed(2)}`;
 
     const cached = this.envCache.get(key);
-    if (cached) return cached.texture;
+    if (cached) {
+      // Most recently used goes last, so eviction takes the stalest.
+      this.envCache.delete(key);
+      this.envCache.set(key, cached);
+      return cached.texture;
+    }
+    const sunDir = sunDirectionFromAngles(azimuthDeg, elevationDeg, this.envSunVec);
 
     const pmrem = this.ensurePmrem(renderer);
     if (!pmrem) return null;
@@ -254,7 +321,7 @@ export class PhysicalSkyController {
         const roomEnv = new RoomEnvironment();
         const rt = pmrem.fromScene(roomEnv, 0.04);
         roomEnv.dispose();
-        this.envCache.set(key, rt);
+        this.storeEnvironment(key, rt);
         return rt.texture;
       } catch {
         return null;
@@ -285,7 +352,7 @@ export class PhysicalSkyController {
         domeMat.dispose();
         groundGeo.dispose();
         groundMat.dispose();
-        this.envCache.set(key, rt);
+        this.storeEnvironment(key, rt);
         return rt.texture;
       }
 
@@ -310,7 +377,7 @@ export class PhysicalSkyController {
       envSky.material.dispose();
       groundGeo.dispose();
       groundMat.dispose();
-      this.envCache.set(key, rt);
+      this.storeEnvironment(key, rt);
       return rt.texture;
     } catch {
       // Fallback to RoomEnvironment if sky PMREM generation fails on constrained drivers
@@ -318,7 +385,7 @@ export class PhysicalSkyController {
         const roomEnv = new RoomEnvironment();
         const rt = pmrem.fromScene(roomEnv, 0.04);
         roomEnv.dispose();
-        this.envCache.set(key, rt);
+        this.storeEnvironment(key, rt);
         return rt.texture;
       } catch {
         return null;
@@ -377,7 +444,7 @@ export class PhysicalSkyController {
       return;
     }
 
-    const envTexture = this.getOrBakeEnvironment(renderer, config, style, params, this.sunVec);
+    const envTexture = this.getOrBakeEnvironment(renderer, config, style, params);
     if (style.environment === "none") {
       scene.environment = null;
       if (!(scene.background instanceof THREE.Color)) {

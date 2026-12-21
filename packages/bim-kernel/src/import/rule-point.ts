@@ -1,3 +1,5 @@
+import type { UnitSystem } from "../display-units";
+import type { MeshFileInfo } from "../part-model/mesh-file";
 import { defineExtensionPoint } from "../packs/contract";
 import type { ObjectClass } from "../registry/types";
 import type { BimElement, ElementId, Level, ParamValue, Partition } from "../types";
@@ -22,6 +24,8 @@ import type { ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportRuleResu
  * every product, so a group's rule can name the records its members became.
  */
 export interface ImportRuleContext {
+  /** The destination model's display units for human-readable report notes and reasons. */
+  readonly units?: UnitSystem;
   /** The class the product resolved to. */
   readonly cls: ObjectClass;
   /** Fields the class's recognition fixes (`openingType`, `domain`, `classId`…), to write on the record. */
@@ -68,9 +72,16 @@ export interface ImportRuleContext {
    */
   saysClass?(product: ImportProduct, recognisedAs: string | null): boolean;
   /** What every record remembers: the GlobalId and the linked model version. */
-  provenance(product: ImportProduct): { readonly ifcGlobalId: string; readonly source: string };
+  provenance(product: ImportProduct): { readonly ifcGlobalId: string; readonly ifcReferenceId?: string; readonly source: string };
   /** A note for the report, once per text. */
   note(text: string): void;
+  /**
+   * Keep a mesh file a part's shape names (`part-model/mesh-file.ts`): the plan adds its `mesh_file` record once
+   * (none when the model has it already) and hands its bytes to the caller to store before landing
+   * (`IfcImportPlan.meshFiles`). Returns null once it is kept (its record's id is `meshFileId`), or why it can't be. Absent: this import can't keep
+   * mesh files, so a mesh-shaped product stays linked.
+   */
+  meshFile?(file: { readonly info: MeshFileInfo; readonly bytes: Uint8Array }): string | null;
   /**
    * The one wall a door or window the file doesn't link to a wall sits inside, found from where it is
    * (`host-from-shape.ts`), or why there is none. Absent: hosts are only read from the file.
@@ -112,9 +123,16 @@ export interface ImportGroupContext {
    */
   written(group: ImportGroup, command: string): readonly ImportWrittenValue[];
   /** What every record remembers: the group's GlobalId and the linked model version. */
-  provenance(group: ImportGroup): { readonly ifcGlobalId: string; readonly source: string };
+  provenance(group: ImportGroup): { readonly ifcGlobalId: string; readonly ifcReferenceId?: string; readonly source: string };
   /** A note for the report, once per text. */
   note(text: string): void;
+  /**
+   * Keep a mesh file a part's shape names (`part-model/mesh-file.ts`): the plan adds its `mesh_file` record once
+   * (none when the model has it already) and hands its bytes to the caller to store before landing
+   * (`IfcImportPlan.meshFiles`). Returns null once it is kept (its record's id is `meshFileId`), or why it can't be. Absent: this import can't keep
+   * mesh files, so a mesh-shaped product stays linked.
+   */
+  meshFile?(file: { readonly info: MeshFileInfo; readonly bytes: Uint8Array }): string | null;
 }
 
 /** A value the file gives for a field a command writes (`ImportGroupContext.written`). */

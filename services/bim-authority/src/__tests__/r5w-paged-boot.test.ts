@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Paged boot (round 5a, f-wire): the head read in pages by key holds exactly
  * the elements the one unbounded read did, at any page size, and an

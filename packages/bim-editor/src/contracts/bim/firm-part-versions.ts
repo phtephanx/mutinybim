@@ -1,5 +1,5 @@
 import { canonicalJson, definitionTypes, FormulaError, modelDims, partGroupName, resolveDim, typeSlug, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel"
-import { partDefinitionHash, type PartTypeItem } from "@permitzip/bim-library"
+import { partDefinitionHash, type PartTypeItem } from "@permitzip/bim-library/editor"
 import type { EditorPartPublishRequest } from "@permitzip/bim-editor-host"
 
 /**

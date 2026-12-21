@@ -8,7 +8,7 @@
  * change asking the person (in the assistant, or on the approvals page),
  * and a model shared view-only staying view-only.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -18,7 +18,14 @@ import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { CORE_TOOLS, CORE_TOOL_BUDGET, PACK_CONTROL_TOOL, toolFamily } from "@permitzip/bim-mcp";
 import { AgentSession } from "@permitzip/bim-sync";
 import { WebSocket } from "ws";
+import { createUploads } from "../src/uploads";
+import { ifcReferences, placement, withIfcVersion } from "../src/ifc-references";
+import { managedFiles } from "../src/managed-files";
+import { webRest } from "../src/db-supabase";
+import type { Fetch } from "../src/oauth";
+import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { createApp, type App } from "../src/app";
+import { createLocalWebStorage } from "../src/web-storage";
 import { approvalTitle } from "../src/assistant-approvals";
 import { checkAuthorize, redirectUriMatches } from "../src/assistant-auth";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
@@ -597,6 +604,164 @@ test("two teams, an overlapping member and an invited reviewer keep their exact 
     await Promise.all(assistants.map((client) => client.close()));
   }
 }, 30_000);
+
+test("hosted IFC placement pins Main, link, version and adjustment through approval and Update file", async () => {
+  await app?.close();
+  const referenceId = randomUUID(), expectedVersionId = randomUUID();
+  const file = { id: expectedVersionId, fileId: randomUUID(), number: 1, bytes: 9, fragBytes: 8, originalFileName: "Entry.ifc",
+    createdAt: "2026-01-01", suppliedBy: { name: "Test", organization: null } };
+  const before = { x: 1, y: 2, z: 3, rotationDeg: 0 }, after = { x: -1.5, y: 0, z: 4, rotationDeg: 90 };
+  let reference: IfcReference = { id: referenceId, currentVersionId: expectedVersionId, versions: [file],
+    label: "Entry", disciplines: ["architecture"], contributor: null, adjustment: before, adjustedAt: null };
+  let revision = 1, saves = 0, model = "";
+  const fetchImpl: Fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 1000, used: 9, reserved: 0, categories: { ifc: 9 } });
+    if (url.pathname.endsWith("/web_ifc_references") && url.searchParams.get("model_id") === "eq." + model) {
+      return Response.json([{ revision, data: reference }]);
+    }
+    if (url.pathname.endsWith("/rpc/web_save_ifc")) {
+      const body = JSON.parse(String(init?.body));
+      if (body.p_revision !== revision || body.p_id !== referenceId || body.p_model !== model) return Response.json(false);
+      saves++;
+      revision++;
+      reference = body.p_data;
+      return Response.json(true);
+    }
+    return Response.json([]);
+  };
+  const backend = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const db = webRest(backend), managed = managedFiles(backend), uploads = createUploads(db, { id: "test", managed });
+  const ifc = ifcReferences(db, uploads, managed);
+  app = createApp(config(Number(new URL(base).port)), {
+    editor: false, storage: context => ({ ...createLocalWebStorage(context), uploads, ifc }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.com", "Owner");
+  model = await makeModel(owner, "Entry model");
+  const viewer = await signUp("viewer@example.com", "Viewer");
+  const ownerId = (await app.db.userByEmail("owner@example.com"))?.id;
+  const viewerId = (await app.db.userByEmail("viewer@example.com"))?.id;
+  if (!ownerId || !viewerId) throw new Error("Missing synthetic accounts");
+  expect(await app.db.share({ modelId: model, userId: viewerId, invitedBy: ownerId, role: "view" })).toBe(true);
+  const asked: string[] = [];
+  let onApprove: (() => void) | undefined;
+  const client = await connect((await signInAssistant(owner)).access, "/mcp", message => {
+    asked.push(message);
+    onApprove?.();
+    return "accept";
+  });
+  const reader = await connect((await signInAssistant(viewer)).access);
+  try {
+    const tools = (await client.listTools()).tools;
+    expect(tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
+    for (const name of ["bim_run_script", "bim_apply_output"]) {
+      const schema = tools.find(t => t.name === name)?.inputSchema;
+      expect(Object.keys(schema?.properties ?? {})).toEqual(expect.arrayContaining(["script", "values", "branch"]));
+      expect(JSON.stringify(schema).includes("ifc-placement")).toBe(true);
+    }
+    const call = async (name: string, args: Record<string, unknown>, who = client) =>
+      JSON.parse(textOf(await who.callTool({ name, arguments: args })));
+    const { script } = await call("bim_script_reference", { topic: "ifc-placement" });
+    const target = { branch: "main", model_id: model, script };
+    expect(await call("bim_check_output", target)).toMatchObject({ ok: true });
+    expect(await call("bim_run_script", target, reader)).toMatchObject({ canEdit: false, references: [
+      { referenceId, currentVersionId: expectedVersionId, referenceRevision: 1, adjustment: before },
+    ] });
+    const privateModel = await makeModel(owner, "Private entry");
+    expect(await call("bim_run_script", { ...target, model_id: privateModel }, reader)).toMatchObject({ status: "refused" });
+    const values = { referenceId, expectedVersionId, expectedReferenceRevision: 1, ...after };
+    const preview = { ...target, values };
+    for (const args of [{ ...preview, branch: "other" }, { ...preview, values: { ...values, x: 1e7 } },
+      { ...preview, values: { ...values, expectedVersionId: randomUUID() } }]) {
+      expect(await call("bim_run_script", args)).toMatchObject({ status: "refused" });
+    }
+    expect(await call("bim_run_script", preview, reader)).toMatchObject({ status: "refused" });
+    const result = await call("bim_run_script", preview);
+    expect(result).toMatchObject({ status: "preview", before, after });
+    const { tool, args } = result.apply_with;
+    expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
+    expect(await call(tool, { ...args, values: { ...values, y: 3 } })).toMatchObject({ status: "refused" });
+    expect(asked).toHaveLength(0);
+    onApprove = () => { reference.adjustment = { ...before, x: 0 }; };
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    reference.adjustment = before;
+    onApprove = () => { reference.currentVersionId = randomUUID(); };
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    reference.currentVersionId = expectedVersionId;
+    onApprove = () => { revision++; };
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    expect(saves).toBe(0);
+    onApprove = undefined;
+    const next = await call("bim_run_script", { ...target, values: { ...values, expectedReferenceRevision: revision } });
+    expect(await call(tool, next.apply_with.args)).toMatchObject({ status: "saved", referenceId, adjustment: after });
+    expect(asked).toHaveLength(4);
+    expect(asked[3]).toContain(referenceId);
+    expect(asked[3]).toContain(JSON.stringify(after));
+    expect(await call(tool, next.apply_with.args)).toMatchObject({ status: "refused" });
+    expect(saves).toBe(1);
+    const updated = { ...file, number: 2, id: randomUUID(), fileId: randomUUID() };
+    reference = withIfcVersion(reference, referenceId, { action: "link", referenceId, label: "Entry", fileId: updated.fileId,
+      discipline: "architecture" }, updated);
+    expect(reference).toMatchObject({ id: referenceId, currentVersionId: updated.id, versions: [updated, file], adjustment: after });
+    expect(await ifc.session(model)).toMatchObject([{ id: referenceId, ifcPlacement: placement(after) }]);
+    expect(await call("bim_run_script", target, reader)).toMatchObject({ references: [
+      { referenceId, currentVersionId: updated.id, adjustment: after },
+    ] });
+
+    // Revoking this assistant while the final model revision loads must still prevent the write.
+    const undo = await call("bim_run_script", { ...target, values: {
+      ...values, ...before, expectedVersionId: updated.id, expectedReferenceRevision: revision,
+    } });
+    const host = app;
+    const change = ifc.change.bind(ifc);
+    jest.spyOn(ifc, "change").mockImplementationOnce(async (...args) => {
+      const head = host.models.headFor.bind(host.models);
+      jest.spyOn(host.models, "headFor").mockImplementationOnce(async (...ids) => {
+        const current = await head(...ids);
+        await host.db.deleteAssistantGrantsOf(ownerId);
+        return current;
+      });
+      return change(...args);
+    });
+    const revoked = await call(tool, undo.apply_with.args);
+    expect(saves).toBe(1);
+    expect(revoked).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(reference.adjustment).toEqual(after);
+  } finally { await client.close(); await reader.close(); }
+}, 120000);
+
+test("hosted IFC summaries use each authorized model even during concurrent reads", async () => {
+  await app?.close();
+  const read = jest.fn(async (model: string, allowed: () => Promise<boolean>) => {
+    if (!await allowed()) throw new Error("Access denied.");
+    return { sources: [{ modelId: "link-" + model, label: "reference-" + model, elements: [] }], note: "Viewer bounds only." };
+  });
+  app = createApp(config(Number(new URL(base).port)), {
+    editor: false,
+    storage: context => ({
+      ...createLocalWebStorage(context),
+      ifc: { registrationEmpty: async () => false, plans: async () => ({ backgrounds: [], skipped: [] }), surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
+        isCurrentSource: async () => false,
+        panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },
+    }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.com", "Example Owner");
+  const a = await makeModel(owner, "A");
+  const b = await makeModel(owner, "B");
+  const other = await makeModel(await signUp("other@example.com", "Example Other"), "Other");
+  const client = await connect((await signInAssistant(owner)).access);
+  try {
+    const summary = (model_id: string) => client.callTool({ name: "bim_model_summary", arguments: { model_id } });
+    const [first, second, denied] = await Promise.all([summary(a), summary(b), summary(other)]);
+    expect(textOf(first)).toContain("reference-" + a);
+    expect(textOf(first)).not.toContain("reference-" + b);
+    expect(textOf(second)).toContain("reference-" + b);
+    expect(denied.isError).toBe(true);
+    expect(read.mock.calls.map(c => c[0]).sort()).toEqual([a, b].sort());
+  } finally { await client.close(); }
+}, 30000);
 
 test("a model shared view-only: the assistant reads it but can't change it, and is never asked to approve", async () => {
   const sam = await signUp("sam@example.com", "Sam Example");

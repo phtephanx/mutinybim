@@ -1,3 +1,4 @@
+import { lengthLabelSchema, type LengthLabel } from "../length-label";
 import { z } from "zod";
 import { UNITS, type Precision, type UnitCode } from "@permitzip/bim-units";
 import type { SheetTableGraphics } from "../drawing/table-graphics";
@@ -135,7 +136,7 @@ export interface ScheduleScope {
 }
 
 export type StaticScheduleAlign = "left" | "center" | "right";
-export type StaticScheduleCellValue = string | number | boolean | null;
+export type StaticScheduleCellValue = string | number | boolean | LengthLabel | null;
 
 export interface StaticScheduleColumn {
   readonly key: string;
@@ -152,16 +153,21 @@ export interface StaticScheduleSource {
   readonly rows: readonly StaticScheduleRow[];
 }
 
+/** A static table column's paper width bounds, mm (the same as a list schedule column's stored `widthMm`). */
+export const STATIC_TABLE_COLUMN_MIN_MM = 8;
+export const STATIC_TABLE_COLUMN_MAX_MM = 200;
+
 export const staticScheduleColumnSchema = z
   .object({
     key: z.string().trim().min(1).max(80),
     label: z.string().trim().min(1).max(120),
     align: z.enum(["left", "center", "right"]).optional(),
-    widthMm: z.number().finite().min(8).max(200).optional(),
+    widthMm: z.number().finite().min(STATIC_TABLE_COLUMN_MIN_MM).max(STATIC_TABLE_COLUMN_MAX_MM).optional(),
   })
   .strict();
 
 export const staticScheduleCellValueSchema = z.union([
+  lengthLabelSchema,
   z.string().max(2000),
   z.number().finite(),
   z.boolean(),

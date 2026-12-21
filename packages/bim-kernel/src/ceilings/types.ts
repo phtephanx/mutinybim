@@ -22,6 +22,10 @@ export const CEILING_OUTLINE_MAX_POINTS = 2000;
 export const CEILING_HOLES_MAX = 200;
 /** The greatest height above its level a ceiling can have, mm (about 330 ft). */
 export const CEILING_HEIGHT_MAX_MM = 100_000;
+/** How thick a ceiling with no thickness of its own is drawn, mm (as every ceiling was before `thicknessMm`). */
+export const CEILING_DEFAULT_THICKNESS_MM = 20;
+/** The thickest a ceiling can be, mm: thicker is a broken file or another kind of element. */
+export const CEILING_THICKNESS_MAX_MM = 2000;
 
 export const KNOWN_CEILING_FORMS = ["flat", "sloped", "cloud", "soffit", "open_to_structure"] as const;
 export type CeilingForm = (typeof KNOWN_CEILING_FORMS)[number] | (string & {});
@@ -54,8 +58,13 @@ export interface Ceiling extends ModelElementBase, ElementCore {
   /** Openings in it (an atrium, a skylight well), mm. */
   readonly holes?: readonly (readonly Vec2[])[];
   readonly form: CeilingForm;
-  /** Height above the level at `reference` (or anywhere, when flat), mm. */
+  /** Height of its underside above the level at `reference` (or anywhere, when flat), mm. */
   readonly heightMm: number;
+  /**
+   * How thick it is, mm, up from its underside (an imported ceiling keeps the file's).
+   * Absent: drawn `CEILING_DEFAULT_THICKNESS_MM` thick, as before.
+   */
+  readonly thicknessMm?: number;
   /** Where `heightMm` is measured, for a sloped ceiling. Absent: the outline's first point. */
   readonly reference?: Vec2;
   /** Absent: flat. */

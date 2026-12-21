@@ -1,5 +1,5 @@
 import { projectPiece } from "./showcase-fitout";
-import { basin, basinNotes, kitchenette, vanity } from "./showcase-casework";
+import { basin, basinNotes, kitchenette, kitchenetteBowl, vanity } from "./showcase-casework";
 import { downlight, sconce, troffer } from "./showcase-lighting";
 import { builtinPartType, BUILTIN_LIBRARY_VERSION, type ParamDef, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import {
@@ -801,11 +801,15 @@ export const SHOWCASE_SINK_KITCHENETTE: { readonly id: string; readonly definiti
   id: "showcase:sink-elkay-lr2522@1",
   definition: {
     familyName: "Sink, commercial kitchenette",
-    typeName: 'Elkay Lustertone LR2522 (25"×22"×8⅛" Stainless)',
+    typeName: `Elkay LR2522 (${kitchenetteBowl.bowl_length_in}×${kitchenetteBowl.bowl_width_in}×${kitchenetteBowl.bowl_depth_in} in bowl)`,
     category: "plumbing_fixture",
     description: "18-gauge brushed 304 stainless steel single-bowl kitchenette sink with 7¾\" deep recessed basin.",
     typeParams: [
       ...basinNotes(false).params,
+      num("bowl_length_in", "Bowl length (in)"),
+      num("bowl_width_in", "Bowl width (in)"),
+      num("bowl_depth_in", "Bowl depth (in)"),
+      num("bowl_count", "Bowls", "count"),
       txt("manufacturer", "Manufacturer"),
       txt("model", "Model"),
       txt("material_id", "Material"),
@@ -816,6 +820,7 @@ export const SHOWCASE_SINK_KITCHENETTE: { readonly id: string; readonly definiti
     ],
     typeValues: {
       ...basinNotes(false).values,
+      ...kitchenetteBowl,
       manufacturer: "Elkay",
       model: "LR2522",
       "material_id": "architecture.brushed_stainless",

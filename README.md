@@ -250,6 +250,18 @@ recovers the original publish. Demo project models still live in memory.
 The [RTU-10 walkthrough](packages/bim-editor/demo/firm-parts.md) includes two
 sample projects for trying publish, placement and update review.
 
+### Measure the sync hub
+
+Run `npm run soak -- --peers 16 --minutes 5 --seed 1 --out tmp/soak-16` on a quiet machine.
+A separate loopback WebSocket hub uses an in-memory store. Every 500 ms one seeded peer
+edits the model and each active peer sends presence. Half reconnect together and one later
+reads slowly. Latencies start at the scheduled tick and end at receipt of a changeset,
+author outcome or another peer's presence. Workers handle up to eight peers each.
+Inspect `soak.json` for generator lag flags, revision and idempotency checks, snapshot
+catch-up, the stream hash and hub heap and RSS every 10 seconds. Post `soak.md` on
+[#1522](https://github.com/permitzip/mutinybim/issues/1522) with hardware, OS, Node,
+commit, arguments, concurrent work and any lag flag. Compare runs with matching inputs.
+
 ## Repository map
 
 Package names use the `@permitzip/bim-*` prefix. Tagged releases publish

@@ -7,13 +7,16 @@
  * The system's default for a vertical drop turning level is a long sweep.
  * Two long sweeps need 1'-8 13/16" of that 16 in. leg, so the kernel refuses
  * the route, names the family whose take-out it used, and names a shorter
- * family that fits and its slot (`fittings.drain_turn_vh`).
+ * family that fits in the words a route takes (`fittings: { drain_turn_vh:
+ * { family: "dwv.quarter_bend_short_sweep" } }`).
  *
  * A closet bend under the outlet takes far less. `fittings: { drain_turn_vh:
  * { family: "dwv.closet_bend" } }` names it for the drop-to-level turn only.
  * The level-to-level turn keeps the long sweep, because a 3 in. short sweep
  * or 1/4 bend is not made for that turn. `pipe_elbow_90` would do the same:
  * on a drain it names one family for every 90° turn the family is made for.
+ * A family's id alone is shorthand for `{ family }` at its default
+ * parameters, as this script writes it.
  *
  * `routes.fittingSlots` lists the slots a run fills. A slot it doesn't fill
  * (`elbow_round` is a duct and conduit slot) is refused by name rather than
@@ -60,7 +63,8 @@ export default defineScript({
       from: routes.atConnector(wc.id, "waste"),
       points: [legStart, at(-150 + Math.round(5 * 304.8), -Math.round(16 * 25.4))],
       capEnd: true,
-      ...(closet_bend ? { fittings: { drain_turn_vh: { family: "dwv.closet_bend" } } } : {}),
+      // Shorthand for { drain_turn_vh: { family: "dwv.closet_bend" } }.
+      ...(closet_bend ? { fittings: { drain_turn_vh: "dwv.closet_bend" } } : {}),
     });
 
     const placed = ctx.model.ofKind("run_fitting").filter((f) => f.id.startsWith(run.prefix) && f.fittingType === "elbow").map((f) => ({ id: f.id, family: f.family, label: f.label }));

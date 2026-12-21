@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isRegistryIdShape, readAuthorRef, type AuthorRef } from "@permitzip/bim-kernel";
+import { CONTENT_DIGEST_RE, isRegistryIdShape, readAuthorRef, type AuthorRef } from "@permitzip/bim-kernel";
 import { KIND_IDS, UNIT_CODES, unitAllowed } from "@permitzip/bim-units";
 import { itemBase, semver, spdxExpression, text } from "../item-base";
 
@@ -87,6 +87,16 @@ export const scriptReadsSchema = z
     footprint: z.boolean().optional(),
     /** Linked IFC/architectural reference geometry (`ctx.model.linkedWalls`, `linkedOpenings`, `linkedSpaces`, `linkedElements`, `snapToLinkedWall`). */
     linked: z.boolean().optional(),
+    /**
+     * Pins a working copy's read of Main's linked models to this complete revision set, for a report or an edit.
+     * Optional: `linked` alone reads them as registered, and the preview names the revisions it read.
+     * A revision is the host's: a tagged content digest, or the 64 hex digits hosted models have used.
+     */
+    linkedRevisions: z.array(z.string().refine((v) => /^[a-f0-9]{64}$/.test(v) || CONTENT_DIGEST_RE.test(v), "isn't a linked model revision (copy it from ctx.model.linkedModels() or a preview's linked_revisions)")).min(1).max(8).optional(),
+    /** Hosted model pull requests. true lists visible summaries. A UUID requests one full discussion. */
+    pullRequests: z.union([z.literal(true), z.string().uuid()]).optional(),
+    /** Vertical mesh samples at explicit world XY points in mm. The host samples before the script runs. */
+    linkedPoints: z.array(z.object({ xMm: z.number().finite(), yMm: z.number().finite() }).strict()).min(1).max(32).optional(),
     /**
      * History for `ctx.edit({ type: "undo", revision })` (#1335): a revision number reads this
      * branch's history from that revision on; `true` reads its recent history (the last 100 saves).
@@ -202,6 +212,19 @@ export function scriptCodeAtSourceOffsets(source: string): string {
   return stripCommentsAndStrings(source, true);
 }
 
+/** A diagnostic that reads annotations needs real line comments and static
+ * strings, with their source offsets. Keep expressions in template strings
+ * visible only in this mode. The runner's export scan still masks them. */
+export function scriptSourceParts(source: string): {
+  readonly code: string;
+  readonly lineComments: ReadonlyMap<number, string>;
+  readonly strings: ReadonlyMap<number, string>;
+} {
+  const parts = { lineComments: new Map<number, string>(), strings: new Map<number, string>() };
+  const code = stripCommentsAndStrings(source, true, parts);
+  return { code, ...parts };
+}
+
 /** Locate both keywords without confusing a label or a comment with code.
  * The checker and runner use these same offsets so a comment or line break
  * between the tokens neither breaks binding nor moves later diagnostics. */
@@ -236,7 +259,8 @@ function patternEnd(source: string, slash: number, previous: number): number {
 }
 
 /** Source with comments and string bodies blanked, so a word inside a label never trips a rule (an import's module name is read from the raw text). Newlines stay, so lines keep their numbers. */
-function stripCommentsAndStrings(source: string, keepOffsets = false): string {
+function stripCommentsAndStrings(source: string, keepOffsets = false, parts?: { lineComments: Map<number, string>; strings: Map<number, string> }): string {
+  const templates: number[] = []; // unmatched braces inside each nested template expression
   let out = "";
   let i = 0;
   let previous = -1;
@@ -249,20 +273,33 @@ function stripCommentsAndStrings(source: string, keepOffsets = false): string {
     const next = source[i + 1];
     if (c === "/" && next === "/") {
       while (i < source.length && source[i] !== "\n") i++;
+      parts?.lineComments.set(start, source.slice(start, i));
     } else if (c === "/" && next === "*") {
       const end = source.indexOf("*/", i + 2);
       skip(end < 0 ? source.length : end + 2);
-    } else if (c === '"' || c === "'" || c === "`") {
-      const quote = c;
+    } else if (c === '"' || c === "'" || c === "`" || (c === "}" && templates.at(-1) === 0)) {
+      const continuation = c === "}";
+      if (continuation) templates.pop();
+      const quote = continuation ? "`" : c;
       if (!keepOffsets) out += " ";
       i++;
       while (i < source.length && source[i] !== quote) {
+        if (parts && quote === "`" && source[i] === "$" && source[i + 1] === "{") {
+          templates.push(0);
+          i++;
+          break;
+        }
         if (!keepOffsets && source[i] === "\n") out += "\n";
         i += source[i] === "\\" ? 2 : 1;
       }
+      if (!continuation && source[i] === quote) parts?.strings.set(start, source.slice(start + 1, i));
       i++;
       previous = i - 1;
     } else {
+      if (templates.length && (c === "{" || c === "}")) {
+        const top = templates.length - 1;
+        templates[top] = templates[top]! + (c === "{" ? 1 : -1);
+      }
       if (keepOffsets && c === "/") i = patternEnd(source, i, previous);
       if (i === start) {
         if (keepOffsets && !/\s/.test(c ?? "")) previous = i;
@@ -276,7 +313,7 @@ function stripCommentsAndStrings(source: string, keepOffsets = false): string {
       // Comments count as whitespace. A literal is still a value: default "x"
       // followed by a separate defineScript call must fail the shape check.
       const blank = source.slice(start, i).replace(/[^\n]/g, " ");
-      out += c === "/" && (next === "/" || next === "*") ? blank : c + blank.slice(1);
+      out += (c === "/" && (next === "/" || next === "*")) || (parts && c === "}") ? blank : c + blank.slice(1);
     }
   }
   return out;

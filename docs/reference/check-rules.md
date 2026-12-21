@@ -78,6 +78,7 @@ From an add-on.
 | `civil.esc_perimeter_control_missing` | error | 1 | `default`, `issue` | none | Disturbed area (LOD) exceeds threshold with no perimeter sediment control |
 | `civil.landscape_compliance` | warning | 1 | `default`, `issue` | none | Site parking lot landscaping area or peripheral buffer tree count below ordinance minimum |
 | `civil.swept_path_conflict` | error | 1 | `default`, `issue` | none | Vehicle swept-path envelope clips curb, island, parking bay, or building footprint |
+| `civil.swept_path_terrain` | error | 1 | `default`, `issue` | none | Vehicle exceeds a terrain limit or lacks ground coverage |
 
 ## clearance
 
@@ -85,8 +86,8 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `clearance-intrusion` | error | 1 | `default`, `coordination`, `issue` | none | Something inside a part's service, combustible, economizer or NEC 110.26 working clearance |
-| `dedicated-space-intrusion` | error | 1 | `default`, `coordination`, `issue` | none | A duct, pipe or other foreign system in the dedicated space above electrical equipment (NEC 110.26(E)) |
+| `clearance-intrusion` | error | 2 | `default`, `coordination`, `issue` | none | Something inside a part's service, combustible, economizer or NEC 110.26 working clearance |
+| `dedicated-space-intrusion` | error | 1 | `default`, `coordination`, `issue` | none | A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E)) |
 | `duct-ceiling-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A ceiling, soffit or step comes within the clearance of a duct's top |
 | `typical-copy-intake-near-exhaust` | warning | 1 | `default`, `coordination`, `issue` | none | A typical copy's outdoor-air intake lands within 10 ft of another copy's exhaust or plumbing vent |
 
@@ -97,10 +98,11 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 1 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-hard` | error | 2 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
 | `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 1 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 1 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-soft` | warning | 3 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
 | `envelope-unclosed-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space has no closed boundary outline for thermal or building-envelope analysis |
 | `envelope-missing-space-height` | info | 1 | `default`, `coordination`, `issue` | none | A space has no ceiling or slab-to-slab height and no building story above it to infer vertical bounds |
@@ -113,6 +115,7 @@ Built in.
 | `wall-junction-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall top differs from its intended roof height |
 | `wall-floor-junction-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall base differs from its intended slab height |
 | `wall-top-slab-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall top differs from its intended slab height |
+| `wall-top-structure-gap` | warning | 1 | `default`, `coordination`, `issue` | [`min_gap_in`](#wall-top-structure-gap), [`max_gap_in`](#wall-top-structure-gap) | A wall top stops short of the slab or flat roof over it |
 | `wall-end-junction` | warning | 1 | `default`, `coordination`, `issue` | none | A wall end no longer joins its intended wall |
 
 ## documents
@@ -129,6 +132,7 @@ Built in.
 | `labels-collide-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | Printed labels on a sheet land on top of each other |
 | `edited-operator-view` | warning | 1 | `default`, `documents`, `issue` | none | The agent changed a person's own working view |
 | `linked-detail-stale` | warning | 1 | `default`, `documents`, `issue` | none | A drafting or detail view whose linked elements or systems changed or were deleted |
+| `annotation-lost-anchor` | warning | 1 | `default`, `documents`, `issue` | none | A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true |
 | `question-anchor-gone` | warning | 1 | `default`, `documents`, `issue` | none | A question or assumption pinned to elements that were deleted |
 | `typicals-over-contract` | warning | 1 | `default`, `documents`, `issue` | none | More typical types than the contract covers |
 
@@ -161,8 +165,8 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `outside-building` | error | 1 | `default`, `coordination`, `issue` | none | Equipment outside every slab, roof, space or room on its level |
-| `floating-equipment` | warning | 2 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
+| `outside-building` | error | 4 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
+| `floating-equipment` | warning | 3 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
 | `buried-equipment` | warning | 1 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
 | `no-host` | warning | 1 | `default`, `coordination`, `issue` | none | A ceiling air terminal with no ceiling at its height |
 
@@ -182,10 +186,15 @@ From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `struct.footing_unsupported` | error | 1 | `default`, `issue` | none | Column with no footing below it |
-| `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
+| `struct.footing_unsupported` | error | 2 | `default`, `issue` | limits: A column standing on a beam is reported by struct.column_on_beam, not here: run both to see every column the load path stops at. | Column with no footing, column or beam below it |
+| `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). A beam or column through a wall opening nothing fills (a beam pocket) meets no wall; a script sees the pocket only when its reads include opening. | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
 | `struct.bearing_length` | error | 1 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length) | Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it |
 | `struct.beam_end_unsupported` | warning | 1 | `default`, `coordination`, `issue` | limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, so both rules read each beam end alike. Turn this rule off to stop reporting free ends. | Beam end bearing on nothing: no seat, no member it frames into and no column the load path finds under it (it may be a cantilever) |
+| `struct.column_on_beam` | warning | 1 | `default`, `issue` | limits: Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to struct.bearing_length's seat_gap_in, or below its top by up to the check's clash tolerance. | Column standing on a beam: the gravity load path does not yet carry its load into that beam |
+| `struct.column_head_contact` | warning | 1 | `default`, `coordination`, `issue` | none | A column head misses its intended underside |
+| `struct.pile_length_required` | error | 1 | `default`, `issue` | none | Pile with no valid length |
+| `struct.anchor_assembly_geometry` | error | 1 | `default`, `issue` | limits: Geometry and references only. It does not compare any value with a capacity, an edge distance minimum or a code. | Base plate and anchor rod geometry that cannot be built: non-positive sizes, a hole smaller than its rod, rods off or overlapping, embedment longer than the rod, a count that does not match, or a reference to nothing |
+| `struct.anchor_assembly_review` | warning | 1 | `default`, `issue` | limits: Geometry only: a plate wider than its pedestal is allowed, so it is a warning to look at, not an error. | Base plate larger than the pedestal or footing it names, a column that overhangs its plate, or a rod that does not project |
 
 ## systems
 
@@ -196,7 +205,7 @@ Built in.
 | `open-run-end` | info | 1 | `default`, `issue` | none | An open duct or pipe end that has no modeled terminal |
 | `orphaned-fitting` | warning | 1 | `default`, `issue` | none | A fitting left with no live run or a dead branch takeoff on a trunk |
 | `system-without-terminals` | warning | 1 | `default`, `issue` | none | A duct system with equipment but no terminals (its CFM and pressure aren't meaningful) |
-| `zero-flow-terminal` | warning | 1 | `default`, `issue` | none | An air terminal with no airflow |
+| `zero-flow-terminal` | warning | 2 | `default`, `issue` | none | An air terminal with no airflow |
 | `open-validation-issue` | warning | 1 | `default`, `issue` | none | An open validation issue near the edit (it can block later saves that touch it) |
 | `unit-sanity` | warning | 1 | `default`, `issue` | none | A value outside any plausible range for its kind (often a unit mix-up) |
 | `part-draws-nothing` | error | 1 | `default`, `issue` | none | A part whose geometry doesn't resolve or draws nothing in 3D and print |
@@ -247,6 +256,7 @@ Built in.
 | `makeup-air-tempering-unknown` | info | 1 | `default`, `issue` | none | Makeup air whose tempering or design temperatures aren't stated |
 | `duct-rated-crossing` | warning | 1 | `default`, `issue` | none | A duct crosses a rated wall or smoke barrier with no damper there |
 | `duct-opposed-takeoffs` | warning | 1 | `default`, `issue` | none | Two branches leave opposite faces of a level duct close together (an opposed takeoff) |
+| `duct-tap-overhang` | error | 1 | `default`, `issue` | none | A takeoff rim projects beyond its duct |
 | `connector-touching-not-joined` | warning | 1 | `default`, `issue` | none | Two open ends that touch and face each other but aren't joined |
 | `connector-shape-size-mismatch` | warning | 1 | `default`, `issue` | none | Two joined parts whose openings differ in shape or size, with no transition |
 | `connector-end-type-mismatch` | warning | 1 | `default`, `issue` | none | Joined ends whose end types don't join, or join only with a fitting that isn't there |
@@ -370,6 +380,15 @@ Open parking garage tier with openings under 20% of the perimeter wall area or 4
 | `min_open_sides` | number | `2` | sides | 1 to 4 | Fewest sides (N, E, S, W) the openings are spread over (IBC 2021 406.5.2). |
 | `band_in` | number | `24` | in | 0 to 72 | How far either side of the deck edge a spandrel, wall, column or beam counts as perimeter construction. |
 | `vehicle_area_words` | string list | `parking`, `garage`, `ramp`, `vehicle`, `drive aisle` |  |  | Words that mark a slab as a vehicle area: matched against the slab's mark, live-load use and other text values, and its type's name. |
+
+### wall-top-structure-gap
+
+A wall top stops short of the slab or flat roof over it. Pack `coordination`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_gap_in` | number | `0.5` | in | 0 to 12 | A gap up to this size between a wall top and the slab or roof over it is a fit-up allowance and is not reported. |
+| `max_gap_in` | number | `24` | in | 1 to 240 | A wall that stops more than this far under the slab or roof over it is taken as a deliberate low wall and is not reported. |
 
 ### feeder-raceway
 

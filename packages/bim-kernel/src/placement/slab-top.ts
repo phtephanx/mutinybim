@@ -1,5 +1,7 @@
-import { tiltedZ, type Tilt } from "../geometry";
+import { clipPolygonToConvex } from "../drawing/polygon-clip";
+import { distanceToOutline, tiltedZ, type Tilt } from "../geometry";
 import { pointInOutline } from "../propose/perimeter";
+import { signedPolygonArea } from "./area-pieces";
 import type { Slab, Vec2 } from "../types";
 
 /**
@@ -65,6 +67,40 @@ export function slabTop(slab: Slab): SlabTop {
 export function inSlabOpening(slab: Slab, point: Vec2): boolean {
   const p = slab.placement;
   return p?.kind === "area" && !!p.holes?.some((hole) => pointInOutline(point, hole));
+}
+
+/**
+ * Plan overlap only, not a structural bearing check. A footprint spans
+ * openings wholly inside it, partly covers an edge, or is clear of slab.
+ */
+export type FootprintOverOpening = "spans" | "partly" | "clear";
+
+/** Clip the slab and each opening against the part's convex plan bounds.
+ * A point-only part still uses its insertion point. No overlap returns null. */
+export function footprintOverOpening(slab: Slab, point: Vec2, footprint: readonly Vec2[]): FootprintOverOpening | null {
+  const p = slab.placement;
+  if (p?.kind !== "area" || !p.holes?.length) return null;
+  const signed = signedPolygonArea(footprint);
+  const area = Math.abs(signed);
+  if (!area) return inSlabOpening(slab, point) ? "clear" : null;
+  const clip = signed > 0 ? footprint : [...footprint].reverse();
+  const overlap = (ring: readonly Vec2[]): number => Math.abs(signedPolygonArea(clipPolygonToConvex(ring, clip)));
+  // Numerical noise from clipping, never a minimum area of support.
+  const epsilon = Math.max(1e-6, area * 1e-9);
+  let voidArea = 0;
+  let partial = false;
+  for (const hole of p.holes) {
+    const cut = overlap(hole);
+    if (cut <= epsilon) continue;
+    voidArea += cut;
+    // A coincident edge leaves no slab under that side. Check every hole
+    // the part overlaps, including holes away from its insertion point.
+    if (hole.some((v) => !pointInOutline(v, clip) || distanceToOutline(v, clip) <= 1e-6)) partial = true;
+  }
+  if (!voidArea) return null;
+  const covered = overlap(p.outline.length >= 3 ? p.outline : slab.outline);
+  if (covered - voidArea <= epsilon) return "clear";
+  return partial || covered < area - epsilon ? "partly" : "spans";
 }
 
 /** The slab's top at a plan point, mm above its level. The plane carries on past the outline. */

@@ -6,11 +6,12 @@ import { layerSetOf } from "../elements/material-layers";
 import { elementTypeOf } from "../elements/types";
 import { findingRefId, findingSubjects, findingWords, localFindingId, type FindingRef, type FindingSeverity } from "../findings/ref";
 import type { FindingChange, FindingChangeContext, FindingReadContext, FindingSourceRow } from "../findings/sources/point";
-import { materialOf } from "../materials";
-import { organizationOf } from "../organization/model";
+import { materialIn } from "../materials";
+import { organizationOf, phaseCoversOverlap, phasesCoexist, type Organization } from "../organization/model";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { RATING_KIND_POINT } from "../registry/rating-kind-point";
+import { pipeDims } from "../routing/pipe/specs";
 import { runOuterSize } from "../routing/run-insulation";
 import { RUN_DOMAINS, type MepSystem, type RunDomain, type RunSegment } from "../routing/types";
 import { activeServiceRegistry } from "../services/registry";
@@ -18,6 +19,7 @@ import { boxOf, containsPoint, spaceOutlines } from "../spaces/space-geometry";
 import type { Space } from "../spaces/types";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Room, Slab, Vec2, Wall } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Spatial containment and routing-zone policy rules.
@@ -33,6 +35,7 @@ import type { BimElement, ElementId, Level, ModelState, Room, Slab, Vec2, Wall }
 
 export const ROUTING_ZONE_KINDS = [
   "wall_cavity",
+  "service_chase",
   "ceiling_plenum",
   "under_slab",
   "shaft",
@@ -65,6 +68,13 @@ export interface RoutingZoneAppliesTo {
   readonly elementClasses?: readonly string[];
 }
 
+/** Explicit bounding walls, clear face-to-face limit and envelope reserve (mm). */
+interface ServiceChase {
+  readonly wallIds: readonly [string, string];
+  readonly maxGapMm: number;
+  readonly clearanceMm: number;
+}
+
 export interface RoutingZoneRule {
   /** Stable across layers: a firm or project row with this id replaces the layer below it. */
   readonly id: string;
@@ -95,12 +105,21 @@ export interface RoutingZoneRule {
    * Zero requires a flush fit. Omit to keep the tolerant centerline test.
    */
   readonly wallFaceClearanceMm?: number;
+  /** A straight round run must fit wholly inside one declared pair for service_chase. */
+  readonly serviceChases?: readonly ServiceChase[];
   /** Who set it and when, for firm and project rows. */
   readonly setBy?: { readonly name: string; readonly at: string };
 }
 
 const idList = z.array(z.string().trim().min(1).max(120)).max(200);
 const tagList = z.array(z.string().trim().min(1).max(120)).max(200);
+
+const chaseWallId = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
+const serviceChasesSchema = z.array(z.object({
+  wallIds: z.tuple([chaseWallId, chaseWallId]).refine(([a, b]) => a !== b, "Choose two different chase walls."),
+  maxGapMm: z.number().finite().positive(),
+  clearanceMm: z.number().finite().nonnegative(),
+}).strict()).min(1).max(200);
 
 /** Strict writer schema for routing-zone rules (commands, library items, settings). */
 export const routingZoneRuleSchema = z
@@ -123,11 +142,14 @@ export const routingZoneRuleSchema = z
     disallowedWallTags: tagList.optional(),
     exemptSpacePatterns: tagList.optional(),
     plenumClearanceMm: z.number().finite().positive().max(100_000).optional(),
+    serviceChases: serviceChasesSchema.optional(),
     wallFaceClearanceMm: z.number().finite().nonnegative().optional(),
     wallCavityToleranceMm: z.number().finite().min(0).max(2_000).optional(),
     setBy: z.object({ name: z.string().trim().min(1).max(200), at: z.string().trim().min(1).max(64) }).strict().optional(),
   })
-  .strict();
+  .strict()
+  .refine(rule => rule.allowedZones.includes("service_chase") === (rule.serviceChases !== undefined),
+    "Choose service_chase and provide its bounding wall pairs together.");
 
 function normalizeZoneKind(raw: unknown): RoutingZoneKind | null {
   if (typeof raw !== "string") return null;
@@ -176,6 +198,7 @@ export function readRoutingZoneRule(raw: unknown): RoutingZoneRule | null {
   const exemptSpacePatterns = readStringArray(r.exemptSpacePatterns);
   const plenumClearanceMm = typeof r.plenumClearanceMm === "number" && Number.isFinite(r.plenumClearanceMm) && r.plenumClearanceMm > 0 ? r.plenumClearanceMm : undefined;
   const wallCavityToleranceMm = typeof r.wallCavityToleranceMm === "number" && Number.isFinite(r.wallCavityToleranceMm) && r.wallCavityToleranceMm >= 0 ? r.wallCavityToleranceMm : undefined;
+  const chases = allowedZones.includes("service_chase") ? serviceChasesSchema.safeParse(r.serviceChases) : undefined;
   const rawSetBy = typeof r.setBy === "object" && r.setBy !== null ? (r.setBy as Record<string, unknown>) : null;
   const setBy =
     rawSetBy && typeof rawSetBy.name === "string" && rawSetBy.name.trim() && typeof rawSetBy.at === "string" && rawSetBy.at.trim()
@@ -195,6 +218,7 @@ export function readRoutingZoneRule(raw: unknown): RoutingZoneRule | null {
       ...(elementClasses && elementClasses.length > 0 ? { elementClasses } : {}),
     },
     allowedZones,
+    ...(chases?.success ? { serviceChases: chases.data } : {}),
     ...(disallowedWallTags && disallowedWallTags.length > 0 ? { disallowedWallTags } : {}),
     ...(exemptSpacePatterns && exemptSpacePatterns.length > 0 ? { exemptSpacePatterns } : {}),
     ...(plenumClearanceMm !== undefined ? { plenumClearanceMm } : {}),
@@ -574,7 +598,7 @@ function wallTagTexts(pw: PreparedWall, elements: Readonly<Record<string, BimEle
     if (layers.name) raw.push(layers.name);
     for (const layer of layers.layers) {
       raw.push(layer.materialId);
-      const mat = materialOf(layer.materialId);
+      const mat = materialIn(elements, layer.materialId);
       if (mat?.name) raw.push(mat.name);
     }
   }
@@ -917,6 +941,91 @@ function runFaceInsetMm(seg: RunSegment): number {
   return runSizePlanWidthMm(outside) / 2;
 }
 
+/** Only flat, level-resolved walls define a rectangular chase. Never use
+ * an imported profile's maximum height or an unresolved level's fallback. */
+function chaseLevel(wall: Wall, levels: LevelLookup): Level | undefined {
+  if (wall.bodyProfile?.length || !(wall.thickness > 0)) return undefined;
+  const line = wall.placement;
+  if (line?.kind === "line") {
+    const level = levels.byId.get(line.levelId);
+    if (!level || line.startOffsetMm !== line.endOffsetMm) return undefined;
+    if (line.topLevelId !== undefined) {
+      const top = levels.byId.get(line.topLevelId);
+      if (!top || top.elevationMm + (line.topOffsetMm ?? 0) <= level.elevationMm + line.startOffsetMm) return undefined;
+    }
+    return level;
+  }
+  const id = wall.partition?.level;
+  return id ? levels.byId.get(id) ?? levels.byName.get(id.trim().toLowerCase()) : levels.singleLevel ?? undefined;
+}
+
+/** A convex prism in the first wall's frame. Both endpoints inside its
+ * inset bounds prove containment of the entire straight swept capsule. */
+interface PreparedChase {
+  readonly origin: PreparedWall;
+  readonly opposite: Wall;
+  readonly levelId: string;
+  readonly sign: number;
+  readonly alongMin: number;
+  readonly alongMax: number;
+  readonly acrossMax: number;
+  readonly bottom: number;
+  readonly top: number;
+  readonly clearanceMm: number;
+}
+
+function prepareChase(pair: ServiceChase, walls: ReadonlyMap<string, PreparedWall>, levels: LevelLookup): PreparedChase | null {
+  const a = walls.get(pair.wallIds[0]);
+  const b = walls.get(pair.wallIds[1]);
+  if (!a || !b || a === b) return null;
+  const level = chaseLevel(a.wall, levels);
+  if (!level || level !== chaseLevel(b.wall, levels)) return null;
+  const dx = b.x0 - a.x0;
+  const dy = b.y0 - a.y0;
+  const offset = dx * a.nx + dy * a.ny;
+  // Reject skew in physical units, even on long walls. Allow either direction.
+  const drift = b.wx * a.nx + b.wy * a.ny;
+  if (Math.abs(drift) > WALL_FACE_ROUNDOFF_MM) return null;
+  const acrossMax = Math.abs(offset) - b.halfThickMm;
+  const gap = acrossMax - a.halfThickMm;
+  if (!(gap > 0 && gap <= pair.maxGapMm + WALL_FACE_ROUNDOFF_MM)) return null;
+  const x0 = dx * a.ux + dy * a.uy;
+  const x1 = x0 + b.wx * a.ux + b.wy * a.uy;
+  const alongMin = Math.max(0, Math.min(x0, x1));
+  const alongMax = Math.min(a.lengthMm, Math.max(x0, x1));
+  const bottom = Math.max(a.baseZMm, b.baseZMm);
+  const top = Math.min(a.topZMm, b.topZMm);
+  if (alongMin >= alongMax || bottom >= top) return null;
+  return { origin: a, opposite: b.wall, levelId: level.id, sign: Math.sign(offset), alongMin, alongMax,
+    acrossMax, bottom, top, clearanceMm: pair.clearanceMm };
+}
+
+function inServiceChase(org: Organization, chases: readonly PreparedChase[], seg: RunSegment, z0: number, z1: number): boolean {
+  if (seg.flex || (seg.size.shape !== "round" && seg.size.shape !== "pipe")) return false;
+  const od = seg.values?.[OUTER_DIAMETER_KEY];
+  const measured = typeof od === "number" && Number.isFinite(od) && od > 0;
+  if (!measured && seg.size.shape === "pipe" && !pipeDims(seg.size).listed) return false;
+  const radius = runFaceInsetMm(seg);
+  if (!(radius > 0)) return false;
+  return chases.some(chase => {
+    if (chase.levelId !== seg.levelId) return false;
+    const inset = radius + chase.clearanceMm - WALL_FACE_ROUNDOFF_MM;
+    const a = chase.origin;
+    const contains = (p: Vec2, z: number) => {
+      const dx = p.x - a.x0;
+      const dy = p.y - a.y0;
+      const along = dx * a.ux + dy * a.uy;
+      const across = chase.sign * (dx * a.nx + dy * a.ny);
+      return along >= chase.alongMin + inset && along <= chase.alongMax - inset &&
+        across >= a.halfThickMm + inset && across <= chase.acrossMax - inset &&
+        z >= chase.bottom + inset && z <= chase.top - inset;
+    };
+    // A future or demolished face cannot close the chase for this entire run.
+    return contains(seg.start, z0) && contains(seg.end, z1) &&
+      phaseCoversOverlap(org, a.wall, seg) && phaseCoversOverlap(org, chase.opposite, seg);
+  });
+}
+
 function testSegmentInWall(
   seg: RunSegment,
   sLen: number,
@@ -1031,6 +1140,18 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
       if (tol > maxWallTol) maxWallTol = tol;
     }
 
+    // Resolve only named pairs once per evaluation. Never search combinations of nearby walls.
+    const pairs = new Map<string, readonly ServiceChase[]>();
+    const chaseWalls = new Map<string, PreparedWall>();
+    const chaseIds = new Set<string>();
+    for (const { rule } of activeRules) {
+      if (!rule.allowedZones.includes("service_chase")) continue;
+      const parsed = serviceChasesSchema.safeParse(rule.serviceChases);
+      if (!parsed.success) continue;
+      pairs.set(rule.id, parsed.data);
+      for (const pair of parsed.data) for (const id of pair.wallIds) chaseIds.add(id);
+    }
+
     // 1. Uniform 2D spatial grid over active walls.
     const preparedWalls: PreparedWall[] = [];
     const wallGrid = new Map<number | string, number[]>();
@@ -1072,7 +1193,15 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
         tagsNorm: null,
       };
       preparedWalls.push(pw);
+      if (chaseIds.size && chaseIds.has(wall.id)) chaseWalls.set(wall.id, pw);
       insertWallIntoGrid(wallGrid, pw, halfThickMm + maxWallTol, cellSize);
+    }
+
+    const org = organizationOf(model);
+    const chasesByRule = new Map<string, PreparedChase[]>();
+    for (const [id, specs] of pairs) {
+      const chases = specs.map(pair => prepareChase(pair, chaseWalls, levels)).filter(c => c !== null);
+      if (chases.length) chasesByRule.set(id, chases);
     }
 
     // 2. Per-level 2D spatial grid over active ceilings.
@@ -1217,17 +1346,33 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
       let faceInset: number | undefined;
       for (const resolved of rules) {
         const rule = resolved.rule;
+        const chases = chasesByRule.get(rule.id);
+        const fitsChase = chases && inServiceChase(org, chases, seg, z0, z1);
+        // A cavity's centerline tolerance can extend into a clear chase. Use
+        // the actual wall faces there, preserving tolerant fallback when a
+        // separate cavity option is needed and allowed.
+        const exactEmbed = fitsChase || (chases && !rule.allowedZones.includes("wall_cavity"));
         const wallTol = rule.wallCavityToleranceMm ?? DEFAULT_WALL_CAVITY_TOLERANCE_MM;
 
         // The legacy embed test still catches prohibited walls when a run is
         // too wide. Every additional span used for strict coverage must also
         // pass the prohibitions, even when shorter than the legacy threshold.
         const wallHits: WallContainmentHit[] = [];
+        // A short embed in a third wall may prohibit a chase, but cannot grant
+        // tolerant wall_cavity coverage or count twice under strict face checks.
+        const chaseHits: WallContainmentHit[] | undefined = chases && rule.disallowedWallTags?.length ? [] : undefined;
         const faceSpans: [number, number][] | undefined = rule.wallFaceClearanceMm === undefined ? undefined : [];
         for (const wIdx of candidateWallIndices) {
           const pw = preparedWalls[wIdx]!;
-          const hit = testSegmentInWall(seg, sLen, z0, z1, pw, wallTol);
+          if (chases && !phasesCoexist(org, pw.wall, seg)) continue;
+          const hit = exactEmbed
+            ? testSegmentInWall(seg, sLen, z0, z1, pw, 0, 0)
+            : testSegmentInWall(seg, sLen, z0, z1, pw, wallTol);
           if (hit) wallHits.push(hit);
+          if (chaseHits) {
+            const embed = hit ?? (exactEmbed ? null : testSegmentInWall(seg, sLen, z0, z1, pw, 0, 0));
+            if (embed && embed.tHi > embed.tLo) chaseHits.push(embed);
+          }
           if (faceSpans && rule.wallFaceClearanceMm !== undefined) {
             faceInset ??= runFaceInsetMm(seg);
             const fit = testSegmentInWall(seg, sLen, z0, z1, pw, 0, faceInset + rule.wallFaceClearanceMm);
@@ -1239,8 +1384,9 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
 
         // Check disallowed wall tags first (embedded parallel runs in CMU/concrete/shear/unsleeved rated walls).
         let disallowedViolationEmitted = false;
-        if (wallHits.length > 0 && rule.disallowedWallTags && rule.disallowedWallTags.length > 0) {
-          for (const hit of wallHits) {
+        const embeds = chaseHits ?? wallHits;
+        if (embeds.length > 0 && rule.disallowedWallTags && rule.disallowedWallTags.length > 0) {
+          for (const hit of embeds) {
             const matchedTag = matchDisallowedWallTag(hit.wall, seg, rule.disallowedWallTags, model.elements);
             if (!matchedTag) continue;
             disallowedViolationEmitted = true;
@@ -1287,6 +1433,7 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
           const coverage = mergedCoverage(wallHits.map((h) => [h.tLo, h.tHi] as const));
           if (coverage >= 0.85) zonesDetected.push("wall_cavity");
         }
+        if (fitsChase) zonesDetected.push("service_chase");
         if (required.every((sample) => sample.underSlab)) zonesDetected.push("under_slab");
 
         // An explicit opening precludes fallback plenum heights unless a real ceiling covers this point.

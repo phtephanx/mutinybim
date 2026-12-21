@@ -81,7 +81,7 @@ export function planCommands(tabId: string, trade: PlanTrade, p: RibbonPlan): Ri
       label: 'Spaces',
       icon: SquareDashedMousePointer,
       description: 'The rooms and zones you design for: make them from the architect’s rooms or trace them over a PDF or CAD drawing, then give them area loads',
-      keywords: ['space', 'zone', 'room', 'area load', 'trace', 'underlay', 'density'],
+      keywords: ['space', 'zone', 'room', 'area load', 'trace', 'underlay', 'density', 'link cad', 'reload drawing', 'dwg', 'dxf', 'pdf'],
       disabledReason: p.spaces.blocked,
       run: p.spaces.open,
       testId: `ribbon-${tabId}-spaces`,

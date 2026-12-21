@@ -5,16 +5,21 @@ name: Proof packs
 # packages/bim-kernel. A kernel change the pack needed lands as its own commit
 # first: in its own pull request, or as an earlier commit of this one merged
 # with a rebase (a squash folds the two together). Checked over every commit
-# of the pull request.
+# of the pull request, and in the merge queue over the commits that would land
+# on main (merge_group base_sha..head_sha), where a squash has folded them.
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
+# Merge queue runs key on their own queue branch (github.ref) and are never
+# cancelled by one another.
 concurrency:
-  group: proof-packs-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: proof-packs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -38,11 +43,21 @@ jobs:
           node-version: "22"
       - name: Self-test the check
         run: bash .github/scripts/report.sh --kind lines --name "Proof-pack commits self-test" -- bash scripts/bim/check-proof-pack-commits.sh --self-test
-      - name: Check each commit of this pull request
+      - name: Check each commit of this pull request (or merge group)
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: bash .github/scripts/report.sh --kind lines --name "Proof-pack commits" -- bash scripts/bim/check-proof-pack-commits.sh "$BASE_SHA" "$HEAD_SHA"
+      - name: Explain a merge queue failure
+        if: failure() && github.event_name == 'merge_group'
+        run: |
+          {
+            echo "### Proof-pack commits failed in the merge queue"
+            echo
+            echo "The queue squashes each pull request into one commit, so a kernel commit and a proof-pack commit"
+            echo "in the same pull request land on main as one commit that changes both. Land the kernel change"
+            echo "in its own pull request first, then queue the pack change."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the full log
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7

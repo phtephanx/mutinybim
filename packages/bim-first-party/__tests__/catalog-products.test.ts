@@ -4,6 +4,7 @@ import {
   partTypeDefinitionSchema, partTypeImportReport, partTypeIssues, resolveConnectors,
   resolveGeometry, serviceById, validateModel, withUpgradePolicy, type ModelState,
 } from "@permitzip/bim-kernel";
+import { LANDSCAPE_PART_TYPE_ID } from "@permitzip/bim-pack-civil";
 
 const entries = builtinPartTypes();
 const products = entries.filter(e => e.definition.typeValues.reference_type);
@@ -83,10 +84,47 @@ test("the 480Y/277 V starter has a matching three-phase diesel option and distin
   }
 });
 
+/**
+ * Generic small air terminals (small diffusers, sidewall registers, return
+ * filter grilles, wall caps and intake hoods) that have no sourced product
+ * option yet. A product option needs a manufacturer's cut sheet; none is
+ * invented here. Remove an id when its product lands: the test below fails
+ * while a listed id is already covered.
+ */
+const AWAITING_PRODUCT = new Set([
+  "builtin:supply-diffuser-10@1",
+  "builtin:supply-diffuser-12@1",
+  "builtin:sidewall-register-10x6@1",
+  "builtin:sidewall-register-14x6@1",
+  "builtin:return-filter-grille-14@1",
+  "builtin:return-filter-grille-16@1",
+  "builtin:return-filter-grille-20@1",
+  "builtin:wall-cap-4@1",
+  "builtin:wall-cap-6@1",
+  "builtin:dryer-wall-cap-4@1",
+  "builtin:intake-hood-6@1",
+  "builtin:intake-hood-8@1",
+]);
+
+/**
+ * The Civil landscape library is not bought off a cut sheet: a plant is
+ * specified by its species (its botanical name), and the site furnishings,
+ * scale figures and accent lights are generic visual parts with no
+ * connectors. None takes a manufacturer product option.
+ */
+const LANDSCAPE = new Set<string>(Object.values(LANDSCAPE_PART_TYPE_ID));
+
 test("every starter has a documented product choice and explicit connector flow", () => {
   const covered = new Set(products.map(row => row.definition.typeValues.reference_type));
   const starters = entries.filter(row => !row.definition.typeValues.reference_type);
-  expect(starters.filter(row => !covered.has(row.id)).map(row => row.id)).toEqual([]);
+  expect(starters.filter(row => !covered.has(row.id) && !AWAITING_PRODUCT.has(row.id) && !LANDSCAPE.has(row.id)).map(row => row.id)).toEqual([]);
+  // A landscape type has no product option and no connector; each plant names its species.
+  const landscape = starters.filter(row => LANDSCAPE.has(row.id));
+  expect(landscape).toHaveLength(LANDSCAPE.size);
+  expect(landscape.filter(row => covered.has(row.id) || row.definition.connectors.length > 0).map(row => row.id)).toEqual([]);
+  expect(landscape.filter(row => row.definition.typeValues.plant_category && !row.definition.typeValues.botanical_name).map(row => row.id)).toEqual([]);
+  // The waiting list only shrinks: each id is still a starter and still has no product.
+  expect([...AWAITING_PRODUCT].filter(id => covered.has(id) || !starters.some(row => row.id === id))).toEqual([]);
   expect(starters.flatMap(row => resolveConnectors(row.definition)
     .filter(port => !port.flowDirection).map(port => row.id + "/" + port.id))).toEqual([]);
 });

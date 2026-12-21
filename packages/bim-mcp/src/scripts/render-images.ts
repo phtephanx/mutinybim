@@ -429,7 +429,7 @@ export async function renderScriptRequests(
   if (requests.length === 0) return [];
   const fontDirs = opts.fontDirs ?? [];
   const fontFiles = resolveRenderFontFiles({ fontFiles: opts.fontFiles, fontDirs });
-  const targetViews = opts.loadBackgrounds ? collectTargetViews(model, requests) : [];
+  const targetViews = opts.loadBackgrounds ? collectTargetViews(model, requests.filter(r => r.linkedModels !== false)) : [];
   const loadedBackgrounds = opts.loadBackgrounds && targetViews.length > 0 ? await opts.loadBackgrounds(targetViews) : undefined;
   const backgrounds: ViewBackgrounds = loadedBackgrounds
     ? { ...loadedBackgrounds, ...(opts.backgrounds ?? {}) }
@@ -445,7 +445,7 @@ export async function renderScriptRequests(
         projectName: model.modelId || "Building Model",
         projectNumber: "",
         firmName: "",
-        ...(hasBackgrounds ? { backgrounds } : {}),
+        ...(hasBackgrounds && req.linkedModels !== false ? { backgrounds } : {}),
         includeMarkups: req.includeMarkups ?? true,
         includeResolvedMarkups: req.includeResolvedMarkups ?? false,
         ...(linked3d.length > 0 && req.linkedModels !== false ? { linked3d } : {}),
@@ -466,7 +466,7 @@ export async function renderScriptRequests(
     } else {
       const view = model.elements[req.targetId];
       if (!view || view.kind !== "view" || view.deleted) continue;
-      const { scene, frame } = buildViewScene(model, view.id, backgrounds[view.id] ?? [], req.linkedModels !== false && linked3d.length > 0 ? { linked3d } : {});
+      const { scene, frame } = buildViewScene(model, view.id, req.linkedModels === false ? [] : backgrounds[view.id] ?? [], req.linkedModels !== false && linked3d.length > 0 ? { linked3d } : {});
       const region = viewRenderRegion(model, view, frame, scene, req);
       const rendered = await rasterizeScene(scene, req, highlightBoxesForView(model, view, frame, req.highlightIds), fontFiles, fontDirs, region);
       out.push({

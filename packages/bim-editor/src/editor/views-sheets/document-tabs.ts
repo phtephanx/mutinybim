@@ -114,6 +114,7 @@ export function documentTabText(
       'change-orders': 'Change Orders',
       governance: 'Codes & Sign-off',
       versions: 'Versions & Groups',
+      'pull-requests': 'Pull requests',
     } as const
     const label = HUB_LABELS[item.section]
     return { kindLabel: 'Hub', label, title: `Project Hub — ${label}` }

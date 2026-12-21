@@ -21,6 +21,9 @@ import {
   asRevision,
   executeCommand,
   generateSyntheticSiteContextBundle,
+  layerSetIn,
+  materialLayerSetCatalogue,
+  materialLayerSetRowProblems,
   resolveElementFaceMaterials,
   resolveElementMaterialUvTransform,
   resolveElementPlanarReflection,
@@ -46,6 +49,7 @@ import {
   ScriptRunError,
   building,
   defineScript,
+  documents,
   parts,
   runScript,
   sliceModel,
@@ -105,6 +109,34 @@ describe("bim-script rendering kit", () => {
   });
 
   describe("materials() and material()", () => {
+    it("persists project water properties and reads them back from a fresh script slice", async () => {
+      const model = emptyModel();
+      const spec = {
+        id: "project.blue", name: "Blue", color: "#3b84ce", pattern: "water", surfaceHatch: "water",
+        ripples: "agitated", supportsPlacement: false, ior: 1.33, transmission: 0.75,
+      } as const;
+      const create = defineScript({
+        kind: "layout", reads: { levels: true }, parameters: {},
+        run(ctx) { rendering.defineMaterial(ctx, spec); },
+      });
+      const features = [...FEATURES, ...Object.values(PROTOCOL_FEATURES)];
+      const out = await runScript(create, {
+        slice: sliceModel(model, create.manifest.reads, [], features), values: {}, scriptHash: "sha256:project-water",
+      });
+      const saved = applyOutput(model, out);
+      const read = defineScript({
+        kind: "layout", reads: { levels: true }, parameters: {},
+        run(ctx) { ctx.report("Water", rendering.materials(ctx, { pattern: "water", query: "project.blue" })); },
+      });
+      const result = await runScript(read, {
+        slice: sliceModel(saved, read.manifest.reads, [], features), values: {}, scriptHash: "sha256:read-project-water",
+      });
+      expect(result.report?.[0]?.value).toMatchObject([{
+        id: "project.blue", project: true, pattern: "water", ripples: "agitated", supportsPlacement: false,
+        ior: 1.33, transmission: 0.75,
+      }]);
+    });
+
     it("lists registered PBR materials, filters by pattern and query, and exposes full PBR + texture fields", async () => {
       const customPack: Pack = definePack(
         {
@@ -558,6 +590,7 @@ describe("bim-script rendering kit", () => {
             roomId: spaceId,
             name: "Studio North Look",
             eyeHeight: units.m(1.75),
+            walkProfile: { bands: [units.mm(50), units.m(1.1)], maxStep: units.mm(13) },
             lookDirectionDeg: 90,
           });
 
@@ -597,6 +630,8 @@ describe("bim-script rendering kit", () => {
       expect(lobbyWalk.props?.camera3d?.target.z).toBe(1680);
 
       const studioWalk = model.elements["v-walk-studio"] as ViewElement;
+      expect(lobbyWalk.props?.walkProfile).toBeUndefined();
+      expect(studioWalk.props?.walkProfile).toEqual({ eyeHeightMm: 1750, bandsMm: [50, 1100], maxStepMm: 13 });
       expect(studioWalk.name).toBe("Studio North Look");
       expect(studioWalk.props?.visualStyle).toBe("realistic");
       expect(studioWalk.props?.level).toBe("Level 2");
@@ -787,6 +822,114 @@ describe("bim-script rendering kit", () => {
       const faces = resolveElementFaceMaterials(model, wall);
       expect(faces.exterior?.id).toBe("architecture.cedar_siding");
       expect(faces.interior?.id).toBe("architecture.plaster_warm");
+    });
+  });
+
+  describe("layer set round trip and many ids", () => {
+    it("feeds every built-in layer set's layers straight back into defineLayerSet", async () => {
+      const builtIns = materialLayerSetCatalogue();
+      expect(builtIns.size).toBeGreaterThanOrEqual(8);
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true },
+        parameters: {},
+        run(ctx) {
+          const sets = rendering.layerSets(ctx);
+          for (const [i, set] of sets.entries()) {
+            rendering.defineLayerSet(ctx, {
+              id: `project.copy_${i}`,
+              name: `Copy of ${set.name}`,
+              layers: set.layers.map((l) => ({ material: l.materialId, thickness: units.mm(l.thicknessMm), ...(l.function !== undefined ? { function: l.function } : {}) })),
+            });
+          }
+          ctx.report("copied", sets.map((s) => s.id));
+        },
+      });
+      const base = emptyModel("layer-set-round-trip");
+      const out = await runScript(script, { slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]), values: {}, scriptHash: "sha256:layer-set-round-trip" });
+      const copied = out.report?.find((r) => r.label === "copied")?.value as string[];
+      expect(copied).toEqual(expect.arrayContaining([...builtIns.keys()]));
+      expect(materialLayerSetRowProblems([...builtIns.values()])).toEqual([]);
+      const model = applyOutput(base, out);
+      const stucco = copied.indexOf("architecture.ext_wall_stucco_r20");
+      expect(layerSetIn(model.elements, `project.copy_${stucco}`)?.layers.map((l) => l.function)).toEqual(["finish", "insulation", "structure", "finish"]);
+    });
+
+    it("refuses a layer function outside the vocabulary, for a project set and an add-on row alike", async () => {
+      const script = defineScript({
+        kind: "layout", reads: {}, parameters: {},
+        run(ctx) {
+          rendering.defineLayerSet(ctx, { id: "project.bad", name: "Bad", layers: [{ material: "architecture.batt_insulation", thickness: units.mm(90), function: "thermal" }] });
+        },
+      });
+      await expect(runScript(script, { slice: sliceModel(emptyModel(), script.manifest.reads, [], [...FEATURES]), values: {}, scriptHash: "sha256:bad-layer-fn" })).rejects.toThrow(/function is one of structure, substrate, insulation/);
+      expect(materialLayerSetRowProblems([{ id: "zz.wall", layers: [{ materialId: "zz.batt", thicknessMm: 90, function: "thermal" }] }])).toEqual([
+        expect.stringContaining('layer 1 function "thermal" is not one of structure'),
+      ]);
+      expect(materialLayerSetRowProblems([{ id: "zz.wall", layers: [{ materialId: "zz.board", thicknessMm: 16, function: "fp.rated_board" }] }])).toEqual([]);
+    });
+
+    it.each(["keynote", "setMaterial"])("rejects the entire script if %s has no targets after a valid edit", async (helper) => {
+      const script = defineScript({
+        kind: "layout", reads: { levels: true }, parameters: {},
+        run(ctx) {
+          building.level(ctx, { id: "L1", name: "Level 1", elevation: units.m(0) });
+          if (helper === "keynote") documents.keynote(ctx, [], "W1");
+          else building.setMaterial(ctx, [], "architecture.stucco_white");
+        },
+      });
+      const base = emptyModel("empty-targets");
+      await expect(runScript(script, { slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]), values: {}, scriptHash: "sha256:empty-targets" }))
+        .rejects.toThrow(/Step 2 .*set_element_values.*elementIds/);
+      expect(base.elements).toEqual({});
+    });
+
+    it("splits 1,200 ids into set_element_values of at most 500 for every material and layer set helper", async () => {
+      const N = 1200;
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall"] },
+        parameters: {},
+        run(ctx) {
+          const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.m(0) });
+          const ids: string[] = [];
+          for (let i = 0; i < N; i++) {
+            ids.push(building.wall(ctx, { id: `w-many-${i}`, level: lv, from: { x: units.m(i * 2), y: units.m(0) }, to: { x: units.m(i * 2 + 1), y: units.m(0) }, height: units.m(3), thickness: units.mm(254) }));
+          }
+          rendering.setLayerSet(ctx, ids, "architecture.ext_wall_stucco_r20");
+          rendering.setMaterial(ctx, ids, "architecture.stucco_white");
+          rendering.setFaceMaterials(ctx, ids, { interior: "architecture.plaster_warm" });
+          rendering.setMaterialUv(ctx, ids, { scaleU: 2 });
+          rendering.setMaterialPlanarReflection(ctx, ids, { enabled: false });
+          building.setMaterial(ctx, ids, "architecture.stucco_white");
+          documents.keynote(ctx, ids, "W1");
+          ctx.report("ids", { count: ids.length, sample: [ids[0], ids[499], ids[500], ids[N - 1]] });
+        },
+      });
+      const base = emptyModel("many-ids");
+      const out = await runScript(script, { slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]), values: {}, scriptHash: "sha256:many-ids" });
+      if (out.kind !== "edits") throw new Error(out.kind);
+      const sets = out.batches.flatMap((b) => b.commands).filter((c): c is Extract<typeof c, { type: "set_element_values" }> => c.type === "set_element_values");
+      // Seven helpers, each split 500 + 500 + 200.
+      expect(sets.map((c) => c.elementIds.length)).toEqual(Array.from({ length: 7 }, () => [500, 500, 200]).flat());
+      const { count, sample } = out.report?.find((r) => r.label === "ids")?.value as { count: number; sample: string[] };
+      expect(count).toBe(N);
+      const model = applyOutput(base, out);
+      const ids = Object.values(model.elements).filter((e) => e.kind === "wall").map((e) => e.id as string);
+      expect(ids).toHaveLength(N);
+      for (const id of sample) {
+        const wall = model.elements[id] as Wall;
+        expect(wall.values).toMatchObject({ "material.layer_set": "architecture.ext_wall_stucco_r20", [MATERIAL_ID_KEY]: "architecture.stucco_white", [MATERIAL_INTERIOR_ID_KEY]: "architecture.plaster_warm" });
+      }
+      const clear = defineScript({
+        kind: "layout", reads: { kinds: ["wall"] }, parameters: {},
+        run(ctx) { rendering.setLayerSet(ctx, ids, null); },
+      });
+      const cleared = await runScript(clear, { slice: sliceModel(model, clear.manifest.reads, [], [...FEATURES]), values: {}, scriptHash: "sha256:many-ids-clear" });
+      if (cleared.kind !== "edits") throw new Error(cleared.kind);
+      expect(cleared.batches.flatMap((b) => b.commands).map((c) => (c as { elementIds: string[] }).elementIds.length)).toEqual([500, 500, 200]);
+      const after = applyOutput(model, cleared);
+      for (const id of sample) expect((after.elements[id] as Wall).values?.["material.layer_set"]).toBeUndefined();
     });
   });
 
@@ -1089,6 +1232,62 @@ describe("bim-script rendering kit", () => {
       expect(commands[2]).toMatchObject({ featureLineIds: [] });
       expect(summary.dem.surfaceId).toBe("dem-existing-ground");
       expect(summary.dem.pointCount).toBe(64);
+    });
+
+    it("anchors a State Plane aerial with its credit and switches it on under a site plan", async () => {
+      const base = emptyModel("site-aerial-projected");
+      const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true },
+        parameters: {},
+        run(ctx) {
+          const level = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+          rendering.setSiteImageryGeoBounds(ctx, {
+            uri: png,
+            boundsProjected: { minEasting: 931_100, minNorthing: 730_000, maxEasting: 933_710, maxNorthing: 732_160, unit: "ftUS" },
+            projectedOrigin: { easting: 932_300, northing: 731_050 },
+            attribution: "USDA NAIP Nov 2019 via USGS US Topo, public domain",
+            provider: "usgs.naip",
+            capturedOn: "2019-11",
+            license: "public-domain",
+          });
+          const plan = documents.planView(ctx, { level, name: "Site Aerial", scale: 1200 });
+          documents.setView(ctx, plan, { siteImagery: { opacityPct: 60, halftone: true } });
+          ctx.report("settings", documents.viewSettings(ctx, plan).siteImagery);
+        },
+      });
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES, ...Object.values(PROTOCOL_FEATURES)]),
+        values: {},
+        scriptHash: "sha256:site-aerial-projected",
+      });
+      const drape = siteOf(applyOutput(base, out)).visualContext?.imageryDrape;
+      const usFt = 1_200_000 / 3937;
+      expect(drape?.boundsMm.minX).toBeCloseTo(-1200 * usFt, 0);
+      expect(drape?.boundsMm.maxY).toBeCloseTo(1110 * usFt, 0);
+      expect(drape).toMatchObject({ provider: "usgs.naip", capturedOn: "2019-11", license: "public-domain" });
+      expect(out.report?.find((x) => x.label === "settings")?.value).toEqual({ opacityPct: 60, halftone: true });
+    });
+
+    it("refuses a non-https picture and points at licensed or public-domain sources", async () => {
+      const script = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          rendering.setSiteImageryGeoBounds(ctx, {
+            uri: "http://mt1.google.com/vt/lyrs=s&x=1&y=2&z=3",
+            boundsWgs84: { south: 37.539, west: -77.438, north: 37.542, east: -77.434 },
+            origin: { latitudeDeg: 37.5407, longitudeDeg: -77.436 },
+          });
+        },
+      });
+      await expect(runScript(script, {
+        slice: sliceModel(emptyModel(), script.manifest.reads, [], [...FEATURES, ...Object.values(PROTOCOL_FEATURES)]),
+        values: {},
+        scriptHash: "sha256:site-aerial-refuse",
+      })).rejects.toThrow(/Map Tiles API|NAIP/);
     });
 
     it("places/removes surface decals and toggles per-element planar reflections via rendering helpers", async () => {

@@ -1,4 +1,5 @@
 import { NOTE_FONT_CODEPOINTS, NOTE_FONT_FACES } from "./font-metrics.generated";
+import { fractionFallback } from "./glyph-fallback";
 import { DEFAULT_NOTE_SIZE_MM, LINE_BREAK, type NoteAlign, type NoteParagraph, type NoteRun } from "./rich-text";
 
 /**
@@ -55,20 +56,34 @@ export function faceOf(run: Pick<NoteRun, "bold" | "italic">): NoteFace {
   return run.bold ? (run.italic ? "boldItalic" : "bold") : run.italic ? "italic" : "regular";
 }
 
-/** What a character prints as: itself, or "?" when the note font has no glyph for it. */
-export function printable(ch: string): string {
-  return INDEX.has(ch.codePointAt(0) ?? -1) ? ch : "?";
+/**
+ * What a character prints as: itself; a fraction the note font has no glyph for as plain digits (`7/8`, or `-7/8`
+ * after the digit `previous`); anything else it lacks as "?".
+ */
+export function printable(ch: string, previous = ""): string {
+  if (INDEX.has(ch.codePointAt(0) ?? -1)) return ch;
+  return fractionFallback(ch, previous) ?? "?";
 }
 
-/** Advance of one character in paper mm. */
-export function advance(face: NoteFace, ch: string, em: number): number {
-  const i = INDEX.get(ch.codePointAt(0) ?? -1) ?? QUESTION;
-  return (FRACTIONS[face][i] ?? 0) * em;
+/** Advance of one character in paper mm (of what it prints as, after `previous`). */
+export function advance(face: NoteFace, ch: string, em: number, previous = ""): number {
+  const fractions = FRACTIONS[face];
+  const i = INDEX.get(ch.codePointAt(0) ?? -1);
+  if (i !== undefined) return (fractions[i] ?? 0) * em;
+  const fallback = fractionFallback(ch, previous);
+  if (fallback === undefined) return (fractions[QUESTION] ?? 0) * em;
+  let w = 0;
+  for (const c of fallback) w += (fractions[INDEX.get(c.codePointAt(0) ?? -1) ?? QUESTION] ?? 0) * em;
+  return w;
 }
 
 export function textWidth(face: NoteFace, text: string, em: number): number {
   let w = 0;
-  for (const ch of text) w += advance(face, ch, em);
+  let previous = "";
+  for (const ch of text) {
+    w += advance(face, ch, em, previous);
+    previous = ch;
+  }
   return w;
 }
 
@@ -150,6 +165,8 @@ function tokenize(text: { run: number; text: string }[], styles: readonly Styled
     if (current) tokens.push(current);
     current = null;
   };
+  // A style change can split a mixed number across runs within the same word.
+  let previous = "";
   for (const part of text) {
     const style = styles[part.run];
     if (!style) continue;
@@ -158,19 +175,21 @@ function tokenize(text: { run: number; text: string }[], styles: readonly Styled
       if (raw === LINE_BREAK) {
         flush();
         tokens.push({ kind: "break" });
+        previous = "";
         continue;
       }
-      const printed = raw === "\t" ? " " : raw;
-      const index = INDEX.get(printed.codePointAt(0) ?? -1);
-      const ch = index === undefined ? "?" : printed;
-      const kind = ch === " " ? "space" : "word";
-      if (!current || current.kind !== kind) {
-        flush();
-        current = { kind, glyphs: [], width: 0 };
+      // A character prints as itself, a fraction the font lacks as plain digits (`15-7/8`), anything else as "?".
+      for (const ch of printable(raw === "\t" ? " " : raw, previous)) {
+        const kind = ch === " " ? "space" : "word";
+        if (!current || current.kind !== kind) {
+          flush();
+          current = { kind, glyphs: [], width: 0 };
+        }
+        const w = (fractions[INDEX.get(ch.codePointAt(0) ?? -1) ?? QUESTION] ?? 0) * style.em;
+        current.glyphs.push({ ch, run: part.run, w });
+        current.width += w;
       }
-      const w = (fractions[index ?? QUESTION] ?? 0) * style.em;
-      current.glyphs.push({ ch, run: part.run, w });
-      current.width += w;
+      previous = raw;
     }
   }
   flush();
@@ -425,4 +444,9 @@ export function pieceCharX(piece: GlyphPiece): number[] {
     x += advance(piece.face, ch, piece.em);
   }
   return xs;
+}
+
+/** Text width on paper (the PDF's Helvetica runs a little wider than the note font's metrics). */
+export function paperTextWidth(text: string, capHeightMm: number, bold = false): number {
+  return textWidth(bold ? "bold" : "regular", text, emForCapHeight(capHeightMm)) * 1.08;
 }

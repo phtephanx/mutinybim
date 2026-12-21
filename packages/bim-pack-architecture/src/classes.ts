@@ -10,7 +10,10 @@ import type { PackClass } from "@permitzip/bim-pack/runtime";
 
 export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
   { id: "arch.wall", label: "Walls", discipline: "architecture", ifc: { entity: "IfcWall", typeEntity: "IfcWallType" }, recognize: { elementKinds: ["wall"] } },
-  { id: "arch.slab", label: "Floors and slabs", discipline: "architecture", ifc: { entity: "IfcSlab", typeEntity: "IfcSlabType" }, recognize: { elementKinds: ["slab"] } },
+  // A prism is a floor by default. Explicit arch.slab and its subclasses
+  // already enter floor schedules through the class index. Other classes
+  // using this geometry must not also export or schedule as building floors.
+  { id: "arch.slab", label: "Floors and slabs", discipline: "architecture", ifc: { entity: "IfcSlab", typeEntity: "IfcSlabType" }, recognize: { elementKinds: ["slab"], where: [{ path: "explicitClassId", op: "absent" }] } },
   { id: "arch.door", label: "Doors", discipline: "architecture", ifc: { entity: "IfcDoor", typeEntity: "IfcDoorType" }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "door" }] } },
   { id: "arch.window", label: "Windows", discipline: "architecture", ifc: { entity: "IfcWindow", typeEntity: "IfcWindowType" }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "window" }] } },
   { id: "arch.room", label: "Rooms", discipline: "architecture", ifc: { entity: "IfcSpace", predefinedType: "INTERNAL" }, recognize: { elementKinds: ["room"] } },
@@ -33,5 +36,12 @@ export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
   { id: "arch.roof", label: "Roofs", discipline: "architecture", ifc: { entity: "IfcRoof", predefinedType: "FLAT_ROOF", typeEntity: "IfcRoofType" }, recognize: { elementKinds: ["architecture.roof"] } },
   // Any IfcStair: its predefined type says which form it is (written from the form on export), and the import rule takes the forms it draws.
   { id: "arch.stair", label: "Stairs", discipline: "architecture", ifc: { entity: "IfcStair", typeEntity: "IfcStairType" }, recognize: { elementKinds: ["architecture.stair"] } },
-  { id: "arch.railing", label: "Railings", discipline: "architecture", ifc: { entity: "IfcRailing", predefinedType: "GUARDRAIL", typeEntity: "IfcRailingType" }, recognize: { elementKinds: ["architecture.railing"] }, description: "Guardrails and handrails along balconies, mezzanines, stairwell openings, and ramps (glass, picket, cable, horizontal bar, or solid)." },
+  {
+    id: "arch.sweep", label: "Sweeps and trim", discipline: "architecture",
+    // A moulding in a file carries no section and path the sweep could be rebuilt from.
+    ifc: { entity: "IfcCovering", predefinedType: "MOLDING", exportOnly: true },
+    recognize: { elementKinds: ["architecture.sweep"] },
+    description: "A profile swept along a path: cornices, band courses, sills, drips and ridge caps.",
+  },
+  { id: "arch.railing", label: "Railings", discipline: "architecture", ifc: { entity: "IfcRailing", predefinedType: "GUARDRAIL", typeEntity: "IfcRailingType", requiresPredefinedType: true, othersUnclassed: true }, recognize: { elementKinds: ["architecture.railing"] }, description: "Guardrails and handrails along balconies, mezzanines, stairwell openings, and ramps (glass, picket, cable, horizontal bar, or solid)." },
 ];

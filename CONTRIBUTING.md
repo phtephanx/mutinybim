@@ -6,10 +6,13 @@ professionals in every building trade. You do not need to be both.
 This guide covers sign-off, setup, tests, the rules every change follows, how
 issues are claimed, and how pull requests are reviewed.
 
-## Review skills for contributors
+## Skills for contributors
 
 Read these guides directly or use them with a coding agent in this checkout.
 
+- [Design Contributor](.agents/skills/design-contributor/SKILL.md) helps you
+  keep modeling while a contributor investigates a reproducible tool gap.
+  Delegation and opening draft PRs each require user authorization.
 - [Kernel Lens](.agents/skills/kernel-lens/SKILL.md) helps you decide where
   a rule belongs before you write code. Start with the
   [MutinyBIM layer guide](.agents/skills/kernel-lens/references/mutiny-os.md).
@@ -18,11 +21,11 @@ Read these guides directly or use them with a coding agent in this checkout.
   Use the [evidence template](.agents/skills/feature-qc/references/evidence.md)
   to link what you actually tested on the reviewed commit.
 
-In Codex CLI or the IDE, invoke `$kernel-lens` or `$feature-qc`. Other
-clients can read the linked files. These guides work without a plugin.
+In Codex CLI or the IDE, invoke `$design-contributor`, `$kernel-lens` or
+`$feature-qc`. Other clients can read the linked files without a plugin.
 
-[MutinyBIM Review](plugins/mutinybim-review/plugin.json) loads these two
-guides from a single commit on main at the start of a connected review.
+[MutinyBIM Review](plugins/mutinybim-review/plugin.json) loads these
+guides from a single commit on main at the start of a task.
 The plugin adds no model connection. Only the entry points are packaged.
 Build the archive from a reviewed commit with the following command.
 
@@ -103,9 +106,38 @@ AI model. A pull request that touches the kernel, sync, viewers, editor or
 model server also runs the **Perf gate** (`npm run perf:bim:ci` and
 `npm run perf:suites`; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)), and
 every pull request runs the **proof-pack** check on its commits.
+The merge queue runs the same required checks again on the squashed commit
+it would land. Because the squash folds a pull request into one commit, a
+change that touches both the kernel and a proof pack's code lands the kernel
+change in its own pull request first.
 
 Model server tests that need Postgres run against a throwaway local database.
 See `services/bim-authority/README.md`.
+
+### Check the script reference and tool budgets
+
+Run `npm run reference:budget` on your branch. The full response to
+`bim_script_reference({})` must stay below 7,000 characters. The ten core tools
+together must fit in 4,300 estimated tokens (serialized characters divided by
+four, rounded up). The report shows which hints and titles fit, the largest
+sections, and each tool's description and schema sizes in characters.
+The report also measures the opt-in guide and listing. To use that mode,
+start the MCP server with `MUTINYBIM_REFERENCE_INDEX=programmable` and call
+`bim_script_reference({})`. For example, pass
+`{ discover: "kit => kit.list('routes.').names.slice(0, 5).map(n => [n, kit.signature(n)])" }`
+to read five signatures in one call. Discovery reads only the kit catalog.
+Each query gets 16 reads, 2.5 seconds after runner startup and 128 MB of V8
+old space. Use plain arrays. Binary buffers are unavailable because their
+storage falls outside that heap limit. Repeat the query with
+`offset` set to `next_offset` to fetch another 6,000-character page.
+
+Use `npm run --silent reference:budget -- --json` for machine-readable output.
+The report only reads the current checkout. The cap tests enforce the limits.
+
+Changes that fit separately can overflow together. From a clean working tree,
+run `git fetch origin`, then `git merge --no-commit --no-ff origin/main`.
+Run the report again on the combined result. If a merge is in progress, run
+`git merge --abort` to return to your branch.
 
 ## The bedrock rule: build on the kernel, never beside it
 
@@ -198,9 +230,13 @@ engineering reports, never to code, models or pull requests (see
    existing issue, comment `/claim` on it (see [Claiming an issue](#claiming-an-issue)).
 2. Keep pull requests small and focused. One idea per pull request.
 3. **Open pull request limit:** The default is **3 ready for review**, **3 drafts**
-   and **5 total** per contributor. Under the [extended limits](.github/pr-governance.json),
-   `5hyycjb77y` and `ReverseZoom2151` can each have **6 ready for review**, **6 drafts**
-   and **10 total**. Both sets of limits exclude drafts opened before 7 December
+   and **5 total** per contributor. **Founding Contributors** can have **12 ready
+   for review**, **12 drafts** and **20 total** each. Their eligible pull requests
+   appear first in the daily GitHub and Discord review lists, oldest first within
+   each group. Maintainers manage membership in `limits.extended.logins` in
+   [PR governance](.github/pr-governance.json). Adding someone there grants
+   queue capacity and review priority only.
+   Both sets of limits exclude drafts opened before 7 December
    2026 at 00:00 UTC while they remain drafts. Maintainers and bots are exempt.
    Queue limits do not change review or merge permissions. Keep speculative or
    stacked work-in-progress branches on your fork until earlier pull requests land.
@@ -213,7 +249,7 @@ engineering reports, never to code, models or pull requests (see
    - local checks pass (`npm run typecheck`, `npm test`, `npm run lint`);
    - you added or updated tests that fail without your change;
    - you named any performance budget your change touches;
-   - feature pull requests wire the capability into the Showcase project (`npm run demo`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.
+   - feature pull requests wire the capability into the Showcase project (`npm run demo`; after adding or renaming a Showcase sheet or level, `npm run showcase:outline`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.
 
    A useful regression test proves the bug and guards against false positives. The missing-wall-base tests in `packages/bim-lint/__tests__/wall-junctions.test.ts` (in the `describe` block "explicit wall base attachments in default lint (#561)") are one example: they build a wall on Level 2 with an explicit slab support (`baseSurface: { to: "floor", elementId: "slab" }`), next to a wall whose base is selected automatically. The control assertion expects no findings at all, so automatic base selection and a valid cross-storey target stay clear:
 

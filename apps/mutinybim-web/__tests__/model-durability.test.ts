@@ -16,6 +16,8 @@ import path from "node:path";
 import type { Actor, Command } from "@permitzip/bim-kernel";
 import { SyncClient, type CommitOutcome, type ServerMessage, type SyncHub } from "@permitzip/bim-sync";
 import { ModelStore } from "../src/models";
+import { openDb } from "../src/db";
+import { mergeLogin } from "../src/hosted-merges";
 
 const sam: Actor = { id: "sam", name: "Sam", kind: "human" };
 const level = (id: string, elevationMm: number): Command => ({ type: "create_level", levelId: id, name: id, elevationMm });
@@ -302,3 +304,74 @@ test("browser saves and confirmSavedRevision share one write queue without colli
     await store.flush();
   }
 });
+
+test("the first saved parent revision already includes the review receipt and branch closure, even after a failed write", async () => {
+  const db = openDb(path.join(dir, "reviews.sqlite"));
+  const modelId = "m-merge-review";
+  const login = { userId: sam.id, tokenHash: "test-review-session" };
+  const writer = heldWriter();
+  const snapshots: unknown[] = [];
+  const store = new ModelStore(dir, () => {}, async (target, data) => {
+    await writer.write(target, data);
+    snapshots.push(JSON.parse(data) as unknown);
+  }, db);
+  try {
+    await db.createUser({ id: sam.id, displayName: sam.name, email: "sam@example.test", passwordHash: null });
+    await db.createSession(login.tokenHash, sam.id, new Date(Date.now() + 60_000), "password");
+    await db.createModel({ id: modelId, ownerId: sam.id, name: "Review" });
+    await store.create(modelId, "blank");
+    const host = await store.host(modelId);
+    const ref = await host.registry.create({ baseModelId: modelId, baseRevision: 0, createdBy: sam.id, name: "Study" });
+    const hub = await store.hubFor(modelId, ref.modelId);
+    const book = await store.mergesFor(modelId);
+    if (!hub || !book) throw new Error("Review missing");
+    const branch = page(hub, ref.modelId);
+    await branch.drain();
+    branch.client.submit(level("level-study", 3000));
+    await branch.drain();
+    const result = await mergeLogin.run(login, () => branch.client.mergeRequest({ type: "merge_preview" }));
+    if (result.type !== "merge_preview_result") throw new Error(JSON.stringify(result));
+    const { branchId, branchName, branchHead, mainHead, baseRevision, parts } = result.preview;
+    const digests = parts.map(p => p.deltaDigest);
+    const proposed = await book.handle(login, { action: "propose", body: { branchId, branchName, branchHead, mainHead, baseRevision, digests } });
+    if (!("id" in proposed) || typeof proposed.id !== "string") throw new Error("No proposal");
+    const proposalId = proposed.id;
+    const input = { branchHead, deltaDigest: digests[0]!, responsibilityId: null, decision: "approved" as const };
+    const decision = await book.handle(login, { action: "decide", proposalId, input });
+    expect(await book.handle(login, { action: "decide", proposalId, input })).toEqual(decision);
+
+    // An admitted merge queued behind another operation must check the
+    // session again at its turn, before it may mutate the parent.
+    const gate = Promise.withResolvers<void>();
+    const blocked = host.main.sequencer.serialize(() => gate.promise);
+    const first = mergeLogin.run(login, () => branch.client.mergeRequest({ type: "merge_apply", proposalId }));
+    await settle();
+    await db.deleteSession(login.tokenHash);
+    gate.resolve();
+    await blocked;
+    expect(await first).toMatchObject({ type: "merge_apply_result", allLanded: false, landed: [] });
+    expect(await onDisk(modelId)).toBe(0);
+    await db.createSession(login.tokenHash, sam.id, new Date(Date.now() + 60_000), "password");
+    snapshots.length = 0;
+    writer.state.failing = true;
+    const before = writer.state.writes;
+    const applied = mergeLogin.run(login, () => branch.client.mergeRequest({ type: "merge_apply", proposalId }));
+    await settle();
+    expect(writer.state.writes).toBeGreaterThan(before);
+    expect(await onDisk(modelId)).toBe(0);
+    writer.state.failing = false;
+    expect(await applied).toMatchObject({ type: "merge_apply_result", allLanded: true });
+    expect(snapshots[0]).toMatchObject({
+      host: { main: { head: { revision: 1 } }, registry: { branches: [{ branchId, state: "merged" }] } },
+      mergeRecords: { reviews: [{ id: proposalId, receipts: [{ allLanded: true, landed: [{ revision: 1, deltaDigest: digests[0] }] }] }] },
+    });
+    const restarted = new ModelStore(dir, undefined, undefined, db);
+    expect(await (await restarted.mergesFor(modelId))!.handle(login, { action: "record", proposalId, input: { allLanded: true, digests } }))
+      .toMatchObject({ status: "merged" });
+    await restarted.flush();
+  } finally {
+    writer.state.failing = false;
+    await store.flush();
+    await db.close();
+  }
+}, 30_000);

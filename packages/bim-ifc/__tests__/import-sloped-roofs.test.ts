@@ -92,6 +92,7 @@ describe("#925 a sloped roof made of its slabs comes in as a roof", () => {
     expect(linked).toEqual([]);
     expect(slabs).toEqual([]);
     expect(roofs).toHaveLength(1);
+    expect(roofs[0]).toHaveProperty("provenance.ifcPartGlobalIds", [expect.any(String), expect.any(String)]);
     const roof = asRoof(roofs[0] as BimElement);
     expect(roof).toMatchObject({ levelId: "L1", form: "gable", thicknessMm: 40, baseOffsetMm: 2400 });
     expect(roof?.slope?.rise).toBeCloseTo(RISE, 6);
@@ -151,6 +152,7 @@ describe("#925 a sloped roof made of its slabs comes in as a roof", () => {
     ]));
     expect(linked).toEqual([]);
     expect(slabs).toEqual([]);
+    for (const roof of roofs) expect(roof).not.toHaveProperty("provenance.ifcPartGlobalIds");
     expect(roofs.map((r) => asRoof(r)?.form)).toEqual(["shed", "shed"]);
     expect(roofs.map((r) => asRoof(r)?.baseOffsetMm)).toEqual([2400, 2650]);
     expect(roofs.map((r) => asRoof(r)?.slope?.directionDeg)).toEqual([90, 270]);

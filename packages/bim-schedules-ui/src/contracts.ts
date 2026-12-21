@@ -8,7 +8,7 @@
  * types and any drift shows up as a compile error here, not in the grid.
  */
 
-import type { Kind, Measure, Precision, UnitCode } from "@permitzip/bim-units";
+import type { Kind, LengthLabel, Measure, Precision, UnitCode } from "@permitzip/bim-units";
 
 export type RowKey = string;
 export type ColumnId = string;
@@ -52,7 +52,7 @@ export type ScheduleSource =
         readonly align?: "left" | "center" | "right";
         readonly widthMm?: number;
       }[];
-      readonly rows: readonly Readonly<Record<string, string | number | boolean | null>>[];
+      readonly rows: readonly Readonly<Record<string, string | number | boolean | LengthLabel | null>>[];
     };
 
 export type FilterOp = "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";

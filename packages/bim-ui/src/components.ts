@@ -26,3 +26,6 @@ export const defaultComponents: MutinyComponents = {
   TooltipTrigger,
   TooltipContent,
 };
+
+export { Progress } from "./ui/progress";
+export { FileDropzone } from "./ui/file-dropzone";

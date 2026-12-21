@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 11 G11: the kernel's new lifecycle, basis and anchor files carry no
  * trade word (the ratchet's list, `trade-terms.test.ts`) and no real-estate

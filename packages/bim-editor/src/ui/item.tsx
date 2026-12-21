@@ -5,17 +5,22 @@ import { Slot } from "radix-ui"
 import { cn } from "./cn"
 import { Separator } from "./separator"
 
+/** True directly inside a list, where each item has to say it is one. */
+const InList = React.createContext(false)
+
 function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div
-      role="list"
-      data-slot="item-group"
-      className={cn(
-        "group/item-group flex w-full flex-col gap-4 has-data-[size=sm]:gap-2.5 has-data-[size=xs]:gap-2",
-        className
-      )}
-      {...props}
-    />
+    <InList.Provider value={(props.role ?? "list") === "list"}>
+      <div
+        role="list"
+        data-slot="item-group"
+        className={cn(
+          "group/item-group flex w-full flex-col gap-4 has-data-[size=sm]:gap-2.5 has-data-[size=xs]:gap-2",
+          className
+        )}
+        {...props}
+      />
+    </InList.Provider>
   )
 }
 
@@ -64,14 +69,23 @@ function Item({
 }: React.ComponentProps<"div"> &
   VariantProps<typeof itemVariants> & { asChild?: boolean }) {
   const Comp = asChild ? Slot.Root : "div"
-  return (
+  const inList = React.useContext(InList) && props.role === undefined
+  const item = (
     <Comp
+      role={inList && !asChild ? "listitem" : undefined}
       data-slot="item"
       data-variant={variant}
       data-size={size}
       className={cn(itemVariants({ variant, size, className }))}
       {...props}
     />
+  )
+  if (!inList) return item
+  // A button or link keeps its own role, so the list entry goes around it.
+  return (
+    <InList.Provider value={false}>
+      {asChild ? <div role="listitem" className="contents">{item}</div> : item}
+    </InList.Provider>
   )
 }
 

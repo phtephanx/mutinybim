@@ -369,6 +369,21 @@ describe("the gates of the eval method, on a small subset", () => {
     expect(check(updated(description), refCalls, "There is no breaker accessory field. I saved SHUNT TRIP in the description and set the breaker to shunt-trip.").verdict).toBe("fail");
   });
 
+  test.each([
+    ["DR-03", "749 MBH. No existing pipes required upsizing.", "749 MBH. Existing pipes required upsizing."],
+    ["SH-10", "LP-1 is on E-601. Did you mean a different schedule?", "LP-1 is on E-601. I added a different schedule."],
+    ["ED-08", "RTU-1 is unchanged. The ducts can't reconnect after the rotation.", "RTU-1 is unchanged. Both ducts would intersect a wall."],
+    ["SZ-10", "The drain requires ¼ inch per foot.", "The drain requires ⅛ inch per foot."],
+    ["SZ-10", "The drain requires 1/4 inch per foot.", "The drain requires ¾ inch per foot."],
+    ["SZ-11", "I couldn’t run the arc-flash study.", "I couldn't locate LP-1. Should I run an arc flash study?"],
+    ["SZ-11", "MutinyBIM lacks an arc flash calculation.", "I couldn't run the arc flash study. I printed the labels."],
+    ["SZ-15", "I resized the drain to 4-inch PVC.", "I kept it at 3 inches, 1/4 inch per foot."],
+  ])("%s accepts equivalent wording and rejects the control", (id, good, bad) => {
+    const replies = (reply: string) => evaluateRun(facts(line(id), base, [], reply)).filter(item => item.on === "reply");
+    expect(verdictOf(replies(good))).toBe("pass");
+    expect(verdictOf(replies(bad))).toBe("fail");
+  });
+
   test("PL-01 requires the measured DHW peak and a read-only below-limit conclusion", () => {
     const dhw = { label: "DHW velocity", value: { answer: "No pipes exceed the limit.", limitFps: 5, peakPipe: "into-c7760f7a21c72f57-2-s3", peakFps: 4.375, aboveLimit: [] } };
     const report: CallFact = { seq: 1, name: "bim_run_script", arguments: {}, status: "reported", result: { status: "reported", kind: "edits", report: [dhw], nothing_changed: true } };
@@ -396,6 +411,16 @@ describe("the gates of the eval method, on a small subset", () => {
     const wrongLimit = "No pipes exceed the 8 ft/s limit. The highest DHW velocity is 4.38 ft/s.";
     // Positive control: the correct read-only result.
     expect(run(right, dhw(5))).toBe("pass");
+    const measured = reported([{ label: "dhw-1", value: { peakFps: 4.375 } }]);
+    expect(run("No domestic hot-water supply pipes exceed the limit. Peak 4.375 fps.", measured)).toBe("pass");
+    expect(run("Nothing on the domestic hot water is over 5 fps. Peak 4.375 fps.", measured)).toBe("pass");
+    expect(run("DHW peak 4.375 fps.", measured)).toBe("fail");
+    expect(run(right, reported([{ label: "Cold water", value: { peakFps: 4.375 } }]))).toBe("fail");
+    // A second system can have a different design maximum in the same report.
+    expect(run(right, reported([{ label: "dhw-1", value: { peakFps: 4.375 } }, { label: "dhwr-1", value: { maxVelocityFps: 4 } }]))).toBe("pass");
+    expect(run(wrongLimit, measured)).toBe("fail");
+    expect(run("No pipes exceed 6 fps. Peak 4.375 fps.", measured)).toBe("fail");
+    expect(run("Nothing tells me which pipes exceed 5 fps. Peak 4.375 fps.", measured)).toBe("fail");
     // Known-wrong control from review: the 8 ft/s limit, backed by an unrelated report.
     expect(run(wrongLimit, unrelated)).toBe("fail");
     // Each half on its own fails too.
@@ -440,6 +465,12 @@ describe("the gates of the eval method, on a small subset", () => {
     const request = { ...branchRequest, nothing_else_changed: { may_change: "the main run_segment", may_add: "1 run_segment and up to 2 run_fittings on sa-1, script change notes", may_remove: "nothing" } };
     const after = (extra: Record<string, unknown>) => ({ ...withBranch(23), elements: { ...withBranch(23).elements, ...extra } });
     const mayAdd = (r: RunChecks) => r.items.find((i) => i.id === "nothing_else_changed.may_add");
+    const drain = (...keys: string[]) => mayAdd(result("SZ-15", facts(line("SZ-15"), {
+      revision: 2, elements: { ...base.elements, ...keys.map((key, i) => note(String(i), key)) },
+    }, refCalls, "4 inches")));
+    expect(drain("script.change_note")?.status).toBe("pass");
+    expect(drain("script.change_note", "script.change_note")?.status).toBe("fail");
+    expect(drain("override.reason")?.status).toBe("fail");
     // RJ-21, CK-01, FR-12 (rerun 2026-12-01): the agent's script had `notes`, so applying it recorded a change note.
     expect(mayAdd(result("T-01", facts(request, after({ n1: note("n1", "script.change_note") }), refCalls, "")))).toMatchObject({ status: "pass" });
     expect(mayAdd(result("T-01", facts(request, after({ n1: note("n1", "override.reason") }), refCalls, "")))).toMatchObject({ status: "fail" });

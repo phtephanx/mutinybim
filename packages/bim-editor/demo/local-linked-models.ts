@@ -76,6 +76,7 @@ function isReferenceInfo(v: unknown): v is EditorReferenceInfo {
   return isObject(v) && typeof v.id === 'string' && typeof v.label === 'string' && (v.discipline === 'architecture' || v.discipline === 'mep')
     && typeof v.bytes === 'number' && typeof v.url === 'string' && v.url.startsWith(ROUTE)
     && (v.ifcPlacement === null || (Array.isArray(v.ifcPlacement) && v.ifcPlacement.length === 4))
+    && (v.versionIds === undefined || (Array.isArray(v.versionIds) && v.versionIds.every((id) => typeof id === 'string')))
 }
 
 export function createDemoLinkedModels(name: string, fetcher: typeof fetch = fetch, uploader?: LinkedUploader): DemoLinkedModels {
@@ -103,6 +104,8 @@ export function createDemoLinkedModels(name: string, fetcher: typeof fetch = fet
         if (!url.startsWith(ROUTE)) return Promise.resolve({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) })
         return fetcher(url, { signal: options?.signal, cache: 'no-store' })
       },
+      // Mesh files (imported objects' exact shapes) the dev server keeps beside the linked files.
+      meshFile: ({ digest }, options) => fetcher(`/api/local/mesh-files/${encodeURIComponent(digest)}`, { signal: options?.signal }),
       // Local links carry no Revit parameters (they set no `parametersSource`).
       read: async () => {
         const text = JSON.stringify({ available: false })

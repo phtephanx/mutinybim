@@ -21,7 +21,7 @@ import {
   type Zone,
   type ZonePurpose,
 } from '@permitzip/bim-kernel'
-import { SPACE_USE_RATE_TARGETS, spaceUseCatalog, spaceUseRateTargets, type SpaceUseRow } from '@permitzip/bim-library'
+import { SPACE_USE_RATE_TARGETS, spaceUseCatalog, spaceUseRateTargets, type SpaceUseRow } from '@permitzip/bim-library/editor'
 import { requireAddOns } from '../../contracts/building-model/add-ons'
 
 /**

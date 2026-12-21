@@ -40,7 +40,8 @@ const turned = (deg: number) => {
 
 describe("a stair written as its flights", () => {
   it("a half-turn stair comes in as one U stair, its flights and landing with it", () => {
-    const { plan, host, records } = importStair(stairFile("HALF_TURN_STAIR", [F1, F2], LANDING));
+    const text = stairFile("HALF_TURN_STAIR", [F1, F2], LANDING);
+    const { plan, host, records } = importStair(text);
     expect(records).toHaveLength(1);
     const stair = stairOf(records[0]);
     expect(stair).toMatchObject({ levelId: "L1", start: { x: 0, y: 0 }, end: { x: 0, y: 3080 }, widthMm: 1100, risers: 26, flight1Risers: 12, form: "u_shape", turn: "right", wellGapMm: 385, landingDepthMm: 1150 });
@@ -51,6 +52,9 @@ describe("a stair written as its flights", () => {
     expect(plan.records.filter((r) => r.kind === "slab")).toEqual([]);
     expect(new Set(plan.converted.values()).size).toBe(1);
     expect(plan.converted.size).toBe(4);
+    const parts = [...text.matchAll(/=IFC(?:STAIRFLIGHT|SLAB)\('([^']+)'/g)].map((match) => match[1]);
+    expect(records[0]).toMatchObject({ provenance: { ifcPartGlobalIds: parts } });
+    expect(parts).toHaveLength(3);
     expect(plan.report.classes.find((c) => c.classId === "arch.stair")).toMatchObject({ converted: 1, linked: [] });
     expect(plan.report.classes.flatMap((c) => c.linked)).toEqual([]);
   });
@@ -68,6 +72,15 @@ describe("a stair written as its flights", () => {
     const { records } = importStair(stairFile("STRAIGHT_RUN_STAIR", [{ foot: [0, 0], u: [1, 0], risers: 26, z0: 0 }], null));
     expect(stairOf(records[0])).toMatchObject({ start: { x: 0, y: 0 }, end: { x: 25 * GOING, y: 0 }, widthMm: 1100, risers: 26 });
     expect(records[0] && "form" in records[0]).toBe(false);
+  });
+
+  it("keeps a separate top landing out of the flight evidence", () => {
+    const flight = { foot: [0, 0], u: [1, 0], risers: 26, z0: 0 } as const;
+    const text = stairFile("STRAIGHT_RUN_STAIR", [flight], [[7000, -550], [8200, -550], [8200, 550], [7000, 550]]);
+    const { records } = importStair(text);
+    const flightId = text.match(/=IFCSTAIRFLIGHT\('([^']+)'/)?.[1];
+    expect(flightId).toBeDefined();
+    expect(records[0]).toMatchObject({ provenance: { ifcPartGlobalIds: [flightId] } });
   });
 
   it("stays linked as one stair, with its reason, when its flights don't make a stair drawn here", () => {

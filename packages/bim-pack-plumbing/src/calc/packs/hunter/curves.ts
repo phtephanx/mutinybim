@@ -35,7 +35,7 @@ export interface DemandCurve {
   readonly cite: Citation;
 }
 
-const SHEET_SOURCE = "ASHRAE modified Hunter curves, digitized from PermitZIP's issued load sheet (project 7492 sheet P1), ±1 gpm reading tolerance";
+const SHEET_SOURCE = "digitized from an issued plumbing load chart, ±1 gpm reading tolerance";
 
 function sheetCite(curve: string): Citation {
   return { source: "method", code: "ASHRAE modified Hunter curve", edition: null, clause: curve, detail: "digitized from PermitZIP's issued load sheet (7492, P1)", text: `ASHRAE modified Hunter ${curve} (${SHEET_SOURCE})` };

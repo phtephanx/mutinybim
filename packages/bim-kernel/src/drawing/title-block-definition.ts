@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Vec2 } from "../types";
+import { TITLE_BLOCK_IMAGE_MAX_URI_CHARS, TITLE_BLOCK_SLOT_IMAGES_MAX, readInlinePicture } from "./inline-picture";
 
 /**
  * A title block as a library row (`title_block`, round 15): the paper, the
@@ -131,6 +132,29 @@ export const titleBlockGraphicTextSchema = z
   .strict()
   .refine((t) => t.text !== undefined || t.field !== undefined || t.template !== undefined, "A graphic text item needs text, field, or template");
 
+/**
+ * A picture inside a `"graphic"` slot (a logo, a stamp graphic): its frame in mm relative to the
+ * slot's top-left `(0, 0)` (y down), and the picture as a `data:image/png|jpeg;base64,…` URI
+ * (`inline-picture.ts`, at most `TITLE_BLOCK_IMAGE_MAX_URI_CHARS`). It fills the frame as given;
+ * the script kit sizes the frame to the picture's shape. It prints under the slot's linework,
+ * in its own colours (greyed on a black-only print).
+ */
+export const titleBlockGraphicImageSchema = z
+  .object({
+    x: mm(3000),
+    y: mm(3000),
+    width: z.number().finite().min(1).max(3000),
+    height: z.number().finite().min(1).max(3000),
+    uri: z.string().min(1).max(TITLE_BLOCK_IMAGE_MAX_URI_CHARS),
+    /** What it is, for inspectors and a picture that can't be read. */
+    name: label.optional(),
+  })
+  .strict()
+  .superRefine((image, ctx) => {
+    const read = readInlinePicture(image.uri, TITLE_BLOCK_IMAGE_MAX_URI_CHARS);
+    if ("problem" in read) ctx.addIssue({ code: "custom", path: ["uri"], message: read.problem });
+  });
+
 const slotBase = {
   /** Height along a right-edge vertical strip, mm (required on non-flex right-edge slots). */
   heightMm: mm(800).optional(),
@@ -190,6 +214,8 @@ export const titleBlockSlotSchema = z.discriminatedUnion("kind", [
       rects: z.array(titleBlockGraphicRectSchema).max(200).optional(),
       polygons: z.array(titleBlockGraphicPolygonSchema).max(100).optional(),
       texts: z.array(titleBlockGraphicTextSchema).max(200).optional(),
+      /** Pictures (PNG or JPEG kept in the model), drawn under the slot's linework. */
+      images: z.array(titleBlockGraphicImageSchema).max(TITLE_BLOCK_SLOT_IMAGES_MAX).optional(),
     })
     .strict(),
 ]);
@@ -275,6 +301,7 @@ export type TitleBlockGraphicLine = z.infer<typeof titleBlockGraphicLineSchema>;
 export type TitleBlockGraphicRect = z.infer<typeof titleBlockGraphicRectSchema>;
 export type TitleBlockGraphicPolygon = z.infer<typeof titleBlockGraphicPolygonSchema>;
 export type TitleBlockGraphicText = z.infer<typeof titleBlockGraphicTextSchema>;
+export type TitleBlockGraphicImage = z.infer<typeof titleBlockGraphicImageSchema>;
 export type TitleBlockSlot = z.infer<typeof titleBlockSlotSchema>;
 export type TitleBlockGraphicSlot = Extract<TitleBlockSlot, { readonly kind: "graphic" }>;
 export type TitleBlockDefinition = z.infer<typeof titleBlockDefinitionSchema>;
@@ -322,4 +349,9 @@ export function titleBlockDrawingArea(def: TitleBlockDefinition): { readonly min
     return { min: { x: def.marginsMm.left, y: def.marginsMm.top }, max: { x: strip.right, y: strip.top } };
   }
   return { min: { x: def.marginsMm.left, y: def.marginsMm.top }, max: { x: strip.left, y: strip.bottom } };
+}
+
+/** Whether a title block keeps pictures in the model (a graphic slot's `images`, gated behind `SHEET_INLINE_IMAGES_FEATURE`). */
+export function titleBlockNeedsInlineImages(def: TitleBlockDefinition | undefined | null): boolean {
+  return !!def && def.slots.some((slot) => slot.kind === "graphic" && (slot.images?.length ?? 0) > 0);
 }

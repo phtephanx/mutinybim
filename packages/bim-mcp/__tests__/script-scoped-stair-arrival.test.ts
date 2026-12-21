@@ -80,7 +80,10 @@ export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, p
     run, access,
     async startBranch(name: string) {
       const actions = await host.branches!({}, "local");
-      return host.withModel({}, { project_id: "local", model_id: fixture.head.modelId }, session => actions.start({ session, name }));
+      // Starting a branch leaves the thread where it is; checking it out moves the thread there.
+      const started = await host.withModel({}, { project_id: "local", model_id: fixture.head.modelId }, session => actions.start({ session, name }));
+      const checkedOut = await host.withModel({}, { project_id: "local", model_id: fixture.head.modelId }, session => actions.checkout({ session, target: name }));
+      return { started, checkedOut };
     },
     async call(level?: string, clashes: unknown = { scope: "touched", types: ["junctions"], detail: "full" }, branch?: string) {
       const { content } = await client.callTool({ name: "bim_run_script", arguments: {
@@ -125,7 +128,7 @@ it("warns on a scoped reads.all while resolving an implicit upper level (#870)",
 it("reads the off-area stair on Main when the thread is on another branch", async () => {
   const env = await open("gap");
   try {
-    expect(await env.startBranch("Option B")).toMatchObject({ status: "started", thread: "switched" });
+    expect(await env.startBranch("Option B")).toMatchObject({ started: { status: "started", thread: "not_switched" }, checkedOut: { status: "checked_out", thread: "switched" } });
     expect(await env.call("Level 2")).toMatchObject({ status: "previewed", clashes: issue });
     expect(env.run.mock.calls[0]![0].slice.branch?.name).toBe("Option B");
 

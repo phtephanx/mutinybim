@@ -2,6 +2,7 @@ import {
   extractVerticalCandelaCurve,
   normalizePhotometricDistribution,
   partToWorld,
+  localBounds,
   placedGeometry,
   type ModelState,
   type PartInstance,
@@ -11,6 +12,7 @@ import {
 } from '@permitzip/bim-kernel'
 import {
   collectPlacedLuminaires,
+  egressGridUse,
   evaluateEgressPhotometrics,
   evaluateExteriorSitePhotometrics,
   evaluateNormalPhotometrics,
@@ -95,20 +97,27 @@ export function buildPhotometricsHeatmap(
       calculationMode: 'detailed',
     })
     const defaultCellMm = res.gridSpacingFt * MM_PER_FT
-    const checkedPoints = res.paths.flatMap((path) => path.evidence.status === 'not_checked' ? [] : path.gridPoints)
-    const cells: ScalarHeatmapCell[] = checkedPoints.map((pt) => {
-      const sz = pt.cellSizeMm ?? defaultCellMm * 0.96
-      return {
-        xMm: pt.xMm,
-        yMm: pt.yMm,
-        zMm: pt.zMm,
-        widthMm: sz,
-        depthMm: sz,
-        ...(pt.rotationDeg !== undefined ? { rotationDeg: pt.rotationDeg } : {}),
-        value: pt.fc,
-        fail: pt.fail,
+    let preview = false
+    const cells: ScalarHeatmapCell[] = []
+    for (const path of res.paths) {
+      const use = egressGridUse(path)
+      if (use === 'none') continue
+      if (use === 'preview') preview = true
+      for (const pt of path.gridPoints) {
+        const sz = pt.cellSizeMm ?? defaultCellMm * 0.96
+        cells.push({
+          xMm: pt.xMm,
+          yMm: pt.yMm,
+          zMm: pt.zMm,
+          widthMm: sz,
+          depthMm: sz,
+          ...(pt.rotationDeg !== undefined ? { rotationDeg: pt.rotationDeg } : {}),
+          value: pt.fc,
+          // The viewer draws failure outlines independently of the heatmap palette.
+          fail: use === 'checked' && pt.fail,
+        })
       }
-    })
+    }
     const overlay: ScalarHeatmapOverlay | null =
       cells.length > 0
         ? {
@@ -116,16 +125,20 @@ export function buildPhotometricsHeatmap(
             minValue: 0,
             maxValue: Math.max(2.5, res.overallMaxFc),
             threshold: res.thresholds.initialMinFc,
-            palette: 'pass_fail',
+            palette: preview ? 'viridis' : 'pass_fail',
             opacity: 0.76,
           }
         : null
     const summary =
       res.paths.length === 0
         ? 'Egress 3D heatmap: no corridor, stair, or exit discharge paths found on this level.'
-        : res.coverage.status === 'not_checked'
-          ? 'Egress 3D heatmap: not checked for every path. Review the route and emergency fixture evidence.'
-          : `Egress 3D heatmap (${res.pass ? 'PASS' : 'FAIL'}): ${res.passingPaths}/${res.paths.length} paths pass (incl. 3D stair treads) — init ${res.overallAvgFc.toFixed(1)} avg / ${res.overallMinFc.toFixed(2)} min fc, 90-min ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} fc.`
+        : preview
+          ? res.coverage.checkedPaths > 0
+            ? 'Some egress paths are previews. Red outlines mark low readings only on checked paths. Verify emergency fixture ratings.'
+            : 'Egress 3D preview only. Verify emergency source, output, runtime and maintained output at connected load.'
+          : res.coverage.status === 'not_checked'
+            ? 'Egress 3D heatmap: not checked for every path. Review the route and emergency fixture evidence.'
+            : `Egress 3D heatmap (${res.pass ? 'PASS' : 'FAIL'}): ${res.passingPaths}/${res.paths.length} paths pass (incl. 3D stair treads) — init ${res.overallAvgFc.toFixed(1)} avg / ${res.overallMinFc.toFixed(2)} min fc, 90-min ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} fc.`
     return { overlay, summary, pass: res.coverage.status === 'pass' }
   }
 
@@ -231,7 +244,9 @@ export function buildPhotometricsHeatmap(
   const summary =
     res.spaces.length === 0
       ? `Normal 3D heatmap (${modeLabel}): no active rooms or spaces on this level.`
-      : `Normal 3D heatmap — ${modeLabel} (${res.pass ? 'PASS' : 'FAIL'}): ${res.passingSpaces}/${res.spaces.length} spaces pass — avg ${res.overallAvgFc.toFixed(1)} fc, min ${res.overallMinFc.toFixed(1)} fc, LPD ${res.overallLpdWPerSqFt.toFixed(2)} W/sf.`
+      : res.status === 'not_checked'
+        ? `Normal 3D heatmap — ${modeLabel} (NOT CHECKED): ${res.uncheckedSpaces} space(s) use inferred photometry. Preview only.`
+        : `Normal 3D heatmap — ${modeLabel} (${res.pass ? 'PASS' : 'FAIL'}): ${res.passingSpaces}/${res.spaces.length} spaces pass — avg ${res.overallAvgFc.toFixed(1)} fc, min ${res.overallMinFc.toFixed(1)} fc, LPD ${res.overallLpdWPerSqFt.toFixed(2)} W/sf.`
   return { overlay, summary, pass: res.pass }
 }
 
@@ -309,6 +324,11 @@ function resolveFixtureLocalBounds(
       bz0 = pr.center[2] - pr.height * 0.5
       bz1 = pr.center[2] + pr.height * 0.5
       isCylinderZ = pr.axis === 'z'
+    } else if (pr.kind === 'lying_extrusion') {
+      // Stood on its side: its box, as it was drawn here before.
+      const b = localBounds([pr])
+      ;[bx0, by0, bz0] = b.min
+      ;[bx1, by1, bz1] = b.max
     } else {
       const xs = pr.profile.map((q) => q.x)
       const ys = pr.profile.map((q) => q.y)
@@ -418,7 +438,7 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
     }
 
     // 1. Pure exit signs & exit/emergency combo sign housings always display a flush red LED EXIT face (never a floating white tilted plane!)
-    const isExitUnit = lum.photo.isExitSignOnly || lum.photo.isEmergencyOnly
+    const isExitUnit = lum.photo.hasExitLegend || lum.photo.isEmergencyOnly
     if (isExitUnit) {
       const signW = box ? Math.max(160, box.maxX - box.minX - 24) : 280
       const signH = box ? Math.max(70, box.maxZ - box.minZ - 24) : 96
@@ -427,35 +447,37 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
         ? toWorldPos((box.minX + box.maxX) * 0.5, (box.minY + box.maxY) * 0.5, (box.minZ + box.maxZ) * 0.5)
         : ([lum.xMm, lum.yMm, lum.zMm + 60] as const)
 
-      out.push({
-        id: `${lum.id}:sign`,
-        positionMm: signCenter,
-        direction: [0, 0, -1],
-        intensityCandela: 0,
-        lumens: 0,
-        colorHex: 0xff2b2b, // crisp LED red EXIT legend face
-        beamAngleDeg: 120,
-        penumbra: 0.8,
-        rangeMm: 500,
-        apertureMm: [signW, signH],
-        apertureShape: 'rect',
-        diffuserPlane: 'vertical_double_face',
-        signDepthMm: signD,
-        rotationDeg: lum.rotationDeg,
-        mountKind: 'wall',
-        emitterRole: 'sign',
-        activeInNormal: true,
-        activeInBlackout: true,
-        blackoutScale: 1,
-        blackout90MinScale: 1,
-      })
+      if (lum.photo.hasExitLegend) {
+        out.push({
+          id: `${lum.id}:sign`,
+          positionMm: signCenter,
+          direction: [0, 0, -1],
+          intensityCandela: 0,
+          lumens: 0,
+          colorHex: 0xff2b2b, // crisp LED red EXIT legend face
+          beamAngleDeg: 120,
+          penumbra: 0.8,
+          rangeMm: 500,
+          apertureMm: [signW, signH],
+          apertureShape: 'rect',
+          diffuserPlane: 'vertical_double_face',
+          signDepthMm: signD,
+          rotationDeg: lum.rotationDeg,
+          mountKind: 'wall',
+          emitterRole: 'sign',
+          activeInNormal: true,
+          activeInBlackout: true,
+          blackoutScale: 1,
+          blackout90MinScale: 1,
+        })
+      }
 
       // Pure exit signs (EX-1) emit signage glow only — no floor floodlight in either normal or blackout mode
       if (lum.photo.isExitSignOnly) continue
 
-      // Exit/Emergency combo unit (EX-2): emergency flood heads stay OFF in normal mode, snap ON at emergency_lumens in Blackout!
+      // Standalone and combo emergency flood heads stay OFF in normal mode, snap ON at emergency_lumens in Blackout!
       const floodPos = box ? toWorldPos(box.lensCenter[0], box.lensCenter[1], box.minZ - 4) : ([lum.xMm, lum.yMm, lum.zMm - 4] as const)
-      const emScale = Math.max(0.1, lum.photo.emergencyScale)
+      const emScale = lum.photo.emergencyScale
       out.push({
         id: `${lum.id}:em-heads`,
         positionMm: floodPos,

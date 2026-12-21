@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { InvalidObjectKey, ObjectStoreUnavailable, ObjectTooLarge, type ObjectStoreError } from "./errors";
 import { parseObjectKey, type ObjectKey } from "./object-key";
-import type { ObjectInfo, ObjectStore, SignReadUrlOptions } from "./object-store";
+import type { ObjectInfo, ObjectRange, ObjectStore, SignReadUrlOptions } from "./object-store";
 import { err, ok, type Result } from "./result";
 import { discard } from "./streams";
 
@@ -32,6 +32,8 @@ function rekeyed(error: ObjectStoreError | ObjectTooLarge, key: string): ObjectS
 export function scopedObjectStore(store: ObjectStore, folder: ObjectKey): ObjectStore {
   const prefix = `${folder}/`;
   const outer = <T extends ObjectInfo>(info: T): T => ({ ...info, key: info.key.slice(prefix.length) });
+  const signPut = store.signPutUrl?.bind(store);
+  const range = store.getRange?.bind(store);
   const sign = store.signReadUrl?.bind(store);
 
   /** The whole store's key for a caller's key, or why the caller's key can't be one. */
@@ -86,6 +88,20 @@ export function scopedObjectStore(store: ObjectStore, folder: ObjectKey): Object
       const key = inner(sub);
       return key.ok ? forCaller(await store.deletePrefix(key.value), sub) : key;
     },
+    ...(range && {
+      async getRange(rawKey: string, slice: ObjectRange) {
+        const key = inner(rawKey);
+        if (!key.ok) return key;
+        const got = forCaller(await range(key.value, slice), rawKey);
+        return got.ok && got.value ? ok({ info: outer(got.value.info), body: got.value.body }) : got;
+      },
+    }),
+    ...(signPut && {
+      async signPutUrl(rawKey: string, sizeBytes: number, seconds: number) {
+        const key = inner(rawKey);
+        return key.ok ? forCaller(await signPut(key.value, sizeBytes, seconds), rawKey) : key;
+      },
+    }),
     ...(sign
       ? {
           async signReadUrl(rawKey: string, options: SignReadUrlOptions) {

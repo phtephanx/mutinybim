@@ -237,6 +237,34 @@ describe("WS-3.1 Dedicated ASPE Fuel Gas Riser", () => {
 // ---------------------------------------------------------------------------
 
 describe("WS-3.2 Water Riser: DHWR, Expansion/Buffer Tanks & Backflow Taxonomy", () => {
+  it("pairs a pump-rooted return with its actual heater regardless of root order or repeated marks", () => {
+    const supply = (id: string, ...heaterIds: string[]) =>
+      makeNode(id, "domestic_cold_water", "source", "CW", [], {
+        children: heaterIds.map((heater) => makeNode(heater, "domestic_cold_water", "terminal", "WH-1", [], {
+          children: [makeNode(`${heater}-hot`, "domestic_hot_water", "terminal", "LAV", [])],
+        })),
+      });
+    const loop = makeNode("pump", "domestic_hot_water_return", "source", "RP-1", [], {
+      children: [makeNode("return-end", "domestic_hot_water_return", "terminal", "WH-1", [], { elementId: asElementId("actual") })],
+    });
+    const other = supply("unrelated", "other");
+    const fed = supply("supply", "earlier", "actual");
+    for (const roots of [[other, fed, loop], [loop, fed, other]]) {
+      const layout = layoutWaterRiser(roots, LEVELS_1);
+      const dot = layout.items.find((i) => i.nodeId === "hwr-wh-dot");
+      if (dot?.shape !== "polyline") throw new Error("Missing return connection");
+      const target = layout.nodes.find((n) => n.id === "actual")!;
+      expect(Math.abs(dot.points[0]!.x - target.center.x)).toBeLessThan(10);
+      expect(layout.items.filter((i) => i.nodeId === "hwr-tap")).toHaveLength(1);
+    }
+    // A missing heater, an ambiguous supply, or multiple loops: never invent a connection.
+    for (const roots of [[other, loop], [fed, supply("duplicate", "actual"), loop], [fed, loop, { ...loop, id: "pump-2" }]]) {
+      const layout = layoutWaterRiser(roots, LEVELS_1);
+      expect(layout.items.some((i) => i.nodeId === "hwr-wh-dot" || i.nodeId === "hwr-tap")).toBe(false);
+      expect(layout.nodes.some((n) => n.id === "pump")).toBe(true);
+    }
+  });
+
   it("renders distinct DHWR line with recirc pump, check valve, balancing valve, return chevrons, and HWR legend", () => {
     const lavHw = makeNode("lav-1-hw", "domestic_hot_water", "terminal", "L-1", [{ text: "L-1", bold: true }, { text: "1.5 WFU" }], {
       elementId: asElementId("lav-1"),

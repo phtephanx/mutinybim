@@ -357,6 +357,12 @@ function compileRead(path: string): (el: BimElement, type: PartTypeElement | und
     }
     return (_el, _type, system) => (system ? asScalar(property(system, key)) : undefined);
   }
+  // A recognised id is the result of a previous pass. Treating it as an
+  // explicit choice would cause fallback rules to undo themselves on edit.
+  if (path === "explicitClassId") return (el) => {
+    if ("classSource" in el && el.classSource === "recognised") return undefined;
+    return "classId" in el ? asScalar(el.classId) : undefined;
+  };
   if (path === "family") return (el, type) => (type ? type.definition.familyName : asScalar((el as { readonly familyName?: unknown }).familyName));
   if (path === "type") return (el, type) => (type ? type.definition.typeName : asScalar((el as { readonly typeName?: unknown }).typeName));
   if (path.startsWith("type.param.")) {

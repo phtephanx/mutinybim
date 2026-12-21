@@ -102,6 +102,7 @@ export function codeBookFor(place: string | JurisdictionId, discipline: CodeDisc
 
 /** A project's adopted code for any discipline, as Code Study records it (content.project_adopted_codes). */
 export interface ProjectCodeAdoption {
+  readonly instrument?: string;
   readonly codeName: string;
   readonly edition: string;
   readonly status: "confirmed" | "unconfirmed";
@@ -126,6 +127,77 @@ export interface ProjectElectricalAdoption {
   readonly codeName: string;
   readonly edition: string;
   readonly status: "confirmed" | "unconfirmed";
+  /** The model code the record names beside its label ("CSA C22.1"), when it has one. */
+  readonly instrument?: string;
+  /** Where the project is, when the record says. Used to check that a named adoption applies here. */
+  readonly jurisdiction?: JurisdictionId | string;
+}
+
+const NEC_NAME = /^(?:NEC|NFPA\s*70|National Electrical Code)(?:\s+((?:19|20)\d{2}))?$/i;
+
+/** A text that is the NEC's name and nothing else, with the year when it gives one ("NEC 2023", "NFPA 70"); null for any other text. */
+export function necNameOnly(text: string): { readonly year: string | null } | null {
+  const match = NEC_NAME.exec(text);
+  return match ? { year: match[1] ?? null } : null;
+}
+
+const NAMES_NEC = /\bNEC\b|\bNFPA[\s-]*70\b|National Electrical Code/i;
+
+/**
+ * Wiring standards that are not the NEC, by the number or full title they are
+ * published under. A conflicting named standard cannot silently inherit
+ * the NEC from a default label or the project's location.
+ */
+const OTHER_WIRING_STANDARDS: readonly RegExp[] = [
+  /\bC22\.1\b|Canadian Electrical Code|Ontario Electrical Safety Code/i, // Canada
+  /\bI\.?\s?S\.?\s*10101\b|\bET\s*101\b|National Rules for Electrical Installations/i, // Ireland
+  /\bBS\s*7671\b|\bIET Wiring Regulations\b/i, // United Kingdom
+  /\b60364\b/, // IEC 60364, HD 60364 and their national editions
+  /\bVDE\s*0100\b/i, // Germany
+  /\bC\s?15-100\b/i, // France
+  /\bNZS\s*3000\b/i, // Australia and New Zealand
+  /\bNEN\s*1010\b/i, // Netherlands
+  /\bNEK\s*400\b/i, // Norway
+  /\bCEI\s*64-8\b/i, // Italy
+  /\bSANS\s*10142\b/i, // South Africa
+];
+
+/** Return the recorded label when no NEC basis can be established. A local
+ * title and a year alone cannot establish an adoption. Match both the
+ * title and edition in the Code Map, or require an explicit NEC reference.
+ * In particular CEC can mean Canadian, Californian or Chicago electrical code.
+ */
+export function recordedCodeOutsideNec(adoption: ProjectElectricalAdoption): string | null {
+  const name = adoption.codeName.trim();
+  const edition = adoption.edition.trim();
+  const instrument = adoption.instrument?.trim() ?? "";
+  const texts = [name, instrument, edition];
+  const other = (text: string) => OTHER_WIRING_STANDARDS.some((s) => s.test(text));
+  if (!texts.some(other)) {
+    if (texts.some((text) => NAMES_NEC.test(text))) return null;
+    const year = necYearFromAdoption(adoption);
+    if (year && "year" in year) {
+      const place = parseJurisdiction(adoption.jurisdiction);
+      const rows = place ? [adoptionFor(place)] : Object.values(ELECTRICAL_ADOPTIONS);
+      const title = name.replace(/\s+(?:19|20)\d{2}$/, "").toLowerCase();
+      if (rows.some((r) => r && r.nec === year.year && r.codeName.toLowerCase() === title)) return null;
+    }
+  }
+  const label = other(name) || !NAMES_NEC.test(name) ? name : other(instrument) ? instrument : edition;
+  const withInstrument = instrument && !label.includes(instrument) && !NAMES_NEC.test(instrument) ? `${label} (${instrument})` : label;
+  return edition && !withInstrument.includes(edition) ? `${withInstrument} ${edition}` : withInstrument;
+}
+
+/** What every surface says about a recorded code MutinyBIM has no tables for (`recordedCodeOutsideNec`). */
+export function noTablesForCode(code: string): string {
+  return `This project's electrical code is ${code}. MutinyBIM has no tables for it.`;
+}
+
+/** What is said beside a result run under an NEC edition somebody asked for, on a project recorded under another code. */
+export function notTheRecordedCode(code: string): string {
+  return OTHER_WIRING_STANDARDS.some((s) => s.test(code))
+    ? `This project's electrical code is ${code}, not the NEC.`
+    : `This project's recorded code is ${code}. Verify the NEC basis and local amendments before using these results.`;
 }
 
 /**

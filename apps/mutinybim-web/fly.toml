@@ -1,5 +1,6 @@
 # The hosted MutinyBIM app at https://app.mutinybim.com, on Fly.io. Deploy from the repository root:
-#   fly deploy . --config apps/mutinybim-web/fly.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false
+#   fly deploy . --config apps/mutinybim-web/fly.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false \
+#     --build-arg MUTINYBIM_BUILD="$(git rev-parse HEAD)"
 #
 # One machine and one volume: the account database and model files live on /data, and one process serves
 # them (README "Deploying"). --ha=false keeps it one machine; a second would start with an empty volume.
@@ -7,7 +8,11 @@
 # providers are public clients. Nothing below is secret. Fly secrets on the app: MUTINYBIM_WEB_PROVIDERS
 # (configuration), and MUTINYBIM_WEB_LINK_KEY (+ _PREVIOUS while a new one rolls in), the key linked-host
 # passes are kept under; it is written by the operator's secret rotation, never by hand.
-# For S3 storage, see "Private bucket" in the web app README.
+# For S3 storage, see "Private bucket" in the web app README. Presentation renders run on the render
+# machine (fly.render.toml) once MUTINYBIM_WEB_RENDER_URL and MUTINYBIM_WEB_RENDER_SECRET are Fly secrets
+# here (README "Render machine"); without them they run on this machine. Likewise outside assistants' sealed
+# scripts run on the script machine (fly.scripts.toml) once MUTINYBIM_WEB_SCRIPT_URL and
+# MUTINYBIM_WEB_SCRIPT_SECRET are Fly secrets here (README "Script machine").
 app = "mutinybim-web"
 primary_region = "iad"
 kill_signal = "SIGTERM"
@@ -22,6 +27,7 @@ kill_timeout = "30s"
   MUTINYBIM_WEB_PORT = "3100"
   MUTINYBIM_WEB_DATA = "/data"
   MUTINYBIM_WEB_SIGNUP = "open"
+  MUTINYBIM_WEB_UPLOAD_BACKEND = "managed-v1"
   # Pinned rather than left to the default: the start-up log must say "the script box is sealed".
   MUTINYBIM_WEB_SCRIPTS = "sealed"
   MUTINYBIM_WEB_SCRIPT_RUNS = "2"
@@ -58,7 +64,8 @@ kill_timeout = "30s"
 [deploy]
   strategy = "immediate"
 
-# The app (3 GB of JavaScript memory) plus about 1.2 GB per script running at once (two).
+# Dedicated processors avoid shared-CPU burst-balance throttling under sustained multi-session
+# sync/review traffic; 8 GB keeps room for in-memory models and fallback local script boxes.
 [[vm]]
-  size = "shared-cpu-4x"
+  size = "performance-2x"
   memory = "8gb"

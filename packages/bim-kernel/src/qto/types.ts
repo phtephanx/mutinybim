@@ -47,6 +47,8 @@ export interface MeasureRuleDef {
   readonly kinds?: readonly string[];
   /** Class ids it measures (an explicit class wins over a kind). */
   readonly classes?: readonly string[];
+  /** Whether slab geometry contributes to building floor area. Omitted for ordinary floors and non-slabs. */
+  readonly countsAsFloorArea?: boolean;
   readonly measures: readonly MeasureDef[];
   /** Values by measure key; a measure it can't take is left out. */
   measure(element: BimElement, elements: Readonly<Record<string, BimElement>>): Readonly<Record<string, number>>;

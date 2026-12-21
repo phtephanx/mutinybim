@@ -113,6 +113,7 @@ function placedAlong(el: BimElement, field: string): number | undefined {
 }
 
 export function authoredFieldValue(el: BimElement, field: string): AuthoredValue | undefined {
+  if (el.kind === "opening" && (field === "width" || field === "height")) return el[field];
   if (el.kind === "part" && field.startsWith("values.")) return valuesField(el.values, field, "values.");
   if (el.kind === "part_type" && field.startsWith("typeValues.")) return valuesField(el.definition.typeValues, field, "typeValues.");
   switch (field) {
@@ -129,6 +130,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "mep_system" ? canonicalJson(el.design ?? null) + canonicalJson(el.fittingDefaults ?? null) + canonicalJson(el.coefficientTable ?? null) : undefined;
     case "host":
       return el.kind === "part" ? canonicalJson(el.host ?? null) + canonicalJson(el.curbMm ?? null) : undefined;
+    case "supportedRunId":
+      return el.kind === "part" ? canonicalJson(el.supportedRunId ?? null) : undefined;
     case "clearances":
       return el.kind === "part" ? canonicalJson(el.clearances ?? null) : el.kind === "part_type" ? canonicalJson(el.definition.clearances ?? null) : undefined;
     case "size":
@@ -237,6 +240,12 @@ export interface StructuralChanges {
   readonly summary?: readonly string[];
   /** Elements an undo restores: kept exactly as recorded, never stamped with the active group or phase. */
   readonly restoredIds?: readonly ElementId[];
+  /**
+   * Touched elements the prior model already stores exactly as written (a rebase carrying a
+   * branch's own record): they are derived like any touched element, but an issue they already
+   * carry stays open (reported) instead of refusing the edit as one that changes them.
+   */
+  readonly storedIds?: readonly ElementId[];
 }
 
 /** The connection list after a command's cuts and additions (the same array when there are none). */
@@ -276,7 +285,8 @@ export function finish(
   const airflowOnly = derived.airflowOnlyIds && derived.airflowOnlyIds.length > 0 ? new Set(derived.airflowOnlyIds) : null;
   // They keep their kind too, so carrying the organization index can skip them.
   const checkedIds = airflowOnly ? [...changed].filter((id) => !airflowOnly.has(id)) : [...changed];
-  const check = checkEdit(reader.model, base, derived.model, checkedIds, touchedIds);
+  const stored = changes.storedIds && changes.storedIds.length > 0 ? new Set(changes.storedIds) : null;
+  const check = checkEdit(reader.model, base, derived.model, checkedIds, stored ? touchedIds.filter((id) => !stored.has(id)) : touchedIds);
   const err = issueError(check.refusal ?? placedPoseIssue(derived.model, checkedIds));
   if (err) return err;
   markKnownIssues(derived.model, check.open);

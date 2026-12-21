@@ -153,7 +153,7 @@ describe("a member or slab written as a closed triangulated or polygonal face se
     expect(JSON.stringify(slab)).toContain("6000");
   });
 
-  it.each(["Tessellation", "SweptSolid"])("keeps a %s slab linked when only a separate opening cuts its shaft", (kind) => {
+  it.each(["Tessellation", "SweptSolid"])("brings in a %s slab with the shaft a separate opening cuts, as its hole", (kind) => {
     const f = start();
     const outline = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]] as const;
     const floor = (name: string, y: number) => {
@@ -162,7 +162,7 @@ describe("a member or slab written as a closed triangulated or polygonal face se
         : f.body([f.extrude(f.polygon(outline), 200)]);
       return f.product("Level 1", "IFCSLAB", name, [0, y, -200], body, ".FLOOR.");
     };
-    // Filling the shaft would bring in 2.4 m³ of material instead of 2.2 m³.
+    // Filling the shaft would bring in 2.4 m³ of material instead of 2.2 m³: the shaft comes in as the slab's hole.
     const cut = floor("Floor with shaft", 0);
     floor("Uncut floor", 4000);
     const shape = f.body([f.extrude(f.rect(1000, 1000), 220)]);
@@ -174,8 +174,10 @@ describe("a member or slab written as a closed triangulated or polygonal face se
     const landed = landImport(opts.model, plan.records);
     expect(landed.dropped).toEqual([]);
     const slabs = Object.values(landed.model.elements).filter((r): r is Slab => r.kind === "slab");
-    expect(slabs.map((s) => Math.min(...s.outline.map((q) => q.y)))).toEqual([4000]);
-    expect(linkedReasons(plan)).toEqual(["the file cuts openings separately, so importing the slab outline alone would fill them in"]);
+    expect(slabs.map((s) => Math.min(...s.outline.map((q) => q.y))).sort((a, b) => a - b)).toEqual([0, 4000]);
+    const holes = slabs.flatMap((s) => (s.placement?.kind === "area" ? s.placement.holes ?? [] : []));
+    expect(holes.map((h) => h.map((q) => `${q.x},${q.y}`).sort())).toEqual([["1500,1000", "1500,2000", "2500,1000", "2500,2000"]]);
+    expect(linkedReasons(plan)).toEqual([]);
   });
 
   it("a slab written as an IfcPolygonalFaceSet converts", () => {

@@ -239,19 +239,21 @@ export function triangulateSimplePolygon(poly: readonly Vec2[], preserveCorners 
   return tris;
 }
 
-/** Sutherland–Hodgman clip of `subject` against a CCW convex polygon `clip`. */
-export function clipPolygonToConvex(subject: readonly Vec2[], clip: readonly Vec2[]): Vec2[] {
+/** Clip against a CCW convex polygon, optionally moving each edge inward by `inset` in drawing units. */
+export function clipPolygonToConvex(subject: readonly Vec2[], clip: readonly Vec2[], inset = 0): Vec2[] {
   let out = [...subject];
   for (let i = 0; i < clip.length; i++) {
     if (out.length === 0) break;
     const e0 = clip[i]!;
     const e1 = clip[(i + 1) % clip.length]!;
+    // The cross product is signed distance times edge length.
+    const offset = inset === 0 ? 0 : inset * Math.hypot(e1.x - e0.x, e1.y - e0.y);
     const next: Vec2[] = [];
     for (let j = 0; j < out.length; j++) {
       const a = out[j]!;
       const b = out[(j + 1) % out.length]!;
-      const da = cross2(e0, e1, a);
-      const db = cross2(e0, e1, b);
+      const da = cross2(e0, e1, a) - offset;
+      const db = cross2(e0, e1, b) - offset;
       if (da >= -EPS) next.push(a);
       if ((da >= -EPS) !== (db >= -EPS)) {
         // Tolerance can retain a nearby endpoint even though the entire

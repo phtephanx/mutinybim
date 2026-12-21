@@ -1,9 +1,10 @@
-import { lengthText, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
+import { componentPlanOutline, columnSectionPlan, lengthText, memberSectionOutline, sectionOutlineBox, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { STRUCT_KEYS } from "./frame";
+import { sectionNameOf, STRUCT_KEYS } from "./frame";
 import { liveLoadRate } from "./live-loads";
-import { precastSectionOf } from "./bodies";
+import { drawnFootingThicknessMm, precastBlockoutsOf, precastSectionOf } from "./bodies";
+import { blockedOutPlanOutline, keptAlong } from "./blockouts";
 import { sectionById } from "./sections";
 
 /**
@@ -17,15 +18,16 @@ import { sectionById } from "./sections";
  * - Precast concrete beams (`struct.beam_precast`): the member's outline at
  *   its widest (a double tee's flange, an inverted tee's ledges), web faces
  *   thin, double-tee stems dashed below the flange the way precast framing
- *   plans draw them, and a mark + designation tag along the member.
- * - Pad footings (`struct.footing_pad`): NCS dashed footing outline below
- *   grade, inner baseplate outline, and a footing mark + dimension callout.
+ *   plans draw them, and a mark + designation tag along the member. A
+ *   blockout (`struct.blockouts`) notches the outline, and a stem or web
+ *   face it cuts stops at the notch.
+ * - Footings (`struct.footing_pad`, and any other `struct.footing` with a
+ *   body): NCS dashed footing outline below grade at the footing's size and
+ *   turn, with a footing mark + dimension callout.
  * - One-way floor & roof decks (`struct.floor_deck`, `struct.roof_deck`):
  *   slab perimeter + holes with an NCS double-headed span-direction arrow and
  *   live-load designation at the deck centroid.
  */
-
-type Elements = Readonly<Record<string, BimElement>>;
 
 const FT = 304.8;
 const IN = 25.4;
@@ -46,13 +48,6 @@ function textVal(el: BimElement, key: string): string | null {
   const vals = "values" in el ? el.values : undefined;
   const v = vals?.[key];
   return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
-}
-
-function sectionTextOf(elements: Elements, el: BimElement): string | null {
-  const v = elementTypeValue(elements, el, STRUCT_KEYS.section);
-  if (typeof v === "string" && v.trim().length > 0) return v.trim();
-  if (el.kind === "beam" && el.sectionName.trim().length > 0) return el.sectionName.trim();
-  return null;
 }
 
 function feetInchesCompact(mm: number): string {
@@ -88,7 +83,7 @@ export const STEEL_COLUMN_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    const secName = sectionTextOf(ctx.elements, el);
+    const secName = sectionNameOf(ctx.elements, el);
     const sec = secName ? sectionById(secName) : null;
     const dMm = sec ? to(sec.depth, "mm") : el.size.y;
     const bfMm = sec ? to(sec.flangeWidth, "mm") : el.size.x;
@@ -97,14 +92,22 @@ export const STEEL_COLUMN_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const twMm = Math.min(bfMm * 0.22, Math.max(sec ? to(sec.webThickness, "mm") : 14, 18));
     const hx = bfMm / 2;
     const hy = dMm / 2;
-    const out: PlanGraphic[] = [
-      // White background mask under the column section so grid lines break cleanly behind the steel profile.
-      { form: "polyline", points: rectPoly(c, -hx - 12, hx + 12, -hy - 12, hy + 12, cos, sin), closed: true, pen: "none", fill: "#ffffff" },
-      // Wide-flange I-section: top flange, web, bottom flange filled solid dark steel.
-      { form: "polyline", points: rectPoly(c, -hx, hx, hy - tfMm, hy, cos, sin), closed: true, pen: "cut", fill: "#222222" },
-      { form: "polyline", points: rectPoly(c, -twMm / 2, twMm / 2, -hy + tfMm, hy - tfMm, cos, sin), closed: true, pen: "cut", fill: "#222222" },
-      { form: "polyline", points: rectPoly(c, -hx, hx, -hy, -hy + tfMm, cos, sin), closed: true, pen: "cut", fill: "#222222" },
-    ];
+    // A column with its own outline (from an IFC file) is cut as that outline, whatever section it names.
+    const own = columnSectionPlan(el);
+    const ownBox = own ? sectionOutlineBox(memberSectionOutline(el) ?? []) : null;
+    const out: PlanGraphic[] = own && ownBox
+      ? [
+        { form: "polyline", points: rectPoly(c, ownBox.minX - 12, ownBox.maxX + 12, ownBox.minY - 12, ownBox.maxY + 12, cos, sin), closed: true, pen: "none", fill: "#ffffff" },
+        { form: "polyline", points: own, closed: true, pen: "cut", fill: "#222222" },
+      ]
+      : [
+        // White background mask under the column section so grid lines break cleanly behind the steel profile.
+        { form: "polyline", points: rectPoly(c, -hx - 12, hx + 12, -hy - 12, hy + 12, cos, sin), closed: true, pen: "none", fill: "#ffffff" },
+        // Wide-flange I-section: top flange, web, bottom flange filled solid dark steel.
+        { form: "polyline", points: rectPoly(c, -hx, hx, hy - tfMm, hy, cos, sin), closed: true, pen: "cut", fill: "#222222" },
+        { form: "polyline", points: rectPoly(c, -twMm / 2, twMm / 2, -hy + tfMm, hy - tfMm, cos, sin), closed: true, pen: "cut", fill: "#222222" },
+        { form: "polyline", points: rectPoly(c, -hx, hx, -hy, -hy + tfMm, cos, sin), closed: true, pen: "cut", fill: "#222222" },
+      ];
     const mark = textVal(el, "mark");
     if (mark && ctx.discipline === "structure") {
       const off = Math.max(hx, hy) + Math.max(180, 2.2 * ctx.scale);
@@ -129,18 +132,22 @@ export const STEEL_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const setback = len > 1200 ? Math.min(200, len * 0.08) : 0;
     const a = add(el.start, mul(u, setback));
     const b = add(el.end, mul(u, -setback));
-    const secName = sectionTextOf(ctx.elements, el);
+    const secName = sectionNameOf(ctx.elements, el);
     const sec = secName ? sectionById(secName) : null;
     const out: PlanGraphic[] = [{ form: "line", a, b, pen: "wide" }];
     if (ctx.detail === "fine") {
+      // Its own outline's sides (from an IFC file, maybe off the line), else the named section's flange.
+      const own = memberSectionOutline(el);
+      const box = own ? sectionOutlineBox(own) : null;
       const halfBf = (sec ? to(sec.flangeWidth, "mm") : 150) / 2;
+      const [left, right] = box ? [box.maxX, box.minX] : [halfBf, -halfBf];
       out.push(
-        { form: "line", a: add(a, mul(n, halfBf)), b: add(b, mul(n, halfBf)), pen: "thin", dash: "dashed" },
-        { form: "line", a: add(a, mul(n, -halfBf)), b: add(b, mul(n, -halfBf)), pen: "thin", dash: "dashed" },
+        { form: "line", a: add(a, mul(n, left)), b: add(b, mul(n, left)), pen: "thin", dash: "dashed" },
+        { form: "line", a: add(a, mul(n, right)), b: add(b, mul(n, right)), pen: "thin", dash: "dashed" },
       );
     }
     const labelParts: string[] = [];
-    const secDisplay = sec?.label ?? secName ?? el.sectionName;
+    const secDisplay = sec?.label ?? secName;
     if (secDisplay) labelParts.push(secDisplay);
     const rawCamber = elementTypeValue(ctx.elements, el, "struct.camber");
     if (typeof rawCamber === "number" && rawCamber > 0) {
@@ -171,7 +178,7 @@ export const PRECAST_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: "struct.beam_precast",
   label: "Precast beam framing",
   planGraphics(el, ctx) {
-    if (el.kind !== "beam") return null;
+    if (el.kind !== "beam" || memberSectionOutline(el)) return null;
     const sec = precastSectionOf(ctx.elements, el);
     if (!sec || sec.member !== "beam") return null;
     const dx = el.end.x - el.start.x;
@@ -185,25 +192,33 @@ export const PRECAST_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const xs = sec.profile.map((p) => p.x);
     const lo = Math.min(...xs);
     const hi = Math.max(...xs);
-    const out: PlanGraphic[] = [{ form: "polyline", points: [across(lo, el.start), across(hi, el.start), across(hi, el.end), across(lo, el.end)], closed: true, pen: "medium" }];
+    const blockouts = precastBlockoutsOf(el, sec);
+    const at = (s: number, x: number): Vec2 => across(x, add(el.start, mul(u, s)));
+    const outline = blockouts ? blockedOutPlanOutline(sec.profile, blockouts, len).map((q) => at(q.s, q.x)) : [across(lo, el.start), across(hi, el.start), across(hi, el.end), across(lo, el.end)];
+    const out: PlanGraphic[] = [{ form: "polyline", points: outline, closed: true, pen: "medium" }];
+    /** A line along the member at `f` across it, where it is still there (a blockout cuts it short). */
+    const lineAlong = (f: number, pen: { readonly pen: "thin"; readonly dash?: "hidden" }) => {
+      if (!blockouts) {
+        const [a, b] = line(f);
+        out.push({ form: "line", a, b, ...pen });
+        return;
+      }
+      for (const [s0, s1] of keptAlong(sec.profile, blockouts, len, f)) out.push({ form: "line", a: at(s0, f), b: at(s1, f), ...pen });
+    };
     if (sec.family === "double_tee" && sec.stemSpacing && sec.stemWidthBottom) {
       // Stems hang below the flange: hidden lines at each stem's bottom faces (fine), or its centreline.
       const c = to(sec.stemSpacing, "mm") / 2;
       const hb = to(sec.stemWidthBottom, "mm") / 2;
       for (const centre of [-c, c]) {
         const faces = ctx.detail === "coarse" ? [centre] : [centre - hb, centre + hb];
-        for (const f of faces) {
-          const [a, b] = line(f);
-          out.push({ form: "line", a, b, pen: "thin", dash: "hidden" });
-        }
+        for (const f of faces) lineAlong(f, { pen: "thin", dash: "hidden" });
       }
     } else if ((sec.family === "inverted_tee" || sec.family === "l_beam") && sec.webWidth) {
       // The web rises above the ledges: its faces are seen from above, the ledge tops between them and the outline.
       const hw = to(sec.webWidth, "mm") / 2;
       for (const f of [-hw, hw]) {
         if (Math.abs(f - lo) < 1 || Math.abs(f - hi) < 1) continue;
-        const [a, b] = line(f);
-        out.push({ form: "line", a, b, pen: "thin" });
+        lineAlong(f, { pen: "thin" });
       }
     }
     const mark = textVal(el, "mark");
@@ -216,36 +231,65 @@ export const PRECAST_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   },
 };
 
+/** A footing's dashed below-grade outline at its plan size and turn, with its mark and size. */
+function footingPlanGraphics(el: BimElement, ctx: PlanGraphicsContext): PlanGraphic[] | null {
+  if (el.kind !== "component") return null;
+  const c = el.position;
+  const rad = (el.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hx = el.size.x / 2;
+  const hy = el.size.y / 2;
+  const out: PlanGraphic[] = [
+    // Below-grade spread footing perimeter in dashed medium linework.
+    { form: "polyline", points: rectPoly(c, -hx, hx, -hy, hy, cos, sin), closed: true, pen: "medium", dash: "hidden" },
+  ];
+  const mark = textVal(el, "mark");
+  const sizeText = ctx.unitSystem === "metric"
+    ? `${lengthText(el.size.x, "metric")} × ${lengthText(el.size.y, "metric")}`
+    : `${feetInchesCompact(el.size.x)}×${feetInchesCompact(el.size.y)}`;
+  const text = mark ? `${mark} (${sizeText})` : sizeText;
+  const labelOffY = -(hy + Math.max(180, 2.4 * ctx.scale));
+  out.push({
+    form: "tag_place",
+    at: { x: c.x, y: c.y + labelOffY },
+    rotationDeg: 0,
+    text,
+    heightMm: 1.9,
+    anchor: "middle",
+  });
+  return out;
+}
+
 export const PAD_FOOTING_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: "struct.footing_pad",
   label: "Pad footing",
-  planGraphics(el, ctx) {
-    if (el.kind !== "component") return null;
-    const c = el.position;
-    const rad = (el.rotationDeg * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const hx = el.size.x / 2;
-    const hy = el.size.y / 2;
-    const out: PlanGraphic[] = [
-      // Below-grade spread footing perimeter in dashed medium linework.
-      { form: "polyline", points: rectPoly(c, -hx, hx, -hy, hy, cos, sin), closed: true, pen: "medium", dash: "hidden" },
-    ];
-    const mark = textVal(el, "mark");
-    const sizeText = ctx.unitSystem === "metric"
-      ? `${lengthText(el.size.x, "metric")} × ${lengthText(el.size.y, "metric")}`
-      : `${feetInchesCompact(el.size.x)}×${feetInchesCompact(el.size.y)}`;
-    const text = mark ? `${mark} (${sizeText})` : sizeText;
-    const labelOffY = -(hy + Math.max(180, 2.4 * ctx.scale));
-    out.push({
-      form: "tag_place",
-      at: { x: c.x, y: c.y + labelOffY },
-      rotationDeg: 0,
-      text,
-      heightMm: 1.9,
-      anchor: "middle",
-    });
-    return out;
+  planGraphics: footingPlanGraphics,
+};
+
+/**
+ * Every other footing (strip, combined, imported of any predefined type) that
+ * has a body draws the pad's outline. One with no stated thickness has no body,
+ * so it draws nothing in plan, as before.
+ */
+export const FOOTING_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
+  classId: "struct.footing",
+  label: "Footing",
+  planGraphics: (el, ctx) => (drawnFootingThicknessMm(ctx.elements, el) === null ? null : footingPlanGraphics(el, ctx)),
+};
+
+const PILE_CAP_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
+  ...PAD_FOOTING_PLAN_GRAPHICS,
+  classId: "struct.pile_cap",
+  label: "Pile cap",
+};
+
+const PILE_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
+  classId: "struct.pile",
+  label: "Pile",
+  planGraphics(el) {
+    if (el.kind !== "component" || !(el.size.x > 0)) return null;
+    return [{ form: "arc", center: el.position, radiusMm: el.size.x / 2, startDeg: 0, sweepDeg: 360, pen: "medium" }];
   },
 };
 
@@ -329,6 +373,17 @@ export const STRUCTURAL_PLAN_GRAPHICS: readonly ClassPlanGraphicsRow[] = [
   STEEL_BEAM_PLAN_GRAPHICS,
   PRECAST_BEAM_PLAN_GRAPHICS,
   PAD_FOOTING_PLAN_GRAPHICS,
+  FOOTING_PLAN_GRAPHICS,
   FLOOR_DECK_PLAN_GRAPHICS,
   ROOF_DECK_PLAN_GRAPHICS,
+  PILE_CAP_PLAN_GRAPHICS,
+  PILE_PLAN_GRAPHICS,
+  {
+    classId: "struct.rebar",
+    label: "Straight reinforcing bar",
+    planGraphics(el) {
+      if (el.kind !== "component") return null;
+      return [{ form: "polyline", closed: true, points: componentPlanOutline(el), pen: "thin" }];
+    },
+  },
 ];

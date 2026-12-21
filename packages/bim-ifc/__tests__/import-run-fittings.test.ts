@@ -16,6 +16,7 @@ import { building, defineScript, equipment, parts, routes, runScript, sliceModel
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
+import connectorSquareRoute from "../../bim-script/examples/connector-square-route";
 import commercialKitchen from "../../bim-script/examples/commercial-kitchen-dwv-grease";
 import waterRecirc from "../../bim-script/examples/domestic-water-recirc-pressure-loss";
 import dwvFittingRules from "../../bim-script/examples/dwv-fitting-rules";
@@ -174,6 +175,17 @@ const unitWithTransition = defineScript({
 const NO_PLACE = "it branches off the side of a run, and the file doesn't say where on that run";
 
 describe("importIfc: run fittings and the joins through them (#59, #66)", () => {
+  it("keeps the fall of every leg leaving a turned gravity outlet", async () => {
+    const { plan, segments, twin } = roundTrip((await build(connectorSquareRoute)).head);
+    expect(segments).toHaveLength(3);
+    expect(landImport(empty(), plan.records).dropped).toEqual([]);
+    for (const leg of segments) {
+      const length = Math.hypot(leg.end.x - leg.start.x, leg.end.y - leg.start.y);
+      expect(leg.start.z - leg.end.z).toBeCloseTo(length / 48, 3);
+      expect(twin(leg.id)).toMatchObject({ kind: "run_segment", start: leg.start, end: leg.end });
+    }
+  });
+
   it("lands the kitchen's modeled drainage slopes only for individually reviewed groups", async () => {
     const model = (await build(commercialKitchen)).head;
     const { ifc, globalIds, plan: unreviewed, segments } = roundTrip(model);
@@ -239,7 +251,7 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
       expect(back.angleDeg).toBe(90);
       expect(back.domain).toBe("duct");
       expect(back.position).toEqual(f.position);
-      expect(back.provenance).toEqual({ ifcGlobalId: expect.any(String), source: "rt" });
+      expect(back.provenance).toEqual({ ifcGlobalId: expect.any(String), ifcReferenceId: "ref", source: "rt" });
       // In the system its duct is in, on the level it sits on.
       const joined = twin(f.ports[0]?.link?.elementId ?? "");
       expect(joined?.kind === "run_segment" ? joined.systemId : "?").toBe(back.systemId);

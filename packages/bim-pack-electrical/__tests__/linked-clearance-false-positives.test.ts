@@ -22,7 +22,7 @@ import { electricalStarterTypes } from "@permitzip/bim-pack-electrical";
 import { config, engineFor, FT, Model } from "../../bim-lint/__tests__/fixtures";
 
 const IN = 25.4;
-const TYPE = "builtin:panelboard-225-mcb@2";
+const TYPE = "builtin:panelboard-225-mcb@3";
 const def = electricalStarterTypes("1.0.0").find((t) => t.id === TYPE)!.definition;
 const W = Number(def.typeValues.width);
 const D = Number(def.typeValues.depth);
@@ -75,7 +75,7 @@ describe("a panel's working space against a linked model", () => {
     const got = findings([sweep]);
     expect(got).toHaveLength(1);
     expect(got[0]).toMatchObject({ severity: "warning", linked: [expect.objectContaining({ globalId: "sweep" })] });
-    expect(got[0]?.message).toMatch(/^Unverified, its linked outline wraps the equipment: Wall Sweep - Brick Soldier Course \(linked\) is .* into LP-T's nec 110\.26 working space/);
+    expect(got[0]?.message).toMatch(/^Unverified.*wraps the equipment.*Linked bounds overlap LP-T's nec 110\.26 working space by .*Wall Sweep/);
   });
 
   it("still reports a linked duct in front of the door as an error", () => {

@@ -7,6 +7,9 @@
 export const CIVIL_PACK_ID = "civil";
 
 export const CIVIL_CLASS = {
+  waterBody: "civil.water_body",
+  siteSurface: "civil.site_surface",
+  basinBase: "civil.basin_base",
   stormInlet: "civil.storm_inlet",
   manhole: "civil.manhole",
   outfall: "civil.outfall",

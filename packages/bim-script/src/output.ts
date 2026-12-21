@@ -1,6 +1,8 @@
 import { z } from "zod";
-import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
+import { MAX_EDIT_BATCH_STEPS, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
+import { presentationRenderSchema, renderExportIssue, type PresentationRenderJob } from "./render-job";
 
 /**
  * What a script produces (SCRIPTING-PROPOSAL §5.1): ordinary `batch_edits`
@@ -64,7 +66,8 @@ export interface ScriptExportRequest {
     | { readonly kind: "level"; readonly levelId: string }
     | { readonly kind: "elements"; readonly ids: readonly string[] }
     | { readonly kind: "view"; readonly viewId: string }
-    | { readonly kind: "sheet"; readonly sheetId: string };
+    | { readonly kind: "sheet"; readonly sheetId: string }
+    | { readonly kind: "sheets"; readonly sheetIds: readonly string[] };
   readonly label: string;
   readonly fileName?: string;
   /** Geometry detail level for 3D mesh/CAD exports (default `"fine"` for mesh, `"medium"` for CAD). */
@@ -79,6 +82,14 @@ export interface ScriptExportRequest {
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
   readonly mode?: "3d" | "2d";
+  /** Fraction used for ideal-loads dehumidification in an epJSON export. */
+  readonly indoorRelativeHumidity?: number;
+  /**
+   * A presentation render instead of a model file (`target` `"still"` or `"flythrough"`):
+   * the host path traces the saved revision in a render job (`rendering.renderStill`,
+   * `rendering.renderFlythrough`). Scope is the model or a saved 3D view.
+   */
+  readonly render?: PresentationRenderJob;
 }
 
 /** At most this many reports per run. */
@@ -91,6 +102,25 @@ export const MAX_SCRIPT_RENDERS = 6;
 export const MAX_MARKUP_CROP_IDS = 5000;
 /** At most this many file exports requested per run. */
 export const MAX_SCRIPT_EXPORTS = 6;
+/** Bound the combined page work across all PDF files in a run. */
+export const MAX_SCRIPT_PDF_SHEETS = 32;
+
+export function pdfExportIssue(requests: readonly Pick<ScriptExportRequest, "target" | "scope">[]): string | null {
+  let total = 0;
+  for (const { target, scope } of requests) {
+    if (scope.kind === "sheets") {
+      if (target !== "pdf") return "A sheet set requires PDF format.";
+      const ids = scope.sheetIds;
+      if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== "string" || !id.trim())) {
+        return "Choose at least one sheet and remove blank sheet references.";
+      }
+      if (new Set(ids).size !== ids.length) return "Choose each sheet only once in a PDF set.";
+      total += ids.length;
+    } else if (target === "pdf" && scope.kind === "sheet") total++;
+  }
+  return total > MAX_SCRIPT_PDF_SHEETS ? `Print at most ${MAX_SCRIPT_PDF_SHEETS} PDF sheets per run. Split the set across runs.` : null;
+}
+
 /** At most this many host-executed external simulation / analysis requests in one script output. */
 export const MAX_SCRIPT_ANALYSES = 8;
 
@@ -145,6 +175,7 @@ export interface ScriptBranchRebaseResolution {
 
 /** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.rebaseFromMain`, `branches.close`). */
 export type ScriptBranchAction =
+  | ScriptPullComment
   /** `from` (#1339): the branch to start from (id or exact name), or "main"; absent: the thread's current branch (Main when on Main). */
   | { readonly action: "create"; readonly name: string; readonly fromRevision?: number; readonly from?: string }
   | { readonly action: "checkout"; readonly target: string }
@@ -156,7 +187,7 @@ export type ScriptBranchAction =
   | { readonly action: "rebase"; readonly onto?: "parent" | "main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] }
   /**
    * #1339: merge branch `source` (absent: the current branch) into branch `target` (ids or exact names). Never Main:
-   * Main only changes through `branches.proposeMerge`. `ours` = target, `theirs` = source. A person approves every merge.
+   * Main only changes through `branches.proposeMerge`. `ours` = target, `theirs` = source. Approval is required unless Main's owner allows unattended work on development branches.
    */
   | {
       readonly action: "merge_into";
@@ -228,6 +259,7 @@ const renderRequestSchema = z
 const rendersSchema = z.array(renderRequestSchema).max(MAX_SCRIPT_RENDERS).optional();
 
 const exportScopeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("sheets"), sheetIds: z.array(z.string().trim().min(1).max(200)).min(1).max(MAX_SCRIPT_PDF_SHEETS) }).strict(),
   z.object({ kind: z.literal("model") }).strict(),
   z.object({ kind: z.literal("level"), levelId: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("elements"), ids: z.array(z.string().min(1).max(200)).min(1).max(500) }).strict(),
@@ -246,9 +278,20 @@ const exportRequestSchema = z
     upAxis: z.enum(["y", "z"]).optional(),
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
+    indoorRelativeHumidity: z.number().gt(0).lt(1).optional(),
+    render: presentationRenderSchema.optional(),
   })
   .strict();
-const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();
+const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).superRefine((requests, ctx) => {
+  const issue = pdfExportIssue(requests);
+  if (issue) ctx.addIssue({ code: "custom", message: issue });
+  let count = 0;
+  requests.forEach((request, index) => {
+    const message = renderExportIssue(request, count);
+    if (message) ctx.addIssue({ code: "custom", path: [index, "render"], message });
+    if (request.render) count++;
+  });
+}).optional();
 
 const impactFields = z
   .object({
@@ -320,6 +363,7 @@ export const scriptBranchRebaseResolutionSchema = z
   .strict();
 
 export const scriptBranchActionSchema = z.discriminatedUnion("action", [
+  scriptPullCommentSchema,
   z.object({ action: z.literal("create"), name: branchLabelText, fromRevision: z.number().int().min(0).optional(), from: branchLabelText.optional() }).strict(),
   z.object({ action: z.literal("checkout"), target: branchLabelText }).strict(),
   z.object({ action: z.literal("propose_merge"), summary: branchSummaryText }).strict(),
@@ -478,6 +522,21 @@ export function chunkEdits(label: string, steps: readonly EditStep[]): EditBatch
     out.push({ type: "batch_edits", label: `${label.slice(0, 160 - part.length)}${part}`, commands });
   }
   return out;
+}
+
+/** Element ids in runs of at most `MAX_ELEMENT_IDS_PER_EDIT` (the kernel's limit on one element edit), in order. */
+export function chunkElementIds<T>(ids: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < ids.length; i += MAX_ELEMENT_IDS_PER_EDIT) out.push(ids.slice(i, i + MAX_ELEMENT_IDS_PER_EDIT));
+  return out;
+}
+
+/** One `set_element_values` per run of `chunkElementIds`, so a kit helper takes any number of ids; the output batches them under one approval. */
+export function editElementValues(ctx: { edit(command: Command): void }, elementIds: readonly string[], values: Readonly<Record<string, ParamValue | null>>): void {
+  // Send an empty selection through the normal kernel check too. Silently
+  // skipping it would let the script's other edits through on their own.
+  const chunks = elementIds.length === 0 ? [[]] : chunkElementIds(elementIds);
+  for (const chunk of chunks) ctx.edit({ type: "set_element_values", elementIds: chunk, values: { ...values } } as Command);
 }
 
 /**

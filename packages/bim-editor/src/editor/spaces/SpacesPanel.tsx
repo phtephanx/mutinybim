@@ -224,7 +224,7 @@ export function SpacesPanel(props: Props) {
             Draw space
           </Button>
         )}
-        <Button size="sm" variant="outline" onClick={onAddUnderlay} disabled={drawReason !== null} title={drawReason ?? 'Put an architect’s PDF or picture under this plan to trace over'} data-testid="spaces-add-underlay">
+        <Button size="sm" variant="outline" onClick={onAddUnderlay} disabled={!canEdit} title={editReason ?? 'Link a CAD drawing or vector PDF, or add a tracing reference'} data-testid="spaces-add-underlay">
           <Layers data-icon="inline-start" />
           Add drawing
         </Button>

@@ -1,4 +1,4 @@
-import { elementValues, isBranchId, parseBranchModelId, type BimElement, type ModelState } from '@permitzip/bim-kernel'
+import { elementValues, importSourceOf, isBranchId, parseBranchModelId, type BimElement, type ModelState } from '@permitzip/bim-kernel'
 
 /** Local, one-use inspection request. This is not a link that can grant access. */
 export interface ProposalObjectFocus {
@@ -25,12 +25,14 @@ export function confirmedProposalObject(model: ModelState | null, expectedModelI
   if (!model || request.modelId !== expectedModelId || model.modelId !== request.modelId || model.revision !== request.revision ||
       parseBranchModelId(model.modelId)?.branchId !== request.branchId) return null
   const element = Object.hasOwn(model.elements, request.elementId) ? model.elements[request.elementId] : undefined
-  if (!element || element.id !== request.elementId || ('deleted' in element && element.deleted) || !('provenance' in element)) return null
-  if (element.provenance?.ifcGlobalId !== request.globalId || element.provenance.source !== request.sourceVersion) return null
+  if (!element || element.id !== request.elementId) return null
+  const matches = (el: BimElement) => {
+    const tie = importSourceOf(el)
+    return tie?.globalId === request.globalId && tie.source === request.sourceVersion
+  }
+  if (!matches(element)) return null
   // The authority already checked the complete landing. Defend against an
   // inconsistent served snapshot as well, without ever guessing a candidate.
-  const duplicate = elementValues(model.elements).some((other) => other.id !== element.id &&
-    !('deleted' in other && other.deleted) && 'provenance' in other &&
-    other.provenance?.ifcGlobalId === request.globalId && other.provenance.source === request.sourceVersion)
+  const duplicate = elementValues(model.elements).some((other) => other.id !== element.id && matches(other))
   return duplicate ? null : element
 }

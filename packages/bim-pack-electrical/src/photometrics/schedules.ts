@@ -65,8 +65,8 @@ export const EGRESS_LIGHTING_COMPLIANCE_TEMPLATE: FormTemplate = {
     ],
   },
   notes: [
-    { mark: "1", text: "NFPA 101 §7.9.2.1 / IBC §1008.3.5 (0\" AFF): Init ≥1.0/0.1 fc; 90m ≥0.6/0.06 fc; ≤40:1." },
-    { mark: "2", text: "Direct-only emergency calc; integral battery packs derated to 60% at 90 minutes." },
+    { mark: "1", text: "NFPA 101 §7.9.2.1 / IBC §1008.3.5 (0\" AFF): Init ≥1.0/0.1 fc; 90m ≥0.6/0.06 fc; ≤40:1 per modeled path." },
+    { mark: "2", text: "Verify continuous routes. Check each contributing fixture’s source, output, runtime and retained output." },
   ],
 };
 
@@ -87,8 +87,8 @@ export function evaluatePhotometricSummarySchedule(
       calc_min: sp.minFc.toFixed(1),
       calc_max: sp.maxFc.toFixed(1),
       max_min: `${sp.maxMinRatio.toFixed(1)}:1`,
-      lpd: `${sp.lpdWPerSqFt.toFixed(2)} / ${sp.target.maxLpdWPerSqFt.toFixed(2)}`,
-      status: sp.pass ? "PASS" : "FAIL",
+      lpd: sp.inferredWattFixtureIds.length ? "—" : `${sp.lpdWPerSqFt.toFixed(2)} / ${sp.target.maxLpdWPerSqFt.toFixed(2)}`,
+      status: sp.status === "not_checked" ? "NOT CHECKED" : sp.pass ? "PASS" : "FAIL",
     };
     return {
       ids: [sp.spaceId],

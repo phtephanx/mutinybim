@@ -133,7 +133,8 @@ function prepareQuantityPackage(model: ModelState, options: QuantityPackageSelec
     drawingScope: "Whole selected sheet, including any other placed views. Workbook scope is not a drawing visibility filter.",
   };
   const scene = buildSheetSceneFor(model, sheet.id, { projectName: model.modelId, projectNumber: "", firmName: "" });
-  if (scene.images?.length) throw new QuantityPackageError("The sheet needs host-supplied image bytes. Print on that host instead of exporting an incomplete drawing.");
+  // A picture kept in the model prints from its own bytes; any other needs its host.
+  if (scene.images?.some((im) => !im.uri?.startsWith("data:"))) throw new QuantityPackageError("The sheet needs host-supplied image bytes. Print on that host instead of exporting an incomplete drawing.");
   return { identity, scope, lines, table, scene, sheet, view, print: modelPrintOptions(model) };
 }
 

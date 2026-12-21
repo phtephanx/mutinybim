@@ -11,7 +11,7 @@
  * file's, and its size is along its own axes.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, asRevision, elementTypeValue, elementsAabb, landImport, planIfcImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, elementTypeValue, elementsAabb, elementsOfKind, landImport, planIfcImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { IfcText } from "./i9-fixtures";
@@ -145,18 +145,44 @@ describe("an imported column or footing keeps its height, turn and height above 
   it("lands every showcase column and footing at its original's height and turn, drawn where its original is", () => {
     const source = createShowcaseDemoModel("import-column-footing-placement-showcase");
     const { after, of } = roundTrip(source);
-    let checked = 0;
+    const landedIds = new Set<string>();
+    const expected = elementsOfKind(source.elements, "column", "component")
+      .filter(el => el.kind === "column" || el.category === "footing")
+      .map(el => el.id);
+    const checked = new Set<string>();
     for (const el of Object.values(source.elements)) {
       if (el.kind !== "column" && !(el.kind === "component" && el.category === "footing")) continue;
       const got = of(el.id);
-      if (!got) continue;
+      if (!got) throw new Error(`Missing IFC placement for ${el.id}`);
+      if (landedIds.has(got.id)) throw new Error(`${el.id} reused IFC placement ${got.id}`);
+      landedIds.add(got.id);
       const want = pointOf(el);
       expect([el.id, pointOf(got)?.offsetMm, pointOf(got)?.rotationDeg ?? 0]).toEqual([el.id, want?.offsetMm ?? 0, want?.rotationDeg ?? 0]);
       expect([el.id, drawn(after, got.id)]).toEqual([el.id, drawn(source, el.id)]);
-      checked += 1;
+      checked.add(el.id);
     }
     // 48 steel columns (24 Building A + 24 Building B) and 39 pad footings (15 Building A + 24 Building B),
-    // S-501's four precast columns on their four pads (#1209), and the S-601 precast bearing bay's 4 columns and 4 pad footings (#1226).
-    expect(checked).toBe(103);
+    // S-501's four precast columns on their four pads (#1209), the S-601 precast bearing bay's 4 columns and 4 pad footings (#1226)
+    // and its beam pocket's PC24X36 column on its pad,
+    // S-505's pad, strip and turned footings, and S-603's PC-6 on its pad.
+    // S-506 adds two steel columns with their own section outline.
+    // The two precast columns on S-507 keep their placement after re-sectioning.
+    // S-508 adds nine timber posts on four pad footings (#1513).
+    // Pin those original 127 IDs even when a new study adds more placements.
+    const numbered = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => prefix + (i + 1));
+    const dataHall = numbered("dh-D", 6).flatMap(grid => ["A", "B", "C", "D"].map(letter => grid + "-D" + letter));
+    const pads = "1a 1b 1c 2a 2b 2c 2s 3a 3b 3c 3s 4a 4b 4c".split(" ");
+    const original = [
+      ...dataHall.flatMap(id => ["col-" + id, "ftg-" + id]),
+      "col-l1-1", "ftg-25b", ...pads.flatMap(id => ["col-l1-" + id, "ftg-" + id]),
+      ...pads.filter(id => !id.endsWith("s") && !id.startsWith("4")).map(id => "col-l2-" + id),
+      ...["col", "ftg"].flatMap(kind => ["pc-bp-" + kind + "-5", ...numbered("pc-" + kind + "-", 4), ...numbered("s501-" + kind + "-c", 4)]),
+      "s505-pad", "s505-strip", "s505-turned", "s506-cross", "s506-h", "s507-col-rc1", "s507-col-rc2",
+      ...numbered("s508-ftg-", 4), ...numbered("s508-post-", 9), "s603-ftg-5", "s603-pc-5",
+    ];
+    expect(new Set(original).size).toBe(127);
+    expect(original.filter(id => !checked.has(id))).toEqual([]);
+    expect(checked).toEqual(new Set(expected));
+    expect(landedIds.size).toBe(expected.length);
   }, 180_000);
 });

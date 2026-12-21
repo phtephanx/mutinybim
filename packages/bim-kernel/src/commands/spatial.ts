@@ -2,16 +2,19 @@ import { z } from "zod";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { canonicalJson } from "../canonical";
 import { round } from "../geometry";
+import { supportsPlacement } from "../materials/registry";
 import { TrackedReader, requireKind } from "../model";
 import { draftElements } from "../store";
 import { instanceValueIssues, partTypeIssues, type PartTypeDefinition } from "../parts";
 import { PARTS_POSITION_VALUES_FEATURE, clearanceOverrideIssues, clearanceOverrideSchema, clearanceZoneSchema, type ClearanceOverride } from "../part-model/clearance";
 import { peerReads } from "../elements/feature";
-import { MAX_CURB_MM, hostName, hostTopMm, partHostSchema, linkedWallFrame, wallFaceFrame } from "../spatial";
+import { MAX_CURB_MM, hostName, hostSupport, partHostSchema, linkedWallFrame, wallFaceFrame } from "../spatial";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { RunPropagator, carryConnectedRuns } from "../routing/propagate";
 import { partLabelOf } from "../routing/validate";
 import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
+import { setPartLevel, setPartLevelSchema } from "./part-level";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Spatial commands:
@@ -29,9 +32,11 @@ import { asElementId, type BimElement, type ElementId, type ModelState, type Par
  *   written to the part, through the same check set_parameters makes, so the
  *   part's shape, its envelopes and its name for where it is all move
  *   together.
+ * - set_part_level: move placed parts to another level, keeping their id,
+ *   type, mark, values, plan position, links and joined runs (part-level.ts).
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const spatialCommandSchemas = [
   z
@@ -66,6 +71,13 @@ export const spatialCommandSchemas = [
       position: z.string().min(1).max(40),
     })
     .strict(),
+  z.object({
+    type: z.literal("set_run_support"),
+    partId: idSchema,
+    /** One intentionally supported segment, or null to remove the declaration. */
+    segmentId: idSchema.nullable(),
+  }).strict(),
+  setPartLevelSchema,
 ] as const;
 
 export type SpatialCommand = z.infer<(typeof spatialCommandSchemas)[number]>;
@@ -77,7 +89,44 @@ export function isSpatialCommand(command: { readonly type: string }): command is
 }
 
 export function executeSpatialCommand(model: ModelState, command: SpatialCommand): ExecuteResult {
-  return guard(() => (command.type === "set_part_host" ? setPartHost(model, command) : command.type === "set_part_position" ? setPartPosition(model, command) : setPartClearances(model, command)));
+  return guard(() => {
+    switch (command.type) {
+      case "set_run_support":
+        return setRunSupport(model, command);
+      case "set_part_host":
+        return setPartHost(model, command);
+      case "set_part_position":
+        return setPartPosition(model, command);
+      case "set_part_level":
+        return setPartLevel(model, command);
+      case "set_part_clearances":
+        return setPartClearances(model, command);
+    }
+  });
+}
+
+/** The contact is intentionally one-way. Never add support hardware to the flow graph.
+ * A missing segment cannot exempt a pair. Clearing stays possible after deletion. */
+function setRunSupport(model: ModelState, command: Extract<SpatialCommand, { type: "set_run_support" }>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const part = requireKind(reader.get(asElementId(command.partId)), "part");
+  const { supportedRunId: _previous, ...base } = part;
+  const working = draftElements(model.elements);
+  if (command.segmentId !== null) {
+    const run = requireKind(reader.get(asElementId(command.segmentId)), "run_segment");
+    const type = requireKind(reader.get(part.typeId), "part_type");
+    if (part.planned || type.definition.connectors.length) {
+      refuse("invalid_value", "Choose a placed support without service connectors.", [part.id]);
+    }
+    if (run.flex || run.levelId !== part.levelId) {
+      refuse("invalid_value", "Choose a straight run on the support's level.", [run.id, part.id]);
+    }
+    working[part.id] = { ...base, supportedRunId: run.id };
+  } else {
+    working[part.id] = base;
+  }
+  const write = { elementId: part.id, field: "supportedRunId", value: canonicalJson(command.segmentId) };
+  return finish(reader, working, [part.id], [write], () => [{ kind: "field_equals", ...write }]);
 }
 
 function partName(p: PartInstance): string {
@@ -91,6 +140,7 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
     const slab = reader.find(asElementId(host.elementId));
     if (!slab) refuse("element_not_found", `There is no slab ${host.elementId}`, [asElementId(host.elementId)]);
     requireKind(slab, "slab");
+    if (!supportsPlacement(model, slab)) refuse("invalid_value", `The material of ${hostName(model, host)} cannot support placement. Choose another slab.`, [slab.id]);
   }
   const hostWall =
     host?.kind === "wall_face"
@@ -128,7 +178,9 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
         position = frame.position;
         rotationDeg = frame.rotationDeg;
       } else {
-        const top = hostTopMm(model, host, part.position);
+        // Over an opening in a slab, the part's footprint decides: a curb bearing on the slab round it stands on the slab.
+        const { topMm: top, opening } = hostSupport(model, part, host);
+        if (opening === "clear") refuse("invalid_value", `${partName(part)} is over an opening in ${hostName(model, host)}, with none of the slab under it; move it so its curb bears on the slab round the opening`, [part.id]);
         if (top === null) refuse("element_not_found", `${hostName(model, host)} isn't there to stand on`, [part.id]);
         const level = requireKind(reader.get(part.levelId), "level");
         offsetMm = round(top + (curbMm ?? 0) - level.elevationMm);

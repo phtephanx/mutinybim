@@ -164,11 +164,20 @@ export interface SiteDesignCondition {
   readonly skyClearness?: number;
 }
 
-/** Georeferenced imagery draped onto terrain or ground plane in 3D views (offline/URI-neutral). */
+/**
+ * Georeferenced aerial/ortho imagery: draped onto the site terrain in 3D and,
+ * on plans that switch it on (`ViewProps.siteImagery`), drawn under the
+ * linework and printed on sheets. Offline/URI-neutral: the model stores where
+ * the picture is and where it sits, never a provider key.
+ */
 export interface SiteImageryDrape {
   /** Safe image URI (`https://`, `/...`, or `data:image/...`). */
   readonly uri: string;
-  /** World-millimetre plan bounds of the draped image rectangle. */
+  /**
+   * World-millimetre plan rectangle of the image before `rotationDeg`: its
+   * centre is where the picture's centre sits, its width and height the
+   * picture's true ground size. With no rotation it is the plan bounds.
+   */
   readonly boundsMm: {
     readonly minX: number;
     readonly minY: number;
@@ -177,7 +186,28 @@ export interface SiteImageryDrape {
   };
   /** Optional blend opacity in (0, 1] (default 1). */
   readonly opacity?: number;
+  /**
+   * Counter-clockwise turn of the picture about the centre of `boundsMm`, plan
+   * degrees. A north-up ortho on a site whose plan north is not true (or grid)
+   * north sits turned by `-trueNorthDeg`. Absent: 0 (the picture's top is plan +Y).
+   */
+  readonly rotationDeg?: number;
+  /** Credit line printed with the picture and shown in 3D ("USDA NAIP 2019 via USGS US Topo, public domain"). */
+  readonly attribution?: string;
+  /** Imagery provider id (`usgs.naip`, `county.ortho`, `google.map_tiles`, `upload`). */
+  readonly provider?: string;
+  /** Date (or year) the imagery was flown, ISO 8601 (`2019-11`). */
+  readonly capturedOn?: string;
+  /** Licence or terms the picture is used under (`public-domain`, `CC-BY-4.0`, a firm's licence). */
+  readonly license?: string;
 }
+
+/**
+ * Max length of a site imagery drape URI. A `data:` URI this long carries about
+ * 145 KB of JPEG/PNG bytes (a 500 x 450 px site crop); every peer syncs it
+ * with the site record, so larger pictures belong at an https URL.
+ */
+export const SITE_IMAGERY_MAX_URI_CHARS = 200_000;
 
 /** Simplified surrounding context massing block (non-structural, non-clashing visual context). */
 export interface SiteContextMassing {
@@ -334,6 +364,29 @@ function rotate(v: Vec2, deg: number): Vec2 {
   const c = Math.cos(a);
   const s = Math.sin(a);
   return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
+}
+
+/**
+ * The four plan corners of a site imagery drape, model mm: the picture's
+ * top-left, top-right, bottom-right and bottom-left, after `rotationDeg`.
+ * The one reader of the drape's placement for 3D, plans and print.
+ */
+export function siteImageryCorners(drape: Pick<SiteImageryDrape, "boundsMm" | "rotationDeg">): {
+  readonly tl: Vec2;
+  readonly tr: Vec2;
+  readonly br: Vec2;
+  readonly bl: Vec2;
+} {
+  const b = drape.boundsMm;
+  const cx = (b.minX + b.maxX) / 2;
+  const cy = (b.minY + b.maxY) / 2;
+  const hw = (b.maxX - b.minX) / 2;
+  const hh = (b.maxY - b.minY) / 2;
+  const at = (dx: number, dy: number): Vec2 => {
+    const r = rotate({ x: dx, y: dy }, drape.rotationDeg ?? 0);
+    return { x: cx + r.x, y: cy + r.y };
+  };
+  return { tl: at(-hw, hh), tr: at(hw, hh), br: at(hw, -hh), bl: at(-hw, -hh) };
 }
 
 /** A model point's shared coordinates. */

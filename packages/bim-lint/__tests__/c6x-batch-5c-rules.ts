@@ -5,11 +5,11 @@ export type Row = readonly [id: string, severity: string, pack: string, version:
 /** Pre-round-6 `ALL_RULES`, in order. */
 export const BATCH_5C: readonly Row[] = [
   ["planned-not-checked", "info", "coordination", 1, undefined, "A part that isn't placed yet, so nothing checks it for clashes"],
-  ["clash-hard", "error", "coordination", 1, undefined, "Solids overlap by more than the tolerance (ours against ours, or a linked model)"],
+  ["clash-hard", "error", "coordination", 2, undefined, "Solids overlap by more than the tolerance (ours against ours, or a linked model)"],
   ["clash-self", "error", "coordination", 1, undefined, "A run crosses another run of the same system"],
-  ["clash-soft", "warning", "coordination", 1, undefined, "Closer than the clearance distance"],
-  ["outside-building", "error", "placement", 1, undefined, "Equipment outside every slab, roof, space or room on its level"],
-  ["floating-equipment", "warning", "placement", 2, undefined, "Standing equipment above the surface under it (or its stated host and curb), or with nothing under it"],
+  ["clash-soft", "warning", "coordination", 3, undefined, "Closer than the clearance distance"],
+  ["outside-building", "error", "placement", 4, undefined, "Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building"],
+  ["floating-equipment", "warning", "placement", 3, undefined, "Standing equipment above the surface under it (or its stated host and curb), or with nothing under it"],
   ["buried-equipment", "warning", "placement", 1, undefined, "Standing equipment sunk into the surface under it"],
   ["no-host", "warning", "placement", 1, undefined, "A ceiling air terminal with no ceiling at its height"],
   ["clearance-intrusion", "error", "clearance", 1, undefined, "Something inside a part's service, combustible, economizer or NEC 110.26 working clearance"],

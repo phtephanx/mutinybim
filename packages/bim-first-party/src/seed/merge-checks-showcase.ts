@@ -1,0 +1,54 @@
+import type { Command } from "@permitzip/bim-kernel";
+
+/**
+ * Showcase sheet G-711: automated checks on a merge proposal, like CI on a
+ * pull request. The demo server seeds the branch "Merge checks demo (CRAH
+ * relocation)" from Main with edits a reviewer should hear about before
+ * reading it: a second CRAH placed on top of CRAH-1 (a clash) and a new sheet
+ * whose client line can't fit its title block (a Print Proof error).
+ * Proposing it with `branches.proposeMerge` runs the checks and attaches them
+ * to the proposal; Propose merge in the editor shows the same checks. Target
+ * branch rules can require passing checks before merging.
+ */
+export const SHOWCASE_CHECKS_BRANCH = "Merge checks demo (CRAH relocation)";
+
+/** The duplicate CRAH the checks branch places over CRAH-1, and the sheet it adds. */
+export const SHOWCASE_CHECKS_PART = "dc-crah-1-relocated";
+export const SHOWCASE_CHECKS_SHEET = "sheet-m711-crah-relocation";
+
+export function mergeChecksShowcaseCommands(): readonly Command[] {
+  const sheetId = "sheet-g711-merge-checks";
+  const paragraph = (text: string, bold = false) => ({ runs: [{ text, bold }] });
+  return [
+    {
+      type: "create_sheet",
+      sheetId,
+      number: "G-711",
+      name: "MERGE PROPOSAL CHECKS",
+      discipline: "general",
+      group: "Coordination",
+      sortOrder: 711,
+      titleBlock: "ansi_b_mutinybim",
+    },
+    { type: "add_drawing_item", itemId: "g711-frame", ownerId: sheetId, shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 235 }] },
+    { type: "add_drawing_item", itemId: "g711-hdr-rule", ownerId: sheetId, shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    {
+      type: "create_text_note",
+      itemId: "note-g711-merge-checks",
+      ownerId: sheetId,
+      at: { x: 28, y: 26 },
+      width: 300,
+      textSize: 3.9,
+      paragraphs: [
+        paragraph("AUTOMATED CHECKS ON A MERGE PROPOSAL  /  SYNTHETIC AND NOT ISSUED", true),
+        paragraph(""),
+        paragraph("LIKE CI ON A PULL REQUEST: THE REVIEWER SEES THE FINDINGS FIRST", true),
+        paragraph(`1. Switch to the branch "${SHOWCASE_CHECKS_BRANCH}". It overlaps CRAH-1, revises eight sheets and adds M-711 with an oversized client line.`),
+        paragraph("2. Open Propose merge to Main. In Automated checks, verify a clash and nine sheets checked. Print Proof on the ninth sheet, M-711, catches the title block error after the first eight sheets."),
+        paragraph("3. An agent proposes the same branch with branches.proposeMerge(ctx, { summary }) (the merge-proposal-checks example, step \"propose\"). The preview submits nothing. A person approves each apply, which saves the proposal step 2 would, in the same review list, with its checks."),
+        paragraph("4. branches.list(ctx) carries each proposed branch's proposal and its checks (the example's default step). Each check says whether it ran; one that can't run never stops the others."),
+        paragraph("5. If the target requires passing checks, fix errors before merging. The hosted branch author or owner can run step \"propose\" again to refresh a stale pull request. Check the discussion version and both revisions before approving the refresh."),
+      ],
+    },
+  ];
+}

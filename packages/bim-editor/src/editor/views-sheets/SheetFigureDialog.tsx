@@ -1,5 +1,6 @@
 'use client'
 
+import { FileDropzone } from '@permitzip/bim-ui'
 import { useMemo, useState } from 'react'
 import { ChartLine, ImagePlus } from 'lucide-react'
 import { SHEET_IMAGE_MIMES, chartKinds, evaluateFigure, sheetPaper, type ModelState, type Sheet, type SheetFigureSpec, type Vec2 } from '@permitzip/bim-kernel'
@@ -132,7 +133,7 @@ export function SheetFigureDialog({ mode, sheet, model, images, submit, onClose,
           ) : (
             <Field>
               <FieldLabel htmlFor="bm-figure-file">Picture (PNG or JPEG)</FieldLabel>
-              <Input id="bm-figure-file" type="file" accept={SHEET_IMAGE_MIMES.join(',')} onChange={(e) => setFile(e.target.files?.[0] ?? null)} data-testid="sheet-figure-file" />
+              <FileDropzone id="bm-figure-file" hint="PNG or JPEG" accept={SHEET_IMAGE_MIMES.join(',')} onChange={(e) => setFile(e.target.files?.[0] ?? null)} data-testid="sheet-figure-file" />
               {fileProblem && <FieldDescription className="text-danger-600">{fileProblem}</FieldDescription>}
             </Field>
           )}

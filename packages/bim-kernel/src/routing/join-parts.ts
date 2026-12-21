@@ -13,6 +13,7 @@ import { dot3, len3, sub3, withLink } from "./geometry";
 import { heightFrameOf, portInfoIn } from "./levels-across";
 import type { PortRef } from "./types";
 import { partLabelOf } from "./validate";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Joining parts end to end, with no run between them (round 9 J9): two part
@@ -33,7 +34,7 @@ export const JOIN_PARTS_FEATURE = "parts:direct_joins";
 /** The port a load point is joined on (it has one). */
 export const LOAD_POINT_PORT = "load";
 
-const end = z.object({ elementId: z.string().min(1).max(200), port: z.string().min(1).max(40) });
+const end = z.object({ elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH), port: z.string().min(1).max(40) });
 export const joinPartsCommandSchema = z.object({ type: z.literal("join_parts"), a: end, b: end });
 export type JoinPartsCommand = z.infer<typeof joinPartsCommandSchema>;
 

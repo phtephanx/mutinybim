@@ -1,3 +1,4 @@
+import { unitSystemOf } from "../../display-units";
 import {
   BUILTIN_PROFILES,
   formatter,
@@ -1542,7 +1543,7 @@ const CATALOGS: Readonly<Record<string, (elements: Elements) => BimElement[]>> =
 
 /** Open a schedule: build every row once and keep what each row read, for `apply`. Throws `ScheduleDefinitionError` naming every problem. */
 export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
-  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx);
+  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx, unitSystemOf(model));
   return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry());
 }
 
@@ -1557,7 +1558,7 @@ export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitio
  * keep their v1 reading.
  */
 export function openScheduleWithFallback(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
-  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx);
+  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx, unitSystemOf(model));
   if (!ctx.registry && definition.display.profile !== V1_SCHEDULE_PROFILE_ID) {
     return openSchedule(model, definition, { ...ctx, registry: fieldProviderRegistry() });
   }

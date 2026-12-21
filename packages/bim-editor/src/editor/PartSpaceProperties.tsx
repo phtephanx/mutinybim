@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { workingSpaceZone } from '@permitzip/bim-pack-electrical/host'
+import { noTablesForCode } from '@permitzip/bim-calc'
+import { modelElectricalCodeContext, workingSpaceZone } from '@permitzip/bim-pack-electrical/host'
 import {
   CLEARANCE_FACES,
   CLEARANCE_PURPOSE_LABELS,
@@ -52,8 +53,8 @@ interface Props {
   onCommand: (command: Command) => string | null
 }
 
-const STATUS_BADGE = { seated: 'secondary', floating: 'destructive', buried: 'destructive', missing: 'destructive', none: 'outline' } as const
-const STATUS_WORDS = { seated: 'On its host', floating: 'Floating', buried: 'Sunk in', missing: 'Host gone', none: 'No host' } as const
+const STATUS_BADGE = { seated: 'secondary', floating: 'destructive', buried: 'destructive', missing: 'destructive', unsupported: 'destructive', over_opening: 'destructive', none: 'outline' } as const
+const STATUS_WORDS = { seated: 'On its host', floating: 'Floating', buried: 'Sunk in', missing: 'Host gone', unsupported: 'No support', over_opening: 'Over an opening', none: 'No host' } as const
 const NO_EDIT = "Live editing isn't connected, so changes can't be saved"
 
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places
@@ -68,9 +69,11 @@ export function PartSpaceProperties({ projectId, backgrounds, model, part, type,
   const updated = wall && wallHost ? resolveLinkedWallHost(wallHost, [wall]) : null
   const host = hostState(model, part)
   const zones = partClearances(model, part)
-  const decks = slabsUnder(model, part.position)
+  const needsDeck = !part.host || host.status === 'missing' || host.status === 'unsupported' || host.status === 'over_opening'
+  const decks = needsDeck && !wallHost ? slabsUnder(model, part) : []
   const [curbIn, setCurbIn] = useState(String(round((part.curbMm ?? 0) / MM_PER_IN, 2)))
-  const [deck, setDeck] = useState<string>(decks[0]?.id ?? '')
+  const [pickedDeck, setDeck] = useState<string>('')
+  const deck = decks.find((d) => d.id === pickedDeck)?.id ?? decks[0]?.id
   const [error, setError] = useState<string | null>(null)
   const send = (command: Command) => setError(onCommand(command))
   const curbMm = (): number | null | undefined => {
@@ -88,10 +91,11 @@ export function PartSpaceProperties({ projectId, backgrounds, model, part, type,
     }
     const c = curbMm()
     if (c === undefined) return
-    if (part.host && host.status !== 'missing') send({ type: 'set_part_host', ids: [part.id], host: part.host, curbMm: c })
+    // A host that is gone, or one the part is wholly over an opening in, is replaced by the slab picked below.
+    if (part.host && !needsDeck) send({ type: 'set_part_host', ids: [part.id], host: part.host, curbMm: c })
     else if (deck) send({ type: 'set_part_host', ids: [part.id], host: { kind: 'slab', elementId: deck }, curbMm: c })
   }
-  const sitDisabled = !canEdit ? NO_EDIT : wallHost && !updated ? (wall ? 'No finish face remains at this station. Choose a new mounting point.' : 'The linked wall is unavailable') : !part.host && !deck ? 'None of our slabs is under it; place it again by pointing at the roof or floor in 3D' : null
+  const sitDisabled = !canEdit ? NO_EDIT : wallHost && !updated ? (wall ? 'No finish face remains at this station. Choose a new mounting point.' : 'The linked wall is unavailable') : needsDeck && !deck ? 'None of our slabs is under it; place it again by pointing at the roof or floor in 3D' : null
 
   return (
     <div className="flex flex-col gap-3" data-testid="part-space-properties">
@@ -105,7 +109,7 @@ export function PartSpaceProperties({ projectId, backgrounds, model, part, type,
             {STATUS_WORDS[host.status]}
           </Badge>
         </div>
-        {(!part.host || host.status === 'missing') && decks.length > 0 && (
+        {needsDeck && decks.length > 0 && (
           <Field>
             <FieldLabel htmlFor="bm-part-deck">Our slab under it</FieldLabel>
             <Select value={deck || undefined} onValueChange={setDeck} disabled={!canEdit}>
@@ -250,7 +254,7 @@ function ClearanceList({
         ))}
       </ItemGroup>
       {editing && <ZoneEditor key={editing} part={part} zone={zones.find((z) => z.id === editing) ?? null} fromType={typeIds.has(editing)} send={send} onDone={() => setEditing(null)} />}
-      {type && (type.category === 'electrical_equipment' || type.connectors.some((c) => c.domain === 'electrical')) && <WorkingSpaceForm projectId={projectId} part={part} type={type} canEdit={canEdit} send={send} />}
+      {type && (type.category === 'electrical_equipment' || type.connectors.some((c) => c.domain === 'electrical')) && <WorkingSpaceForm projectId={projectId} model={model} part={part} type={type} canEdit={canEdit} send={send} />}
     </FieldSet>
   )
 }
@@ -318,8 +322,8 @@ function ZoneEditor({ part, zone, fromType, send, onDone }: { part: PartInstance
   )
 }
 
-function WorkingSpaceForm({ projectId, part, type, canEdit, send }: { projectId: string; part: PartInstance; type: PartTypeDefinition; canEdit: boolean; send: (command: Command) => void }) {
-  const nec = useNecRulesFrom(useEditorHost().data.codeAdoption, projectId)
+function WorkingSpaceForm({ projectId, model, part, type, canEdit, send }: { projectId: string; model: ModelState; part: PartInstance; type: PartTypeDefinition; canEdit: boolean; send: (command: Command) => void }) {
+  const nec = useNecRulesFrom(useEditorHost().data.codeAdoption, projectId, modelElectricalCodeContext(model))
   const saved = part.clearances?.working_space?.basis ?? type.clearances?.find((z) => z.purpose === 'working_space')?.basis
   const [volts, setVolts] = useState(String(saved?.voltageToGround ?? 120))
   const [condition, setCondition] = useState<'1' | '2' | '3'>(saved ? (String(saved.condition) as '1' | '2' | '3') : '1')
@@ -329,7 +333,7 @@ function WorkingSpaceForm({ projectId, part, type, canEdit, send }: { projectId:
     e.preventDefault()
     const v = Number(volts)
     if (!nec.necEdition) {
-      setError('Choose the NEC edition first: the Code Study has none.')
+      setError(nec.outsideNec ? `Choose an NEC edition first. ${noTablesForCode(nec.outsideNec)}` : 'Choose the NEC edition first: the Code Study has none.')
       return
     }
     const b = localBounds(resolveGeometry(type, part.values))

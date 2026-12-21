@@ -60,6 +60,21 @@ describe("rc1225 spread footing calculation block", () => {
     });
   });
 
+  it("keeps a pile cap in the load path but refuses a spread footing check on it or an unspecified footing", () => {
+    withPackSet(SET, () => {
+      const model = twoBayFrame();
+      const pad = model.elements["F2A"];
+      if (pad?.kind !== "component") throw new Error("Missing F2A");
+      for (const classId of ["struct.pile_cap", "struct.footing"]) {
+        const changed = { ...model, elements: { ...model.elements, [pad.id]: { ...pad, classId } } };
+        expect(structuralLoadPath(changed).footings.find((f) => f.id === pad.id)?.columnIds).toContain("C2A");
+        const r = renderCalcBlock(changed, { template: SPREAD_FOOTING_SHEET_ID, options: OPTIONS }, pad.id);
+        expect(r.unresolved).toContain(SPREAD_FOOTING_SHEET_ID);
+        expect(r.text).toContain("Pick a pad footing");
+      }
+    });
+  });
+
   it("refuses an eccentric or shared pad and still tracks the columns that could fix it", () => {
     withPackSet(SET, () => {
       const model = twoBayFrame();

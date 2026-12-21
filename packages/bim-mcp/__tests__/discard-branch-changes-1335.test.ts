@@ -75,15 +75,16 @@ describe("branches.discardChanges through the core tools on a Showcase branch (#
     const created = await apply({ step: "branch" });
     expect(created.saved).toMatchObject({ kind: "branch_action", action: "create" });
     const branchModel = `${MODEL}~${String((created.saved.branch as Body | undefined)?.id ?? "")}`;
-    expect(created.saved).toMatchObject({ thread: "switched", branch: { state: "open" } });
+    expect(created.saved).toMatchObject({ thread: "not_switched", branch: { state: "open" } });
+    const onBranch = { branch: "Discard exercise" };
 
-    await apply({ step: "change" });
+    await apply({ step: "change" }, onBranch);
     const changed = await models.head(branchModel);
     expect(changed?.elements[WALL]).toBeUndefined();
     expect(content(changed?.elements[VIEW])).not.toBe(content(main?.elements[VIEW]));
     expect(changed?.elements["level-discard-demo"]).toBeDefined();
 
-    const { preview: p } = await apply({ step: "discard" });
+    const { preview: p } = await apply({ step: "discard" }, onBranch);
     expect(p).toMatchObject({ label: "Discard the branch's changes to the wall, its view and the level", steps: 1 });
     const report = (p.report as { label: string; value: { restored: string[]; edited: string[]; removed: string[] } }[]).find((r) => r.label === "Discard branch changes");
     expect(report?.value.restored).toEqual([WALL]);
@@ -101,7 +102,7 @@ describe("branches.discardChanges through the core tools on a Showcase branch (#
 
   it("refuses an id that is on neither the branch nor Main, with the kernel's words", async () => {
     const source = SOURCE.replace("ids: [wall, view, added]", 'ids: ["no-such-element"]');
-    const p = await preview({ step: "discard" }, {}, source);
+    const p = await preview({ step: "discard" }, { branch: "Discard exercise" }, source);
     expect(p.status).not.toBe("previewed");
     expect(JSON.stringify(p)).toMatch(/no-such-element exists neither on this branch nor on Main/);
   }, 120_000);

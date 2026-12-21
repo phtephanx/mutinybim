@@ -1,9 +1,9 @@
 import {
   BoxGeometry, CylinderGeometry, ExtrudeGeometry, Shape, Vector3, Vector2, Mesh,
   MeshLambertMaterial, LineBasicMaterial, LineSegments, EdgesGeometry, Raycaster,
-  OrthographicCamera, type BufferGeometry,
+  OrthographicCamera, BufferGeometry, Float32BufferAttribute,
 } from 'three'
-import { localBounds, materialOf, resolveGeometry, type PartTypeDefinition, type ResolvedPrimitive } from '@permitzip/bim-kernel'
+import { localBounds, lyingMesh, materialOf, resolveGeometry, type PartTypeDefinition, type ResolvedPrimitive } from '@permitzip/bim-kernel'
 import type { Point, Hit } from './catalog-surface'
 
 /** Exactly the same geometry in thumbnails, the viewport and the face picker. */
@@ -14,6 +14,14 @@ export function solidGeometry(p: ResolvedPrimitive): BufferGeometry {
     return new ExtrudeGeometry(profile, { depth:p.height, bevelEnabled:false }).translate(0,0,p.z)
   }
   if (p.kind === 'box') return new BoxGeometry(...p.size).translate(...p.center)
+  if (p.kind === 'lying_extrusion') {
+    const mesh = lyingMesh(p)
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(Array.from(mesh.positions), 3))
+    g.setIndex(Array.from(mesh.indices))
+    g.computeVertexNormals()
+    return g
+  }
   const g = new CylinderGeometry(p.radius,p.radius,p.height,48)
   if (p.axis === 'z') g.rotateX(Math.PI/2)
   if (p.axis === 'x') g.rotateZ(-Math.PI/2)

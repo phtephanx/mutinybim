@@ -17,6 +17,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./model-files": "./src/model-files.ts",
     "./cli": "./src/cli.ts"
   },
   "scripts": {
@@ -29,6 +30,7 @@
     "@permitzip/bim-lint": "*",
     "@permitzip/bim-pack-architecture": "*",
     "@permitzip/bim-pack-development": "*",
+    "@permitzip/bim-pack-electrical": "*",
     "@permitzip/bim-pack-structural": "*",
     "@permitzip/bim-pack-thermal": "*",
     "@permitzip/bim-units": "*",

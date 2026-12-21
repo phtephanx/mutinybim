@@ -108,6 +108,8 @@ export interface PlanCutOptions {
   readonly underlayBelow?: boolean;
   /** The view's detail level. Default medium. */
   readonly detail?: "coarse" | "medium" | "fine";
+  /** IFC GlobalIds of elements the view hides one by one (`ReferenceDisplay.hiddenElements`): left out with their parts, before the cut merges linework. */
+  readonly skipGlobalIds?: readonly string[];
 }
 
 export interface PlanCutStats {
@@ -185,6 +187,38 @@ function line(api: IfcApi, modelId: number, id: number): unknown {
 
 function typeName(api: IfcApi, modelId: number, id: number): string {
   return api.GetNameFromTypeCode(api.GetLineType(modelId, id)).toUpperCase();
+}
+
+/**
+ * The express ids a view hides one by one: each GlobalId's element and the
+ * parts it is made of (IfcRelAggregates, nested). Null when it hides none, so
+ * the cut does no lookup. Layers merge linework across elements, so this has
+ * to happen before the cut, not on the finished plan.
+ */
+export function skippedExpressIds(api: IfcApi, modelId: number, globalIds: readonly string[] | undefined): ReadonlySet<number> | null {
+  if (!globalIds || globalIds.length === 0) return null;
+  const out = new Set<number>();
+  for (const globalId of globalIds) {
+    const id = api.GetExpressIdFromGuid(modelId, globalId);
+    if (typeof id === "number") out.add(id);
+  }
+  if (out.size === 0) return out;
+  const parts = new Map<number, number[]>();
+  const rels = api.GetLineIDsWithType(modelId, WebIFC.IFCRELAGGREGATES);
+  for (let i = 0; i < rels.size(); i++) {
+    const rel = line(api, modelId, rels.get(i));
+    const whole = refOf(field(rel, "RelatingObject"));
+    if (whole === undefined) continue;
+    const children = parts.get(whole) ?? [];
+    for (const related of listOf(field(rel, "RelatedObjects"))) {
+      const part = refOf(related);
+      if (part !== undefined) children.push(part);
+    }
+    parts.set(whole, children);
+  }
+  // Set iteration visits newly added descendants once, even for cyclic input.
+  for (const whole of out) for (const part of parts.get(whole) ?? []) out.add(part);
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -286,7 +320,8 @@ export function deriveModelFrame(api: IfcApi, modelId: number): IfcModelFrame {
   }
   const samples: Sample[] = [];
   const sampleType = (type: number, limit: number, directOnly = false): void => {
-    const ids = api.GetLineIDsWithType(modelId, type);
+    // Include products such as IfcWallStandardCase. web-ifc defaults to exact class matches.
+    const ids = api.GetLineIDsWithType(modelId, type, true);
     const count = directOnly ? Math.min(ids.size(), 60) : ids.size();
     for (let i = 0; i < count && samples.length < limit; i++) {
       const id = ids.get(i);
@@ -907,8 +942,10 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     }
   };
 
+  const hiddenOnes = skippedExpressIds(api, modelId, opts.skipGlobalIds);
   api.StreamAllMeshes(modelId, (mesh) => {
     elementsWithGeometry += 1;
+    if (hiddenOnes?.has(mesh.expressID)) return;
     const category = typeName(api, modelId, mesh.expressID);
     const rule = opts.display.rules[category];
     if (!rule) {
@@ -1219,6 +1256,8 @@ export interface SectionCutOptions {
   readonly hiddenLines?: boolean;
   /** Leave out elements beyond the cut smaller than this across, mm. Default 0. */
   readonly minObjectMm?: number;
+  /** IFC GlobalIds of elements the view hides one by one, left out with their parts. */
+  readonly skipGlobalIds?: readonly string[];
 }
 
 export interface SectionCutResult {
@@ -1270,8 +1309,10 @@ export function cutIfcSection(api: IfcApi, modelId: number, opts: SectionCutOpti
   const hidden = new LinkedHiddenLines();
   const heldCategory = new Map<number, string>();
   const minObject = opts.minObjectMm ?? 0;
+  const hiddenOnes = skippedExpressIds(api, modelId, opts.skipGlobalIds);
   api.StreamAllMeshes(modelId, (mesh) => {
     elementsWithGeometry += 1;
+    if (hiddenOnes?.has(mesh.expressID)) return;
     const category = typeName(api, modelId, mesh.expressID);
     if (!SECTION_CATEGORIES.has(category)) {
       skipped += 1;

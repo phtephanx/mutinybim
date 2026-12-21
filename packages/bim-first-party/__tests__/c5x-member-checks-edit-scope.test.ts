@@ -9,8 +9,12 @@
  * - Moving a structural obstacle (beam or column) must still wake nearby
  *   structural members (for bearing/member-clash deltas) AND nearby MEP runs
  *   (for `clash-hard` deltas) in `lintEdit`.
+ * - Cutting a beam pocket (a wall opening, which has no solid of its own)
+ *   rechecks the girder through it, and filling it brings the clash back.
  */
 import { asElementId, asRevision, type Beam, type Column, type MepSystem, type ModelState, type RunSegment } from "@permitzip/bim-kernel/types";
+import { DEFAULT_SETTINGS, executeCommand, OPENING_SILL_KEY, withUpgradePolicy, type Command } from "@permitzip/bim-kernel";
+import { showcasePrecastBeam } from "../src/seed/showcase-precast";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_LINT_CONFIG, lintEdit, LintEngine } from "@permitzip/bim-lint";
 import { FT, ROOF, twoBayFrame } from "../../bim-pack-structural/__tests__/two-bay-frame";
@@ -145,5 +149,42 @@ describe("c5x structural member checks edit scope (pairsOnly + obstacle wake-up)
     const block = lintEdit(engine, { budgetMs, before, after, changedIds: ["B1"], options: { config: { ...DEFAULT_LINT_CONFIG, tolerance_in: 0.1 } } });
     expect(block.status).toBe("ok");
     expect(block.new.some((f) => f.rule === "clash-hard" && f.ids.includes("duct-test-1") && f.ids.includes("B1"))).toBe(true);
+  });
+
+  it("cutting a beam pocket alone rechecks the girder through it, and filling it brings the clash back", () => {
+    const IN = 25.4;
+    const run = (cmds: readonly Command[], from?: ModelState): ModelState => withUpgradePolicy(() => true, () => {
+      let m: ModelState = from ?? { modelId: "pocket-edit", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+      for (const cmd of cmds) {
+        const res = executeCommand(m, cmd);
+        if (!res.ok) throw new Error(`${cmd.type}: ${res.error.message}`);
+        m = { ...res.model, revision: asRevision(m.revision + 1) };
+      }
+      return m;
+    });
+    // An 8 in. CMU wall 1 ft taller than an IT42/24 girder that crosses it at mid-length.
+    const wallHeight = Math.round(13 * FT);
+    const without = run([
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: Math.round(12 * FT) },
+      { type: "create_element", elementId: "cmu-1", levelId: "L1", kind: "wall", label: "CMU-1", placement: { kind: "line", start: { x: 20 * FT, y: -20_000 }, end: { x: 20 * FT, y: 20_000 } }, size: { thicknessMm: Math.round(8 * IN), heightMm: wallHeight }, values: { mark: "CMU-1" } },
+      showcasePrecastBeam("it-1", "IT42/24", "IT-1", { x: 0, y: 0 }, { x: 40 * FT, y: 0 }),
+    ]);
+    const withPocket = run([{
+      type: "create_hosted", elementId: "bp-1", kind: "opening", openingType: "opening", mark: "BP-1", hostId: "cmu-1",
+      s: 20_000, side: 1, size: { widthMm: Math.round(36 * IN), heightMm: wallHeight }, values: { [OPENING_SILL_KEY]: 0 },
+    }], without);
+    const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.member_clash"] };
+    const engine = new LintEngine();
+    engine.build(without, []);
+    const clash = engine.check(options);
+    expect(clash.map((f) => f.message)).toEqual(["CMU-1 and IT-1 overlap 8\", away from either one's end: not a joint"]);
+    // Only the opening changes: it has no solid of its own, but its void is the edit's box.
+    const cut = lintEdit(engine, { budgetMs, before: without, after: withPocket, changedIds: ["bp-1"], options });
+    expect(cut.status).toBe("ok");
+    expect(cut.resolved).toEqual([clash[0]!.id]);
+    expect(cut.new).toEqual([]);
+    const filled = lintEdit(engine, { budgetMs, before: withPocket, after: { ...without, revision: asRevision(withPocket.revision + 1) }, changedIds: ["bp-1"], options });
+    expect(filled.new).toEqual([expect.objectContaining({ rule: "struct.member_clash", ids: expect.arrayContaining(["cmu-1", "it-1"]) })]);
   });
 });

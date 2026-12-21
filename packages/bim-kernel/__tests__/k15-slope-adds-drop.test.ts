@@ -65,6 +65,28 @@ describe("pitchNodes: the drop it adds", () => {
   });
 });
 
+describe("an open drain with a specified terminal drop", () => {
+  const route = (elevationMm?: number): Command => ({
+    type: "route_run", idPrefix: "stub", levelId: "lvl-1", domain: "pipe",
+    size: PVC(2), elevationMm: 1000, system: SAN,
+    points: [{ x: 0, y: 0 }, { x: 40 * FT, y: 0, elevationMm }],
+  });
+
+  it("takes the 10 inch fall out of the drop while leaving an unpinned leg free", () => {
+    const free = new K15Model();
+    free.ok(route());
+    expect(free.seg("stub-s1").end.z).toBe(746);
+    const fixed = new K15Model();
+    fixed.ok(route(150));
+    expect(fixed.seg("stub-s1").end.z).toBe(746);
+    expect(fixed.seg("stub-s2").end.z).toBe(150);
+  });
+
+  it("refuses a stub that would have to turn uphill after grading", () => {
+    expect(new K15Model().refused(route(800))).toMatch(/the drain would reach its other end/);
+  });
+});
+
 describe("routing a lavatory's waste to a sloped branch 12 ft away", () => {
   function site(mainStartZ: number): K15Model {
     const m = new K15Model();

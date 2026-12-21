@@ -15,6 +15,7 @@ export * from "../classification/commands";
 export * from "../construction/members";
 export * from "../construction/commands";
 export * from "../construction/gantt-cpm";
+export * from "../construction/planned-progress";
 export * from "../cost/sources";
 export { priceTakeoff, pricingCoverage } from "../cost/price";
 export type { DerivedTotalProvenance, NoRateLine, PricedBreakdownTotals, PricedLine, PricedTakeoff, PriceTakeoffOptions, PricingCoverage, PricingCoverageStatus, UnpricedLine } from "../cost/price";

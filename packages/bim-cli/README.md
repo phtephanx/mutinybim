@@ -141,11 +141,38 @@ openings, ports, grids and analysis members.
   right. Objects that make one record together (a stair and its flights) are
   compared as their union.
 - **Redrawn.** Doors, windows, stairs and rooms become our own types, so only
-  their position, width and height are compared. A door or window is judged
-  along its wall, also an angled one. Across the wall it is off only when
-  the original's centre lies more than 10 mm outside our body, because our
-  body fills the wall and a file's is often only the frame. Rooms have no
-  3D body.
+  their position, width and height are compared. A door or window is measured
+  along its host wall, whichever way the wall runs. Across the wall it is off
+  only when the original's centre lies more than 10 mm outside our body,
+  because our body fills the wall and a file's is often only the frame. Rooms
+  have no 3D body.
+- **Doors and windows, against what the file states.** When the file gives a
+  door or window an overall width and height, or an opening it fills, the
+  score judges what a schedule and the wall's hole use. Nothing counts as
+  right unless it was compared with a shape in the file:
+  - The hole we cut is compared with the opening as web-ifc draws it: the
+    distance between their centres along the wall, the bottom, the height,
+    and the width when it can be read along the wall. Across the wall, the
+    opening must go through all of our wall's thickness. Files often cut an
+    opening deeper than the wall, on one side, so its centre there isn't
+    compared.
+  - Our stored width and height are compared with the stated ones.
+  - Our own 3D body is compared with our own hole.
+  - The file's body may reach up to 100 mm past the hole on any side and stay
+    inside our wall: that is frame trim or a fitting gap. Those doors and
+    windows are counted and listed on their own ("frame trim or gap in the
+    file"). That alone doesn't make one off. Further than that is off.
+    On a diagonal wall, the score uses the source frame to measure width
+    along the wall when its axes line up. If the axes disagree and width
+    cannot be measured, the report shows “width not compared”.
+  - A stated width or height that no opening confirms is confirmed by the
+    file's body when that matches within 10 mm. If nothing confirms it, the
+    door or window is not checked and is listed as "size not compared", since
+    the importer copied the stated size. A width or height the file doesn't
+    state is compared with the body. With no opening, the body gives the place.
+
+  When the file states neither a size nor an opening, the bodies are compared
+  as above.
 - **Linked.** The object stays on the linked model; the score gives the
   importer's reason. A record the model refused on landing says so.
 - **Never mentioned.** The import report says nothing about the object.

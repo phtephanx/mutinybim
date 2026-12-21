@@ -97,6 +97,16 @@ function isStartUploadResponse(v: unknown): v is StartUploadResponse {
   return isObject(v) && typeof v.referenceId === 'string' && typeof v.versionId === 'string' && typeof v.sourcePath === 'string'
 }
 
+/** Keep version-specific paths opaque. When the host spells out versionId,
+ * the only value must be the version the menu names. Resolve against the
+ * editor origin, even when an embedding page has set a different <base>. */
+export function sourceIfcDownloadHref(path: string | undefined, versionId: string): string | null {
+  if (typeof path !== 'string' || !/^\/[a-z0-9_-]/i.test(path) || !versionId) return null
+  const url = new URL(path, window.location.origin)
+  const ids = url.searchParams.getAll('versionId')
+  return ids.length === 0 || (ids.length === 1 && ids[0] === versionId) ? url.href : null
+}
+
 export async function fetchLinkedModelsFrom(port: LinkedPort, projectId: string, signal?: AbortSignal): Promise<LinkedModelsResponse> {
   return readJson(await portOf(port).list({ projectId }, { signal }), isLinkedModelsResponse, 'Loading linked models')
 }

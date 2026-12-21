@@ -1,7 +1,7 @@
 import type { Command } from '@permitzip/bim-kernel'
 
 /** Sections of the full-page Procore-style Project Hub tab. */
-export type ProjectHubSection = 'storybook' | 'schedule' | 'pricing' | 'coordination' | 'change-orders' | 'governance' | 'versions'
+export type ProjectHubSection = 'storybook' | 'schedule' | 'pricing' | 'coordination' | 'change-orders' | 'governance' | 'versions' | 'pull-requests'
 
 /** What the canvas shows: the live 3D model (or looking straight down at it), a saved view, a sheet, or the full-page Project Hub. */
 export type OpenItem =

@@ -2,7 +2,7 @@ import { asElementId } from "@permitzip/bim-kernel";
 import { to } from "@permitzip/bim-units";
 import { z } from "zod";
 import { criteriaCite, defineCalc, round, type CalcIssue, type CalcStep, type CalcValue, type Citation } from "@permitzip/bim-calc";
-import { AIR_ROLE_WORDS, pressurizationOf, pressurizationScopeZones, signedCfm, type PressurizationScope } from "../../balance/pressurization";
+import { AIR_ROLE_WORDS, pressurizationOf, pressurizationScopeRows, signedCfm, type PressurizationScope } from "../../balance/pressurization";
 import { pressurizationZoneText } from "../../blocks/pressurization-table";
 import { makeupAirHeatCalc, SENSIBLE_HEAT_CITE } from "./makeup-air";
 
@@ -14,7 +14,7 @@ import { makeupAirHeatCalc, SENSIBLE_HEAT_CITE } from "./makeup-air";
  * this adds the run envelope, citations and issues an agent can act on.
  */
 
-export const PRESSURIZATION_CALC_VERSION = "1.0.0";
+export const PRESSURIZATION_CALC_VERSION = "1.0.1";
 
 const input = z
   .object({
@@ -43,7 +43,7 @@ export const pressurizationCalc = defineCalc({
     const elements = ctx.model.elements;
     const report = pressurizationOf(elements);
     const scope: PressurizationScope = args.scope === "level" ? { kind: "level", levelId: asElementId(args.level_id ?? "") } : args.scope === "zone" ? { kind: "zone", zoneId: asElementId(args.zone_id ?? "") } : { kind: "model" };
-    const { zones, showBuilding } = pressurizationScopeZones(elements, report, scope);
+    const { zones, showBuilding, rows, heat, empty } = pressurizationScopeRows(elements, report, scope);
     const targetCite = criteriaCite(ctx.criteria, "pressure targets: building slightly positive, kitchens negative to dining, toilet rooms negative");
     const b = report.building;
     const values: CalcValue[] = showBuilding
@@ -59,23 +59,21 @@ export const pressurizationCalc = defineCalc({
       values.push({ key: `zone:${z.zoneId}:net_cfm`, label: `${z.name} net air`, value: z.balance.status === "complete" ? round(to(z.balance.net, "cfm"), 1) : null, unit: "cfm", cite: [BALANCE_CITE] });
       values.push({ key: `zone:${z.zoneId}:state`, label: `${z.name} pressure`, value: z.state, unit: null, cite: z.target ? [targetCite] : [] });
     }
-    const inScope = new Set(zones.map((z) => z.zoneId));
-    const rows = showBuilding ? report.contributors : report.contributors.filter((c) => c.zoneIds.some((id) => inScope.has(id)));
     const steps: CalcStep[] = [
       ...rows.map((c): CalcStep => ({ label: c.label, detail: `${AIR_ROLE_WORDS[c.role]} ${c.value === null ? "—" : signedCfm(c.side === "out" ? -to(c.value, "cfm") : to(c.value, "cfm"))} cfm (from ${c.via}${c.zoneIds.length === 0 ? "; in no zone, counted for the building only" : ""})`, cite: [] })),
       ...zones.map((z): CalcStep => ({ label: z.name, detail: pressurizationZoneText(z), cite: [BALANCE_CITE] })),
       ...(showBuilding ? [{ label: "Building", detail: b.text, cite: [BALANCE_CITE] }] : []),
-      ...report.heat.flatMap((h): CalcStep[] => (h.heat && rows.some((c) => c.partId === h.partId) ? [{ label: `${h.mark} makeup air load`, detail: `${h.heat.arithmetic} ${h.heat.direction}${h.servingUnits.length === 1 ? `, carried by ${h.servingUnits[0]?.mark}` : ""}`, cite: [SENSIBLE_HEAT_CITE] }] : [])),
+      ...heat.flatMap((h): CalcStep[] => (h.heat ? [{ label: `${h.mark} makeup air load`, detail: `${h.heat.arithmetic} ${h.heat.direction}${h.servingUnits.length === 1 ? `, carried by ${h.servingUnits[0]?.mark}` : ""}`, cite: [SENSIBLE_HEAT_CITE] }] : [])),
     ];
     const issues: CalcIssue[] = [
-      ...(report.empty ? [{ severity: "warning" as const, message: report.empty, cite: [] }] : []),
+      ...(empty ? [{ severity: "warning" as const, message: empty, cite: [] }] : []),
       ...rows.flatMap((c): CalcIssue[] => (c.value === null && c.missing ? [{ severity: "warning", message: c.missing, cite: [] }] : [])),
       ...zones.flatMap((z): CalcIssue[] => (z.meetsTarget === false && z.target ? [{ severity: "warning", message: `${z.name} is ${z.state} (${signedCfm(z.balance.status === "complete" ? to(z.balance.net, "cfm") : 0)} cfm); ${z.target.why}`, cite: [targetCite] }] : [])),
       ...zones.flatMap((z): CalcIssue[] => (z.exhaustShort && z.requiredExhaust ? [{ severity: "warning", message: `${z.name} draws less exhaust than its spaces require (${Math.round(to(z.requiredExhaust, "cfm"))} cfm).`, cite: [] }] : [])),
       ...(showBuilding && b.meetsTarget === false && b.target ? [{ severity: "warning" as const, message: `The building is ${b.state} (${b.text}); ${b.target.why}`, cite: [targetCite] }] : []),
-      ...report.heat.flatMap((h): CalcIssue[] => (h.missing && rows.some((c) => c.partId === h.partId) ? [{ severity: "info", message: h.missing, cite: [] }] : [])),
+      ...heat.flatMap((h): CalcIssue[] => (h.missing ? [{ severity: "info", message: h.missing, cite: [] }] : [])),
     ];
-    return { values, steps, issues, detail: { scope, zones, building: showBuilding ? b : null, contributors: rows, heat: report.heat } };
+    return { values, steps, issues, detail: { scope, zones, building: showBuilding ? b : null, contributors: rows, heat } };
   },
 });
 

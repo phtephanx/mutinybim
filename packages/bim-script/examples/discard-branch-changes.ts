@@ -3,7 +3,9 @@
  * at the branch base (#1335).
  *
  * Use a disposable Showcase. "inspect" (the default) saves nothing. Run
- * "branch" to start a branch, then "change" on it: it deletes the review wall
+ * "branch" to start a branch, then run "change" and "discard" on it with
+ * `branch: "Discard exercise"` (starting a branch never moves the connection,
+ * so other agents sharing it stay where they were). "change" deletes the review wall
  * on sheet E-001, renames its view and adds a level. Then "discard": the
  * preview lists the wall restored with its original id, the view's name
  * edited back and the new level removed; approving lands one step.
@@ -45,7 +47,7 @@ export default defineScript({
       return;
     }
     if (step === "change") {
-      if (!branches.current(ctx)) throw new Error("Run the branch step first: these changes belong on a branch, not Main.");
+      if (!branches.current(ctx)) throw new Error('Run the branch step first, then run this step with branch: "Discard exercise": these changes belong on a branch, not Main.');
       if (ctx.model.find(wall)) ctx.edit({ type: "delete_elements", ids: [wall], policy: "refuse" });
       ctx.edit({ type: "rename_view", viewId: view, name: "Undo exercise wall (branch option)" });
       if (!ctx.model.find(added)) ctx.edit({ type: "create_level", levelId: added, name: "Discard exercise level", elevationMm: 30_000 });

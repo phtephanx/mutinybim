@@ -1,7 +1,7 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
+import { SHOWCASE_CANOPY_WALL, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_FACADE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_STOREFRONT_WALL, SHOWCASE_STORED_BRANCH, SHOWCASE_STORED_MATERIAL, SHOWCASE_STORED_TYPE, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { SHOWCASE_COPIES, seedShowcaseCopies } from "../src/showcase-copies";
 
 /**
@@ -68,8 +68,10 @@ describe("Showcase working copies", () => {
     const who = { actorId: "firm:mep-eor", canWrite: true };
     const preview = await service.options.branches.handle({ type: "branch_merge_into", requestId: "p", source: tradeRow.lineage.id, target: unifiedRow.lineage.id, preview: true }, who);
     expect(preview).toMatchObject({ type: "branch_merge_into_result", status: "preview", edits: ["dc-crah-1"] });
+    // The unified set also drew the G-708 mezzanine wall after the levels branch started (#1402).
+    const unifiedNow = (await (await host.open(unified.modelId))!.sequencer.head()).revision;
     const merged = await service.options.branches.handle({ type: "branch_merge_into", requestId: "m", source: tradeRow.lineage.id, target: unifiedRow.lineage.id }, who);
-    expect(merged).toMatchObject({ status: "merged", revision: unified.revision + 1 });
+    expect(merged).toMatchObject({ status: "merged", revision: unifiedNow + 1 });
     const crah = (await (await host.open(unified.modelId))!.sequencer.head()).elements["dc-crah-1"] as { values?: Record<string, unknown> };
     // Both edits: the unified set's "serves" and the trade branch's "chw_loop" (different fields, merged cleanly).
     expect(crah.values).toMatchObject({ serves: "Data Hall 01 (unified construction set)", chw_loop: "Primary CHW (condensate to floor sink, plumbing)" });
@@ -78,5 +80,94 @@ describe("Showcase working copies", () => {
     const intoMain = await service.options.branches.handle({ type: "branch_merge_into", requestId: "x", source: unifiedRow.lineage.id, target: "main" }, who);
     expect(intoMain.type).toBe("request_refused");
     expect((await host.main.sequencer.head()).revision).toBe(before.revision);
+  });
+
+  test("G-708 step 7: merging the levels branch is a conflict on the mezzanine, never an orphaned wall (#1402)", async () => {
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-levels-merge-test"));
+    const before = await host.main.sequencer.head();
+    const made = await seedShowcaseCopies(host, () => "2026-12-05T00:00:00.000Z");
+    const unified = made.find((c) => c.name === SHOWCASE_UNIFIED_BRANCH)!;
+    const levels = made.find((c) => c.name === SHOWCASE_LEVELS_BRANCH)!;
+    const unifiedHead = await (await host.open(unified.modelId))!.sequencer.head();
+    expect(unifiedHead.elements[SHOWCASE_MEZZANINE_WALL]).toBeDefined();
+    expect((await (await host.open(levels.modelId))!.sequencer.head()).elements[SHOWCASE_MEZZANINE_LEVEL]).toBeUndefined();
+
+    const rows = await host.registry.rows(before.modelId);
+    const id = (name: string) => rows.find((r) => r.lineage.name === name)!.lineage.id;
+    const service = host.main.hub as unknown as { options: { branches: { handle: (msg: unknown, who: unknown) => Promise<{ type: string; status?: string; deletes?: readonly string[]; conflicts?: readonly { elementId: string; kind?: string; dependentIds?: readonly string[] }[] }> } } };
+    const who = { actorId: "firm:architect", canWrite: true };
+    const preview = await service.options.branches.handle({ type: "branch_merge_into", requestId: "p", source: id(SHOWCASE_LEVELS_BRANCH), target: id(SHOWCASE_UNIFIED_BRANCH), preview: true }, who);
+    expect(preview).toMatchObject({ status: "conflict", deletes: [], conflicts: [{ elementId: SHOWCASE_MEZZANINE_LEVEL, kind: "deleted_on_branch", dependentIds: [SHOWCASE_MEZZANINE_WALL] }] });
+    const applied = await service.options.branches.handle({ type: "branch_merge_into", requestId: "a", source: id(SHOWCASE_LEVELS_BRANCH), target: id(SHOWCASE_UNIFIED_BRANCH) }, who);
+    expect(applied.status).toBe("conflict");
+    const after = await (await host.open(unified.modelId))!.sequencer.head();
+    expect(after.revision).toBe(unifiedHead.revision);
+    expect(after.elements[SHOWCASE_MEZZANINE_LEVEL]).toBeDefined();
+    expect((await host.main.sequencer.head()).revision).toBe(before.revision);
+  });
+
+  test("G-708 step 8: the preview names the storefront wall pinned on the unified set; ours keeps it and the canopy lands", async () => {
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-pinned-merge-test"));
+    const before = await host.main.sequencer.head();
+    const made = await seedShowcaseCopies(host, () => "2026-12-05T00:00:00.000Z");
+    const unified = made.find((c) => c.name === SHOWCASE_UNIFIED_BRANCH)!;
+    const unifiedHead = await (await host.open(unified.modelId))!.sequencer.head();
+    expect(unifiedHead.elements[SHOWCASE_STOREFRONT_WALL]).toMatchObject({ locked: { state: "existing", reason: "Pinned by user" } });
+
+    const rows = await host.registry.rows(before.modelId);
+    const id = (name: string) => rows.find((r) => r.lineage.name === name)!.lineage.id;
+    type Answer = { type: string; status?: string; message?: string; creates?: readonly string[]; edits?: readonly string[]; conflicts?: readonly { elementId: string; kind?: string; lock?: unknown }[]; resolutions?: readonly { elementId: string; outcome: string }[] };
+    const service = host.main.hub as unknown as { options: { branches: { handle: (msg: unknown, who: unknown) => Promise<Answer> } } };
+    const who = { actorId: "firm:architect", canWrite: true };
+    const ask = (extra: Record<string, unknown>) => service.options.branches.handle({ type: "branch_merge_into", requestId: "r", source: id(SHOWCASE_FACADE_BRANCH), target: id(SHOWCASE_UNIFIED_BRANCH), ...extra }, who);
+
+    const preview = await ask({ preview: true });
+    expect(preview).toMatchObject({
+      status: "conflict",
+      creates: [SHOWCASE_CANOPY_WALL],
+      conflicts: [{ elementId: SHOWCASE_STOREFRONT_WALL, kind: "locked_on_target", lock: { kind: "existing", reason: "Pinned by user", by: "firm:architect" } }],
+    });
+    expect(preview.message).toContain("building.unlock");
+    // The apply refuses the same way, and nothing lands.
+    expect((await ask({})).status).toBe("conflict");
+    expect((await (await host.open(unified.modelId))!.sequencer.head()).revision).toBe(unifiedHead.revision);
+
+    const resolutions = [{ elementId: SHOWCASE_STOREFRONT_WALL, choose: "ours" }];
+    const kept = await ask({ preview: true, resolutions });
+    expect(kept).toMatchObject({ status: "preview", conflicts: [], creates: [SHOWCASE_CANOPY_WALL], edits: [], resolutions: [{ elementId: SHOWCASE_STOREFRONT_WALL, outcome: "applied" }] });
+    expect((await ask({ resolutions })).status).toBe("merged");
+    const after = (await (await host.open(unified.modelId))!.sequencer.head()).elements;
+    expect(after[SHOWCASE_CANOPY_WALL]).toBeDefined();
+    expect(after[SHOWCASE_STOREFRONT_WALL]).toMatchObject({ thickness: 150, locked: { state: "existing" } });
+    expect((await host.main.sequencer.head()).revision).toBe(before.revision);
+  });
+  test("G-712: rebasing the stored-material branch after an unrelated Main change keeps the part type and warns", async () => {
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-rebase-stored-test"));
+    const made = await seedShowcaseCopies(host, () => "2026-12-05T00:00:00.000Z");
+    const seeded = made.find((c) => c.name === SHOWCASE_STORED_BRANCH)!;
+    const branch = (await host.open(seeded.modelId))!;
+    const stored = (await branch.sequencer.head()).elements[SHOWCASE_STORED_TYPE];
+    expect(stored?.kind === "part_type" && stored.definition.geometry[0]?.material).toBe(SHOWCASE_STORED_MATERIAL);
+    // Main never sees the branch's part type.
+    expect((await host.main.sequencer.head()).elements[SHOWCASE_STORED_TYPE]).toBeUndefined();
+
+    const main = await host.main.sequencer.head();
+    const changed = await host.main.sequencer.submit({
+      idempotencyKey: "g712-main-unrelated",
+      baseRevision: main.revision,
+      actor: { id: "firm:architect", name: "firm:architect", kind: "human" },
+      clientSessionId: "g712",
+      command: { type: "set_branch_approvals", approvals: "none", expected: main.settings.branchApprovals ?? "each_step" },
+    });
+    expect(changed.status).toBe("committed");
+
+    const service = branch.hub as unknown as { options: { branches: { handle: (msg: unknown, who: unknown) => Promise<{ type: string; status?: string; warnings?: readonly { elementIds: readonly string[]; words: string }[]; message?: string }> } } };
+    const reply = await service.options.branches.handle({ type: "branch_rebase", requestId: "r" }, { actorId: "firm:architect", canWrite: true });
+    expect(reply).toMatchObject({ type: "branch_rebase_result", status: "rebased" });
+    expect(reply.warnings).toEqual([{ elementIds: [SHOWCASE_STORED_TYPE], words: expect.stringContaining(`"${SHOWCASE_STORED_MATERIAL}" is not a material in this model`) }]);
+    const after = await branch.sequencer.head();
+    expect(after.settings.branchApprovals).toBe("none");
+    const kept = after.elements[SHOWCASE_STORED_TYPE];
+    expect(kept?.kind === "part_type" && kept.definition.geometry[0]?.material).toBe(SHOWCASE_STORED_MATERIAL);
   });
 });

@@ -5,6 +5,10 @@ bedrock rule apply to agents exactly as to people.
 
 ## Developer workflows
 
+For building design in any discipline, use
+[Design Contributor](.agents/skills/design-contributor/SKILL.md) to keep
+modeling while isolating reproducible tool gaps.
+
 Use [Kernel Lens](.agents/skills/kernel-lens/SKILL.md) before cross-package
 design, review, bug fixes or performance changes. Report the layer decision
 and planned verification before editing. Consult the
@@ -17,10 +21,10 @@ the [evidence template](.agents/skills/feature-qc/references/evidence.md).
 Keep earlier results distinct from checks on the current commit. Report
 any gates still open.
 
-In Codex CLI or the IDE, type `$kernel-lens` or `$feature-qc` from this
-checkout. In a browser, mention an installed skill with `@` or ask the
-agent to read the linked file directly. Repository files alone do not
-install a personal browser skill. Use disposable local models for QC.
+In Codex CLI or the IDE, type `$design-contributor`, `$kernel-lens` or
+`$feature-qc` from this checkout. In a browser, mention an installed skill
+with `@` or ask the agent to read the linked file directly. Repository files
+alone do not install a personal browser skill. Use disposable local models for QC.
 Keep production models and unrelated processes untouched.
 
 **Start here:** the example scripts in `packages/bim-script/examples`
@@ -73,7 +77,7 @@ example.
 
 Every feature or user-facing fix pull request in MutinyBIM must ship as one cohesive vertical slice — **every capability must live on the Showcase product demo and be unified with the scripting API**:
 
-1. **In the Showcase project (mandatory):** Demonstrate the feature or fixed capability live on a Showcase sheet in `packages/bim-first-party/src/seed/showcase.ts` (served by `npm run demo`) so anyone reviewing the product demo on localhost sees it working immediately.
+1. **In the Showcase project (mandatory):** Demonstrate the feature or fixed capability live on a Showcase sheet in `packages/bim-first-party/src/seed/showcase.ts` (served by `npm run demo`) so anyone reviewing the product demo on localhost sees it working immediately. After adding, renaming or removing a Showcase sheet or level, run `npm run showcase:outline` and commit the regenerated `showcase-outline.generated.ts`: hosts draw the sample starter card from it instead of building the Showcase in a request, and `showcase-outline.test.ts` fails while it is stale.
 2. **Unified with `@permitzip/bim-script`:** Expose every user-facing capability through `@permitzip/bim-script` (`kit-*.ts`, `reference.ts`, `reference-entries.ts`, runnable examples under `packages/bim-script/examples/`, and regenerated `docs/reference/` + `llms.txt` via `npm run docs`), keeping the core MCP pack at ≤ 10 tools.
 3. **Verified live via dev server + live dev MCP:** Follow the [local runbook](.agents/skills/feature-qc/references/mutiny-bim.md) on disposable Showcase. Search `bim_script_reference`, check the script with `bim_check_output`, inspect the `bim_run_script` preview, then use `bim_apply_output` only with the required approval. Read back independently from a fresh client.
 

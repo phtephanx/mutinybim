@@ -443,7 +443,107 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     expect(res.warnings.some((w) => w.includes(zones[2]!.zoneName) && w.includes("IdealLoads"))).toBe(true);
   });
 
-  it("compiles gas-furnace RTU (DX TwoSpeed + Fuel + ConstantVolume) and supports explicit ideal_loads mode", () => {
+  it("maps each unit to the zone it serves, not the room it sits in, and reports a unit it can't map", () => {
+    const base = freshShowcase("hvac-zone-mapping-test");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const [living, bedroom] = [zones[0]!, zones[1]!];
+    const supplyAir = [{ id: "sa", label: "Supply", domain: "duct" as const, systemKind: "supply_air", position: [0, 0, 0] as [number, number, number], direction: [0, 0, 1] as [number, number, number], shape: "round" as const, diameter: 254 }];
+
+    const model = withAddedElements(withoutExistingHvac(base), [
+      // A ducted split air handler whose name reads as a heat pump; it sits in the bedroom closet.
+      makePartType("pt-ducted-split", { familyName: "Split system heat pump, ducted air handler", typeName: "2 ton", category: "mechanical_equipment", connectors: supplyAir }),
+      makePartType("pt-diffuser", { familyName: "Supply diffuser", typeName: "10 in", category: "air_terminal" }),
+      // A vertical packaged unit: no recognisable words, so its heating comes from its data.
+      makePartType("pt-vpak", { familyName: "Vertical packaged unit", typeName: "VPAK 1.5 ton", category: "mechanical_equipment", typeValues: { heating_type: "heat_pump" } }),
+      // A second ducted air handler with nothing connected to it.
+      makePartType("pt-ahu", { familyName: "Air handler", typeName: "1 ton", category: "mechanical_equipment", connectors: supplyAir }),
+      makePart("eq-ahu-1", "pt-ducted-split", levelId, "AHU-1", { x: 0, y: 0 }, { space_id: bedroom.spaceId }),
+      makePart("eq-sd-1", "pt-diffuser", levelId, "SD-1", { x: 0, y: 0 }, { space_id: living.spaceId }),
+      makePart("eq-sd-2", "pt-diffuser", levelId, "SD-2", { x: 0, y: 0 }, { space_id: living.spaceId }),
+      makeMechLink("link-ahu-1", "eq-ahu-1", ["eq-sd-1", "eq-sd-2"], "AHU-1 supply"),
+      makePart("eq-vpak-1", "pt-vpak", levelId, "VPAK-1", { x: 0, y: 0 }, { space_id: bedroom.spaceId }),
+      makePart("eq-ahu-2", "pt-ahu", levelId, "AHU-2", { x: 0, y: 0 }),
+    ]);
+
+    const res = compileHvacTopologyToEpJson(model, zones);
+    const byMark = Object.fromEntries(res.summary.equipment.map((e) => [e.equipmentMark, e]));
+    expect(byMark["AHU-1"]).toMatchObject({ kind: "ahu", zoneNames: [living.zoneName], mappedBy: "served", systemObject: "AirLoopHVAC:UnitarySystem" });
+    expect(byMark["VPAK-1"]).toMatchObject({ kind: "pthp", zoneNames: [bedroom.zoneName], mappedBy: "location" });
+    expect(byMark["AHU-2"]).toMatchObject({ kind: "ahu", zoneNames: [] });
+    expect(byMark["AHU-2"]?.unmapped).toContain("mechanical.connectDiffusers");
+    expect(res.warnings.some((w) => w.startsWith("1 HVAC unit is not in the simulation (air handler AHU-2)"))).toBe(true);
+
+    // The air handler is only in the living room; the bedroom gets the VPAK, not the air handler as well.
+    const equip = res.summary.zoneEquipments;
+    expect(equip.find((z) => z.zoneName === living.zoneName)).toMatchObject({ equipmentMark: "AHU-1" });
+    expect(equip.find((z) => z.zoneName === bedroom.zoneName)).toMatchObject({ equipmentMark: "VPAK-1" });
+    // The ducted split is an air loop, not a packaged terminal unit; only the VPAK is a PTHP.
+    expect(Object.keys(res.objects["ZoneHVAC:PackagedTerminalHeatPump"] ?? {})).toEqual([`PTHP_VPAK-1_${bedroom.zoneName}`]);
+    expect(Object.keys(res.objects["AirLoopHVAC"] ?? {})).toEqual(["AHU_AHU-1"]);
+    expect(res.summary.idealLoadsFallbackZones).toEqual([]);
+  });
+
+  it("retains service evidence across level filters and discloses independently autosized zone units", () => {
+    const base = freshShowcase("hvac-scoped-service");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const [local, remote] = [zones[0]!, zones[1]!];
+    const scope = { levelId };
+    const withUnit = (family: string, links: readonly BimElement[], level = levelId) => withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-test", { familyName: family, typeName: "Synthetic", category: "mechanical_equipment", typeValues: { heating_type: "electric_resistance" } }),
+      makePart("eq-test", "pt-test", level, "UNIT-1", { x: 0, y: 0 }, { space_id: local.spaceId }),
+      ...links,
+    ]);
+    const both = makeZone("z-both", "Both", [local.spaceId, remote.spaceId], "eq-test");
+    const outside = makeZone("z-away", "Outside", [remote.spaceId], "eq-test");
+    for (const family of ["Packaged terminal unit", "Fan coil", "Air handler"]) {
+      const model = withUnit(family, [both]);
+      const full = compileHvacTopologyToEpJson(model, zones);
+      expect(full.summary.equipment).toHaveLength(1);
+      expect(full.summary.equipment[0]).toMatchObject({ zoneNames: [local.zoneName, remote.zoneName].sort(), mappedBy: "served" });
+      expect(full.warnings.some((w) => w.includes("independently autosized"))).toBe(family !== "Air handler");
+      if (family === "Packaged terminal unit") {
+        // Electric resistance heat: a PTAC with an electric coil in each zone, never a heat pump.
+        expect(Object.keys(full.objects["ZoneHVAC:PackagedTerminalAirConditioner"] ?? {})).toHaveLength(2);
+        expect(full.objects["ZoneHVAC:PackagedTerminalHeatPump"]).toBeUndefined();
+        expect(full.summary.equipment[0]).toMatchObject({ kind: "ptac", heating: { type: "electric_resistance" } });
+      }
+      const partial = compileHvacTopologyToEpJson(model, [local], {}, scope);
+      expect(partial.summary.equipment[0]).toMatchObject({ zoneNames: [local.zoneName], mappedBy: "served" });
+      expect(partial.warnings.some((w) => w.includes("independently autosized"))).toBe(false);
+      const omitted = compileHvacTopologyToEpJson(withUnit(family, [outside]), [local], {}, scope);
+      expect(omitted.summary.equipment[0]).toMatchObject({ zoneNames: [], unmapped: expect.stringContaining("no thermal zone in this export") });
+      expect(omitted.summary.idealLoadsFallbackZones).toEqual([local.zoneName]);
+    }
+    for (const target of [remote.spaceId, "missing-target"]) {
+      const linked = withUnit("VPAK", [makeMechLink("link", "eq-test", [target], "Supply")]);
+      expect(compileHvacTopologyToEpJson(linked, [local], {}, scope).summary.equipment[0]?.unmapped).toContain("no thermal zone in this export");
+    }
+    const offLevel = withUnit("Air handler", [], asElementId("another-level"));
+    expect(compileHvacTopologyToEpJson(offLevel, [local], {}, scope).summary.equipment).toEqual([]);
+  });
+
+  it("reports a unit placed in a room an air handler already serves instead of dropping it", () => {
+    const base = freshShowcase("hvac-zone-mapping-stacked");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const [living] = [zones[0]!];
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-ahu", { familyName: "Air handler", typeName: "2 ton", category: "mechanical_equipment", typeValues: { heating_type: "gas" } }),
+      // Its heating is not stated either; where it sits is reported first.
+      makePartType("pt-vpak", { familyName: "Vertical packaged unit", typeName: "VPAK 1.5 ton", category: "mechanical_equipment" }),
+      makePart("eq-ahu-1", "pt-ahu", levelId, "AHU-1", { x: 0, y: 0 }),
+      makePart("eq-vpak-1", "pt-vpak", levelId, "VPAK-1", { x: 0, y: 0 }, { space_id: living.spaceId }),
+      makeZone("zone-living", "Living", [living.spaceId], "eq-ahu-1"),
+    ]);
+    const res = compileHvacTopologyToEpJson(model, zones);
+    const vpak = res.summary.equipment.find((e) => e.equipmentMark === "VPAK-1");
+    expect(vpak).toMatchObject({ zoneNames: [] });
+    expect(vpak?.unmapped).toContain("already serves");
+    // Scoped to another level, the same unit is out of scope rather than unmapped.
+    const scoped = compileHvacTopologyToEpJson(model, zones, {}, { levelId: "some-other-level" as ElementId });
+    expect(scoped.summary.equipment.find((e) => e.equipmentMark === "VPAK-1")).toBeUndefined();
+  });
+
+  it("compiles a gas/electric RTU as one AirLoopHVAC:UnitarySystem (DX + Fuel + Fan:OnOff) and supports explicit ideal_loads mode", () => {
     const base = freshShowcase("hvac-rtu-test");
     const { zones, levelId } = zoneInputsFromShowcase(base, 2);
 
@@ -458,16 +558,24 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
       ],
     });
 
-    const model = withAddedElements(base, [
+    // Only this RTU: the Showcase's own units are removed so the loop checked is this one.
+    const model = withAddedElements(withoutExistingHvac(base), [
       rtuType,
       makePart("eq-rtu-1", "pt-rtu", levelId, "RTU-1", { x: 0, y: 0 }),
     ]);
 
     const detailed = compileHvacTopologyToEpJson(model, zones);
     expect(detailed.summary.airLoops.length).toBe(1);
-    expect(detailed.summary.airLoops[0]?.coolingCoilType).toBe("Coil:Cooling:DX:TwoSpeed");
-    expect(detailed.summary.airLoops[0]?.heatingCoilType).toBe("Coil:Heating:Fuel");
-    expect(detailed.summary.airLoops[0]?.fanType).toBe("Fan:ConstantVolume");
+    expect(detailed.summary.airLoops[0]).toMatchObject({
+      equipmentId: "eq-rtu-1",
+      coolingCoilType: "Coil:Cooling:DX:SingleSpeed",
+      heatingCoilType: "Coil:Heating:Fuel",
+      fanType: "Fan:OnOff",
+      unitarySystemName: "RTU_RTU-1_UnitarySystem",
+    });
+    // Its furnace section's burner efficiency is carried; with no capacities in its data, the rest is autosized and says so.
+    expect(Object.values(detailed.objects["Coil:Heating:Fuel"] ?? {})[0]).toMatchObject({ fuel_type: "NaturalGas", burner_efficiency: 0.84 });
+    expect(detailed.summary.equipment[0]).toMatchObject({ kind: "rtu", heating: { type: "gas" }, sizing: { coolingCapacity: { source: "autosized" }, airflow: { source: "autosized" } } });
 
     const ideal = compileHvacTopologyToEpJson(model, zones, { mode: "ideal_loads" });
     expect(ideal.summary.mode).toBe("ideal_loads");
@@ -803,5 +911,305 @@ describe("@permitzip/bim-pack-thermal Track B1: offline 8,760-hr EPW catalog, an
       const second = buildApplyScenarioCommands(applied.model, highPerfOverlay);
       expect(second).toEqual([]);
     }
+  });
+});
+
+// ---------------------------------------------------------------- HVAC as a mechanical engineer models it
+
+type EpObjects = Readonly<Record<string, Readonly<Record<string, Record<string, unknown>>>>>;
+const one = (objects: EpObjects, type: string): [string, Record<string, unknown>] => {
+  const entries = Object.entries(objects[type] ?? {});
+  expect(entries).toHaveLength(1);
+  return entries[0]!;
+};
+const str = (o: Record<string, unknown> | undefined, key: string): string => String(o?.[key] ?? "");
+const BTUH = 0.29307107;
+const CFM = 0.00047194745;
+
+/**
+ * Walks an air loop from its supply inlet to its zones and back: every
+ * component's inlet is the node before it, the unitary system's fan and coils
+ * chain inside it, the splitter feeds exactly the terminals, each terminal is
+ * its zone's inlet, and the mixer takes exactly the zones' return nodes.
+ */
+function expectConnectedAirLoop(objects: EpObjects, loopName: string): { terminals: Record<string, unknown>[]; zones: string[] } {
+  const loop = objects["AirLoopHVAC"]?.[loopName];
+  expect(loop).toBeDefined();
+  const branchName = (objects["BranchList"]?.[str(loop, "branch_list_name")]?.branches as { branch_name: string }[])[0]!.branch_name;
+  const comps = objects["Branch"]?.[branchName]?.components as Record<string, string>[];
+  expect(comps[0]!.component_inlet_node_name).toBe(str(loop, "supply_side_inlet_node_name"));
+  for (let i = 1; i < comps.length; i++) expect(comps[i]!.component_inlet_node_name).toBe(comps[i - 1]!.component_outlet_node_name);
+  expect(comps[comps.length - 1]!.component_outlet_node_name).toBe(str(loop, "supply_side_outlet_node_names"));
+
+  const usComp = comps.find((c) => c.component_object_type === "AirLoopHVAC:UnitarySystem");
+  if (usComp) {
+    const us = objects["AirLoopHVAC:UnitarySystem"]![usComp.component_name!]!;
+    expect(str(us, "air_inlet_node_name")).toBe(usComp.component_inlet_node_name);
+    expect(str(us, "air_outlet_node_name")).toBe(usComp.component_outlet_node_name);
+    // Blow-through: fan, cooling coil, heating coil, supplemental heat, in that order.
+    const chain = [
+      objects[str(us, "supply_fan_object_type")]?.[str(us, "supply_fan_name")],
+      objects[str(us, "cooling_coil_object_type")]?.[str(us, "cooling_coil_name")],
+      ...(us.heating_coil_name ? [objects[str(us, "heating_coil_object_type")]?.[str(us, "heating_coil_name")]] : []),
+      ...(us.supplemental_heating_coil_name ? [objects[str(us, "supplemental_heating_coil_object_type")]?.[str(us, "supplemental_heating_coil_name")]] : []),
+    ];
+    for (const c of chain) expect(c).toBeDefined();
+    expect(str(chain[0], "air_inlet_node_name")).toBe(str(us, "air_inlet_node_name"));
+    for (let i = 1; i < chain.length; i++) expect(str(chain[i], "air_inlet_node_name")).toBe(str(chain[i - 1], "air_outlet_node_name"));
+    expect(str(chain[chain.length - 1], "air_outlet_node_name")).toBe(str(us, "air_outlet_node_name"));
+  }
+
+  const demandIn = str(loop, "demand_side_inlet_node_names");
+  const splitter = Object.values(objects["AirLoopHVAC:ZoneSplitter"] ?? {}).find((s) => s.inlet_node_name === demandIn);
+  const mixer = Object.values(objects["AirLoopHVAC:ZoneMixer"] ?? {}).find((m) => m.outlet_node_name === str(loop, "demand_side_outlet_node_name"));
+  expect(splitter).toBeDefined();
+  expect(mixer).toBeDefined();
+  const termIns = (splitter!.nodes as { outlet_node_name: string }[]).map((n) => n.outlet_node_name);
+  const terminals = termIns.map((inNode) => {
+    const found = Object.values(objects["AirTerminal:SingleDuct:ConstantVolume:NoReheat"] ?? {}).filter((t) => t.air_inlet_node_name === inNode);
+    expect(found).toHaveLength(1);
+    return found[0]!;
+  });
+  const conns = Object.values(objects["ZoneHVAC:EquipmentConnections"] ?? {});
+  const zones = terminals.map((t) => {
+    const conn = conns.find((c) => c.zone_air_inlet_node_or_nodelist_name === t.air_outlet_node_name);
+    expect(conn).toBeDefined();
+    const adu = Object.entries(objects["ZoneHVAC:AirDistributionUnit"] ?? {}).find(([, a]) => a.air_distribution_unit_outlet_node_name === t.air_outlet_node_name);
+    expect(adu).toBeDefined();
+    const list = objects["ZoneHVAC:EquipmentList"]?.[str(conn, "zone_conditioning_equipment_list_name")]?.equipment as { zone_equipment_name: string }[];
+    expect(list.map((e) => e.zone_equipment_name)).toContain(adu![0]);
+    return str(conn, "zone_name");
+  });
+  const returns = zones.map((z) => str(conns.find((c) => c.zone_name === z), "zone_return_air_node_or_nodelist_name"));
+  expect((mixer!.nodes as { inlet_node_name: string }[]).map((n) => n.inlet_node_name).sort()).toEqual(returns.sort());
+  return { terminals, zones };
+}
+
+describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
+  const supplyAir = [{ id: "sa", label: "Supply", domain: "duct" as const, systemKind: "supply_air", position: [0, 0, 0] as [number, number, number], direction: [0, 0, 1] as [number, number, number], shape: "round" as const, diameter: 254 }];
+  const neck = [{ ...supplyAir[0]!, id: "neck", flowDirection: "in" as const }];
+
+  it("models a ducted split heat pump serving two rooms as ONE air loop: one UnitarySystem, one fan, a terminal per zone, hard-sized from its ratings", () => {
+    const base = freshShowcase("hvac-unitary-split");
+    const { zones: found, levelId } = zoneInputsFromShowcase(base, 2);
+    const [living, bedroom] = [{ ...found[0]!, floorAreaM2: 30 }, { ...found[1]!, floorAreaM2: 20 }];
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-split", {
+        familyName: "Air handler, ducted split heat pump",
+        typeName: "2 ton",
+        category: "mechanical_equipment",
+        connectors: supplyAir,
+        typeValues: { heating_type: "heat_pump", cooling_capacity_btuh: 24000, heating_capacity_btuh: 23600, supplemental_heat_kw: 5, supply_airflow_cfm: 800, seer2: 15.2, hspf2: 7.8 },
+      }),
+      makePartType("pt-diffuser", { familyName: "Supply diffuser", typeName: "10 in", category: "air_terminal", connectors: neck }),
+      makePart("eq-ahu-1", "pt-split", levelId, "AHU-1", { x: 0, y: 0 }, { space_id: bedroom.spaceId }),
+      makePart("eq-sd-1", "pt-diffuser", levelId, "SD-1", { x: 0, y: 0 }, { space_id: living.spaceId, airflow: 600 }),
+      makePart("eq-sd-2", "pt-diffuser", levelId, "SD-2", { x: 0, y: 0 }, { space_id: bedroom.spaceId, airflow: 200 }),
+      makeMechLink("link-ahu-1", "eq-ahu-1", ["eq-sd-1", "eq-sd-2"], "AHU-1 supply"),
+    ]);
+    const res = compileHvacTopologyToEpJson(model, [living, bedroom]);
+    const objects = res.objects as EpObjects;
+
+    // One loop, one unitary system, one fan; no packaged terminal unit and no per-zone copy.
+    const [loopName] = one(objects, "AirLoopHVAC");
+    const [, us] = one(objects, "AirLoopHVAC:UnitarySystem");
+    one(objects, "Fan:OnOff");
+    expect(objects["ZoneHVAC:PackagedTerminalHeatPump"]).toBeUndefined();
+    const { terminals, zones } = expectConnectedAirLoop(objects, loopName);
+    expect(zones.sort()).toEqual([living.zoneName, bedroom.zoneName].sort());
+
+    // Coils match the equipment: DX cooling, DX heat pump heating, electric supplemental heat.
+    expect(us).toMatchObject({
+      control_type: "Load",
+      controlling_zone_or_thermostat_location: living.zoneName,
+      cooling_coil_object_type: "Coil:Cooling:DX:SingleSpeed",
+      heating_coil_object_type: "Coil:Heating:DX:SingleSpeed",
+      supplemental_heating_coil_object_type: "Coil:Heating:Electric",
+      cooling_supply_air_flow_rate: Math.round(800 * CFM * 1e5) / 1e5,
+    });
+    // Hard-sized: 24,000 Btu/h net plus the fan's heat is the gross DX rating; the airflow and 5 kW are as rated.
+    const [, cool] = one(objects, "Coil:Cooling:DX:SingleSpeed");
+    const gross = Number(cool.gross_rated_total_cooling_capacity);
+    expect(gross).toBeGreaterThan(24000 * BTUH);
+    expect(gross).toBeLessThan(24000 * BTUH * 1.1);
+    expect(cool.rated_air_flow_rate).toBeCloseTo(800 * CFM, 4);
+    expect(Number(cool.gross_rated_cooling_cop)).toBeGreaterThan(3.5);
+    const [, heat] = one(objects, "Coil:Heating:DX:SingleSpeed");
+    expect(Number(heat.gross_rated_heating_capacity)).toBeLessThan(23600 * BTUH);
+    expect(Object.values(objects["Coil:Heating:Electric"] ?? {}).map((c) => c.nominal_capacity)).toEqual([5000]);
+    // Each terminal carries its room's diffuser airflow.
+    expect(terminals.map((t) => Math.round(Number(t.maximum_air_flow_rate) / CFM)).sort((a, b) => a - b)).toEqual([200, 600]);
+
+    const row = res.summary.equipment.find((e) => e.equipmentMark === "AHU-1");
+    expect(row).toMatchObject({
+      kind: "ahu",
+      systemObject: "AirLoopHVAC:UnitarySystem",
+      airLoopName: loopName,
+      controlZone: living.zoneName,
+      controlZoneBasis: "largest_floor_area",
+      heating: { type: "heat_pump", from: "heating_type parameter" },
+      sizing: {
+        coolingCapacity: { source: "product_data" },
+        heatingCapacity: { source: "product_data" },
+        airflow: { source: "product_data" },
+        coolingEfficiency: { source: "product_data", detail: expect.stringContaining("SEER2 15.2") },
+        heatingEfficiency: { source: "product_data", detail: expect.stringContaining("HSPF2 7.8") },
+      },
+      outdoorAir: expect.stringMatching(/^not modelled/),
+    });
+    expect(row?.terminals?.map((t) => t.airflow.source)).toEqual(["design_data", "design_data"]);
+  });
+
+  it("checks DX inputs before emitting either kind of unit, including when coil airflow would autosize", () => {
+    const base = freshShowcase("hvac-dx-rating-checks");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 1);
+    const z = zones[0]!;
+    const compile = (familyName: string, values: Record<string, number>) => {
+      const model = withAddedElements(withoutExistingHvac(base), [
+        makePartType("pt-dx", { familyName, typeName: "Rated DX", category: "mechanical_equipment", typeValues: {
+          heating_type: "electric_resistance", cooling_capacity_btuh: 24000, supply_airflow_cfm: 800, ...values,
+        } }),
+        makePart("eq-dx", "pt-dx", levelId, "DX-1", { x: 0, y: 0 }),
+        makeZone("z-dx", "Served", [z.spaceId], "eq-dx"),
+      ]);
+      return compileHvacTopologyToEpJson(model, zones);
+    };
+    for (const family of ["Air handler", "Packaged terminal unit"]) {
+      // Applying the quadratic to SEER2 60 would write a negative COP.
+      const invalid = compile(family, { seer2: 60 });
+      expect(invalid.summary.equipment[0]?.unmapped).toContain("invalid cooling COP");
+      expect(invalid.objects["Coil:Cooling:DX:SingleSpeed"]).toBeUndefined();
+      expect(invalid.summary.idealLoadsFallbackZones).toEqual([z.zoneName]);
+      const excess = compile(family, { supply_airflow_cfm: 350, outdoor_cfm: 400 });
+      expect(excess.summary.equipment[0]?.unmapped).toContain("outdoor air (400 cfm) exceeds the supply airflow (350 cfm)");
+      expect(excess.objects["OutdoorAir:Mixer"]).toBeUndefined();
+      const valid = compile(family, { outdoor_cfm: 800, seer2: 15.2 });
+      expect(valid.summary.equipment[0]?.zoneNames).toEqual([z.zoneName]);
+      expect(Object.keys(valid.objects["OutdoorAir:Mixer"] ?? {})).toHaveLength(1);
+    }
+    // 600 cfm at 24,000 Btu/h is 300 cfm/ton net, but only 289 after adding 274 W of fan heat.
+    expect(compile("Air handler", { supply_airflow_cfm: 600 }).summary.equipment[0]?.sizing?.airflow).toMatchObject({
+      source: "autosized", detail: expect.stringContaining("289 cfm/ton at gross cooling capacity"),
+    });
+  });
+
+  it("keeps outdoor air for a shared PTAC without applying its full rating in each zone", () => {
+    const base = freshShowcase("hvac-shared-ptac-oa");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-ptac", {
+        familyName: "Packaged terminal unit", typeName: "DX", category: "mechanical_equipment",
+        typeValues: { heating_type: "electric_resistance", supply_airflow_cfm: 350, outdoor_cfm: 80 },
+      }),
+      makePart("eq-ptac", "pt-ptac", levelId, "PTAC-1", { x: 0, y: 0 }),
+      makeZone("z-both", "Both", zones.map((z) => z.spaceId), "eq-ptac"),
+    ]);
+    const res = compileHvacTopologyToEpJson(model, zones);
+    const units = Object.values(res.objects["ZoneHVAC:PackagedTerminalAirConditioner"] ?? {});
+    expect(units).toHaveLength(2);
+    expect(Object.keys(res.objects["OutdoorAir:Mixer"] ?? {})).toHaveLength(2);
+    for (const unit of units) expect(unit).toMatchObject({ cooling_outdoor_air_flow_rate: "Autosize", heating_outdoor_air_flow_rate: "Autosize" });
+    expect(res.summary.equipment[0]?.outdoorAir).toContain("linked to 2 zones");
+  });
+
+  it("refuses a ducted unit or a packaged terminal unit whose heating is unknown, and says how to set it", () => {
+    const base = freshShowcase("hvac-heating-unknown");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-ahu", { familyName: "Air handler", typeName: "2 ton", category: "mechanical_equipment", connectors: supplyAir }),
+      makePartType("pt-vpak", { familyName: "Vertical packaged unit", typeName: "VPAK", category: "mechanical_equipment" }),
+      makePart("eq-ahu-1", "pt-ahu", levelId, "AHU-1", { x: 0, y: 0 }),
+      makeZone("zone-0", "Zone 0", [zones[0]!.spaceId], "eq-ahu-1"),
+      makePart("eq-vpak-1", "pt-vpak", levelId, "VPAK-1", { x: 0, y: 0 }, { space_id: zones[1]!.spaceId }),
+    ]);
+    const res = compileHvacTopologyToEpJson(model, zones);
+    for (const mark of ["AHU-1", "VPAK-1"]) {
+      const row = res.summary.equipment.find((e) => e.equipmentMark === mark);
+      expect(row?.zoneNames).toEqual([]);
+      expect(row?.unmapped).toMatch(/^heating type unknown: .*heating_type.*PartBuilder\.hvacRatings/);
+    }
+    expect(res.objects["AirLoopHVAC"]).toBeUndefined();
+    expect(res.objects["ZoneHVAC:PackagedTerminalHeatPump"]).toBeUndefined();
+    expect(res.objects["ZoneHVAC:PackagedTerminalAirConditioner"]).toBeUndefined();
+    // The old blanket heat-pump proxy is gone.
+    expect(res.warnings.some((w) => /represented as a heat pump/.test(w))).toBe(false);
+  });
+
+  it("models a packaged terminal unit by its stated heating: PTAC with an electric, gas or hot-water coil; PTHP only for a heat pump", () => {
+    const base = freshShowcase("hvac-ptac-pthp");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 3);
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-ptac", { familyName: "Packaged terminal air conditioner", typeName: "12k", category: "mechanical_equipment", typeValues: { heating_type: "electric_resistance", cooling_capacity_btuh: 11800, heating_capacity_btuh: 11942, supply_airflow_cfm: 350, eer: 11.4 } }),
+      makePartType("pt-ptac-gas", { familyName: "Packaged terminal unit", typeName: "gas", category: "mechanical_equipment", typeValues: { heating_type: "gas", heating_capacity_btuh: 20000, afue: 80 } }),
+      makePartType("pt-vpak", { familyName: "Vertical packaged unit", typeName: "VPAK", category: "mechanical_equipment", typeValues: { heating_type: "heat_pump", cooling_capacity_btuh: 18000, heating_capacity_btuh: 16400, supplemental_heat_kw: 5, supply_airflow_cfm: 600, eer: 11, cop47: 3.3 } }),
+      makePart("eq-ptac-1", "pt-ptac", levelId, "PTAC-1", { x: 0, y: 0 }, { space_id: zones[0]!.spaceId }),
+      makePart("eq-ptac-2", "pt-ptac-gas", levelId, "PTAC-2", { x: 0, y: 0 }, { space_id: zones[1]!.spaceId }),
+      makePart("eq-vpak-1", "pt-vpak", levelId, "VPAK-1", { x: 0, y: 0 }, { space_id: zones[2]!.spaceId }),
+    ]);
+    const res = compileHvacTopologyToEpJson(model, zones);
+    const objects = res.objects as EpObjects;
+    const ptacs = objects["ZoneHVAC:PackagedTerminalAirConditioner"] ?? {};
+    expect(Object.keys(ptacs).sort()).toEqual([`PTAC_PTAC-1_${zones[0]!.zoneName}`, `PTAC_PTAC-2_${zones[1]!.zoneName}`].sort());
+    expect(Object.keys(objects["ZoneHVAC:PackagedTerminalHeatPump"] ?? {})).toEqual([`PTHP_VPAK-1_${zones[2]!.zoneName}`]);
+
+    const elec = ptacs[`PTAC_PTAC-1_${zones[0]!.zoneName}`]!;
+    expect(elec.heating_coil_object_type).toBe("Coil:Heating:Electric");
+    expect(objects["Coil:Heating:Electric"]?.[str(elec, "heating_coil_name")]?.nominal_capacity).toBeCloseTo(3500, 0);
+    const gas = ptacs[`PTAC_PTAC-2_${zones[1]!.zoneName}`]!;
+    expect(gas.heating_coil_object_type).toBe("Coil:Heating:Fuel");
+    expect(objects["Coil:Heating:Fuel"]?.[str(gas, "heating_coil_name")]).toMatchObject({ fuel_type: "NaturalGas", burner_efficiency: 0.8 });
+
+    // Each unit's coils and fan chain from its zone exhaust node to its zone inlet node, draw-through.
+    for (const [type, units] of [["ZoneHVAC:PackagedTerminalAirConditioner", ptacs], ["ZoneHVAC:PackagedTerminalHeatPump", objects["ZoneHVAC:PackagedTerminalHeatPump"] ?? {}]] as const) {
+      for (const [, u] of Object.entries(units)) {
+        const chain = [
+          objects[str(u, "cooling_coil_object_type")]?.[str(u, "cooling_coil_name")],
+          objects[str(u, "heating_coil_object_type")]?.[str(u, "heating_coil_name")],
+          objects[str(u, "supply_air_fan_object_type")]?.[str(u, "supply_air_fan_name")],
+          ...(u.supplemental_heating_coil_name ? [objects[str(u, "supplemental_heating_coil_object_type")]?.[str(u, "supplemental_heating_coil_name")]] : []),
+        ];
+        expect(str(chain[0], "air_inlet_node_name")).toBe(str(u, "air_inlet_node_name"));
+        for (let i = 1; i < chain.length; i++) expect(str(chain[i], "air_inlet_node_name")).toBe(str(chain[i - 1], "air_outlet_node_name"));
+        expect(str(chain[chain.length - 1], "air_outlet_node_name")).toBe(str(u, "air_outlet_node_name"));
+        const conn = Object.values(objects["ZoneHVAC:EquipmentConnections"] ?? {}).find((c) => c.zone_air_inlet_node_or_nodelist_name === u.air_outlet_node_name);
+        expect(conn?.zone_air_exhaust_node_or_nodelist_name).toBe(u.air_inlet_node_name);
+        expect(type.startsWith("ZoneHVAC:PackagedTerminal")).toBe(true);
+      }
+    }
+
+    const byMark = Object.fromEntries(res.summary.equipment.map((e) => [e.equipmentMark, e]));
+    expect(byMark["PTAC-1"]).toMatchObject({ kind: "ptac", systemObject: "ZoneHVAC:PackagedTerminalAirConditioner", heating: { type: "electric_resistance" }, sizing: { coolingCapacity: { source: "product_data" }, airflow: { source: "product_data" }, coolingEfficiency: { source: "product_data" } } });
+    expect(byMark["PTAC-2"]).toMatchObject({ kind: "ptac", heating: { type: "gas" }, sizing: { coolingCapacity: { source: "autosized" }, airflow: { source: "autosized" } } });
+    expect(byMark["VPAK-1"]).toMatchObject({ kind: "pthp", systemObject: "ZoneHVAC:PackagedTerminalHeatPump", heating: { type: "heat_pump" }, sizing: { heatingEfficiency: { source: "product_data", detail: expect.stringContaining("COP47 3.3") } } });
+  });
+
+  it("gives a shared RTU's outdoor air to its own Controller:OutdoorAir, with a feeding ERV as its heat exchanger", () => {
+    const base = freshShowcase("hvac-unitary-erv");
+    const { zones: found, levelId } = zoneInputsFromShowcase(base, 2);
+    const zones = found.map((z, i) => ({ ...z, floorAreaM2: 10 + i }));
+    const oa = [{ ...supplyAir[0]!, id: "oa", label: "Outdoor air", systemKind: "outdoor_air", flowDirection: "in" as const }];
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-rtu", { familyName: "Rooftop unit", typeName: "5 ton gas/electric", category: "mechanical_equipment", connectors: [...supplyAir, ...oa], typeValues: { heating_type: "gas", cooling_capacity_btuh: 60000, supply_airflow_cfm: 2000, outdoor_cfm: 400, heating_mbh: 54, input_mbh: 67, eer2: 11 } }),
+      makePartType("pt-erv", { familyName: "Energy recovery ventilator", typeName: "400 cfm", category: "mechanical_equipment", connectors: [{ ...supplyAir[0]!, id: "out", label: "Supply", systemKind: "outdoor_air", flowDirection: "out" as const }], typeValues: { sensible_effectiveness: 0.7, latent_effectiveness: 0.6 } }),
+      makePart("eq-rtu-1", "pt-rtu", levelId, "RTU-1", { x: 0, y: 0 }),
+      makePart("eq-erv-1", "pt-erv", levelId, "ERV-1", { x: 0, y: 0 }),
+      makeMechLink("link-erv", "eq-erv-1", ["eq-rtu-1"], "ERV-1 to RTU-1 outdoor air"),
+      makeZone("zone-rtu", "RTU-1 zones", zones.map((z) => z.spaceId), "eq-rtu-1"),
+    ]);
+    const res = compileHvacTopologyToEpJson(model, zones);
+    const objects = res.objects as EpObjects;
+    const [loopName] = one(objects, "AirLoopHVAC");
+    expectConnectedAirLoop(objects, loopName);
+    const [, ctl] = one(objects, "Controller:OutdoorAir");
+    expect(ctl.minimum_outdoor_air_flow_rate).toBeCloseTo(400 * CFM, 4);
+    expect(ctl.minimum_outdoor_air_schedule_name).toBe("AlwaysOn");
+    const [, hx] = one(objects, "HeatExchanger:AirToAir:SensibleAndLatent");
+    expect(hx).toMatchObject({ sensible_effectiveness_at_100_heating_air_flow: 0.7, latent_effectiveness_at_100_heating_air_flow: 0.6 });
+    // The ERV is folded into the RTU's outdoor-air system, not a second air loop.
+    const row = res.summary.equipment.find((e) => e.equipmentMark === "RTU-1");
+    expect(row).toMatchObject({ kind: "rtu", heating: { type: "gas" }, outdoorAir: expect.stringContaining("HeatExchanger:AirToAir:SensibleAndLatent from ERV-1") });
+    expect(res.summary.equipment.find((e) => e.equipmentMark === "ERV-1")?.zoneNames.length).toBeGreaterThan(0);
+    const [, fuel] = one(objects, "Coil:Heating:Fuel");
+    expect(fuel).toMatchObject({ nominal_capacity: expect.closeTo(54000 * BTUH, 0), burner_efficiency: expect.closeTo(54 / 67, 3) });
   });
 });

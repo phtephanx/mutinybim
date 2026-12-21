@@ -44,6 +44,13 @@ export interface EditorReferenceInfo {
   readonly source?: "fixture" | "linked";
   /** Key for this reference's element parameters; absent when it has none to offer. */
   readonly parametersSource?: string;
+  /**
+   * Every version id of this link (the ones converted elements name in
+   * `provenance.source`), so a converted element hides its linked copy only in
+   * the link it came from. Without version history only a record carrying this
+   * link’s stable reference id can hide a copy.
+   */
+  readonly versionIds?: readonly string[];
 }
 
 /** What opening a model needs: its references and where its model server is. */

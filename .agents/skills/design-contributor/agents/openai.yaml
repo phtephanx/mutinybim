@@ -1,0 +1,4 @@
+interface:
+  display_name: "Design Contributor"
+  short_description: "Keep designing in MutinyBIM while investigating tool gaps"
+  default_prompt: "Use $design-contributor to model this design in MutinyBIM and isolate any tool gaps."

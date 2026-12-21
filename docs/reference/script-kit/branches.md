@@ -6,14 +6,16 @@ Hosted model branches: inspect the active branch and branch list, create an isol
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
-- [`branches.list`](#brancheslist): Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
-- [`branches.create`](#branchescreate): Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main).
-- [`branches.checkout`](#branchescheckout): Requests switching this thread onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
-- [`branches.proposeMerge`](#branchesproposemerge): Requests proposing a merge of the current hosted branch into Main (a person approves the merge).
+- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is a pending merge, without approval decisions, `null` when none, absent when the host can't tell), or `null` when running on Main.
+- [`branches.list`](#brancheslist): Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell.
+- [`branches.create`](#branchescreate): Requests creating a new hosted branch.
+- [`branches.checkout`](#branchescheckout): Requests switching this connection onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
+- [`branches.proposeMerge`](#branchesproposemerge): Request a merge proposal for the current hosted branch.
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them).
-- [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main).
+- [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
+- [`branches.approvals`](#branchesapprovals): Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches.
+- [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is for a branch started from Main).
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
 - [`branches.discardChanges`](#branchesdiscardchanges): Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch).
 - [`branches.ownRevisions`](#branchesownrevisions): Your own saved revisions on this branch, newest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }` (from that revision on): each with its command, label, time, element count and whether a standing undo took it back.
@@ -21,13 +23,15 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## branches.current
 
-Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
+Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is a pending merge, without approval decisions, `null` when none, absent when the host can't tell), or `null` when running on Main.
 
 ```ts
 current(ctx: ScriptContext): SliceBranchInfo | null
 ```
 
 Topics: branch, branches, current branch, main, hosted branch
+
+Search phrases: which branch am I on
 
 <details><summary>Example script</summary>
 
@@ -47,13 +51,15 @@ export default defineScript({
 
 ## branches.list
 
-Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
+Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell. Where the host also supplies automated checks, read `proposal.checks` for counts, clash and validation findings, and Print Proof on changed sheets. Check `proposal.checks.sheets` for the sheet numbers proofed across all batches and `proposal.checks.complete` for partial checks. The target branch can require complete checks with no errors on the latest revision. An approved proposal can still be open. See Pull requests or Merges in the editor for decisions.
 
 ```ts
 list(ctx: ScriptContext): readonly SliceBranchInfo[]
 ```
 
-Topics: branch, branches, list branches, hosted branch
+Topics: branch, branches, list branches, hosted branch, merge proposal, awaiting approval, merged, closed, proposal checks, pull request, ci
+
+Search phrases: merge proposed awaiting approval, pending merge proposal, did my branch merge, branch disappeared, lost branch, which branches wait for approval, branch proposal status, merge proposal checks, proof all changed sheets, review changed sheets, checks on changed sheets, print proof on a pull request, checks on a merge proposal, ci on a pull request, automated checks before review, what did the merge checks find, pull request checks
 
 <details><summary>Example script</summary>
 
@@ -64,7 +70,12 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    ctx.report("Hosted branches", branches.list(ctx));
+    const all = branches.list(ctx);
+    ctx.report("Hosted branches", {
+      pendingMerge: all.filter((b) => b.proposal).map((b) => ({ name: b.name, id: b.proposal?.id, state: b.proposal?.state, checks: b.proposal?.checks?.words ?? "Not available" })),
+      open: all.filter((b) => b.state === "open" && !b.proposal).map((b) => b.name),
+      ended: all.filter((b) => b.state === "merged" || b.state === "closed").map((b) => ({ name: b.name, state: b.state })),
+    });
   },
 });
 ```
@@ -73,7 +84,7 @@ export default defineScript({
 
 ## branches.create
 
-Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main). The new branch records its parent and `baseRevision` on it. Optionally `fromRevision`. Run in its own script without model edits.
+Requests creating a new hosted branch. It never moves the connection's current branch (other agents may share the connection): the result names the new branch, and you work on it by passing `branch` (its id or exact name) to `bim_run_script`, or by `branches.checkout`. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main). The new branch records its parent and `baseRevision` on it. Optionally `fromRevision`. Run in its own script without model edits.
 
 ```ts
 create(ctx: ScriptContext, spec: BranchCreateSpec): void
@@ -102,7 +113,7 @@ export default defineScript({
 
 ## branches.checkout
 
-Requests switching this thread onto an existing open branch (by branch id or exact name), or `"main"` to return to Main. Run in its own script without model edits.
+Requests switching this connection onto an existing open branch (by branch id or exact name), or `"main"` to return to Main. Later calls that name no `branch` read and preview there, for every agent sharing the connection; an apply still lands only on the line its preview ran on (`apply_with.args` names it, the saved answer's `landed_on` confirms it). Prefer passing `branch` when several agents share one connection. Run in its own script without model edits.
 
 ```ts
 checkout(ctx: ScriptContext, spec: BranchCheckoutSpec): void
@@ -129,7 +140,7 @@ export default defineScript({
 
 ## branches.proposeMerge
 
-Requests proposing a merge of the current hosted branch into Main (a person approves the merge). Run in its own script without model edits.
+Request a merge proposal for the current hosted branch. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. Once a nested branch's parent has merged into Main, it targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. Where available, read `proposal.checks` in `branches.list` or `branches.current` for clashes, validation and Print Proof on changed sheets. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
 
 ```ts
 proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -137,7 +148,7 @@ proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
 
 Topics: branch, branches, merge, propose merge, pull request, hosted branch
 
-Search phrases: merge branch, merge a branch into main, propose branch merge, send branch for review, merge to main
+Search phrases: merge branch, merge a branch into main, propose branch merge, send branch for review, request review before merging to main, submit branch for approval, merge to main, refresh pull request, refresh stale pull request, resubmit updated branch, submit latest revisions for review, update merge proposal
 
 <details><summary>Example script</summary>
 
@@ -148,8 +159,8 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    branches.proposeMerge(ctx, { summary: "Ready for review and merge into Main" });
-    ctx.label("Propose merge to Main");
+    branches.proposeMerge(ctx, { summary: "Ready for review" });
+    ctx.label("Propose merge for review");
   },
 });
 ```
@@ -158,7 +169,7 @@ export default defineScript({
 
 ## branches.rebaseFromMain
 
-Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge. Pass optional `resolutions` (`{ elementId, field?, choose: 'ours' | 'theirs' | 'custom', value? }`, where `ours` = Main and `theirs` = branch) to resolve real conflicts deterministically. Run in its own script without model edits.
+Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge. Pass optional `resolutions` (`{ elementId, field?, choose: 'ours' | 'theirs' | 'custom', value? }`, where `ours` = Main and `theirs` = branch) to resolve real conflicts deterministically. A stored record it carries unchanged is kept with a `warnings` entry, as `branches.rebase`. Run in its own script without model edits.
 
 ```ts
 rebaseFromMain(ctx: ScriptContext, spec?: BranchRebaseFromMainSpec): void
@@ -189,15 +200,15 @@ export default defineScript({
 
 ## branches.mergeInto
 
-Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
+Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids with their kind and name, and fields: short values whole, a long list, map or text as `compact` counts with a few added, removed and changed ids); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). Each merge lands as one revision on the target, keeping element ids. Approval is required unless the owner allows unattended merges between verified development branches into the active branch. Closing the source always asks. Removing a level, host, type or system that the target's new or changed records still stand on is a `deleted_on_branch` conflict on the removed record with `dependentIds` (the records that use it), never a silent orphan: `ours` keeps it; move or remove those records first to take the removal. A carried record that uses something the target removed is a `deleted_on_main` conflict. Each conflict's `words` name the two branches (never Main) and end with how to settle it: resolve, then preview the merge again. An element the merge would change that is locked or pinned on the target (its own lock: existing conditions or issued work; or a locked element, group or category) is a `locked_on_target` conflict with `lock` (`kind`, `reason`, `by`), named in the preview because landing it would be refused: release the lock on the target first (`building.unlock` for a pin, the editor for element, group or category locks), or keep the target's copy with `ours`. `ours` on the whole element also applies to an element without a conflict (created, changed, auto-merged or removed by the source): its incoming change and connections are left out. The answer's `resolutions` reports each one as `applied`, `not_applied` (with words) or `unmatched` (no such id in this merge). Long id lists in the answer show the first 50 with `<list>_count`. `closeSource: true` also requires edit access to the source and closes it after the merge. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
 
 ```ts
 mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void
 ```
 
-Topics: into another branch, branch to branch, integrate, coordination, parent branch, resolutions, conflicts
+Topics: into another branch, branch to branch, integrate, coordination, parent branch, resolutions, conflicts, locked, pinned, locked_on_target
 
-Search phrases: into another branch, merge into another branch, merge branch into branch, combine branches, integrate trade branches, trade branch into unified branch
+Search phrases: into another branch, merge into another branch, merge branch into branch, combine branches, integrate trade branches, trade branch into unified branch, merge deleted level conflict, orphaned elements after merge, merge refused locked element, merge pinned element on target, locked on target, keep target copy ours, resolution ignored, auto merged ours
 
 <details><summary>Example script</summary>
 
@@ -214,6 +225,8 @@ export default defineScript({
       summary: "Condensate interface",
       // Settle a conflict (ours = target, theirs = source):
       // resolutions: [{ elementId: "sd-1", choose: "theirs" }],
+      // Keep the target's copy of an element (a pinned wall, or any change without a conflict):
+      // resolutions: [{ elementId: "wall-1", choose: "ours" }],
     });
     ctx.label("Merge Plumbing into the unified construction set");
   },
@@ -222,9 +235,67 @@ export default defineScript({
 
 </details>
 
+## branches.setApprovals
+
+A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step. Choosing `none` allows all authorized editors’ agents to apply edits, deletes, rebases and merges into the active development branch unattended. Only verified open development branches qualify. Check `lands_without_approval` in the preview. Main, sign-offs, locks, library writes, exports, proposals to Main and closing a branch still require approval. Read the rule on Main with `branches.approvals(ctx)`.
+
+```ts
+setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void
+```
+
+Topics: branch, branches, approval, approvals, protection, protected branch, main, owner, settings
+
+Search phrases: approval on branches, no approval on branch, yolo branch, protected branch, branch protection, stop asking for approval on branch, turn off branch approvals, approve every step on branches
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // On Main, as the model's owner: allow unattended edits on eligible development branches.
+    branches.setApprovals(ctx, { approvals: "none" });
+    ctx.label("Allow unattended work on eligible development branches");
+  },
+});
+```
+
+</details>
+
+## branches.approvals
+
+Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches. A branch may hold an older copy of the rule. Check `lands_without_approval` in the preview.
+
+```ts
+approvals(ctx: ScriptContext): BranchApprovals
+```
+
+Topics: branch, branches, approval, approvals, protection
+
+Search phrases: branch approval rule, do branches need approval
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("Branch approval rule", { approvals: branches.approvals(ctx) });
+  },
+});
+```
+
+</details>
+
 ## branches.rebase
 
-Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main). Optional `resolutions` (`ours` = the line rebased onto, `theirs` = this branch). `branches.rebaseFromMain` is the older name. Run in its own script without model edits.
+Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is for a branch started from Main). Once the parent branch has merged into Main, the rebase goes onto Main (with either `onto`) and the branch then starts from Main (re-parent on merge): the merge base is where the branch started on that parent, so its own edits made before and after the parent merged are kept and only Main's own changes to the same fields conflict; `branches.list` then shows no `parentId` for it. Optional `resolutions` (`ours` = the line rebased onto, `theirs` = this branch). `branches.rebaseFromMain` is the older name. A record this branch already stores that the rebase carries unchanged (the parent never touched it) is kept as stored even when it breaks a rule it was saved before (a part type body naming a material by display name): the saved result's `warnings` (`element_ids`, `words`) name each, so fix it on the branch. A record the rebase changes, a resolved conflict, or one the parent's change breaks is still checked and refused. A rebase that conflicts changes nothing and answers `conflicts` as `branches.mergeInto` does: each element's id, kind and name with its fields, short values whole and a long list, map or text as `compact` counts (up to 25 conflicts, then `conflicts_count`). Run in its own script without model edits.
 
 ```ts
 rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
@@ -232,7 +303,7 @@ rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
 
 Topics: branch, branches, rebase, parent branch, pull, update, hosted branch, resolutions, conflicts
 
-Search phrases: rebase onto parent, pull parent changes, update from parent branch, rebase branch
+Search phrases: rebase onto parent, pull parent changes, update from parent branch, rebase branch, rebase refused old record, rebase warnings, parent branch was merged, rebase onto main after parent merged
 
 <details><summary>Example script</summary>
 

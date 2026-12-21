@@ -16,7 +16,7 @@ import { runMutiny, type MutinyIo } from "../src/cli";
 import type { ModelState } from "@permitzip/bim-kernel";
 import type { Solid } from "@permitzip/bim-viewer-3d/native-geometry";
 import { closedAndOriented, measureNativeSolids } from "../src/import-score";
-import { architectureAndStructure, mechanicalAndSprinkler } from "../../bim-ifc/__tests__/i9-fixtures";
+import { IfcText, architectureAndStructure, mechanicalAndSprinkler } from "../../bim-ifc/__tests__/i9-fixtures";
 
 let dir: string;
 const at = (name: string) => path.join(dir, name);
@@ -78,6 +78,8 @@ describe("mutiny score import", () => {
     for (const [k, v] of Object.entries(want.floor)) expect(s.counts[k as keyof IfcImportScoreCounts]).toBeGreaterThanOrEqual(v);
     for (const [k, v] of Object.entries(want.ceiling)) expect(s.counts[k as keyof IfcImportScoreCounts]).toBeLessThanOrEqual(v);
     expect(ran.out).toMatch(/objects in the file/);
+    expect(ran.out).toMatch(/frame trim or gap in the file +0 doors and windows/);
+    expect(ran.out).toMatch(/size not compared +0 doors and windows/);
   });
 
   it("never replaces the source IFC or baseline, and rejects a mistyped comparison flag", async () => {
@@ -115,8 +117,37 @@ describe("mutiny score import", () => {
     const row = (name: string) => s.objects.find((o) => o.name === name);
     for (const name of ["Floor", "C1", "B1"]) expect(row(name)).toMatchObject({ outcome: "native", fit: "within", offMm: 0, volumePct: 0 });
     expect(row("Door")).toMatchObject({ outcome: "redrawn", fit: "within", offMm: 0, widthMm: 0, heightMm: 0, depthMm: expect.any(Number) });
+    // web-ifc draws the opening the door fills: the hole we cut matches it, and what we store matches the stated size.
+    expect(row("Door")).toMatchObject({ judgedBy: "stated", statedWidthMm: 0, statedHeightMm: 0, openingOffMm: 0, openingWidthMm: 0, openingHeightMm: 0, ownBodyOffMm: 0 });
+    expect(row("Door")!.bodyDiffers).toBeUndefined();
+    expect(s.counts.redrawnBodyDiffers).toBe(0);
     expect(row("Wall B")).toMatchObject({ fit: "off", offMm: 100, volumePct: 0 });
     expect(row("101")).toMatchObject({ outcome: "redrawn", fit: "no_body" });
+  });
+
+  it("compares the original body along a diagonal wall, including trim and an oversized frame", async () => {
+    const t = IfcText.start();
+    t.storey("L", 0);
+    const wall = t.wall("L", "Diagonal", [0, 0], 12000, 200, 3000, 45);
+    const axis = [Math.SQRT1_2, Math.SQRT1_2, 0] as const;
+    for (const [index, width] of [900, 1050, 1500].entries()) {
+      const xy = (1500 + index * 3000) * Math.SQRT1_2;
+      const centre = [xy, xy, 0] as const;
+      const voidShape = t.body([t.extrude(t.rect(900, 300), 2100)]);
+      const place = t.place(t.storeyPlacements.get("L")!, t.axis3(centre, undefined, axis));
+      const opening = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Opening',$,$,#${place},#${voidShape},$,.OPENING.`);
+      t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${opening}`);
+      const body = t.body([t.extrude(t.rect(width, 50), 2100)]);
+      const door = t.product("L", "IFCDOOR", `D${width}`, centre, body, "2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$", { axis });
+      t.add("IFCRELFILLSELEMENT", `${t.guid()},$,$,$,#${opening},#${door}`);
+    }
+    writeFileSync(at("diagonal.ifc"), t.text());
+    expect((await mutiny("score", "import", at("diagonal.ifc"), "--out", at("diagonal.json"))).code).toBe(0);
+    const score = await scoreOf(at("diagonal.json"));
+    const door = (width: number) => score.objects.find((o) => o.name === `D${width}`);
+    expect(door(900)).toMatchObject({ fit: "within", widthMm: 0, openingWidthMm: 0 });
+    expect(door(1050)).toMatchObject({ fit: "within", widthMm: 150, bodyDiffers: true });
+    expect(door(1500)).toMatchObject({ fit: "off", widthMm: 600, bodyBeyondTrim: true });
   });
 
   it("compares two runs: nothing worse is 0, a worse number is 1", async () => {
@@ -202,5 +233,45 @@ describe("measureNativeSolids", () => {
     expect(one.plan!.alongMm[1] - one.plan!.alongMm[0]).toBeCloseTo(900, 6);
     expect(one.plan!.acrossMm[1] - one.plan!.acrossMm[0]).toBeCloseTo(200, 6);
     expect(measureNativeSolids({} as ModelState, [piece(yaw, [0, 1.05, 0]), piece(yaw * 2, [0, 1.05, 0])]).get("door")!.plan).toBeUndefined();
+  });
+
+  // A door or window's body is drawn in model coordinates, its pieces with no turn of their own, as the 3D view draws one.
+  const wallModel = (deg: number): ModelState => {
+    const a = (deg * Math.PI) / 180;
+    const wall = { id: "w", kind: "wall", version: 1, authoredRev: {}, levelId: "L1", start: { x: 0, y: 0 }, end: { x: 6000 * Math.cos(a), y: 6000 * Math.sin(a) }, thickness: 200, height: 3000 };
+    const door = { id: "door", kind: "opening", version: 1, authoredRev: {}, levelId: "L1", openingType: "door", mark: "D1", hostId: "w", offset: 1500, width: 900, height: 2100, position: { x: 1500 * Math.cos(a), y: 1500 * Math.sin(a) } };
+    return { elements: { w: wall, door } } as unknown as ModelState;
+  };
+  /** A 900 x 200 x 2100 mm door body centred 1500 mm along a wall at `deg`, as a mesh in model coordinates (scene metres: x, y up, z = -model y). */
+  const meshDoor = (deg: number): Solid => {
+    const a = (deg * Math.PI) / 180;
+    const u = [Math.cos(a), Math.sin(a)], n = [-Math.sin(a), Math.cos(a)];
+    const positions: number[] = [];
+    for (const s of [-450, 450]) for (const t of [-100, 100]) for (const z of [0, 2100]) {
+      const x = 1500 * u[0]! + s * u[0]! + t * n[0]!, y = 1500 * u[1]! + s * u[1]! + t * n[1]!;
+      positions.push(x / 1000, z / 1000, -y / 1000);
+    }
+    const indices = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
+    return { elementId: "door", version: 1, group: "door", shape: "mesh", center: [0, 0, 0], size: [1, 1, 1], yaw: 0, mesh: { positions, indices } } as unknown as Solid;
+  };
+
+  it("measures a door along its host wall when the wall runs north-south, though its pieces carry no turn", () => {
+    const m = measureNativeSolids(wallModel(90), [meshDoor(90)]).get("door")!;
+    expect(m.angled).toBeUndefined();
+    expect(Math.abs(m.plan!.along[0])).toBeCloseTo(0, 9);
+    expect(Math.abs(m.plan!.along[1])).toBeCloseTo(1, 9);
+    expect(m.plan!.alongMm[1] - m.plan!.alongMm[0]).toBeCloseTo(900, 3);
+    expect(m.plan!.acrossMm[1] - m.plan!.acrossMm[0]).toBeCloseTo(200, 3);
+  });
+
+  it("measures a door along its host wall when the wall is at an angle, and says it is at one", () => {
+    const m = measureNativeSolids(wallModel(30), [meshDoor(30)]).get("door")!;
+    expect(m.angled).toBe(true);
+    expect(m.plan!.along[0]).toBeCloseTo(Math.cos(Math.PI / 6), 9);
+    expect(m.plan!.along[1]).toBeCloseTo(Math.sin(Math.PI / 6), 9);
+    expect(m.plan!.alongMm[1] - m.plan!.alongMm[0]).toBeCloseTo(900, 3);
+    expect(m.plan!.acrossMm[1] - m.plan!.acrossMm[0]).toBeCloseTo(200, 3);
+    // Something that is not in a wall keeps its pieces' own direction.
+    expect(measureNativeSolids(wallModel(30), [{ ...meshDoor(0), elementId: "w" } as Solid]).get("w")!.plan!.along).toEqual([1, 0]);
   });
 });

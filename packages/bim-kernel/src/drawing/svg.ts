@@ -1,14 +1,14 @@
 import { MARKUP_LABEL_COLOR, MARKUP_LABEL_FRAME_MM, smoothStrokeSvgPath } from "../annotation/markups";
 import { textBlockToSvg } from "../annotation/text-note";
 import { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot } from "./plan-graphics";
-import { TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
+import { TEXT_TONE_GREY, TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
 
 export { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot };
 
-function stroke(tone: Tone | undefined, color?: string): string {
+function stroke(tone: Tone | undefined, color?: string, greys: Record<Tone, number> = TONE_GREY): string {
   if (color && (!tone || tone === "ink")) return color;
   if (!tone || tone === "ink") return "#000";
-  const v = Math.round(TONE_GREY[tone] * 255).toString(16).padStart(2, "0");
+  const v = Math.round(greys[tone] * 255).toString(16).padStart(2, "0");
   return `#${v}${v}${v}`;
 }
 
@@ -48,10 +48,30 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
     parts.push("</defs>");
   }
   // Pictures under the linework, as printed; one the host hasn't loaded yet shows as a labelled frame.
+  let pictureDefs = 0;
   for (const im of scene.images ?? []) {
-    const href = opts.imageHref?.(im.fileId) ?? null;
+    const href = im.uri ?? opts.imageHref?.(im.fileId) ?? null;
     const box = `x="${im.at.x.toFixed(2)}" y="${im.at.y.toFixed(2)}" width="${im.size.x.toFixed(2)}" height="${im.size.y.toFixed(2)}"`;
-    if (href) parts.push(`<image ${box} href="${esc(href)}" preserveAspectRatio="none" data-figure-id="${esc(im.itemId)}"/>`);
+    if (href && (im.corners || im.clip || im.opacity !== undefined || im.grayscale)) {
+      // A site aerial: turned with its plan, cut to the viewport's crop, screened and (halftone or a black-only print) greyed.
+      const n = ++pictureDefs;
+      const defs: string[] = [];
+      if (im.clip && im.clip.length >= 3) defs.push(`<clipPath id="pic-clip-${n}"><polygon points="${im.clip.map((q) => `${q.x.toFixed(2)},${q.y.toFixed(2)}`).join(" ")}"/></clipPath>`);
+      const grey = im.grayscale || opts.monochrome;
+      if (grey) defs.push(`<filter id="pic-grey-${n}" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/></filter>`);
+      const c = im.corners;
+      const place = c
+        ? `x="0" y="0" width="1" height="1" transform="matrix(${(c.tr.x - c.tl.x).toFixed(4)} ${(c.tr.y - c.tl.y).toFixed(4)} ${(c.bl.x - c.tl.x).toFixed(4)} ${(c.bl.y - c.tl.y).toFixed(4)} ${c.tl.x.toFixed(4)} ${c.tl.y.toFixed(4)})"`
+        : box;
+      const attrs = [
+        im.clip && im.clip.length >= 3 ? ` clip-path="url(#pic-clip-${n})"` : "",
+        im.opacity !== undefined && im.opacity < 1 ? ` opacity="${im.opacity.toFixed(3)}"` : "",
+      ].join("");
+      if (defs.length > 0) parts.push(`<defs>${defs.join("")}</defs>`);
+      parts.push(
+        `<g${attrs} data-figure-id="${esc(im.itemId)}"><image ${place} href="${esc(href)}" preserveAspectRatio="none"${grey ? ` filter="url(#pic-grey-${n})"` : ""}/></g>`,
+      );
+    } else if (href) parts.push(`<image ${box} href="${esc(href)}" preserveAspectRatio="none" data-figure-id="${esc(im.itemId)}"/>`);
     else
       parts.push(
         `<rect ${box} fill="none" stroke="#9ca3af" stroke-width="0.25" stroke-dasharray="1.5 1" data-figure-id="${esc(im.itemId)}"/>`,
@@ -139,7 +159,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       const weight = face ? ` font-weight="${face.weight}"` : p.bold ? ' font-weight="bold"' : "";
       const styleAttr = p.italic ? ' font-style="italic"' : "";
       const safeHref = p.href && /^https?:\/\//i.test(p.href.trim()) ? p.href.trim() : null;
-      const fill = safeHref && !opts.monochrome ? ' fill="#1d4ed8"' : p.tone && p.tone !== "ink" ? ` fill="${stroke(p.tone)}"` : ink(p.color) ? ` fill="${ink(p.color)}"` : "";
+      const fill = safeHref && !opts.monochrome ? ' fill="#1d4ed8"' : p.tone && p.tone !== "ink" ? ` fill="${stroke(p.tone, undefined, TEXT_TONE_GREY)}"` : ink(p.color) ? ` fill="${ink(p.color)}"` : "";
       const baselineY = p.vAlign === "middle" ? p.at.y + p.size * 0.35 : p.at.y;
       const transform = p.rotate ? ` transform="rotate(${p.rotate.toFixed(2)} ${p.at.x.toFixed(2)} ${p.at.y.toFixed(2)})"` : "";
       if (p.mask && p.text.length > 0) {

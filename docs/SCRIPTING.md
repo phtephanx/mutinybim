@@ -106,6 +106,17 @@ IDs to `reads.calc`. If the slice is missing what a calculation needs,
 returns it or `undefined`. Elements the script's own edits made are always
 readable.
 
+### Read the Structural Code of Record
+
+The model's active `code_of_record.*` determinations hold each adopted code
+edition. Structural keeps IBC, ASCE 7, AISC 360 and ACI 318 in separate slots.
+Declare `reads: { kinds: ["determination"] }`, then inspect the relevant
+`code_of_record.structural...` key and its `source_reference` input. Do not
+fill an unresolved slot with a default. See
+[Structural Code of Record](STRUCTURAL-CODE-OF-RECORD.md) and the runnable
+[`structural-code-of-record.ts`](../packages/bim-script/examples/structural-code-of-record.ts)
+example.
+
 ## Helpers
 
 - **`parts`**: a builder for part types. Profiles (`rect`, `circle`,
@@ -194,6 +205,35 @@ executed) and names the line of each mistake that would only fail in a run:
 
 The tool server's `bim_check_output` returns all three. A check costs an
 assistant far less than a failed preview.
+
+### Check a two-wall service chase
+
+Use [the service-chase example](../packages/bim-script/examples/service-chase.ts)
+with `checks.routingZones`. Read the runs, their systems, both walls and levels.
+Include spaces and other nearby walls to evaluate exemptions and prohibited
+embeds. Specify `segmentIds` and `onlyRuleIds` to isolate a check. Confirm that
+`checkedSegments` matches the intended count before interpreting a clean report.
+
+Choose `allowedZones: ["service_chase"]` and supply one or more entries in
+`serviceChases`. Each entry names two distinct `wallIds`, a positive
+`maxGapMm` between the facing surfaces, and a nonnegative `clearanceMm`.
+Set the gap limit to the actual chase design. A room must never be inferred
+from nearby walls. Each straight round segment must fit one named pair of
+parallel, flat walls on its level. The walls can run in opposite directions.
+Both must stand throughout the run's lifetime. A prohibited embed only
+counts when the run and the obstructing wall coexist.
+Missing, profiled or staggered walls without a shared span cannot establish
+a chase. Space exemptions, other allowed zones and wall prohibitions still
+apply.
+
+The check reserves the outside radius plus external wrap and clearance
+along both wall faces, at both ends of the shared span, and at the common
+base and top. It conservatively rounds the run ends. Pipes require a listed
+product OD or a positive `geometry.outer_diameter_mm` in mm. For a 150 mm
+clear gap, a 28.575 mm OD pipe with 12.7 mm wrap and 10 mm reserve needs
+36.9875 mm to either face. A centered run fits. Moving its center 50 mm
+toward one wall leaves only 25 mm. Check openings, framing, fittings,
+other runs and intervening obstructions separately with clash checks.
 
 ## The command line
 

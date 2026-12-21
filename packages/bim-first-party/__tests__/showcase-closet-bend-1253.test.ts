@@ -48,7 +48,7 @@ describe("Showcase P-107: a water closet's waste on a closet bend (#1253)", () =
     expect(d.ok).toBe(false);
     if (d.ok) return;
     expect(d.error.message).toBe(
-      `Leg 2 is 1'-4" long, but the two elbows there need 1'-8 13/16" (1/4 bend, long sweep). Move the point or pick a shorter fitting: fittings.drain_turn_vh = dwv.quarter_bend_short_sweep (1/4 bend, short sweep) leaves room.`,
+      `Leg 2 is 1'-4" long, but the two elbows there need 1'-8 13/16" (1/4 bend, long sweep). Move the point or pick a shorter fitting: fittings: { drain_turn_vh: { family: "dwv.quarter_bend_short_sweep" } } (1/4 bend, short sweep) leaves room.`,
     );
   });
 

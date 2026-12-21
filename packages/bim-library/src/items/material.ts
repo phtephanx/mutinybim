@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   MATERIAL_CUT_HATCHES,
   MATERIAL_PATTERNS,
+  MATERIAL_RIPPLES,
   MATERIAL_SURFACE_HATCHES,
   REGISTRY_ID_MAX_LENGTH,
   REGISTRY_ID_PATTERN,
@@ -70,6 +71,8 @@ export const materialItemSchema = z
     opacity: z.number().finite().gt(0).max(1).optional(),
     /** Procedural surface texture pattern for 3D rendering. */
     pattern: z.enum(MATERIAL_PATTERNS).optional(),
+    ripples: z.enum(MATERIAL_RIPPLES).optional(),
+    supportsPlacement: z.boolean().optional(),
     /** 2D plan/section cut poché fill: `#rrggbb` hex or greyscale shade in [0, 1]. */
     planCutFill: z.union([hexColor, z.number().finite().min(0).max(1)]).optional(),
     /** 2D cut hatch style (default `"solid"`). */
@@ -143,6 +146,8 @@ export function materialDefFromItem(item: MaterialItem): MaterialDef {
     ...(item.metalness !== undefined ? { metalness: item.metalness } : {}),
     ...(item.opacity !== undefined ? { opacity: item.opacity } : {}),
     ...(item.pattern !== undefined ? { pattern: item.pattern } : {}),
+    ...(item.ripples !== undefined ? { ripples: item.ripples } : {}),
+    ...(item.supportsPlacement !== undefined ? { supportsPlacement: item.supportsPlacement } : {}),
     ...(item.planCutFill !== undefined ? { planCutFill: item.planCutFill } : {}),
     ...(item.planCutHatch !== undefined ? { planCutHatch: item.planCutHatch } : {}),
     ...(item.surfaceHatch !== undefined ? { surfaceHatch: item.surfaceHatch } : {}),

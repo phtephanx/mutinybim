@@ -9,7 +9,7 @@
  * where it would have been as drawn was reported. And a prism stood on its
  * side is still a prism, not its box.
  */
-import type { PartTypeDefinition } from "@permitzip/bim-kernel";
+import { builtinPartType, withUpgradePolicy, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { DIFFUSER, FT, IN, Model, rulesFired, SUPPLY } from "./fixtures";
 
 const small = { shape: "rect", width: 6 * IN, height: 4 * IN } as const;
@@ -60,7 +60,7 @@ describe("mounted-part-clash", () => {
     expect(at(200).length).toBeGreaterThan(0);
   });
 
-  it("a concave profile: a duct into solid material clashes wherever it crosses, seam included; upright the notch is open, on its side it is filled (accepted)", () => {
+  it("a concave profile: a duct into solid material clashes wherever it crosses, seam included; its notch is open, upright and on its side", () => {
     if (!DIFFUSER) throw new Error("starter library is missing the diffuser");
     // An L 1000 mm a side with 200 mm legs, 100 mm thick. Split into convex pieces, it has a seam inside solid material at
     // y = 200, and a 20 mm duct on that seam read as two 10 mm overlaps, under the 1/2 in. tolerance: a hard clash hidden.
@@ -78,10 +78,50 @@ describe("mounted-part-clash", () => {
       // On its side it stands in x from -100 to 0, the left leg z from 0 to 200: a duct along x crosses it at z = 100.
       expect(clashes("on_side", [-300, y], [300, y], 100).length).toBeGreaterThan(0);
     }
-    // Upright, the L is split into convex pieces (as a slab's footprint is), so a duct wholly in the notch is clear.
+    // Split into convex pieces (as a slab's footprint is), a duct wholly in the notch is clear. On its side the L is
+    // cut the same way; before, its hull filled the notch there and a duct in it read as a clash.
     expect(clashes(undefined, [300, 400], [900, 400], 50)).toEqual([]);
-    // Accepted false positive (design): on its side the hull fills the notch, so a duct wholly in it reads as a clash. A
-    // hidden hard clash in solid material is worse than a reported one in an empty notch.
-    expect(clashes("on_side", [-300, 400], [300, 400], 400).length).toBeGreaterThan(0);
+    expect(clashes("on_side", [-300, 400], [300, 400], 400)).toEqual([]);
+  });
+
+  it("before and after, a built-in part stood on its side: the sump pump's pit wall is its real thin wall, not its box", () => {
+    const pump = builtinPartType("builtin:plumbing-sump-pump-federal-pump-c-2r-a-2-1a@1");
+    if (!pump) throw new Error("the plumbing library is missing the Federal Pump sump pump");
+    // Its pit is a cut-away wall 12 mm thick, 762 mm tall (an extrusion). On its side it lies along x from -762 to 0,
+    // the wall's arc in y and z round the pump inside. Before, clash read each extrusion on its side as the convex hull of
+    // its outline, and the 3D view, sections and exports as its box: the same part with its extrusions as either.
+    const hullOf = (ring: readonly (readonly [number, number])[]): [number, number][] => {
+      const pts = [...ring].map((q) => [Number(q[0]), Number(q[1])] as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+      const half = (list: [number, number][]) => list.reduce<[number, number][]>((h, q) => {
+        while (h.length >= 2 && cross(h[h.length - 2]!, h[h.length - 1]!, q) <= 0) h.pop();
+        return [...h, q];
+      }, []);
+      const lower = half(pts), upper = half([...pts].reverse());
+      return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+    };
+    const asHulls: PartTypeDefinition = { ...pump.definition, geometry: pump.definition.geometry.map((g) => (g.kind === "extrusion" ? { ...g, profile: hullOf(g.profile as readonly [number, number][]) } : g)) };
+    const asBoxes: PartTypeDefinition = { ...pump.definition, geometry: pump.definition.geometry.map((g) => {
+      if (g.kind !== "extrusion") return g;
+      const xs = g.profile.map((q) => Number(q[0])), ys = g.profile.map((q) => Number(q[1]));
+      const [z, h] = [Number(g.z), Number(g.height)];
+      return { kind: "box" as const, center: [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, z + h / 2], size: [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), h], ...(g.material ? { material: g.material } : {}) };
+    }) };
+    // Its connectors carry pumped stormwater, which an older server can't store: this test's model allows it.
+    const clashes = (definition: PartTypeDefinition, yMm: number, zMm: number): string[] => withUpgradePolicy(() => true, () => {
+      const m = new Model();
+      m.ok({ type: "place_part", partId: "sp-1", typeId: "pump", partType: definition, levelId: "lvl-1", position: { x: 20 * FT, y: 20 * FT }, offsetMm: 1000, mount: "on_side", mark: "SP-1" });
+      // A 2 in. duct along x inside the pit, from 700 mm to 450 mm back from the pump's base: clear of its lid and its motor.
+      m.duct("sa", SUPPLY, [[20 - 700 / FT, 20 + yMm / FT], [20 - 450 / FT, 20 + yMm / FT]], (1000 + zMm) / FT, { shape: "rect", width: 2 * IN, height: 2 * IN }, "lvl-1");
+      return (rulesFired(m.head, []).get("clash-hard") ?? []).filter((message) => /SP-1/.test(message));
+    });
+    // In the empty pit: before, inside the hull (and the box), a clash; now clear.
+    expect(clashes(asHulls, 180, 0).length).toBeGreaterThan(0);
+    expect(clashes(asBoxes, 180, 0).length).toBeGreaterThan(0);
+    expect(clashes(pump.definition, 180, 0)).toEqual([]);
+    // Through the pump's discharge riser, solid either way: still a clash.
+    expect(clashes(asHulls, 0, 120).length).toBeGreaterThan(0);
+    expect(clashes(asBoxes, 0, 120).length).toBeGreaterThan(0);
+    expect(clashes(pump.definition, 0, 120).length).toBeGreaterThan(0);
   });
 });

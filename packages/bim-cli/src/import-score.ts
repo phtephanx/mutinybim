@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { compareIfcImportScores, isIfcImportScore, scoreIfcImport, type IfcImportScore, type IfcImportScoreComparison, type IfcImportShapes, type IfcShapeMeasure } from "@permitzip/bim-ifc";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { hostLineOf, type ModelState } from "@permitzip/bim-kernel";
 import { modelSolids, type Solid } from "@permitzip/bim-viewer-3d/native-geometry";
 import { UsageError } from "./options";
 import type { MutinyIo, Parsed } from "./cli";
@@ -54,8 +54,27 @@ class Grower {
   private readonly along: Mutable2 = [Infinity, -Infinity];
   private readonly across: Mutable2 = [Infinity, -Infinity];
 
+  /** Set once, before any point: the one plan direction to measure along (a door's or window's host wall), whatever way its pieces face. */
+  private fixed = false;
+
+  get isAlongWall(): boolean {
+    return this.fixed;
+  }
+
+  /** Measure along this plan direction, radians, and ignore the pieces' own. */
+  alongWall(yaw: number): void {
+    this.yaw = ((yaw % Math.PI) + Math.PI) % Math.PI;
+    this.fixed = true;
+    this.angled = !quarterTurn(yaw);
+  }
+
   /** The plan direction of the piece about to be added (its local length). */
-  facing(yaw: number): void {
+  facing(yaw: number | null): void {
+    if (this.fixed) return;
+    if (yaw === null) {
+      this.yaw = null; // A piece without a readable axis must not drop out of a partial projection.
+      return;
+    }
     const y = ((yaw % Math.PI) + Math.PI) % Math.PI;
     if (this.yaw === undefined) this.yaw = y;
     else if (this.yaw !== null) {
@@ -121,7 +140,20 @@ const SAME_WAY = (0.5 * Math.PI) / 180;
 
 const weldKey = (x: number, y: number, z: number) => `${Math.round(x * 1e5)},${Math.round(y * 1e5)},${Math.round(z * 1e5)}`;
 
-/** Every product's own mesh as web-ifc draws it, by GlobalId: millimetres, Z up, no recentring. */
+/** The model plan direction, radians, of the first horizontal axis of a piece's own frame (web-ifc: column-major, Y up); null when none is level. */
+function ownPlanYaw(T: ArrayLike<number>): number | null {
+  for (const k of [0, 4, 8]) {
+    const x = T[k]!, up = T[k + 1]!, z = T[k + 2]!;
+    const flat = Math.hypot(x, z);
+    if (flat > 1e-9 && Math.abs(up) <= flat * 1e-6) return Math.atan2(-z, x);
+  }
+  return null;
+}
+
+/**
+ * Every product's own mesh as web-ifc draws it, by GlobalId: millimetres, Z up, no recentring. Openings are
+ * included, each with its plan frame in its own axes, so the score can compare the hole a door or window fills.
+ */
 export async function measureIfcWithWebIfc(bytes: Uint8Array): Promise<{ readonly measures: Map<string, IfcShapeMeasure>; readonly engine: string }> {
   const WebIFC = (await import("web-ifc")) as typeof import("web-ifc");
   const api = new WebIFC.IfcAPI();
@@ -130,24 +162,31 @@ export async function measureIfcWithWebIfc(bytes: Uint8Array): Promise<{ readonl
   api.SetLogLevel(WebIFC.LogLevel.LOG_LEVEL_OFF);
   const growers = new Map<string, Grower>();
   const guidOf = new Map<number, string>();
+  const framed = new Set<number>();
+  const fillers = new Set<number>([WebIFC.IFCDOOR, WebIFC.IFCDOORSTANDARDCASE, WebIFC.IFCWINDOW, WebIFC.IFCWINDOWSTANDARDCASE]);
   const id = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 48 });
   try {
     const guid = (expressId: number): string => {
       let g = guidOf.get(expressId);
       if (g === undefined) {
-        const v: unknown = api.GetLine(id, expressId)?.GlobalId?.value;
+        const row = api.GetLine(id, expressId) as { type: number; GlobalId?: { value?: unknown } } | undefined;
+        const v = row?.GlobalId?.value;
+        // Keep the source body's own axes too. A plan box mixes width and depth on a diagonal.
+        if (row && fillers.has(row.type)) framed.add(expressId);
         g = typeof v === "string" ? v : "";
         guidOf.set(expressId, g);
       }
       return g;
     };
-    const onMesh = (mesh: import("web-ifc").FlatMesh) => {
+    const onMesh = (mesh: import("web-ifc").FlatMesh, ownFrame = false) => {
       const g = guid(mesh.expressID);
       if (!g) return;
       const grower = growers.get(g) ?? new Grower();
+      const project = ownFrame || framed.has(mesh.expressID);
       for (let k = 0; k < mesh.geometries.size(); k++) {
         const placed = mesh.geometries.get(k);
         const T = placed.flatTransformation;
+        if (project) grower.facing(ownPlanYaw(T));
         const geometry = api.GetGeometry(id, placed.geometryExpressID);
         try {
           const v = api.GetVertexArray(geometry.GetVertexData(), geometry.GetVertexDataSize());
@@ -171,9 +210,12 @@ export async function measureIfcWithWebIfc(bytes: Uint8Array): Promise<{ readonl
       }
       growers.set(g, grower);
     };
-    api.StreamAllMeshes(id, onMesh);
+    // web-ifc passes more arguments (an index, a total): only the mesh is ours to read.
+    api.StreamAllMeshes(id, (m) => onMesh(m));
     // Spaces are not streamed with the rest.
-    api.StreamAllMeshesWithTypes(id, [WebIFC.IFCSPACE], onMesh);
+    api.StreamAllMeshesWithTypes(id, [WebIFC.IFCSPACE], (m) => onMesh(m));
+    // Openings are not streamed with the rest either: the holes doors and windows fill, measured in their own frame.
+    api.StreamAllMeshesWithTypes(id, [WebIFC.IFCOPENINGELEMENT, WebIFC.IFCOPENINGSTANDARDCASE], (m) => onMesh(m, true));
   } finally {
     api.CloseModel(id);
     (api as { Dispose?: () => void }).Dispose?.();
@@ -191,12 +233,30 @@ const quarterTurn = (yaw: number) => {
   return Math.min(deg, 90 - deg) <= 0.5;
 };
 
+/** The plan direction, radians, of the wall a door or window (an opening record) is in; null for anything else. */
+function hostWallYaw(model: ModelState, elementId: string): number | null {
+  const el = model.elements?.[elementId];
+  if (!el || el.kind !== "opening") return null;
+  const host = model.elements[el.hostId];
+  const line = host ? hostLineOf(host, model.elements) : null;
+  if (!line) return null;
+  const dx = line.end.x - line.start.x, dy = line.end.y - line.start.y;
+  return dx === 0 && dy === 0 ? null : Math.atan2(dy, dx);
+}
+
 /** What the 3D view draws for each record, by element id: millimetres, Z up. */
 export function measureNativeSolids(model: ModelState, solids: readonly Solid[] = modelSolids(model)): Map<string, IfcShapeMeasure> {
   const growers = new Map<string, Grower>();
   for (const s of solids) {
-    const grower = growers.get(s.elementId) ?? new Grower();
-    growers.set(s.elementId, grower);
+    let grower = growers.get(s.elementId);
+    if (!grower) {
+      grower = new Grower();
+      // A door's or window's body is drawn in model coordinates, so its pieces' yaw says nothing about where its wall
+      // runs: measure it along its host wall, which may run any way.
+      const wallYaw = hostWallYaw(model, s.elementId);
+      if (wallYaw !== null) grower.alongWall(wallYaw);
+      growers.set(s.elementId, grower);
+    }
     const cy = Math.cos(s.yaw ?? 0), sy = Math.sin(s.yaw ?? 0), cp = Math.cos(s.pitch ?? 0), sp = Math.sin(s.pitch ?? 0);
     // Local scene metres (x along, y up, z across) -> pitch about z, yaw about up -> scene -> model mm.
     const place = (x: number, y: number, z: number): number[] => {
@@ -204,7 +264,7 @@ export function measureNativeSolids(model: ModelState, solids: readonly Solid[] 
       const X = x1 * cy + z * sy + s.center[0], Z = -x1 * sy + z * cy + s.center[2], Y = y1 + s.center[1];
       return [X * 1000, -Z * 1000, Y * 1000];
     };
-    if (!quarterTurn(s.yaw ?? 0)) grower.angled = true;
+    if (!quarterTurn(s.yaw ?? 0) && !grower.isAlongWall) grower.angled = true;
     // Model plan direction of the piece's local X: scene (cos, 0, -sin) -> model (cos, sin).
     grower.facing(s.yaw ?? 0);
     const [a, b, c] = s.size;
@@ -253,11 +313,14 @@ const label = (r: IfcImportScore["objects"][number]) => `${r.entity} ${r.globalI
 export function scoreText(s: IfcImportScore, max = 15): string {
   const c = s.counts;
   const { offMm, volumePct } = s.limits;
+  const trimMm = (s.limits as { readonly trimMm?: number }).trimMm;
   const lines = [
     `${s.file.name}${s.file.digest ? `  ${s.file.digest.slice(0, 19)}…` : ""}  (${s.file.schema || "no schema"})`,
     `  objects in the file           ${c.objects}: ${c.withShape} with a shape${c.drawable === null ? ", shapes not measured" : `, ${c.drawable} drawn by ${s.engine}`}`,
     `  native after landing          ${c.native}: ${c.within} within ${offMm} mm and ${volumePct}%, ${c.notChecked} not checked (open mesh, box within ${offMm} mm), ${c.off} off, ${c.noBody} with no 3D body, ${c.notMeasured} not measured`,
-    `  redrawn as our own type       ${c.redrawn}: ${c.redrawnWithin} within ${offMm} mm (position, width, height; doors and windows along their wall), ${c.redrawnOff} off, ${c.redrawnNotChecked ?? 0} not checked (at an angle, pieces facing different ways), ${c.redrawnNoBody} with no 3D body, ${c.redrawnNotMeasured} not measured`,
+    `  redrawn as our own type       ${c.redrawn}: ${c.redrawnWithin} within ${offMm} mm (position, width, height; doors and windows along their wall, against the size and opening the file states when it states them), ${c.redrawnOff} off, ${c.redrawnNotChecked ?? 0} not checked (at an angle, pieces facing different ways, or a size not compared), ${c.redrawnNoBody} with no 3D body, ${c.redrawnNotMeasured} not measured`,
+    `  size not compared             ${c.redrawnSizeNotCompared ?? 0} doors and windows whose stated size nothing in the file confirms (no opening drawn, and a body that differs from it): not checked, neither within nor off`,
+    `  frame trim or gap in the file ${c.redrawnBodyDiffers ?? 0} doors and windows whose body in the file is more than ${offMm} mm from our hole but within ${trimMm ?? "?"} mm on every side (trim, a fitting gap); that alone doesn't make one off`,
     `  linked                        ${c.linked}`,
     `  never mentioned by the import ${c.notMentioned}`,
   ];
@@ -266,15 +329,33 @@ export function scoreText(s: IfcImportScore, max = 15): string {
     for (const r of s.linkedReasons.slice(0, max)) lines.push(`    ${String(r.count).padStart(5)}  ${r.reason.slice(0, 140)}`);
     if (s.linkedReasons.length > max) lines.push(`    … ${plural(s.linkedReasons.length - max, "more reason")} (see --json)`);
   }
+  const from = (v: number | null | undefined, what: string) => (v === null || v === undefined ? `no stated ${what}` : v === 0 ? `matches the stated ${what}` : `${v} mm from the stated ${what}`);
+  const stated = (r: IfcImportScore["objects"][number]) => `${from(r.statedWidthMm, "width")}, ${from(r.statedHeightMm, "height")}`
+    + `${r.openingOffMm === undefined ? "; no opening drawn" : `; our hole against the file's opening: ${r.openingOffMm} mm apart, width ${r.openingWidthMm === null || r.openingWidthMm === undefined ? "not compared" : `${r.openingWidthMm} mm`} and height ${r.openingHeightMm} mm different`}`
+    + `${r.ownBodyOffMm ? `; our body ${r.ownBodyOffMm} mm from our hole` : ""}${r.bodyBeyondTrim ? "; the file's body is too far from the hole to be trim" : ""}`;
+  const body = (r: IfcImportScore["objects"][number]) => `position ${r.offMm} mm, width ${r.widthMm ?? "not compared"}${r.widthMm === null ? "" : " mm"}, height ${r.heightMm} mm`;
   const off = s.objects.filter((r) => r.fit === "off").sort((a, b) => Math.max(b.offMm ?? 0, b.widthMm ?? 0, b.heightMm ?? 0) - Math.max(a.offMm ?? 0, a.widthMm ?? 0, a.heightMm ?? 0));
   if (off.length > 0) {
     lines.push("  off by more than the limits, worst first:");
     for (const r of off.slice(0, max)) {
       const depth = r.depthMm === undefined ? "" : `, depth in the wall ${r.depthMm ?? "not compared"}${r.depthMm === null ? "" : " mm"}`;
-      const how = r.outcome === "redrawn" ? `position ${r.offMm} mm${depth}, width ${r.widthMm ?? "not compared"}${r.widthMm === null ? "" : " mm"}, height ${r.heightMm} mm` : `${r.offMm} mm${r.volumePct === null || r.volumePct === undefined ? "" : `, volume ${r.volumePct}%`}`;
+      const how = r.judgedBy === "stated" ? `${stated(r)}; body: ${body(r)}${depth}` : r.outcome === "redrawn" ? `position ${r.offMm} mm${depth}, width ${r.widthMm ?? "not compared"}${r.widthMm === null ? "" : " mm"}, height ${r.heightMm} mm` : `${r.offMm} mm${r.volumePct === null || r.volumePct === undefined ? "" : `, volume ${r.volumePct}%`}`;
       lines.push(`    ${label(r)} -> ${r.elementId}: ${how}`);
     }
     if (off.length > max) lines.push(`    … ${off.length - max} more (see --json)`);
+  }
+  const differs = s.objects.filter((r) => r.bodyDiffers === true);
+  if (differs.length > 0) {
+    lines.push("  frame trim or gap in the file (alone not off), largest first:");
+    const worst = (r: IfcImportScore["objects"][number]) => Math.max(r.offMm ?? 0, r.widthMm ?? 0, r.heightMm ?? 0);
+    for (const r of [...differs].sort((a, b) => worst(b) - worst(a)).slice(0, max)) lines.push(`    ${label(r)} -> ${r.elementId}: body ${body(r)}; ${stated(r)}`);
+    if (differs.length > max) lines.push(`    … ${differs.length - max} more (see --json)`);
+  }
+  const unseen = s.objects.filter((r) => r.sizeNotCompared === true);
+  if (unseen.length > 0) {
+    lines.push("  size not compared (stated, nothing in the file to check it against):");
+    for (const r of unseen.slice(0, max)) lines.push(`    ${label(r)} -> ${r.elementId}: body ${body(r)}; ${stated(r)}`);
+    if (unseen.length > max) lines.push(`    … ${unseen.length - max} more (see --json)`);
   }
   const missing = s.objects.filter((r) => r.outcome === "not_mentioned");
   if (missing.length > 0) {

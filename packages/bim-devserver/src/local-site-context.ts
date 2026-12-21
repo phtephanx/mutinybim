@@ -7,8 +7,11 @@
  * proxies live OSM Overpass building footprints, Open-Elevation DEM grids, and
  * aerial imagery tiles when `liveEnabled === true` (or
  * `process.env.BIM_LIVE_SITE_CONTEXT === "1"`), always guarded by a 6-second
- * `AbortController` timeout with clean fallback to the synthetic bundle.
+ * `AbortController` timeout. An incomplete live DEM is never filled with synthetic terrain.
  */
+import { copernicusGlo30 } from "./copernicus-dem";
+import { openElevation, type DemSource } from "./dem-source";
+export type { DemSource } from "./dem-source";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   generateSyntheticSiteContextBundle,
@@ -28,6 +31,8 @@ export interface LocalSiteContextHandlerOptions {
   readonly liveEnabled?: boolean;
   /** Optional custom `fetch` implementation for tests or proxy injection. */
   readonly fetchImpl?: typeof fetch;
+  /** Trusted server configuration only. The request cannot supply a URL. */
+  readonly demSource?: DemSource;
 }
 
 interface ParsedSiteContextRequest {
@@ -42,10 +47,8 @@ const MAX_BODY_BYTES = 64 * 1024;
 const LIVE_FETCH_TIMEOUT_MS = 6_000;
 const DEFAULT_RADIUS_M = 120;
 const MAX_RADIUS_M = 25_000;
-const LIVE_DEM_GRID_DIM = 7;
 const EARTH_CIRCUMFERENCE_M = 40_075_016.686;
 const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
-const OPEN_ELEVATION_URL = "https://api.open-elevation.com/api/v1/lookup";
 const VALID_LAYERS: ReadonlySet<string> = new Set<SiteContextLayer>([
   "buildings",
   "terrain",
@@ -404,16 +407,19 @@ function validateRequestPayload(raw: unknown):
   };
 }
 
-async function fetchWithTimeout(
-  fetchImpl: typeof fetch,
-  input: string,
-  init: RequestInit,
-  timeoutMs = LIVE_FETCH_TIMEOUT_MS,
-): Promise<Response> {
+// The deadline covers headers, response bodies and all batches together.
+// Race even an injected provider that fails to honour its abort signal.
+async function withinDeadline<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>(resolve => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, LIVE_FETCH_TIMEOUT_MS);
+  });
   try {
-    return await fetchImpl(input, { ...init, signal: controller.signal });
+    return await Promise.race([expired, read(controller.signal)]);
   } finally {
     clearTimeout(timer);
   }
@@ -421,6 +427,7 @@ async function fetchWithTimeout(
 
 async function fetchLiveOverpassBuildings(
   fetchImpl: typeof fetch,
+  signal: AbortSignal,
   origin: SiteGeoOrigin,
   radiusM: number,
 ): Promise<{ type: "FeatureCollection"; features: unknown[] } | null> {
@@ -431,7 +438,8 @@ async function fetchLiveOverpassBuildings(
       `(way["building"](${bbox.south},${bbox.west},${bbox.north},${bbox.east});` +
       `relation["building"](${bbox.south},${bbox.west},${bbox.north},${bbox.east}););` +
       `out body;>;out skel qt;`;
-    const response = await fetchWithTimeout(fetchImpl, OVERPASS_URL, {
+    const response = await fetchImpl(OVERPASS_URL, {
+      signal,
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded; charset=utf-8",
@@ -448,62 +456,62 @@ async function fetchLiveOverpassBuildings(
   }
 }
 
-async function fetchLiveOpenElevationDem(
-  fetchImpl: typeof fetch,
-  origin: SiteGeoOrigin,
-  radiusM: number,
-): Promise<DemElevationGrid | null> {
-  try {
-    const boundsWgs84 = siteBoundingBoxWgs84(origin, radiusM);
-    const cols = LIVE_DEM_GRID_DIM;
-    const rows = LIVE_DEM_GRID_DIM;
-    const locations: { latitude: number; longitude: number }[] = [];
+type Coverage = NonNullable<SiteContextProviderBundle["demCoverage"]>;
 
-    for (let r = 0; r < rows; r++) {
-      const vr = r / (rows - 1);
-      const latitude = boundsWgs84.north - vr * (boundsWgs84.north - boundsWgs84.south);
-      for (let c = 0; c < cols; c++) {
-        const vc = c / (cols - 1);
-        const longitude = boundsWgs84.west + vc * (boundsWgs84.east - boundsWgs84.west);
-        locations.push({ latitude, longitude });
-      }
+export async function fetchSiteDem(
+  fetchImpl: typeof fetch, origin: SiteGeoOrigin, radiusM: number, source: DemSource = openElevation,
+): Promise<{ demCoverage: Coverage; demGrid?: DemElevationGrid }> {
+  const radius = Math.max(10, Math.min(MAX_RADIUS_M, radiusM));
+  // Limit even an injected provider to the native bounded TIN path.
+  const dimension = Math.min(61, source.maxDimension, Math.max(7, 2 * Math.ceil(radius / source.resolutionM) + 1));
+  if (!Number.isInteger(dimension) || dimension < 7 || dimension % 2 === 0 ||
+      !Number.isInteger(source.batchSize) || source.batchSize < 1 ||
+      !Number.isFinite(source.resolutionM) || source.resolutionM <= 0) throw Error("Invalid DEM configuration");
+  const requested = dimension * dimension;
+  const spacingM = 2 * radius / (dimension - 1);
+  const boundsWgs84 = siteBoundingBoxWgs84(origin, radius);
+  const { north, south, east, west } = boundsWgs84;
+  const elevationsM = new Array<number>(requested);
+  let received = 0, attempted = 0, batches = 0;
+  const finished = await withinDeadline(async signal => {
+    if (north <= south || Math.abs(origin.latitudeDeg - (north + south) / 2) > 1e-9 || west < -180 || east > 180) return "outside";
+    for (let start = 0; start < requested; start += source.batchSize) {
+      if (signal.aborted) break;
+      const locations = Array.from({ length: Math.min(source.batchSize, requested - start) }, (_, offset) => {
+        const index = start + offset;
+        return {
+          latitude: north - Math.floor(index / dimension) / (dimension - 1) * (north - south),
+          longitude: west + index % dimension / (dimension - 1) * (east - west),
+        };
+      });
+      attempted += locations.length;
+      batches++;
+      try {
+        const stop = await source.read({ locations, fetchImpl, signal, accept(index, elevation) {
+          if (signal.aborted || !Number.isInteger(index) || index < 0 || index >= locations.length ||
+              !Number.isFinite(elevation) || elevationsM[start + index] !== undefined) return;
+          elevationsM[start + index] = elevation;
+          received++;
+        } });
+        if (stop) return stop;
+      } catch { /* Keep valid samples for reporting only. */ }
     }
-
-    const response = await fetchWithTimeout(fetchImpl, OPEN_ELEVATION_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json",
-      },
-      body: JSON.stringify({ locations }),
-    });
-    if (!response.ok) return null;
-    const raw: unknown = await response.json();
-    if (!isRecord(raw) || !Array.isArray(raw.results) || raw.results.length !== cols * rows) {
-      return null;
-    }
-
-    const elevationsM: number[] = [];
-    for (const item of raw.results) {
-      if (!isRecord(item) || typeof item.elevation !== "number" || !Number.isFinite(item.elevation)) {
-        return null;
-      }
-      elevationsM.push(item.elevation);
-    }
-
-    return {
-      cols,
-      rows,
-      boundsWgs84,
-      elevationsM,
-    };
-  } catch {
-    return null;
-  }
+    return "done";
+  });
+  const status = finished === null ? "timeout" : finished === "quota" || finished === "denied" ? finished
+    : received === requested ? "complete" : received ? "partial" : "unavailable";
+  const demCoverage: Coverage = { dimension, spacingM, requested, attempted, received, batches, status };
+  if (status !== "complete") return { demCoverage };
+  return { demCoverage, demGrid: {
+    cols: dimension, rows: dimension, boundsWgs84, elevationsM,
+    demSource: { kind: "live", provider: source.provider, resolutionM: source.resolutionM, spacingM,
+      surface: source.surface, notice: source.notice },
+  } };
 }
 
 async function fetchLiveTileImagery(
   fetchImpl: typeof fetch,
+  signal: AbortSignal,
   origin: SiteGeoOrigin,
   radiusM: number,
 ): Promise<SiteContextImageryPayload | null> {
@@ -515,7 +523,8 @@ async function fetchLiveTileImagery(
     const boundsWgs84 = webMercatorTileBoundsWgs84(tile.z, tile.x, tile.y);
     const tileUrl = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${tile.z}/${tile.y}/${tile.x}`;
 
-    const response = await fetchWithTimeout(fetchImpl, tileUrl, {
+    const response = await fetchImpl(tileUrl, {
+      signal,
       method: "GET",
       headers: { accept: "image/png,image/jpeg,image/webp,*/*" },
     });
@@ -542,6 +551,7 @@ export function createLocalSiteContextHandler(opts?: LocalSiteContextHandlerOpti
   const liveEnabled =
     opts?.liveEnabled !== undefined ? opts.liveEnabled : process.env.BIM_LIVE_SITE_CONTEXT === "1";
   const fetchImpl = opts?.fetchImpl ?? globalThis.fetch;
+  const source = opts?.demSource ?? (process.env.BIM_DEM_SOURCE === "copernicus-glo30" ? copernicusGlo30() : openElevation);
 
   return async function handleLocalSiteContext(
     req: IncomingMessage,
@@ -577,7 +587,7 @@ export function createLocalSiteContextHandler(opts?: LocalSiteContextHandlerOpti
     const { origin, radiusM, includeBuildings, includeTerrain, includeImagery } = validated.value;
     const synthetic = generateSyntheticSiteContextBundle(origin, radiusM, {
       includeBuildings,
-      includeTerrain,
+      includeTerrain: includeTerrain && !liveEnabled,
       includeImagery,
     });
 
@@ -587,9 +597,9 @@ export function createLocalSiteContextHandler(opts?: LocalSiteContextHandlerOpti
     }
 
     const [liveBuildings, liveDem, liveImagery] = await Promise.all([
-      includeBuildings ? fetchLiveOverpassBuildings(fetchImpl, origin, radiusM) : Promise.resolve(null),
-      includeTerrain ? fetchLiveOpenElevationDem(fetchImpl, origin, radiusM) : Promise.resolve(null),
-      includeImagery ? fetchLiveTileImagery(fetchImpl, origin, radiusM) : Promise.resolve(null),
+      includeBuildings ? withinDeadline(signal => fetchLiveOverpassBuildings(fetchImpl, signal, origin, radiusM)) : Promise.resolve(null),
+      includeTerrain ? fetchSiteDem(fetchImpl, origin, radiusM, source) : Promise.resolve(null),
+      includeImagery ? withinDeadline(signal => fetchLiveTileImagery(fetchImpl, signal, origin, radiusM)) : Promise.resolve(null),
     ]);
 
     const liveSources: string[] = [];
@@ -599,26 +609,31 @@ export function createLocalSiteContextHandler(opts?: LocalSiteContextHandlerOpti
       attributions.push("Buildings © OpenStreetMap contributors (Overpass API)");
     }
     if (liveDem) {
-      liveSources.push("open-elevation");
-      attributions.push("Elevation via Open-Elevation DEM");
+      const { received, requested, spacingM, status } = liveDem.demCoverage;
+      if (liveDem.demGrid) liveSources.push(source.id);
+      attributions.push(`Existing ground (approx.): ${source.provider}, ≈${source.resolutionM} m ${source.surface}, sampled every ${spacingM.toFixed(1)} m. ` +
+        "Indicative only — not a survey; verify levels on site. " +
+        (source.surface === "DSM" ? "Includes buildings/vegetation. " : "") +
+        `${received}/${requested} valid (${status}). ` +
+        (status === "quota" ? "HTTP 429. Coordinate allowance or rate limit reached. " : "") +
+        (liveDem.demGrid ? "" : "Terrain withheld. ") + source.notice);
     }
     if (liveImagery) {
       liveSources.push("esri-world-imagery");
       attributions.push("Imagery © Esri World Imagery");
     }
 
-    if (liveSources.length === 0) {
+    if (liveSources.length === 0 && !liveDem) {
       sendJson(res, 200, synthetic);
       return true;
     }
 
     const buildingsGeoJson = includeBuildings ? (liveBuildings ?? synthetic.buildingsGeoJson) : undefined;
-    const demGrid = includeTerrain ? (liveDem ?? synthetic.demGrid) : undefined;
+    const demGrid = liveDem?.demGrid;
     const imagery = includeImagery ? (liveImagery ?? synthetic.imagery) : undefined;
 
     const usedSyntheticFallback =
       (includeBuildings && !liveBuildings) ||
-      (includeTerrain && !liveDem) ||
       (includeImagery && !liveImagery);
     if (usedSyntheticFallback) {
       attributions.push("Partial synthetic fallback for unavailable layers");
@@ -628,8 +643,9 @@ export function createLocalSiteContextHandler(opts?: LocalSiteContextHandlerOpti
       ...(buildingsGeoJson !== undefined ? { buildingsGeoJson } : {}),
       ...(demGrid !== undefined ? { demGrid } : {}),
       ...(imagery !== undefined ? { imagery } : {}),
-      previewOnly: usedSyntheticFallback,
-      provider: usedSyntheticFallback ? `${liveSources.join("+")}+local-synthetic` : liveSources.join("+"),
+      ...(liveDem ? { demCoverage: liveDem.demCoverage } : {}),
+      previewOnly: usedSyntheticFallback || (includeTerrain && !demGrid),
+      provider: [...liveSources, ...(usedSyntheticFallback ? ["local-synthetic"] : [])].join("+") || source.id,
       attribution: attributions.join("; "),
     };
 

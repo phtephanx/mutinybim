@@ -110,3 +110,35 @@ it("adds native evidence to the established HTTP solver without changing its wri
   const annual = await solver.solve({ model, epwText: "synthetic weather" });
   expect(annual.nativeDesignDayReceipt).toBeUndefined();
 });
+
+it("applies the requested ACH to the actual worker document, fingerprint and receipt without changing ventilation", async () => {
+  const documents: Record<string, unknown>[] = [];
+  const fetched: typeof fetch = async (_url, init) => {
+    const { epJson } = JSON.parse(String(init?.body));
+    documents.push(epJson);
+    const inputDigest = "sha256:" + createHash("sha256").update(JSON.stringify(epJson, null, 2) + "\n").digest("hex");
+    return { ok: true, json: async () => ({ status: "succeeded", engine: "energyplus_native", ...output({ inputDigest }) }) } as Response;
+  };
+  const solver = new HttpThermalSolver({ endpoint: "http://localhost:8090", fetchFn: fetched });
+  const baseline = await solver.solve({ model });
+  const sealed = await solver.solve({ model, infiltrationAch: 0 });
+  const trial = await solver.solve({ model, infiltrationAch: 0.62 });
+  const infiltration = "ZoneInfiltration:DesignFlowRate";
+  expect(documents[0]![infiltration]).toBeDefined();
+  expect(documents[1]![infiltration]).toBeUndefined();
+  expect(documents[1]!["DesignSpecification:OutdoorAir"]).toEqual(documents[0]!["DesignSpecification:OutdoorAir"]);
+  const rates = Object.values(documents[2]![infiltration] as Record<string, { air_changes_per_hour: number }>);
+  expect(rates.length).toBeGreaterThan(0);
+  expect(rates.every((row) => row.air_changes_per_hour === 0.62)).toBe(true);
+  expect(new Set([baseline, sealed, trial].map((r) => r.inputFingerprint)).size).toBe(3);
+  const compiled = compileModelToEpJson(model, { infiltrationAch: 0 });
+  expect(compiled.epJson).toEqual(documents[1]!);
+  expect(sealed.nativeDesignDayReceipt?.state).toBe("read_back");
+  const testBasis = thermalDesignDayBasis(model, compiled);
+  expect(testBasis.zones.every((z) => z.infiltration.value === 0 && z.sources.infiltration === "run_override")).toBe(true);
+  expect(thermalDesignDayBasis(model)).toEqual(basis);
+});
+
+it.each([-1, 51, NaN, Infinity])("rejects invalid ACH %p before compiling", (infiltrationAch) => {
+  expect(() => compileModelToEpJson(model, { infiltrationAch })).toThrow(/infiltrationAch/);
+});

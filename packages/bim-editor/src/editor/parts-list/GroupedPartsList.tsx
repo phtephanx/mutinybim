@@ -9,7 +9,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../../ui/item'
 import type { CatalogEntry } from '../model-session'
 import { useWindowedRows, windowBoxStyle, windowSlice } from '../use-windowed-rows'
-import { flattenPartGroups, groupParts, preferredEntries, type PartsListRow } from './group-parts'
+import { flattenPartGroups, groupPreferredParts, type PartsListRow } from './group-parts'
 import { PartPreview } from './PartPreview'
 import { partEditBlockedReason } from './part-edit'
 
@@ -33,7 +33,7 @@ const ROW_PX = 52
  * why it can't.
  */
 export function GroupedPartsList({ entries, filter, onClearFilter, selectedTypeId, onSelectType, onEditPart }: GroupedPartsListProps) {
-  const groups = useMemo(() => groupParts(preferredEntries(entries), filter), [entries, filter])
+  const groups = useMemo(() => groupPreferredParts(entries, filter), [entries, filter])
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [collapsedFor, setCollapsedFor] = useState(filter)
   // A new filter opens every group again, so a match is never hidden in a closed one.
@@ -114,7 +114,7 @@ export function GroupedPartsList({ entries, filter, onClearFilter, selectedTypeI
                   canEdit={onEditPart !== undefined}
                 />
               ) : (
-                <GroupHeader row={row} onToggle={() => toggle(row.key)} />
+                <div role="listitem"><GroupHeader row={row} onToggle={() => toggle(row.key)} /></div>
               )}
             </div>
           ))}
@@ -160,10 +160,10 @@ function TypeRow({ entry, selected, onSelect, onOpenEditor, canEdit }: { entry: 
           onClick={onSelect}
           onDoubleClick={onOpenEditor}
           aria-pressed={selected}
-          title="Click to place. Double-click to open in the part editor."
+          title={canEdit ? why ?? 'Click to place. Double-click to open in the part editor.' : 'Select this part.'}
           data-testid={`part-type-${entry.typeId}`}
         >
-          <PartPreview definition={entry.definition} className="h-11 w-14 shrink-0" />
+          <PartPreview definition={entry.definition} className="h-11 w-14 shrink-0 @max-[196px]/parts:hidden" />
           <ItemContent className="min-w-0 break-words">
             <ItemTitle className="text-xs">{entry.definition.typeName}</ItemTitle>
             {origin && <ItemDescription className="text-xs">{origin}</ItemDescription>}

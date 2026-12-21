@@ -57,8 +57,10 @@ export function useRenderExportController(
   viewer: ModelViewer3D | null,
   model: ModelState | null,
   openViewName: string | undefined,
+  saveRender?: (file: File, signal: AbortSignal) => Promise<void>,
 ): Pick<
   RenderExportDialogProps,
+  | 'canSaveRender'
   | 'savedViews'
   | 'cameraPaths'
   | 'defaultFilename'
@@ -243,7 +245,8 @@ export function useRenderExportController(
             setStillProgress({ sample: p.sample, totalSamples: p.totalSamples, phase: p.phase })
           },
         })
-        triggerBlobDownload(result.blob, result.filename)
+        if (request.saveToModel && saveRender) await saveRender(new File([result.blob], result.filename, { type: result.blob.type }), ctrl.signal)
+        else triggerBlobDownload(result.blob, result.filename)
         const sec = (result.durationMs / 1000).toFixed(1)
         setStillStatus(`Saved ${result.filename} (${result.width}×${result.height}, ${result.samples} spp in ${sec}s).`)
         toast.success(`Rendered still: ${result.filename}`)
@@ -260,7 +263,7 @@ export function useRenderExportController(
         setStillProgress(null)
       }
     },
-    [viewer],
+    [viewer, saveRender],
   )
 
   const onBuildPathFromViews = useCallback((): CameraPath | undefined => {
@@ -372,22 +375,31 @@ export function useRenderExportController(
             timeSec: p.timeSec,
           })
         }
+        // PNG frames: keep the first frame to download and count the rest as they render.
+        // Holding every frame of a long flythrough runs the tab out of memory.
+        const pngFrames: { first: string | null; count: number } = { first: null, count: 0 }
+        const onFrame = (frame: { readonly dataUrl: string }) => {
+          pngFrames.count += 1
+          pngFrames.first ??= frame.dataUrl
+        }
         const storyboard = flythroughFor(request.path)
         const storyboardResult = storyboard
           ? await viewer.recordFlythroughStoryboard(storyboard, {
               mode: request.mode,
               signal: ctrl.signal,
               onProgress,
+              onFrame,
               ...(typeof window !== 'undefined' ? { soundtrackBaseUrl: window.location.origin } : {}),
             })
           : null
-        const result = storyboardResult ?? (await viewer.recordFlythrough(request.path, { mode: request.mode, signal: ctrl.signal, onProgress }))
+        const result = storyboardResult ?? (await viewer.recordFlythrough(request.path, { mode: request.mode, signal: ctrl.signal, onProgress, onFrame }))
         const soundtrackProblem: string | undefined = storyboardResult?.soundtrackProblem
         if (soundtrackProblem) toast.warning(soundtrackProblem)
         const slug = request.path.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'flythrough'
         if (result.mode === 'video' && result.blob) {
           const filename = `${slug}.webm`
-          triggerBlobDownload(result.blob, filename)
+          if (request.saveToModel && saveRender) await saveRender(new File([result.blob], filename, { type: result.blob.type }), ctrl.signal)
+          else triggerBlobDownload(result.blob, filename)
           const extras = [
             result.overlayBurnedIn ? 'captions burned in' : null,
             (result.audioTrackCount ?? 0) > 0 ? 'with soundtrack' : null,
@@ -396,11 +408,10 @@ export function useRenderExportController(
             `Exported ${filename} (${result.frameCount} frames rendered, target ${result.fps} fps${extras.length ? `, ${extras.join(', ')}` : ''}).${soundtrackProblem ? ` ${soundtrackProblem}` : ''}`,
           )
           toast.success(`Exported flythrough: ${filename}`)
-        } else if (result.frames && result.frames.length > 0) {
-          const first = result.frames[0]!
-          triggerDataUrlDownload(first.dataUrl, `${slug}-frame-0001.png`)
-          setFlythroughStatus(`Rendered ${result.frames.length} PNG frames (downloaded keyframe 0001).`)
-          toast.success(`Rendered ${result.frames.length} flythrough frames`)
+        } else if (pngFrames.first) {
+          triggerDataUrlDownload(pngFrames.first, `${slug}-frame-0001.png`)
+          setFlythroughStatus(`Rendered ${pngFrames.count} PNG frames (downloaded keyframe 0001).`)
+          toast.success(`Rendered ${pngFrames.count} flythrough frames`)
         }
       } catch (err) {
         if (ctrl.signal.aborted) {
@@ -415,10 +426,11 @@ export function useRenderExportController(
         setFlythroughProgress(null)
       }
     },
-    [flythroughFor, onStopPreviewFlythrough, viewer],
+    [flythroughFor, onStopPreviewFlythrough, viewer, saveRender],
   )
 
   return {
+    canSaveRender: !!saveRender,
     savedViews,
     cameraPaths,
     defaultFilename: openViewName || 'mutinybim-render',

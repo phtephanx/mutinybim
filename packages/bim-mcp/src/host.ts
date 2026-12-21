@@ -1,9 +1,10 @@
 import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
-import type { ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
+import type { ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
 import type { ApprovalGate } from "./approvals";
 import type { BranchActions } from "./branches";
+import type { ApplyLedger } from "./scripts/apply-ledger";
 import type { ScriptPreviewStore } from "./scripts/previews";
 
 /**
@@ -62,8 +63,16 @@ export type ScriptImageRenderer = (
   context?: ScriptRenderContext,
 ) => Promise<readonly ScriptRenderedImage[]>;
 
+/** Server-only guard on an exact open copy and its current Main registration. Never supplied by a script. */
+export interface PinnedSheetAccess {
+  readonly modelId: string;
+  readonly revisions: readonly string[];
+  readonly verify: () => Promise<boolean>;
+}
+
 /** What `bim_run_script` hands an image renderer besides the model. */
 export interface ScriptRenderContext {
+  readonly pinnedSheet?: PinnedSheetAccess;
   readonly linkedSources?: readonly LinkedSurfaceSource[];
 }
 
@@ -79,6 +88,8 @@ export interface ScriptExportedFile {
   readonly scope: ScriptExportRequest["scope"];
   /** Authenticated download URL when stored by a hosted app (e.g. `https://app.mutinybim.com/files/f-...`). */
   readonly downloadUrl?: string;
+  /** How a client fetches `downloadUrl` without a browser, in words (e.g. the tool server's bearer header). */
+  readonly downloadAuth?: string;
   /** Local filesystem path when written by a local MCP host. */
   readonly filePath?: string;
   /** Optional format metadata (triangleCount, meshCount, vertexCount, format, unit, warnings, etc.). */
@@ -91,7 +102,7 @@ export type ScriptFileExporter = (
   args: { project_id: string; model_id?: string },
   model: ModelState,
   requests: readonly ScriptExportRequest[],
-  context?: { readonly approvedWrite: boolean },
+  context?: { readonly approvedWrite: boolean; readonly pinnedSheet?: PinnedSheetAccess },
 ) => Promise<readonly ScriptExportedFile[]>;
 
 /** A command built against the model the edit will land on, or the refusal in words. */
@@ -99,6 +110,9 @@ export type BuiltCommand =
   | { readonly ok: true; readonly command: Command }
   /** `code` / `elementIds`: the kernel rule the refusal comes from, when there is one. */
   | { readonly ok: false; readonly message: string; readonly code?: string; readonly elementIds?: readonly string[] };
+
+/** A single-file host can reopen its saved file independently of the editing session. */
+export type SavedFileReader = () => Promise<ModelState>;
 
 // db-shape: MCP tool arguments (which model to open), not a database row
 export type ModelArgs = {
@@ -132,7 +146,7 @@ export interface ModelAccess {
     editArgs: unknown,
     build: (model: ModelState, key: string) => BuiltCommand,
     /** Optional follow-up only after the authority confirms the save. */
-    afterSave?: (saved: Extract<AgentEditResult, { status: "saved" }>) => Promise<Record<string, unknown>>,
+    afterSave?: (saved: Extract<AgentEditResult, { status: "saved" }>, readFile?: SavedFileReader) => Promise<Record<string, unknown>>,
   ): Promise<ToolResult>;
 }
 
@@ -147,6 +161,7 @@ export type ScriptRunnerAvailability = { readonly ok: true } | { readonly ok: fa
 
 /** Runs scripts somewhere other than this process; whatever calls it only orchestrates. */
 export interface ScriptRunnerHost {
+  discover?(request: DiscoveryRequest): Promise<ScriptRunResult>;
   run(request: ScriptRunRequest, scope: ScriptRunScope): Promise<ScriptRunResult>;
   availability(): Promise<ScriptRunnerAvailability>;
 }
@@ -277,13 +292,50 @@ export interface ScriptToolHost {
   readonly branches?: BranchActions;
   /** A read-only host can still list and select branches but must not send lifecycle writes through a read session. */
   readonly branchWriteRefusal?: string;
+  /** Scoped to the authenticated host grant. No review decision or merge command. */
+  readonly pullRequests?: {
+    read(modelId: string, selection: true | string): Promise<readonly ScriptPullRequest[]>;
+    comment(modelId: string, action: ScriptPullComment): Promise<{ id: string; version: number }>;
+  };
+  /** A host whose review queue requires a person can direct them there before preview or approval. */
+  readonly branchProposalRefusal?: (branchName: string, parentName: string | undefined) => string;
   /**
+   * The third argument is the resolved model or copy. A hosted provider must fail closed without it.
    * Optional host-side provider of linked IFC/architectural surface sources for
    * `ctx.model.linkedWalls`, `linkedOpenings`, `linkedSpaces`, `linkedElements`,
    * `snapToLinkedWall`, and `building.surfacesAt`.
    */
-  linkedSurfaces?(extra: unknown, projectId: string): Promise<{ readonly sources: readonly LinkedSurfaceSource[]; readonly note: string | null }>;
+  linkedSurfaces?(extra: unknown, projectId: string, modelId?: string, points?: readonly { xMm: number; yMm: number }[], linkedRevisions?: readonly string[]): Promise<{
+    /**
+     * Revalidate both access and the registration that was read after the untrusted runner exits, and
+     * again before an approved edit saves. Never enters the slice. A host returns it for a working copy
+     * that reads its first copy's (Main's) linked models: pinned by `linkedRevisions`, or as registered now.
+     * The preview is then bound to the sources' revisions.
+     */
+    readonly verify?: () => Promise<boolean>;
+    /** The registration as it stands, only for a caller the host admitted whose `linkedRevisions` no longer match it. */
+    readonly currentRevisions?: readonly string[];
+    readonly sources: readonly LinkedSurfaceSource[]; readonly note: string | null; readonly samples?: readonly LinkedPointSample[];
+  }>;
   now?(): Date;
+  /**
+   * How long `bim_apply_output` works before it answers `pending` (default
+   * `APPLY_ANSWER_MS`, under the 60 s an MCP client waits for a tool call).
+   * The apply carries on; the same call again reads its result.
+   */
+  readonly applyAnswerMs?: number;
+  /** Optional host-owned pending applies across transport reconnects. Bind the
+   * scope to the authenticated grant. The ledger owns timing and settlement.
+   * This does not share conversation history, approvals or branch checkouts. */
+  readonly applyResume?: { readonly ledger: ApplyLedger; readonly scopeId: string };
+  /** Recheck a live connection grant after reading the model, before revealing an approval or cached result. */
+  canReadApplyResult?(extra: unknown): Promise<boolean>;
+  /**
+   * An apply that answered `pending` ended later (saved, refused, not
+   * approved): its result, with the extra of the call that started it, so a
+   * host settles what it tracks for that call (an approval page's outcome).
+   */
+  applyEnded?(extra: unknown, result: ToolResult): void | Promise<void>;
 }
 
 /** A host's requirements graph (code studies and the like), bound while a read asks "why is this here?". */
@@ -308,11 +360,12 @@ export interface ReadExtensions {
    */
   includePrivateNotes?(extra: unknown, projectId: string, modelId: string): boolean | Promise<boolean>;
   /**
+   * The third argument is the resolved model or copy. A hosted provider must fail closed without it.
    * Optional host-side provider of linked IFC/architectural surface sources for
    * `bim_model_summary`'s `linked_models` block when `ReadToolHost` is wired
    * standalone without `ScriptToolHost`.
    */
-  linkedSurfaces?(extra: unknown, projectId: string): Promise<{ readonly sources: readonly LinkedSurfaceSource[]; readonly note: string | null }>;
+  linkedSurfaces?: ScriptToolHost["linkedSurfaces"];
 }
 
 /** What the read tools need from a host. */
@@ -320,7 +373,7 @@ export interface ReadToolHost {
   readonly withArea: ModelAccess["withArea"];
   readonly reads?: ReadExtensions;
   /** Optional host-side provider of linked IFC/architectural surface sources (identical to `ScriptToolHost.linkedSurfaces`). */
-  linkedSurfaces?(extra: unknown, projectId: string): Promise<{ readonly sources: readonly LinkedSurfaceSource[]; readonly note: string | null }>;
+  linkedSurfaces?: ScriptToolHost["linkedSurfaces"];
 }
 
 /** Everything the core pack needs: one object a host builds once. */

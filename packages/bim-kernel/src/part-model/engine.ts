@@ -1,11 +1,13 @@
-import type { ConvexPieces, Vec3Tuple, Mat4Tuple, SolidProgram, TriangleMesh } from "@permitzip/bim-geometry";
+import type { ConvexPieces, Vec3Tuple, Mat4Tuple, SolidProgram, SolidStep, TriangleMesh } from "@permitzip/bim-geometry";
 import { canonicalJson } from "../canonical";
 import { modelShapeParams, paramValue, resolveDim, type PartTypeDefinition } from "../parts";
 import type { ParamValue } from "../types";
+import { effectiveImportedBody } from "./bodies";
+import { meshFileBodyOf } from "./mesh-file";
 import { bodiesMeshKey, modelMeshKey, partMeshProvider as provider, registerPartMeshProvider, type PartMeshProvider } from "./mesh-provider";
-import { areaHolesProblem } from "../placement/area-holes";
-import { areaConvexPieces } from "../placement/area-pieces";
-import { inFrame, resolvePartModel, type ResolvedBody } from "./resolve";
+import { areaRingsProblem } from "../placement/area-holes";
+import { areaConvexPieces, isConvexRing, signedPolygonArea } from "../placement/area-pieces";
+import { featureMaterials, inFrame, resolvePartModel, type ResolvedBody } from "./resolve";
 import { apply } from "./resolve-2";
 import type { DetailLevel } from "./schema";
 import { GROUND_BODY, isPartModel3, type AnyPartModel, type PartModel3 } from "./schema-3";
@@ -49,11 +51,32 @@ export function setPartMeshProvider(next: PartMeshProvider | null): void {
   registerPartMeshProvider(next);
   posedMeshes.clear();
   posedPieces.clear();
-  hollowPieces.clear();
+  clashPieces.clear();
 }
 
 export function partGeometryReady(): boolean {
   return provider !== null;
+}
+
+/**
+ * Whether a modeled part can be drawn here now: the geometry engine is loaded, or its whole shape is one mesh file
+ * (`mesh-file.ts`), whose triangles are drawn as they are, without the engine. A mesh file not loaded still says so
+ * when drawn (`PartModelError`); it is never drawn as its box.
+ */
+export function partModelReady(def: PartTypeDefinition): boolean {
+  return def.model !== undefined && (provider !== null || meshFileBodyOf(def) !== null);
+}
+
+/**
+ * A part whose whole shape is one mesh file: its triangles, exactly as the file has them (no solid engine, so none
+ * is re-meshed and an export writes the same triangles back). Undefined: it isn't such a part.
+ */
+function meshFileMesh(def: PartTypeDefinition, detail: DetailLevel): TriangleMesh | undefined {
+  const ref = meshFileBodyOf(def);
+  if (!ref) return undefined;
+  const mesh = effectiveImportedBody(ref, detail);
+  if (!mesh) throw new PartModelError(`${def.typeName}: its mesh file (${ref.contentHash.slice(0, 19)}…) isn't loaded here, so it can't be drawn yet`, "mesh");
+  return mesh;
 }
 
 /** Everything a modeled part's mesh depends on, as one string. Parts of the same size share it. */
@@ -72,6 +95,8 @@ export function partMeshKey(def: PartTypeDefinition, values: Readonly<Record<str
 export function partMesh(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): TriangleMesh {
   const model = def.model;
   if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
+  const file = meshFileMesh(def, detail);
+  if (file) return file;
   if (!provider) throw new PartGeometryUnavailableError();
   const key = partMeshKey(def, values, detail);
   if (!isPartModel3(model)) return provider.get(key, () => programOf(def, model, values, detail));
@@ -91,69 +116,56 @@ export interface PartMaterialMesh {
  * modeled parts (e.g. wood frame + stone top + metal hardware) keep distinct
  * PBR materials per feature in 3D viewers and glTF exports.
  *
- * When every solid feature shares zero or one material (or the model uses
- * schema 3 moving bodies), returns a single entry using the cached `partMesh`.
+ * A single finish uses the cached whole mesh. For moving bodies the engine
+ * draws each body separately before the current pose is applied.
  */
 export function partMaterialMeshes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartMaterialMesh[] {
   const model = def.model;
   if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
+  const file = meshFileMesh(def, detail);
+  if (file) return [{ mesh: file }];
   if (!provider) throw new PartGeometryUnavailableError();
 
-  const featureMatById = new Map<string, string | undefined>();
-  const distinctMats = new Set<string | undefined>();
-  if ("features" in model && Array.isArray(model.features)) {
-    for (const f of model.features) {
-      if (!f || typeof f !== "object" || !("id" in f) || typeof f.id !== "string") continue;
-      const mat = "material" in f && typeof f.material === "string" && f.material.trim().length > 0 ? f.material.trim() : undefined;
-      featureMatById.set(f.id, mat);
-      if (!("operation" in f) || f.operation === "join") distinctMats.add(mat);
-    }
-  }
-  const namedMats = [...distinctMats].filter((m): m is string => m !== undefined);
-  if (isPartModel3(model) || namedMats.length <= 1) {
-    const singleMat = namedMats[0];
+  const { finishes, forId } = featureMaterials(model);
+  // An unpainted solid uses the type finish. It must not inherit a named
+  // finish from a different feature (especially an emissive lens).
+  if (finishes.size <= 1) {
+    const singleMat = finishes.values().next().value;
     return [{ ...(singleMat ? { material: singleMat } : {}), mesh: partMesh(def, values, detail) }];
   }
 
-  const fullProgram = programOf(def, model, values, detail);
-  // Group join steps by feature material; any cut/intersect step applies to all prior material buckets.
-  const buckets = new Map<string, SolidProgram["steps"][number][]>();
-  const bucketOrder: string[] = [];
-  const UNSET = "";
-  const baseKey = partMeshKey(def, values, detail);
-
-  for (const step of fullProgram.steps) {
-    // Step ids can be "<featureId>" or "<featureId>#<copy>" for patterned steps.
-    const rawFeatureId = step.id.split("#")[0] ?? step.id;
-    const matKey = featureMatById.get(rawFeatureId) ?? UNSET;
-    if (step.operation === "join") {
-      let list = buckets.get(matKey);
-      if (!list) {
-        list = [];
-        buckets.set(matKey, list);
-        bucketOrder.push(matKey);
+  const moving = isPartModel3(model);
+  const baseKey = moving ? bodiesKey(def, model, values, detail) : partMeshKey(def, values, detail);
+  const bodies = moving ? posedBodies(def, model, values, detail)
+    : [{ id: GROUND_BODY, program: programOf(def, model, values, detail), transform: IDENTITY_MOVE }];
+  const byFinish = new Map<string | undefined, TriangleMesh[]>();
+  for (const { id, program, transform } of bodies) {
+    // Booleans affect earlier solids in this body alone. A cut on one leaf
+    // must never cut a neighbouring leaf that happens to use the same finish.
+    const buckets = new Map<string | undefined, SolidStep[]>();
+    for (const step of program.steps) {
+      if (step.operation === "join") {
+        const material = forId(step.id);
+        const bucket = buckets.get(material);
+        if (bucket) bucket.push(step);
+        else buckets.set(material, [step]);
+      } else {
+        for (const bucket of buckets.values()) bucket.push(step);
       }
-      list.push(step);
-    } else {
-      for (const list of buckets.values()) list.push(step);
+    }
+    const bodyKey = moving ? `${baseKey}|body:${id}` : baseKey;
+    for (const [material, steps] of buckets) {
+      // Share the provider's whole-body entry whenever this body has one finish.
+      const mesh = buckets.size === 1 ? provider.get(bodyKey, () => program)
+        : provider.get(`${bodyKey}|mat:${material ?? ""}`, () => ({ steps, circularSegments: program.circularSegments }));
+      if (!mesh.triangleCount) continue;
+      const posed = movedMesh(mesh, transform);
+      const group = byFinish.get(material);
+      if (group) group.push(posed);
+      else byFinish.set(material, [posed]);
     }
   }
-
-  if (bucketOrder.length <= 1) {
-    const onlyKey = bucketOrder[0] || undefined;
-    return [{ ...(onlyKey ? { material: onlyKey } : {}), mesh: partMesh(def, values, detail) }];
-  }
-
-  const out: PartMaterialMesh[] = [];
-  for (const matKey of bucketOrder) {
-    const steps = buckets.get(matKey);
-    if (!steps || steps.length === 0) continue;
-    const mesh = provider.get(`${baseKey}|mat:${matKey}`, () => ({ steps, circularSegments: fullProgram.circularSegments }));
-    if (mesh.triangleCount > 0) {
-      out.push({ ...(matKey ? { material: matKey } : {}), mesh });
-    }
-  }
-  return out.length > 0 ? out : [{ mesh: partMesh(def, values, detail) }];
+  return Array.from(byFinish, ([material, meshes]) => ({ ...(material ? { material } : {}), mesh: joinedMesh(meshes) }));
 }
 
 /** One rigid piece of a part, as triangles where the part's joints now put it (the part's local frame, millimetres). */
@@ -173,6 +185,8 @@ export interface PartBodyMesh {
 export function partBodyMeshes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartBodyMesh[] {
   const model = def.model;
   if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
+  const file = meshFileMesh(def, detail);
+  if (file) return [{ id: GROUND_BODY, name: def.typeName, mesh: file }];
   if (!provider) throw new PartGeometryUnavailableError();
   if (!isPartModel3(model)) return [{ id: GROUND_BODY, name: def.typeName, mesh: partMesh(def, values, detail) }];
   const out: PartBodyMesh[] = [];
@@ -350,7 +364,7 @@ function joinedMesh(meshes: readonly TriangleMesh[]): TriangleMesh {
   return { positions, indices, triangleCount: indices.length / 3, bounds: boundsOfPositions(positions) };
 }
 
-/** Matched local end rings of the convex material around a through-cut, in mm. */
+/** Matched local end rings of a convex piece of extruded material, in mm. */
 export type HollowPrism = readonly [Vec3Tuple[], Vec3Tuple[]];
 
 const throughRings = new WeakMap<readonly HollowPrism[], readonly HollowPrism[]>();
@@ -360,7 +374,7 @@ export function partThroughRings(pieces: readonly HollowPrism[]): readonly Hollo
   return throughRings.get(pieces) ?? [];
 }
 
-const hollowPieces = new Map<string, readonly HollowPrism[] | null>();
+const clashPieces = new Map<string, readonly HollowPrism[] | null>();
 
 /**
  * Exact material of a hollow extrusion, independent of the mesh provider's
@@ -372,31 +386,123 @@ export function partHollowPrisms(
   values: Readonly<Record<string, ParamValue>> = {},
   detail: DetailLevel = "fine",
 ): readonly HollowPrism[] | null {
+  const pieces = partClashPrisms(def, values, detail);
+  return pieces && partThroughRings(pieces).length ? pieces : null;
+}
+
+/**
+ * A union of joined extrusions intersects another solid exactly when at
+ * least one extrusion does. Preserve those boundaries: a hull spanning
+ * adjacent features can fill the empty space beside a projecting trim.
+ * Never grant a through passage to an assembly just because one step has
+ * a hole. Another step or moving body may fill it.
+ */
+export function partClashPrisms(
+  def: PartTypeDefinition,
+  values: Readonly<Record<string, ParamValue>> = {},
+  detail: DetailLevel = "fine",
+): readonly HollowPrism[] | null {
   const model = def.model;
   if (!model) return null;
   const key = partMeshKey(def, values, detail);
-  const hit = recent(hollowPieces, key);
+  const hit = recent(clashPieces, key);
   if (hit !== undefined) return hit;
-  // A multi-body assembly can contain material inside the apparent bore.
-  // Account for the complete posed solid or defer to the general provider.
   let result: readonly HollowPrism[] | null = null;
-  if (model.features.every((f) => f.kind === "extrude" || f.kind === "mirror" || f.kind === "pattern")) {
-    if (isPartModel3(model)) {
-      const live = posedBodies(def, model, values, detail).filter((body) => body.program.steps.length > 0);
-      const only = live[0];
-      if (live.length === 1 && only) result = hollowProgram(only.program, only.transform);
-    } else {
-      result = hollowProgram(programOf(def, model, values, detail));
-    }
+  if (model.features.every((f) => f.kind === "extrude" || f.kind === "loft" || f.kind === "mirror" || f.kind === "pattern")) {
+    const bodies = isPartModel3(model)
+      ? posedBodies(def, model, values, detail).filter((body) => body.program.steps.length > 0)
+      : [{ program: programOf(def, model, values, detail), transform: IDENTITY_MOVE }];
+    result = assemblyPrisms(bodies);
   }
-  return remember(hollowPieces, key, result);
+  return remember(clashPieces, key, result);
 }
 
-function hollowProgram(program: SolidProgram, pose?: Mat4Tuple): HollowPrism[] | null {
-  const [first, ...cuts] = program.steps;
-  if (first?.operation !== "join" || first.op.kind !== "extrude") return null;
+/**
+ * Before a mesh provider loads, a single translated loft can be drawn from
+ * exactly the rings validated for collision. Other bodies need their Boolean
+ * operations resolved. Keep the bounds fallback for incomplete sketches.
+ */
+export function singleLoftPrism(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): HollowPrism | null {
+  const features = def.model?.features;
+  if (features?.length !== 1 || features[0]?.kind !== "loft") return null;
+  try {
+    const rings = partClashPrisms(def, values);
+    return rings?.length === 1 ? rings[0]! : null;
+  } catch (error) {
+    if (error instanceof PartModelError) return null;
+    throw error;
+  }
+}
+
+function assemblyPrisms(bodies: readonly { program: SolidProgram; transform: Mat4Tuple }[]): HollowPrism[] | null {
+  const material: HollowPrism[] = [];
+  for (const { program: { steps }, transform } of bodies) {
+    const first = steps[0];
+    if (!first) continue;
+    // Keep the existing proof for a single tunnel or through-cut. A
+    // Boolean operation on a union requires the general provider.
+    if (bodies.length === 1 && (steps.length === 1 || steps[1]?.operation === "cut")) {
+      return featurePrisms(first, steps.slice(1), transform);
+    }
+    for (const step of steps) {
+      const pieces = featurePrisms(step, [], transform);
+      if (!pieces) return null;
+      for (const piece of pieces) material.push(piece);
+    }
+  }
+  return material.length ? material : null;
+}
+
+/**
+ * A convex profile translated between two parallel planes stays a prism
+ * even if its axis is oblique. Corresponding corners on the two sections
+ * move by the same vector, and the solid engine joins sections with the
+ * same number of corners corner to corner by the nearest pairing, so its
+ * mesh is this prism (`part-loft-prism-agreement.test.ts`).
+ * Do not fill the box beside it in hosts without the mesh provider.
+ */
+function translatedPrism(step: SolidStep, pose: Mat4Tuple): HollowPrism[] | null {
+  if (step.op.kind !== "loft" || step.op.sections.length !== 2) return null;
+  const [a, b] = step.op.sections;
+  if (!a || !b || a.loop.length !== b.loop.length || !a.loop[0] || !b.loop[0]) return null;
+  // Sketch planes use a fixed UV frame per axis. Distinct planes give the solid depth.
+  if (a.frame.normal.some((v, i) => v !== b.frame.normal[i]) ||
+      a.frame.origin.every((v, i) => v === b.frame.origin[i])) return null;
+  // PartBuilder rounds each sketch coordinate independently to 0.001 mm.
+  // A single translation then gives one or two adjacent displacements per
+  // axis. Bound their whole spread: comparing only to the first corner can
+  // admit a taper of two steps. Retain both actual loops for projection.
+  const epsMm = 1e-7;
+  let rounded = false;
+  for (const axis of [0, 1] as const) {
+    let min = Infinity, max = -Infinity;
+    for (let i = 0; i < a.loop.length; i++) {
+      const delta = b.loop[i]![axis] - a.loop[i]![axis];
+      min = Math.min(min, delta);
+      max = Math.max(max, delta);
+    }
+    if (max - min > 0.001 + epsMm) return null;
+    if (max - min > epsMm) rounded = true;
+  }
+  for (const section of rounded ? [a, b] : [a]) {
+    if (rounded && !section.loop.every(point => point.every(v => Math.abs(v - Math.round(v * 1000) / 1000) <= epsMm))) return null;
+    const ring = section.loop.map(([x, y]) => ({ x, y }));
+    if (areaRingsProblem(ring, []) || !isConvexRing(ring) || Math.abs(signedPolygonArea(ring.slice(0, 3))) <= 1e-9) return null;
+  }
+  const cap = (section: NonNullable<typeof a>) => section.loop.map(([u, v]) => {
+    const point = inFrame(section.frame, u, v, 0);
+    const placed = step.transform ? apply(step.transform, point) : point;
+    return pose === IDENTITY_MOVE ? placed : apply(pose, placed);
+  });
+  return [[cap(a), cap(b)]];
+}
+
+function featurePrisms(first: SolidStep, cuts: readonly SolidStep[], pose: Mat4Tuple): HollowPrism[] | null {
+  if (first.operation !== "join") return null;
+  if (first.op.kind === "loft" && !cuts.length) return translatedPrism(first, pose);
+  if (first.op.kind !== "extrude") return null;
   const { frame, start, end, loops } = first.op;
-  if (!(end > start) || !loops.length || (loops.length === 1 && !cuts.length)) return null;
+  if (!(end > start) || !loops.length) return null;
   const rings = loops.map((loop) => loop.map(([x, y]) => ({ x, y })));
   // Sketch order doesn't imply containment. The leftmost vertex must
   // belong to the outer ring of a valid single connected profile.
@@ -441,17 +547,19 @@ function hollowProgram(program: SolidProgram, pose?: Mat4Tuple): HollowPrism[] |
       holes.push(ring);
     }
   }
-  if (areaHolesProblem(outline, holes)) return null;
-  const pieces = areaConvexPieces(outline, holes);
+  if (areaRingsProblem(outline, holes)) return null;
+  // loftConvex takes the cap normal from the first three corners.
+  const onePiece = !holes.length && isConvexRing(outline) && Math.abs(signedPolygonArea(outline.slice(0, 3))) > 1e-9;
+  const pieces = onePiece ? [outline] : areaConvexPieces(outline, holes);
   if (!pieces.length) return null;
   const prism = (piece: readonly { x: number; y: number }[]): HollowPrism => {
     const cap = (z: number) => piece.map(({ x, y }) => {
       const point = place(x, y, z);
-      return pose ? apply(pose, point) : point;
+      return pose === IDENTITY_MOVE ? point : apply(pose, point);
     });
     return [cap(start), cap(end)];
   };
   const material = pieces.map(prism);
-  throughRings.set(material, holes.map(prism));
+  if (holes.length) throughRings.set(material, holes.map(prism));
   return material;
 }

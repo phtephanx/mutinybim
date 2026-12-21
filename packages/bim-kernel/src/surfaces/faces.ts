@@ -1,5 +1,6 @@
 import { asCeiling, ceilingHeightAtPoint } from "../ceilings/read";
 import { levelOf } from "../fields/providers/level-room";
+import { supportsPlacement } from "../materials/registry";
 import { slabTopAt } from "../placement/slab-top";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
@@ -52,6 +53,43 @@ export interface SurfaceFaceRow {
   faceAt(el: BimElement, elements: Elements, p: Vec2): FacePair | null;
 }
 
+/**
+ * Whether a face holds up what stands at `zMm` (within `toleranceMm`, a seated
+ * part or rounding): a floor or deck holds what is at or above its top. A roof
+ * holds what is set anywhere from its underside up, because a roof's underside
+ * is its level's datum (plus its base offset) and equipment placed on that
+ * level sits in the roof's thickness: it stands on the roof, it is not under it.
+ * `surfacesAt` and the coordination check's placement rules both decide "what is
+ * under this part" with it.
+ */
+export function faceHoldsUp(role: SurfaceFaceRole, face: FacePair, zMm: number, toleranceMm: number): boolean {
+  return (role === "roof" ? face.underside : face.top) <= zMm + toleranceMm;
+}
+
+/**
+ * A faced element's plan outline and the range its faces span (lowest
+ * underside, highest top), for an index that grids it by box and reads the
+ * exact faces at a point with `faceAt`. Read at the outline's corners and at
+ * the corners of its planar facets (a gable's ridge), so the range holds every
+ * face height; a facet corner past the footprint can only widen it. Null when
+ * the element has no outline or no face.
+ */
+export function faceExtent(row: SurfaceFaceRow, el: BimElement, elements: Elements): { readonly outline: readonly Vec2[]; readonly underside: number; readonly top: number } | null {
+  const outline = row.footprint(el, elements);
+  if (!outline || outline.length < 3) return null;
+  let underside = Infinity;
+  let top = -Infinity;
+  const read = (p: Vec2) => {
+    const f = row.faceAt(el, elements, p);
+    if (!f) return;
+    if (f.underside < underside) underside = f.underside;
+    if (f.top > top) top = f.top;
+  };
+  for (const p of outline) read(p);
+  for (const facet of row.planarFacets?.(el, elements) ?? []) for (const p of facet) read(p);
+  return Number.isFinite(underside) && Number.isFinite(top) ? { outline, underside, top } : null;
+}
+
 /** The level an element stands on: its own level id, its placement's, else the one its partition names. */
 export function elementLevel(elements: Elements, el: BimElement): Level | null {
   const p = "placement" in el ? el.placement : undefined;
@@ -66,7 +104,7 @@ const SLAB_FACE_ROW: SurfaceFaceRow = {
   role: "structure",
   footprint: (el) => (el.kind === "slab" && el.outline.length >= 3 ? el.outline : null),
   faceAt(el, elements, p) {
-    if (el.kind !== "slab") return null;
+    if (el.kind !== "slab" || !supportsPlacement({ elements }, el)) return null;
     const level = elementLevel(elements, el);
     if (!level) return null;
     // A slab's top is its level's floor raised by its offset, on a sloped floor (a ramp) the one plane at this point; its thickness hangs plumb below.

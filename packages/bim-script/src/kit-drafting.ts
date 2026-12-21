@@ -49,6 +49,7 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { hasSliceFeature, onWorking } from "./working";
+import { isModel3dTarget, resolveModel3dTarget, view3dForAnnotation, type Model3dTarget } from "./view3d-targets";
 
 /**
  * `drafting`: first-class CAD drafting for detail views, plans, sections, and
@@ -177,6 +178,12 @@ export interface DraftRegionSpec extends DraftStyleSpec {
   readonly hatch?: HatchPattern;
   /** Ink tone for figure-ground hierarchy: `"ink"` (default black), `"halftone"` (mid-grey), or `"screened"` (light grey). */
   readonly tone?: RegionTone;
+  /**
+   * Shade of a solid fill (`hatch: "solid"`), 0 black to 1 white; default 0.8 (light grey). `0` is a
+   * solid black fill (a black band on a cover sheet, a poché), `0.5` a mid grey. A `tone` other than
+   * ink lightens it.
+   */
+  readonly grey?: number;
   /** Opaque white masking region hiding geometry behind it. */
   readonly masking?: boolean;
   /** Draw boundary outline around region (default true). */
@@ -274,7 +281,12 @@ export interface DraftBreakLineSpec extends DraftStyleSpec {
 }
 
 export interface DraftLeaderSpec {
-  readonly to: DraftPoint;
+  /**
+   * Where the arrow points, in the owner's coordinates. On a locked saved 3D view it can instead be a
+   * place in the model, which the arrow then follows: a model point `{ x, y, z }`, or a point on an
+   * element `{ element, at?: "center" | "top" | "bottom" | { x, y, z } }`.
+   */
+  readonly to: DraftPoint | Model3dTarget;
   /** `"auto"` (default) computes a crisp horizontal landing shoulder off the note box; pass a point for an explicit elbow or `null` for a straight leader. */
   readonly elbow?: "auto" | DraftPoint | null;
   /** Arrowhead terminator (`"filled_arrow"` default when CAD standards are active, `"arrow"` otherwise). */
@@ -283,7 +295,10 @@ export interface DraftLeaderSpec {
 
 export interface DraftNoteSpec {
   readonly view: string;
-  /** Top-left corner of the note box: view coordinates in a view; on a sheet, paper millimetres from the sheet's top-left corner (y down). */
+  /**
+   * Top-left corner of the note box: view coordinates in a view; on a sheet, paper millimetres from the sheet's top-left corner (y down);
+   * on a locked saved 3D view, a place in its picture (`documents.pointIn3dView`).
+   */
   readonly at: DraftPoint;
   /** Plain multi-line text (newlines become paragraphs). Provide either `text` or `paragraphs`. */
   readonly text?: string;
@@ -475,26 +490,29 @@ function componentOptionsOf(ctx: ScriptContext, symbol: string, given: Readonly<
   });
 }
 
+/** A view that takes no 2D linework: a schedule, or a 3D view (which takes notes, tags and dimensions once locked). */
+function ownerView(view: ViewElement, caller: string): OwnerInfo {
+  if (view.viewType === "schedule") throw new ScriptRunError(`${caller}: "${view.name}" is a schedule view and does not accept 2D drafting.`);
+  if (view.viewType === "three_d") {
+    if (caller !== "drafting.note") {
+      throw new ScriptRunError(`${caller}: "${view.name}" is a 3D view and does not accept 2D linework. Once it is locked (documents.setView(ctx, view, { locked: true })) it takes notes (drafting.note), tags (documents.tag, documents.autoTag) and dimensions (documents.dimension); draw linework in a detail view or on the sheet.`);
+    }
+    view3dForAnnotation(view, caller);
+    return { id: view.id, scale: view.props?.scale ?? 48, isSheet: false, view };
+  }
+  return { id: view.id, scale: view.props?.scale ?? 16, isSheet: false, view };
+}
+
 function resolveOwner(model: ModelState, ref: string, caller: string): OwnerInfo {
   const direct = model.elements[ref];
-  if (direct?.kind === "view" && !direct.deleted) {
-    if (direct.viewType === "three_d" || direct.viewType === "schedule") {
-      throw new ScriptRunError(`${caller}: "${direct.name}" is a ${direct.viewType} view and does not accept 2D drafting.`);
-    }
-    return { id: direct.id, scale: direct.props?.scale ?? 16, isSheet: false, view: direct };
-  }
+  if (direct?.kind === "view" && !direct.deleted) return ownerView(direct, caller);
   if (direct?.kind === "sheet" && !direct.deleted) {
     return { id: direct.id, scale: 1, isSheet: true };
   }
   const byName = Object.values(model.elements).find(
     (e): e is ViewElement => e.kind === "view" && !e.deleted && e.name === ref,
   );
-  if (byName) {
-    if (byName.viewType === "three_d" || byName.viewType === "schedule") {
-      throw new ScriptRunError(`${caller}: "${byName.name}" is a ${byName.viewType} view and does not accept 2D drafting.`);
-    }
-    return { id: byName.id, scale: byName.props?.scale ?? 16, isSheet: false, view: byName };
-  }
+  if (byName) return ownerView(byName, caller);
   const sheet = Object.values(model.elements).find(
     (e): e is Sheet => e.kind === "sheet" && !e.deleted && (e.number === ref || e.title === ref),
   );
@@ -834,7 +852,7 @@ export const drafting = {
     return itemId;
   },
 
-  /** Draws a CAD hatched/filled or opaque white masking region (accepts `points` or `rect`, plus `hatch` and `tone`). */
+  /** Draws a CAD hatched/filled or opaque white masking region (accepts `points` or `rect`, plus `hatch`, `tone` and, for a solid fill, `grey`: 0 black to 1 white). */
   region(ctx: ScriptContext, spec: DraftRegionSpec): string {
     const owner = ownerOf(ctx, spec.view, "drafting.region");
     let pts: Vec2[];
@@ -851,6 +869,11 @@ export const drafting = {
     } else {
       throw new ScriptRunError("drafting.region requires `points` (>= 3 vertices) or `rect`.");
     }
+    if (spec.grey !== undefined) {
+      if (typeof spec.grey !== "number" || !Number.isFinite(spec.grey) || spec.grey < 0 || spec.grey > 1) throw new ScriptRunError(`drafting.region: grey is a shade from 0 (black) to 1 (white); it is ${String(spec.grey)}.`);
+      if (spec.masking) throw new ScriptRunError("drafting.region: a masking region is always white; drop grey, or drop masking for a solid fill.");
+      if ((spec.hatch ?? "diagonal") !== "solid") throw new ScriptRunError(`drafting.region: grey shades a solid fill; set hatch: "solid" (the hatch is "${spec.hatch ?? "diagonal"}").`);
+    }
     const itemId = spec.id ?? ctx.id("reg");
     const spacingMm = spec.spacing ? mm(spec.spacing, "region.spacing") : undefined;
     ctx.edit({
@@ -863,6 +886,7 @@ export const drafting = {
         pattern: spec.masking ? "solid" : (spec.hatch ?? "diagonal"),
         ...(spec.masking ? { masking: true } : {}),
         ...(spec.tone ? { tone: spec.tone } : {}),
+        ...(spec.grey !== undefined ? { grey: spec.grey } : {}),
         ...(spec.boundary !== undefined ? { boundary: spec.boundary } : {}),
         ...(spacingMm !== undefined ? { spacingMm } : {}),
       },
@@ -1006,6 +1030,8 @@ export const drafting = {
   /**
    * Places a CAD rich-text note (`create_text_note`) with word wrap, opaque paper-white
    * background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders.
+   * On a locked saved 3D view the note sits in the view's picture (`documents.pointIn3dView` gives
+   * `at`) and each leader can follow a place in the model (`to: { element, at }` or `{ x, y, z }`).
    */
   note(ctx: ScriptContext, spec: DraftNoteSpec): string {
     const owner = ownerOf(ctx, spec.view, "drafting.note");
@@ -1018,8 +1044,13 @@ export const drafting = {
     const cadReady = hasSliceFeature(ctx, DRAFTING_CAD_STANDARDS_FEATURE);
     const mask = spec.mask !== undefined ? spec.mask : cadReady;
     const defaultArrow: NoteLeaderArrow = cadReady ? "filled_arrow" : "arrow";
+    const in3d = owner.view?.viewType === "three_d" ? owner.view : null;
     const leaders = spec.leaders?.map((l, i) => {
-      const to = ptMm(l.to, `note.leaders[${i}].to`);
+      // On a 3D view a leader can follow a place in the model; its picture point is only where it draws now.
+      const tied = isModel3dTarget(l.to) ? l.to : null;
+      if (tied && !in3d) throw new ScriptRunError(`drafting.note: leaders[${i}].to names a place in the model ({ x, y, z } or { element }), which only a note on a locked saved 3D view can follow. Here give a point on the drawing ({ x, y }).`);
+      const followed = tied && in3d ? onWorking(ctx, "drafting.note", (m) => resolveModel3dTarget(m, in3d, tied, `note.leaders[${i}].to`)) : null;
+      const to = followed ? followed.at : ptMm(l.to as DraftPoint, `note.leaders[${i}].to`);
       const elbow =
         l.elbow === null
           ? undefined
@@ -1030,6 +1061,7 @@ export const drafting = {
         to,
         ...(elbow ? { elbow } : {}),
         arrow: l.arrow ?? defaultArrow,
+        ...(followed ? { anchor: followed.anchor } : {}),
       };
     });
     const itemId = spec.id ?? ctx.id("note");

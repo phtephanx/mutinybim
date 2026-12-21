@@ -2,9 +2,10 @@
 
 import type { ReactNode } from 'react'
 import type { BranchRef, MergeConflict } from '@permitzip/bim-kernel'
-import { Button } from '@permitzip/bim-ui'
+import { Badge, Button } from '@permitzip/bim-ui'
 import { GitBranchIcon } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
+import { proposalWords, type BranchProposal } from './useBranchProposals'
 
 export interface BranchRebaseConflictBanner {
   readonly message: string
@@ -28,9 +29,13 @@ export interface BranchBannerProps {
   readonly onDismissConflict?: () => void
   /** #1339: absent: this person or server can't merge branches into branches (the button is not shown). */
   readonly onMergeIntoBranch?: () => void
+  /** The proposal for this branch, including the review state when known. */
+  readonly proposal?: BranchProposal
+  /** Opens that proposal. Absent: the badge shows without the button. */
+  readonly onReviewProposal?: () => void
 }
 
-/** Embedded branch controls and expanded warnings: which branch, where it came from, that Main is untouched, and primary branch actions. */
+/** Embedded branch controls and expanded warnings: branch origin, current status and available actions. */
 export function BranchBanner({
   branch,
   parentName = 'Main',
@@ -43,16 +48,21 @@ export function BranchBanner({
   rebaseConflict,
   onDismissConflict,
   onMergeIntoBranch,
+  proposal,
+  onReviewProposal,
 }: BranchBannerProps) {
   const ended = branch.state === 'merged' || branch.state === 'closed'
+  const hasLandedChanges = branch.state === 'merged' || proposal?.status === 'partly_merged'
   const shownConflicts = rebaseConflict?.conflicts.slice(0, 5) ?? []
   const hiddenCount = rebaseConflict ? Math.max(0, rebaseConflict.conflicts.length - shownConflicts.length) : 0
   const hasProposeMerge = !ended && Boolean(proposeMergeAction || onProposeMerge)
+  const pending = !ended && (proposal || branch.state === 'merge_proposed')
   return (
     <Alert role="status" aria-live="polite">
       <GitBranchIcon aria-hidden />
       <AlertTitle>
-        Branch: {branch.name} (from {parentName === 'Main' ? '' : `“${parentName}” `}version {branch.baseRevision}). Main is not changed.
+        Branch: {branch.name} (from {parentName === 'Main' ? '' : `“${parentName}” `}version {branch.baseRevision}).
+        {!hasLandedChanges && ' Main is not changed.'}
       </AlertTitle>
       {ended ? (
         <AlertDescription>
@@ -77,6 +87,17 @@ export function BranchBanner({
           {onDismissConflict ? (
             <Button size="sm" variant="ghost" className="mt-1 h-6 px-2 text-xs" onClick={onDismissConflict}>
               Dismiss
+            </Button>
+          ) : null}
+        </AlertDescription>
+      ) : null}
+      {pending ? (
+        <AlertDescription className="flex flex-wrap items-center gap-1.5" data-testid="branch-banner-proposal">
+          <Badge>{proposalWords(proposal)}</Badge>
+          <span>Approval alone does not merge changes into {parentName === 'Main' ? 'Main' : `“${parentName}”`}.</span>
+          {onReviewProposal ? (
+            <Button size="sm" variant="outline" onClick={onReviewProposal} data-testid="branch-banner-review-proposal">
+              Review the merge proposal
             </Button>
           ) : null}
         </AlertDescription>

@@ -31,7 +31,7 @@ import { pinnedSpaceUseSchema, SPACES_PARAMETER_RATES_FEATURE } from "./space-us
 import { ALLOCATION_POLICY_LABELS } from "../requirements/policy";
 import { DEDICATED_SPACE_RULE, derivedZoneRule, resolveDerivedZone } from "./derived-zones";
 import { activePackSet } from "../packs/scope";
-import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
+import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type UnderlayVectorData, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
 import "./boundaries/follow";
 import "./boundaries/open-findings";
 import { roomAt } from "./boundaries/room-at";
@@ -48,6 +48,7 @@ import { loadIndexOf } from "../requirements/load-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
 import { measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
 import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLAYS_CAD_3D_FEATURE } from "./underlay-plane";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Space, zone and drawing-underlay edits: the one path the Spaces panel, the
@@ -56,7 +57,7 @@ import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLA
  * outline or the rooms.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) }).strict();
 const vec3 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9), z: z.number().finite().min(-1e9).max(1e9) }).strict();
 const outline = z.array(vec2).min(3).max(2000);
@@ -301,6 +302,16 @@ export const spaceCommandSchemas = [
   z
     .object({
       type: z.literal("edit_underlay"),
+      /** Compare-and-swap a vector drawing, retaining its calibration and placement. */
+      replacement: z.object({
+        expectedDigest: sourceDigest,
+        format: z.enum(["dwg", "dxf", "pdf"]),
+        provider: text(40).min(1),
+        ref: text(400).min(1),
+        name: text(200).min(1),
+        sourceFileDigest: sourceDigest,
+        page: z.number().int().min(1).max(10_000).optional(),
+      }).strict().optional(),
       underlayId: id,
       opacityPct: z.number().finite().min(0).max(100).optional(),
       locked: z.boolean().optional(),
@@ -1247,6 +1258,23 @@ function calibrateUnderlay(model: ModelState, command: Extract<SpaceDesignComman
   return done(e);
 }
 
+/** A scan can yield only labels or an empty vector container. Preserve existing
+ * linework on reload, including vertical segments that have no length in plan. */
+function hasUnderlayLinework(data: UnderlayVectorData): boolean {
+  return data.segments.some(([x, y, a, b]) => x !== a || y !== b) ||
+    !!data.segments3d?.some(([x, y, z, a, b, c]) => x !== a || y !== b || z !== c);
+}
+
+function validateReloadVectors(id: ElementId, before: UnderlayVectorData, next: UnderlayVectorData): void {
+  // A drawing without a layer table uses implicit layer 0. Visibility choices
+  // on real layers are independent of whether the drawing has usable geometry.
+  const count = Math.max(1, next.layers.length);
+  if (next.segments.some(s => s[4] >= count) || next.segments3d?.some(s => s[6] >= count) || next.texts?.some(t => t.layerIndex >= count))
+    refuse("invalid_value", "The replacement drawing refers to a missing layer. The current drawing is unchanged.", [id]);
+  if (!hasUnderlayLinework(next) && (hasUnderlayLinework(before) || !next.texts?.some(t => t.text.trim())))
+    refuse("invalid_value", "No usable linework in the replacement drawing. Check the file and page. The current drawing is unchanged.", [id]);
+}
+
 function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { type: "edit_underlay" }>): ExecuteResult {
   const e = begin(model);
   const u = current(e, command.underlayId, "drawing_underlay", "underlay");
@@ -1258,6 +1286,15 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     command.hiddenLayers !== undefined ||
     command.vectors !== undefined;
   if (usesCad3d) requireCad3dPlacement();
+  const replacement = command.replacement;
+  if (replacement) {
+    const previous = u.source;
+    if (!u.vectors || !command.vectors || previous.sourceDigest || previous.sourceFileDigest !== replacement.expectedDigest)
+      refuse("invalid_value", "Reload requires the current original drawing digest and replacement vectors. Check the link again.", [u.id]);
+    if (previous.format !== replacement.format || previous.page !== replacement.page || u.vectors.cadUnit !== command.vectors.cadUnit)
+      refuse("invalid_value", "Keep the same format, page and drawing units when reloading. Link separately to change scale.", [u.id]);
+    validateReloadVectors(u.id, u.vectors, command.vectors);
+  }
   const moving = command.modelAt !== undefined || command.rotationDeg !== undefined || command.placement !== undefined;
   if (moving && (command.locked ?? u.locked)) lockedRefusal(u);
   if ((command.modelAt !== undefined || command.rotationDeg !== undefined) && !isCalibrated(u))
@@ -1267,6 +1304,10 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
   const { viewOnlyId: _prevViewOnly, ...rest } = u;
   const next: DrawingUnderlay = {
     ...rest,
+    ...(replacement ? { source: {
+      name: replacement.name, provider: replacement.provider, ref: replacement.ref, format: replacement.format,
+      sourceFileDigest: replacement.sourceFileDigest, ...(replacement.page ? { page: replacement.page } : {}),
+    } } : {}),
     ...(command.opacityPct !== undefined ? { opacityPct: command.opacityPct } : {}),
     ...(command.locked !== undefined ? { locked: command.locked } : {}),
     ...(command.hidden !== undefined ? { hidden: command.hidden } : {}),
@@ -1291,7 +1332,7 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     command.hiddenLayers !== undefined ? "layers updated" : null,
     command.placement !== undefined ? "re-hosted" : null,
     command.viewOnlyId !== undefined ? (command.viewOnlyId === null ? "shown in all views" : "bound to view") : null,
-    command.vectors !== undefined ? "geometry updated" : null,
+    replacement ? `reloaded from ${replacement.name}` : command.vectors !== undefined ? "geometry updated" : null,
     command.modelAt !== undefined || command.rotationDeg !== undefined ? "moved" : null,
   ].filter((w): w is string => w !== null);
   e.summary.push(`${u.source.name}: ${what.join(", ")}`);

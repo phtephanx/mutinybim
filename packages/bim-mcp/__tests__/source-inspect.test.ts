@@ -5,7 +5,10 @@
  * error line extraction, ±5-line error / replace-failure excerpts) and their
  * wiring into bim_script_reference, bim_run_script, and bim_check_output.
  */
+import { assertBudget, toolBudget } from "../scripts/budgets";
 import { resolve } from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -13,6 +16,9 @@ import { scriptItemSchema } from "@permitzip/bim-library";
 import type { ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
 import {
   CORE_TOOL_BUDGET,
+  CORE_TOOLS,
+  PROJECT_SCHEMAS,
+  registerBimCoreTools,
   LOCAL_SCHEMAS,
   MAX_GREP_MATCHES,
   MAX_SLICE_LINES,
@@ -448,16 +454,32 @@ describe("MCP tool integration: bim_script_reference, bim_run_script, bim_check_
     await c.close();
   });
 
+  it("keeps project-hosted core registration within its 4,500 token allowance", async () => {
+    // Project tools include the UUID constraints. Hosts count each tool's raw
+    // schema, name and description before adding the transport envelope.
+    const server = new McpServer({ name: "project-budget", version: "1" });
+    const registration = jest.spyOn(server, "registerTool");
+    try {
+      registerBimCoreTools(server, localHost(), { schemas: PROJECT_SCHEMAS });
+      type ToolCall = [string, { description?: string; inputSchema: z.ZodRawShape }, ...unknown[]];
+      const calls: readonly ToolCall[] = registration.mock.calls;
+      expect(calls).toHaveLength(CORE_TOOLS.length);
+      const tokens = calls.reduce((sum, [name, config]) => {
+        const schema = JSON.stringify(z.toJSONSchema(z.object(config.inputSchema)));
+        return sum + Math.round((name.length + (config.description ?? "").length + schema.length) / 4);
+      }, 0);
+      expect(tokens).toBeLessThanOrEqual(4_500);
+    } finally {
+      registration.mockRestore();
+      await server.close();
+    }
+  });
+
   it("stays within the 10-tool core budget and 4,300-token core schema cap", async () => {
     const c = await connect(localHost());
     const { tools } = await c.listTools();
     expect(tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
-    // Conservative ~4 chars/token estimate across tool names, descriptions, and JSON schemas.
-    const serialized = JSON.stringify(tools);
-    const estimatedTokens = Math.ceil(serialized.length / 4);
-    const cap = 4_300;
-    process.stdout.write(`Core schema estimate: ${estimatedTokens} of ${cap} tokens used, ${cap - estimatedTokens} remaining.\n`);
-    expect(estimatedTokens).toBeLessThanOrEqual(cap);
+    assertBudget("Core tools", toolBudget(tools));
     await c.close();
   });
 });

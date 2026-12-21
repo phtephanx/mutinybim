@@ -62,7 +62,7 @@ export function FigureProperties({ item, canEdit, blockedReason, images, send, o
     send({ type: 'update_drawing_item', itemId: item.id, figure: { kind: 'image', image: { fileId: uploaded.fileId, name: file.name.slice(0, 200), mime: file.type } } }, 'replace the picture')
   }
   const disabled = !canEdit || busy
-  const pictureError = figure.kind === 'image' ? images?.errors.get(figure.image.fileId) : undefined
+  const pictureError = figure.kind === 'image' && figure.image.fileId ? images?.errors.get(figure.image.fileId) : undefined
   return (
     <div className="flex flex-col gap-3" data-testid="figure-properties">
       <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{figure.kind === 'chart' ? 'Chart' : 'Picture'}</span>

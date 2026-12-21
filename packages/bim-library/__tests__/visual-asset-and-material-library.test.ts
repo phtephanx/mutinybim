@@ -73,6 +73,15 @@ describe("visual_asset & material firm-library items", () => {
     ).toThrow();
   });
 
+  it("preserves fluid placement and ripple settings independently of the library key", () => {
+    const water = {
+      id: "test-volume", key: "firm.blue", name: "Blue", revision: 1, color: "#3b84ce",
+      pattern: "water", surfaceHatch: "water", ripples: "still", supportsPlacement: false,
+    };
+    expect(materialDefFromItem(materialItemSchema.parse(water))).toMatchObject({ ripples: "still", supportsPlacement: false });
+    expect(materialItemSchema.safeParse({ ...water, ripples: "unknown" }).success).toBe(false);
+  });
+
   it("parses, hashes, converts, and round-trips material items through a LibraryBundle", () => {
     const parsed = materialItemSchema.parse({
       id: "mat-firm-brick-1",

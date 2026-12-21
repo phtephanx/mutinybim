@@ -161,7 +161,8 @@ function isDemElevationGrid(value: unknown): value is DemElevationGrid {
 
 function normalizeProviderBundle(raw: unknown): SiteContextProviderBundle | null {
   if (!isRecord(raw)) return null
-  const demGrid = isDemElevationGrid(raw.demGrid) ? raw.demGrid : undefined
+  const withheld = isRecord(raw.demCoverage) && raw.demCoverage.status !== 'complete'
+  const demGrid = !withheld && isDemElevationGrid(raw.demGrid) ? raw.demGrid : undefined
   let imagery: SiteContextProviderBundle['imagery']
   if (
     isRecord(raw.imagery) &&
@@ -187,12 +188,12 @@ function normalizeProviderBundle(raw: unknown): SiteContextProviderBundle | null
       : undefined
   const buildingsGeoJson = raw.buildingsGeoJson !== undefined ? raw.buildingsGeoJson : undefined
 
-  if (buildingsGeoJson === undefined && demGrid === undefined && imagery === undefined) {
+  if (!withheld && buildingsGeoJson === undefined && demGrid === undefined && imagery === undefined) {
     return null
   }
   return {
     // Older servers identify mixed live/synthetic bundles only in the provider list.
-    previewOnly: isSiteContextPreviewOnly(raw),
+    previewOnly: withheld || isSiteContextPreviewOnly(raw),
     ...(buildingsGeoJson !== undefined ? { buildingsGeoJson } : {}),
     ...(demGrid !== undefined ? { demGrid } : {}),
     ...(imagery !== undefined ? { imagery } : {}),
@@ -495,10 +496,10 @@ export function SiteContextImportDialog({
     } catch (err: unknown) {
       if (signal.aborted) return
       setFetchedRecord(generateSyntheticSiteContextBundle(parsedOrigin, parsedRadiusM, {
-        includeBuildings, includeTerrain, includeImagery,
+        includeBuildings, includeTerrain: false, includeImagery,
       }))
       setFetchError(
-        `${errorMessageOf(err, 'Live context fetch failed.')} Loaded deterministic offline site context fallback.`,
+        `${errorMessageOf(err, 'Live context fetch failed.')} Loaded deterministic offline site context fallback. No elevation data was imported.`,
       )
     } finally {
       if (!signal.aborted) {
@@ -783,6 +784,11 @@ export function SiteContextImportDialog({
               </div>
             </div>
 
+            {includeTerrain && (
+              <p className="text-xs text-muted-foreground">
+                Live Open-Elevation uses up to 49 of 500 monthly coordinates per IP. Terrain is approximate, not survey.
+              </p>
+            )}
             <div className="flex items-center justify-end">
               <Button
                 type="button"
@@ -821,7 +827,9 @@ export function SiteContextImportDialog({
                 )}
                 {fetchedPreview.previewOnly && (
                   <p className="font-medium">
-                    Preview only. This response includes simulated site data. Fetch live layers or import GeoJSON to apply changes.
+                    Preview only. {includeTerrain && !fetchedPreview.demGrid
+                      ? 'Terrain coverage is incomplete. Retry or turn off terrain.'
+                      : 'This response includes simulated site data. Fetch live layers or import GeoJSON to apply changes.'}
                   </p>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5">

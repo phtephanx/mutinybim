@@ -3,7 +3,7 @@
 
 import { useMemo } from 'react'
 import { elementsOfKind, modelToPaper, type ModelState, type ViewElement, type ViewFrame, type Vec2 } from '@permitzip/bim-kernel'
-import { sampleHeatmapColor, type ScalarHeatmapCell, type ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
+import { heatmapCssColor, type ScalarHeatmapCell, type ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
 
 export interface PlanOverlayViewport {
   readonly view: ViewElement
@@ -62,8 +62,23 @@ function cellCornersModel(cell: ScalarHeatmapCell): readonly [Vec2, Vec2, Vec2, 
   return [pt(-hw, -hd), pt(hw, -hd), pt(hw, hd), pt(-hw, hd)]
 }
 
-function rgbCss(r: number, g: number, b: number): string {
-  return `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`
+/** Where the key samples the palette. `pass_fail` jumps at its threshold, so the key needs both sides of the jump. */
+function heatmapKeyStops(overlay: ScalarHeatmapOverlay, palette: NonNullable<ScalarHeatmapOverlay['palette']>) {
+  const { minValue, maxValue, threshold } = overlay
+  const span = maxValue - minValue
+  const stops = new Map<number, string>()
+  const add = (offset: number, value: number) => {
+    stops.set(offset, heatmapCssColor(value, minValue, maxValue, palette, threshold, false))
+  }
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) add(t * 10000, minValue + span * t)
+  if (palette === 'pass_fail' && threshold !== undefined && span > 0 && threshold > minValue && threshold <= maxValue) {
+    // Sample the exact threshold. Converting to an offset and back can put it
+    // just below the cutoff. Replace any existing stop at the same percentage.
+    const at = Math.round(((threshold - minValue) / span) * 10000)
+    if (at > 0) add(at - 1, minValue)
+    add(at, threshold)
+  }
+  return [...stops].sort(([a], [b]) => a - b).map(([t, color]) => ({ offset: `${(t / 100).toFixed(2)}%`, color }))
 }
 
 /**
@@ -88,7 +103,7 @@ export function PlanScalarHeatmapLayer({ model, overlay, viewports }: Props) {
           const rawPts = cell.polygon && cell.polygon.length >= 3 ? cell.polygon : cellCornersModel(cell)
           const corners = rawPts.map((p) => modelToPaper(vp.frame, p))
           const pts = corners.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
-          const [r, g, b] = sampleHeatmapColor(
+          const fill = heatmapCssColor(
             cell.value,
             overlay.minValue,
             overlay.maxValue,
@@ -99,7 +114,7 @@ export function PlanScalarHeatmapLayer({ model, overlay, viewports }: Props) {
           return {
             key: `${vp.view.id}-${idx}`,
             pts,
-            fill: rgbCss(r, g, b),
+            fill,
             fail: Boolean(cell.fail),
           }
         })
@@ -140,13 +155,7 @@ export function PlanScalarHeatmapLayer({ model, overlay, viewports }: Props) {
         const showLegend = Boolean(legend && w >= cardW + 8 && h >= cardH + 8)
         const lx = entry.clipRect.max.x - cardW - 3
         const ly = entry.clipRect.max.y - cardH - 3
-        const gradientStops = showLegend && !hasSwatches
-          ? [0, 0.25, 0.5, 0.75, 1].map((t) => {
-              const v = overlay.minValue + (overlay.maxValue - overlay.minValue) * t
-              const [r, g, b] = sampleHeatmapColor(v, overlay.minValue, overlay.maxValue, entry.palette, overlay.threshold, false)
-              return { offset: `${Math.round(t * 100)}%`, color: rgbCss(r, g, b) }
-            })
-          : []
+        const gradientStops = showLegend && !hasSwatches ? heatmapKeyStops(overlay, entry.palette) : []
         return (
           <g key={entry.viewId}>
             <defs>
@@ -167,7 +176,7 @@ export function PlanScalarHeatmapLayer({ model, overlay, viewports }: Props) {
                   key={poly.key}
                   points={poly.pts}
                   fill={poly.fill}
-                  fillOpacity={poly.fail ? Math.min(0.82, entry.baseOpacity + 0.18) : entry.baseOpacity}
+                  fillOpacity={entry.baseOpacity}
                   stroke={poly.fail ? '#b91c1c' : 'none'}
                   strokeWidth={poly.fail ? 0.45 : 0}
                 />
@@ -181,7 +190,6 @@ export function PlanScalarHeatmapLayer({ model, overlay, viewports }: Props) {
                     height={cardH}
                     rx={1.2}
                     fill="#ffffff"
-                    fillOpacity={0.93}
                     stroke="#334155"
                     strokeWidth={0.3}
                   />
@@ -199,7 +207,7 @@ export function PlanScalarHeatmapLayer({ model, overlay, viewports }: Props) {
                   {hasSwatches && legend.swatches ? (
                     legend.swatches.map((sw, si) => (
                       <g key={sw.label} transform={`translate(2.5, ${(6.6 + si * 4.4).toFixed(2)})`}>
-                        <rect x={0} y={0} width={3.6} height={2.4} rx={0.4} fill={sw.color} stroke="#0f172a" strokeWidth={0.15} />
+                        <rect x={0} y={0} width={3.6} height={2.4} rx={0.4} fill={sw.color} fillOpacity={entry.baseOpacity} stroke="#0f172a" strokeWidth={0.15} />
                         <text x={5.0} y={2.1} fontSize={2.2} fill="#1e293b" fontFamily="ui-sans-serif, system-ui, sans-serif">
                           {sw.label}
                         </text>
@@ -207,7 +215,7 @@ export function PlanScalarHeatmapLayer({ model, overlay, viewports }: Props) {
                     ))
                   ) : (
                     <g transform="translate(2.5, 6.4)">
-                      <rect x={0} y={0} width={cardW - 5} height={3.2} rx={0.5} fill={`url(#${gradId})`} stroke="#64748b" strokeWidth={0.18} />
+                      <rect x={0} y={0} width={cardW - 5} height={3.2} rx={0.5} fill={`url(#${gradId})`} fillOpacity={entry.baseOpacity} stroke="#64748b" strokeWidth={0.18} />
                       <text x={0} y={6.2} fontSize={2.1} fill="#334155" fontFamily="ui-sans-serif, system-ui, sans-serif">
                         {legend.minLabel ?? String(overlay.minValue)}
                       </text>

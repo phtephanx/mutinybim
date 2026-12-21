@@ -16,7 +16,7 @@ const timeStamp = "2026-12-17T00:00:00";
 const ofKind = <K extends BimElement["kind"]>(els: readonly BimElement[], kind: K) => els.filter((e): e is Extract<BimElement, { kind: K }> => e.kind === kind);
 const NOT_EXACT = "its shape isn't a box, upright prism or cylinder the importer can verify, so it could come in too big";
 const only = (what: string) => `its shape is ${what}, and a generic model here can only be a box, upright prism or cylinder`;
-const TILTED = "it is a prism or cylinder tilted out of plumb, and a generic model here only stands upright";
+const TILTED = "it is a prism or cylinder tilted, neither plumb nor level, and a generic model here only stands upright or lies level";
 const TOO_MANY = "its outline has more than 64 corners, more than a generic model keeps";
 
 type V = readonly [number, number, number];
@@ -283,9 +283,17 @@ describe("importIfc: what isn't exactly an upright prism or cylinder stays linke
     proxy(t, [0, 0, 0], t.body([t.extrude(t.polygon([[0, 0], [300, 0], [300, 300], [600, 300], [600, 600], [300, 600], [300, 300], [0, 300]]), 1000)]));
   }, NOT_EXACT));
 
-  it("an L-shaped prism lying on its side (left for a later change)", () => linked((t) => {
-    proxy(t, [0, 0, 0], t.body([t.extrude(t.polygon(L_SHAPE), 1000)]), [1, 0, 0], [0, 0, 1]);
-  }, "it is a prism or cylinder lying on its side, and a generic model here only stands upright"));
+  it("an extrusion pushed level, but at a slant to its own outline", () => linked((t) => {
+    proxy(t, [0, 0, 0], t.body([t.extrude(t.polygon(L_SHAPE), 1000, null, [0, 0.1, 1])]), [1, 0, 0], [0, 0, 1]);
+  }, "it is a prism pushed level but at a slant to its own outline, and a generic model here lies level only square across"));
+
+  it("a cylinder lying on its side", () => linked((t) => {
+    proxy(t, [0, 0, 0], t.body([t.extrude(t.circle(50), 1000)]), [1, 0, 0], [0, 0, 1]);
+  }, "it is a cylinder lying on its side, and a generic model here only stands a cylinder upright"));
+
+  it("a member lying level, left for steel framing", () => linked((t) => {
+    placed(t, "IFCMEMBER", [0, 0, 3000], [1, 0, 0], [0, 0, 1], t.body([t.extrude(t.polygon(L_SHAPE), 4000)]), ".MEMBER.");
+  }, "it is a beam, column or member lying on its side, and a generic model here keeps those only upright"));
 
   it("an extrusion pushed at a slant", () => linked((t) => {
     proxy(t, [0, 0, 0], t.body([t.extrude(t.polygon(L_SHAPE), 1000, null, [0.1, 0, 1])]));
@@ -379,11 +387,117 @@ describe("exportIfc: an imported prism or cylinder is written as itself and come
     expect(back?.predefinedType).toBe("POST");
   });
 
+  it("a sleeper (IfcTrackElement) shaped as a prism keeps its class, its type and its outline through export", () => {
+    const t = start();
+    const trapezoid: P[] = [[0, 0], [2600, 0], [2500, 220], [100, 220]];
+    const id = placed(t, "IFCTRACKELEMENT", [0, 5000, 0], undefined, undefined, t.body([t.extrude(t.polygon(trapezoid), 160)]));
+    t.type("IFCTRACKELEMENTTYPE", "Concrete sleeper", [id], "SLEEPER");
+    const text = t.text().replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC4X3_ADD2'))");
+    const plan = importIfc(text, opts);
+    const first = onlyPart(plan);
+    expect(first.type.definition.source).toMatchObject({ kind: "ifc", entity: "IfcTrackElement", exportClass: { occurrence: null, type: "SLEEPER" } });
+    const model = withUpgradePolicy(() => true, () => landImport(opts.model, plan.records)).model;
+    const out = exportIfc({ model, project, timeStamp });
+    expect(danglingReferences(readStep(out.text))).toEqual([]);
+    expect(out.text).toMatch(/IFCTRACKELEMENTTYPE\([^;]*\.SLEEPER\.\);/);
+    expect(out.text).toMatch(/IFCARBITRARYCLOSEDPROFILEDEF/);
+    expect(readIfcSource(out.text, opts).products.find((p) => p.entity === "IfcTrackElement")).toMatchObject({ predefinedType: "SLEEPER", typeName: "Concrete sleeper" });
+    const second = onlyPart(importIfc(out.text, opts));
+    const [a, b] = [worldPrism(first.part, first.type), worldPrism(second.part, second.type)];
+    expectOutline(b.outline, a.outline.map(([x, y]) => [x!, y!]));
+    expect([b.bottom, b.top]).toEqual([a.bottom, a.top]);
+  });
+
   it("a prism in feet far from the origin round-trips to a millionth of a millimetre", () => {
     const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
     const { plan, again } = roundTrip((t) => proxy(t, [10000000, -3000000, 0], t.body([t.extrude(t.polygon(L_SHAPE), 1000)]), [0, 0, 1], [c, s, 0]));
     const first = onlyPart(plan), second = onlyPart(again);
     const [a, b] = [worldPrism(first.part, first.type), worldPrism(second.part, second.type)];
     expectOutline(b.outline, a.outline.map(([x, y]) => [x!, y!]));
+  });
+});
+
+/** A placement's frame: x, y = z × x and z, as unit vectors. */
+function frame(z: V, x: V): [V, V, V] {
+  const u = (v: V): V => { const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; };
+  const [zz, xx] = [u(z), u(x)];
+  return [xx, [zz[1] * xx[2] - zz[2] * xx[1], zz[2] * xx[0] - zz[0] * xx[2], zz[0] * xx[1] - zz[1] * xx[0]], zz];
+}
+
+/** The world corners of `outline` pushed `depth` along a placement's z, at `at` with axes `z` and `x`. */
+function fileCorners(outline: readonly P[], depth: number, at: V, z: V, x: V): string[] {
+  const [ex, ey, ez] = frame(z, x);
+  return keys([0, depth].flatMap((w) => outline.map(([u, v]): V => [0, 1, 2].map((k) => at[k]! + u * ex[k]! + v * ey[k]! + w * ez[k]!) as unknown as V)));
+}
+
+/** A lying part's world corners, as it draws: its type's extrusion stood on its side, (x, y, z) -> (-z, y, x), turned and placed. */
+function partCorners(part: PartInstance, type: PartTypeElement): string[] {
+  expect(part.mount).toBe("on_side");
+  const [solid, ...more] = type.definition.geometry;
+  expect(more).toEqual([]);
+  if (solid?.kind !== "extrusion") throw new Error(`expected an extrusion, got ${solid?.kind}`);
+  const a = (part.rotationDeg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  return keys([mm(solid.z), mm(solid.z) + mm(solid.height)].flatMap((h) => solid.profile.map(([u, v]): V => {
+    const [lx, ly, lz] = [-h, mm(v), mm(u)];
+    return [part.position.x + lx * c - ly * s, part.position.y + lx * s + ly * c, part.offsetMm + lz];
+  })));
+}
+
+const keys = (pts: readonly V[]): string[] => pts.map((p) => p.map((n) => (Math.round(n * 1e4) / 1e4 + 0).toFixed(4)).join(",")).sort();
+
+describe("importIfc: a right prism lying level comes in as a part stood on its side", () => {
+  it.each<[string, V, V]>([
+    ["along x", [1, 0, 0], [0, 0, 1]],
+    ["along a level turn of 30 degrees, its outline turned in its plane", [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6), 0], [-0.6 * Math.sin(Math.PI / 6), 0.6 * Math.cos(Math.PI / 6), 0.8]],
+    ["pushed back the other way (its z axis west)", [-1, 0, 0], [0, 1, 0]],
+  ])("an L-shaped extrusion lying %s, every corner where the file has it", (_what, z, x) => {
+    const t = start();
+    const at: V = [1000, 2000, 300];
+    proxy(t, at, t.body([t.extrude(t.polygon(L_SHAPE), 2700)]), z, x);
+    const plan = importIfc(t.text(), opts);
+    const { part, type } = onlyPart(plan);
+    expect(partCorners(part, type)).toEqual(fileCorners(L_SHAPE, 2700, at, z, x));
+    expect(plan.report.stayLinked).toBe(0);
+  });
+
+  it("from faces: a sleeper (a trapezoid lying level), every face checked", () => {
+    const SLEEPER: readonly P[] = [[-130, 0], [130, 0], [110, 180], [-110, 180]];
+    const t = start();
+    // Upright faces laid down along y: (across, up, along) -> (x, z, y) is a turn when across is -x.
+    const faces = prismFaces(SLEEPER, 0, 2600).map((f) => f.map(([u, v, w]): V => [5000 - u, 7000 + w, 250 + v]));
+    proxy(t, [0, 0, 0], brep(t, faces));
+    const plan = importIfc(t.text(), opts);
+    const { part, type } = onlyPart(plan);
+    expect(partCorners(part, type)).toEqual(keys(faces.flat().filter((p, i, all) => all.findIndex((q) => q.join() === p.join()) === i)));
+  });
+
+  it("from faces with one face missing, it stays linked", () => {
+    const SLEEPER: readonly P[] = [[-130, 0], [130, 0], [110, 180], [-110, 180]];
+    const t = start();
+    const faces = prismFaces(SLEEPER, 0, 2600).map((f) => f.map(([u, v, w]): V => [-u, w, v]));
+    proxy(t, [0, 0, 0], brep(t, faces.slice(0, -1)));
+    const plan = importIfc(t.text(), opts);
+    expect(ofKind(plan.records, "part")).toEqual([]);
+    expect(linkedReasons(plan)).toEqual([{ reason: only("a mesh"), count: 1 }]);
+  });
+});
+
+describe("exportIfc: a lying prism is written lying and comes back the same", () => {
+  it("an L lying at a level turn comes back at the same size and place, the same type, on its side, not as a box", () => {
+    const t = start();
+    const [z, x]: [V, V] = [[Math.cos(Math.PI / 6), Math.sin(Math.PI / 6), 0], [0, 0, 1]];
+    proxy(t, [1000, 2000, 300], t.body([t.extrude(t.polygon(L_SHAPE), 2700)]), z, x);
+    const plan = importIfc(t.text(), opts);
+    const model = withUpgradePolicy(() => true, () => landImport(opts.model, plan.records)).model;
+    const out = exportIfc({ model, project, timeStamp });
+    expect(danglingReferences(readStep(out.text))).toEqual([]);
+    expect(out.text).not.toMatch(/IFCRECTANGLEPROFILEDEF/);
+    const again = importIfc(out.text, opts);
+    const first = onlyPart(plan), second = onlyPart(again);
+    expect(partCorners(second.part, second.type)).toEqual(partCorners(first.part, first.type));
+    expect(second.type.definition.geometry).toEqual(first.type.definition.geometry);
+    expect(second.part.mount).toBe("on_side");
+    expect(second.type.definition.source).toEqual(first.type.definition.source);
+    expect(again.report.stayLinked).toBe(0);
   });
 });

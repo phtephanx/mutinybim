@@ -3,9 +3,18 @@ name: DCO
 # Every commit in a pull request carries a Developer Certificate of Origin
 # sign-off (git commit -s). The DCO GitHub App enforces the same rule as a
 # required check; this workflow explains a failure in the pull request log.
+#
+# In the merge queue (merge_group) the commits under test are the squash
+# commits GitHub writes, not the contributor's own. So the job reads the pull
+# requests in the merge group (the pr-<N> in the queue branch name, and the
+# "(#N)" GitHub puts at the end of each squash commit's subject) and checks
+# each one's own commits through the REST API with the same rule. It never
+# skips: a commit it cannot trace to a pull request is checked as it is.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -14,11 +23,14 @@ jobs:
   sign-off:
     name: Signed-off-by on every commit
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    if: github.event_name == 'merge_group' || github.event.pull_request.user.login != 'dependabot[bot]'
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Record pull request metadata for PR triage
-        if: always()
+        if: always() && github.event_name == 'pull_request'
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_ACTION: ${{ github.event.action }}
@@ -26,7 +38,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pr-triage-meta"
           printf '{"number":%s,"action":"%s"}\n' "$PR_NUMBER" "$PR_ACTION" > "$RUNNER_TEMP/pr-triage-meta/meta.json"
       - name: Upload pull request metadata
-        if: always()
+        if: always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: pr-triage-meta
@@ -36,25 +48,131 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Test merge queue commit validation
+        run: bash .github/scripts/test-dco-queue.sh
       - name: Check sign-offs
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
+            echo "::error title=No commit range::This $EVENT event names no base and head commit, so the sign-offs cannot be checked."
+            exit 1
+          fi
+          # Check the walk itself before using any results. A failed command
+          # inside a for-loop expansion can masquerade as an empty range.
+          range="$RUNNER_TEMP/dco-range.txt"
+          if ! bash .github/scripts/dco-range.sh "$BASE" "$HEAD" > "$range"; then
+            echo "::error title=Unreadable commit range::Cannot verify all commits from $BASE to $HEAD. Check the checkout and retry."
+            exit 1
+          fi
+          mapfile -t commits < "$range"
           missing=0
+          checked=0
           rows=""
-          for sha in $(git rev-list --no-merges "$BASE..$HEAD"); do
-            author_email=$(git show -s --format='%ae' "$sha")
+
+          # The rule: one of the commit's Signed-off-by lines names its author's email.
+          # check_commit <label> <short sha> <subject> <author email> <message file>
+          check_commit() {
+            local label="$1" short="$2" subject="$3" author_email="$4" message_file="$5" signers
+            checked=$((checked + 1))
             # Compare the addresses as plain text, never as a pattern: GitHub's private
             # addresses (12345+name@users.noreply.github.com) contain a "+".
-            signers=$(git show -s --format='%B' "$sha" | grep -iE '^Signed-off-by: .+ <[^<>]+>$' | sed -E 's/^.* <([^<>]+)>$/\1/' || true)
-            if ! printf '%s\n' "$signers" | grep -qixF -- "$author_email"; then
-              echo "::error title=Missing sign-off::Commit $(git show -s --format='%h %s' "$sha") has no 'Signed-off-by:' line matching its author <${author_email}>."
-              subject=$(git show -s --format='%s' "$sha" | sed 's/|/\\|/g; s/</\&lt;/g')
-              rows="${rows}| \`$(git show -s --format='%h' "$sha")\` | ${subject} | \`${author_email}\` |"$'\n'
+            signers=$(grep -iE '^Signed-off-by: .+ <[^<>]+>$' "$message_file" | sed -E 's/^.* <([^<>]+)>$/\1/' || true)
+            if ! grep -qixF -- "$author_email" <<< "$signers"; then
+              echo "::error title=Missing sign-off::${label}Commit ${short} ${subject} has no 'Signed-off-by:' line matching its author <${author_email}>."
+              rows="${rows}| ${label:+${label% }} \`${short}\` | $(printf '%s' "$subject" | sed 's/|/\\|/g; s/</\&lt;/g') | \`${author_email}\` |"$'\n'
               missing=1
             fi
-          done
+          }
+
+          # Every non-merge commit in base..head, read from the checkout.
+          check_git_range() {
+            local sha msg="$RUNNER_TEMP/dco-message.txt"
+            for sha in "${commits[@]}"; do
+              git show -s --format='%B' "$sha" > "$msg"
+              check_commit "" "$(git show -s --format='%h' "$sha")" "$(git show -s --format='%s' "$sha")" "$(git show -s --format='%ae' "$sha")" "$msg"
+            done
+          }
+
+          pr_snapshot() {
+            gh api "repos/$REPO/pulls/$1" --jq '{login: .user.login, total: .commits, head: .head.sha}'
+          }
+
+          # Every non-merge commit of pull request <n>, read through the REST API
+          # (the same commits the pull_request run checks).
+          check_pull_request() {
+            local n="$1" before after login total i count msg="$RUNNER_TEMP/dco-message.txt" list="$RUNNER_TEMP/dco-pr-commits.json"
+            before=$(pr_snapshot "$n")
+            login=$(jq -er '.login' <<< "$before")
+            total=$(jq -er '.total' <<< "$before")
+            if [ "$login" = "dependabot[bot]" ]; then
+              echo "Pull request #$n is from dependabot[bot]: its commits are not checked, as on pull requests."
+              return
+            fi
+            if [ "$total" -gt 250 ]; then
+              echo "::error title=Too many commits::Pull request #$n has $total commits; the REST API lists only 250, so its sign-offs cannot all be checked. Squash some commits and queue it again."
+              missing=1
+              return
+            fi
+            # Collect every page, including merges, between two reads of the PR.
+            echo "Checking all $total commits of pull request #$n."
+            gh api --paginate "repos/$REPO/pulls/$n/commits?per_page=100" --jq '.[]' > "$list.rows"
+            after=$(pr_snapshot "$n")
+            jq -se --argjson before "$before" --argjson after "$after" -f .github/scripts/dco-queue.jq "$list.rows" > "$list"
+            count=$(jq 'length' "$list")
+            echo "Pull request #$n: $count non-merge commit(s) of $total."
+            for i in $(seq 0 $((count - 1))); do
+              jq -r ".[$i].commit.message" "$list" > "$msg"
+              check_commit "#$n " "$(jq -r ".[$i].sha[0:9]" "$list")" "$(head -n 1 "$msg")" "$(jq -r ".[$i].commit.author.email" "$list")" "$msg"
+            done
+          }
+
+          if [ "$EVENT" = "merge_group" ]; then
+            # Queue branch: refs/heads/gh-readonly-queue/<base>/pr-<N>-<sha>.
+            queue_pr=$(printf '%s' "$QUEUE_REF" | sed -nE 's#^refs/heads/gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]+$#\1#p')
+            if [ -z "$queue_pr" ]; then
+              echo "::error title=Unknown queue branch::Cannot read a pull request number from the merge queue branch '$QUEUE_REF'."
+              exit 1
+            fi
+            prs=("$queue_pr")
+            unattributed=()
+            queue_pr_named=0
+            for sha in "${commits[@]}"; do
+              n=$(git show -s --format='%s' "$sha" | sed -nE 's/.*\(#([0-9]+)\)$/\1/p')
+              if [ -n "$n" ]; then
+                prs+=("$n")
+                if [ "$n" = "$queue_pr" ]; then queue_pr_named=$((queue_pr_named + 1)); fi
+              else
+                unattributed+=("$sha")
+              fi
+            done
+            printf '%s\n' "${prs[@]}" | sort -un > "$RUNNER_TEMP/dco-prs.txt"
+            mapfile -t prs < "$RUNNER_TEMP/dco-prs.txt"
+            echo "Merge group $BASE..$HEAD holds pull request(s): ${prs[*]}"
+            for n in "${prs[@]}"; do check_pull_request "$n"; done
+            # A squash commit without "(#N)" is the queue branch's own pull request when it
+            # is the only one and that pull request has no other commit here. Any other
+            # commit that names no pull request is checked as it is.
+            set -- "${unattributed[@]}"
+            if [ "$#" -eq 1 ] && [ "$queue_pr_named" -eq 0 ]; then
+              echo "Commit $(git show -s --format='%h' "$1") names no pull request: it is #$queue_pr, checked above."
+            else
+              msg="$RUNNER_TEMP/dco-message.txt"
+              for sha in "$@"; do
+                git show -s --format='%B' "$sha" > "$msg"
+                check_commit "" "$(git show -s --format='%h' "$sha")" "$(git show -s --format='%s' "$sha")" "$(git show -s --format='%ae' "$sha")" "$msg"
+              done
+            fi
+          else
+            check_git_range
+          fi
+
           if [ "$missing" -ne 0 ]; then
             {
               echo "### Failed: commits without a matching Signed-off-by line"
@@ -68,4 +186,4 @@ jobs:
             echo "Add a sign-off with: git commit --amend -s (or git rebase --signoff $BASE) and push again. See CONTRIBUTING.md."
             exit 1
           fi
-          echo "Every commit is signed off."
+          echo "Every commit is signed off ($checked checked)."

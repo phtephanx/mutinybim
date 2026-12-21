@@ -40,6 +40,10 @@ const MAX_CELLS = 400;
 
 export const NO_HOST_IN_FILE = "the file doesn't say which wall it is in";
 export const LINKED_HOST = "the wall it is in stays on the linked model";
+/** No wall on its level holds a door or window the file links to none. */
+export const NO_WALL_HOLDS_IT = `${NO_HOST_IN_FILE}, and it isn't inside a wall on its level, lined up with it`;
+/** Instead of `NO_HOST_IN_FILE` or `NO_WALL_HOLDS_IT`, for a door or window the file puts in a curtain wall (`ImportProduct.curtainWallId`). */
+export const LINKED_CURTAIN_WALL = "it is part of a curtain wall, which stays on the linked model";
 export const PART_OF_FRAME =
   "it has no size of its own and stands against a door or window that has one, so it is part of that one's frame, not a door or window by itself";
 
@@ -137,7 +141,7 @@ export function hostFinder(
   return (opening) => {
     const b = opening.geometry.bounds;
     const own = level(opening);
-    const none = { reason: `${NO_HOST_IN_FILE}, and it isn't inside a wall on its level, lined up with it` };
+    const none = { reason: NO_WALL_HOLDS_IT };
     if (!b || !own) return none;
     if (opening.overall.width === null && opening.overall.height === null) {
       sized ??= sizedCells(openings);

@@ -5,6 +5,7 @@ import { firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { activePackSet } from "../packs/scope";
 import { packNotLoadedMessage, packScopeEpoch, packSetReadsRecorded, type PackSet } from "../packs/set";
 import type { FittingFamily } from "../routing/fittings/library";
+import { fittingValueIssue } from "./fitting-parameter";
 import type { FittingChoice, FittingSlot, FittingType, RunDomain, RunSize } from "../routing/types";
 
 /**
@@ -89,6 +90,22 @@ export interface FittingFamilyRow {
    * limit applies only to fittings whose run size satisfies the predicate.
    */
   readonly runTurnLimit?: { readonly maxDeg: number; readonly reason: string; readonly appliesTo?: (size: RunSize) => boolean };
+  /**
+   * Additive, no version bump: the parameter sets this family is also made
+   * with, gentlest first (a tighter centreline radius), that a route refused
+   * for a short leg may suggest after the family's own defaults. Each set
+   * names only parameters of the family, within their limits. Absent: the
+   * defaults only.
+   */
+  readonly shortLegSteps?: readonly Readonly<Record<string, number | string>>[];
+  /**
+   * Additive, no version bump: why this family is a last resort, in words
+   * that end in what to use instead (an unvaned mitred elbow). A short leg's
+   * refusal names it only when no other family or step fits, and says so; a
+   * route or swap that makes one says so in its result. Absent: an ordinary
+   * choice.
+   */
+  readonly lastResort?: string;
 }
 
 export const FITTING_FAMILY_POINT = defineExtensionPoint<FittingFamilyRow>({
@@ -105,8 +122,10 @@ export function fittingFamilyRowProblems(rows: readonly FittingFamilyRow[]): str
   const out: string[] = [];
   const seen = new Set<string>();
   const slots = new Set<string>();
-  for (const { family, defaults } of rows) {
+  for (const { family, defaults, shortLegSteps, lastResort } of rows) {
     if (!/^[a-z0-9_]+(\.[a-z0-9_]+)+$/.test(family.id)) out.push(`fitting family "${family.id}" must be dotted lower case words`);
+    for (const step of shortLegSteps ?? []) out.push(...shortLegStepProblems(family, step));
+    if (lastResort !== undefined && lastResort.trim().length === 0) out.push(`fitting family ${family.id}: its last-resort reason is empty`);
     if (seen.has(family.id)) out.push(`fitting family ${family.id} is registered twice`);
     seen.add(family.id);
     if (family.name.trim().length === 0) out.push(`fitting family ${family.id} has no name`);
@@ -116,6 +135,20 @@ export function fittingFamilyRowProblems(rows: readonly FittingFamilyRow[]): str
       if (slots.has(key)) out.push(`fitting family ${family.id}: slot ${d.slot} under ${d.scope} already has a default`);
       slots.add(key);
       if (d.choice.family !== family.id) out.push(`fitting family ${family.id}: its default for ${d.slot} names another family (${d.choice.family})`);
+    }
+  }
+  return out;
+}
+
+/** Problems with one short-leg step: a parameter the family doesn't have, or a value outside its limits or options. */
+function shortLegStepProblems(family: FittingFamily, step: Readonly<Record<string, number | string>>): string[] {
+  const out: string[] = [];
+  if (Object.keys(step).length === 0) out.push(`fitting family ${family.id}: a short-leg step names no parameter`);
+  for (const [key, value] of Object.entries(step)) {
+    const spec = family.params.find((p) => p.key === key);
+    if (!spec) out.push(`fitting family ${family.id}: short-leg step names ${key}, which the family doesn't have`);
+    else if (fittingValueIssue(spec, value)) {
+      out.push(`fitting family ${family.id}: short-leg step ${key} = ${value} is outside what the family takes`);
     }
   }
   return out;

@@ -102,6 +102,20 @@ async function historicalRead(def: PartTypeDefinition): Promise<void> {
   expect(messages[1]?.reason).toMatch(/can't read/);
 }
 describe("a part type an older page can't read", () => {
+  it("only welcomes a page that can read the full connector list", async () => {
+    const dense: PartTypeDefinition = {
+      ...drain,
+      connectors: Array.from({ length: 25 }, (_, i) => ({ ...drain.connectors[0]!, id: "port" + i })),
+    };
+    const hub = new SyncHub(await Sequencer.start(new InMemoryCommitStore(modelWith(dense, "older-page-ports"))));
+    const old = attach(hub, "old", true);
+    const current = attach(hub, "current", false);
+    await settle();
+    expect(old.received.map((m) => m.type)).toEqual(["denied"]);
+    const part = current.received.find((m) => m.type === "welcome")?.model?.elements["the-type"];
+    expect(part?.kind === "part_type" && part.definition.connectors).toHaveLength(25);
+  });
+
   it("refuses a historical inverse-trig record and keeps the readable session", () => historicalRead(trig));
 
   it("welcomes a literal catalog value named formula", async () => {

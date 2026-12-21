@@ -8,9 +8,11 @@ import { finish, guard, refuse, type ExecuteResult, type IntentPredicate } from 
 import { peerReads } from "../elements/feature";
 import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
+import { resolveConnectors } from "../parts";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
 import { linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
 import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * How a source's numbered positions are chosen (v1), per link trade: the free
@@ -43,7 +45,7 @@ function lockedRefusal(elements: Readonly<Record<string, BimElement>>, link: Ser
   return positionPolicy(link.trade)?.lockedRefusal?.(elements, link, change) ?? null;
 }
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const memberSchema = z.object({
   elementId: idSchema,
   /** Which connector of the member; may be left out when it has only one the trade can serve. */
@@ -146,6 +148,13 @@ function nameOf(elements: Readonly<Record<string, BimElement>>, part: PartInstan
   return connectionPartName(elements, part);
 }
 
+/** A part's connectors and what each carries, for a refusal: "a (kind), b (kind)" or "it has no connectors". */
+function connectorsText(elements: Readonly<Record<string, BimElement>>, part: PartInstance): string {
+  const type = elements[part.typeId];
+  const list = type?.kind === "part_type" ? resolveConnectors(type.definition, part.values).map((c) => `${c.id} (${c.systemKind})`) : [];
+  return list.length > 0 ? `its connectors are ${list.slice(0, 12).join(", ")}${list.length > 12 ? ", …" : ""}` : "it has no connectors";
+}
+
 function requirePart(reader: TrackedReader, id: string, what: string): PartInstance {
   const el = reader.get(asElementId(id));
   if (el.kind !== "part") refuse("wrong_kind", `${what} must be a placed part; ${id} is a ${el.kind.replace(/_/g, " ")}`, [el.id]);
@@ -172,17 +181,17 @@ function sourceContext(reader: TrackedReader, sourceId: string): SourceContext {
 }
 
 /** Resolve each listed member's connector and check it is free (except on `linkId`). */
-function resolveMembers(reader: TrackedReader, adapter: TradeAdapter, members: ReadonlyArray<{ elementId: string; connector?: string }>, linkId: string): MemberCandidate[] {
+function resolveMembers(reader: TrackedReader, { adapter, part: source }: SourceContext, members: ReadonlyArray<{ elementId: string; connector?: string }>, linkId: string): MemberCandidate[] {
   const elements = reader.model.elements;
   const seen = new Set<string>();
   return members.map((m) => {
     const part = requirePart(reader, m.elementId, "A circuit member");
     const options = adapter.connectors(elements, part);
-    const connector = m.connector ?? (options.length === 1 ? options[0] : undefined);
+    const connector = m.connector ?? (options.length > 1 ? adapter.inferMemberConnector?.(elements, source, part) : options[0]);
     if (connector === undefined) {
-      refuse("invalid_value", options.length === 0 ? `${nameOf(elements, part)} has no ${adapter.trade} connector to serve` : `${nameOf(elements, part)} has ${options.length} ${adapter.trade} connectors (${options.join(", ")}); say which one`, [part.id]);
+      refuse("invalid_value", options.length === 0 ? `${nameOf(elements, part)} has no ${adapter.trade} connector to serve (${connectorsText(elements, part)}); give its type one, or leave it off this link` : `${nameOf(elements, part)} has ${options.length} ${adapter.trade} connectors (${options.join(", ")}); say which one`, [part.id]);
     }
-    if (!options.includes(connector)) refuse("invalid_value", `${nameOf(elements, part)} has no ${adapter.trade} connector ${connector}`, [part.id]);
+    if (!options.includes(connector)) refuse("invalid_value", `${nameOf(elements, part)} has no ${adapter.trade} connector ${connector} (${options.length > 0 ? `its ${adapter.trade} connectors are ${options.join(", ")}` : connectorsText(elements, part)})`, [part.id]);
     const key = `${part.id}#${connector}`;
     if (seen.has(key)) refuse("invalid_value", `${nameOf(elements, part)} is listed twice`, [part.id]);
     seen.add(key);
@@ -383,7 +392,7 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
   const linkId = asElementId(command.linkId);
   if (reader.find(linkId)) refuse("already_exists", `${command.linkId} already exists; choose a new id`, [linkId]);
   const ctx = sourceContext(reader, command.sourceId);
-  const members = resolveMembers(reader, ctx.adapter, command.members, command.linkId);
+  const members = resolveMembers(reader, ctx, command.members, command.linkId);
   const role = (command.role ?? roleOf(model.elements, ctx.adapter, members, "branch")) as ServiceRole;
   const positions = choosePositions(reader, ctx, command.positions, members, role, command.linkId);
   checkMembers(reader, ctx, positions, members, role);
@@ -569,7 +578,7 @@ function addMembers(model: ModelState, command: Extract<ServiceLinkCommand, { ty
     }
   }
   const ctx = sourceContext(reader, link.source.elementId);
-  const incoming = resolveMembers(reader, ctx.adapter, command.members, link.id).filter((m) => !link.members.some((x) => x.elementId === m.part.id && x.connector === m.connector));
+  const incoming = resolveMembers(reader, ctx, command.members, link.id).filter((m) => !link.members.some((x) => x.elementId === m.part.id && x.connector === m.connector));
   if (incoming.length === 0) refuse("invalid_value", `Everything listed is already on ${serviceLinkName(model.elements, link)}`, [link.id]);
   const existing = link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));
   const role = roleOf(model.elements, ctx.adapter, [...existing, ...incoming], link.role);

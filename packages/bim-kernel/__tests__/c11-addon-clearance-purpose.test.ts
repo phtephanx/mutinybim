@@ -22,6 +22,8 @@ import {
   clearanceZoneSchema,
   derivedZoneRule,
   partTypeIssues,
+  placeClearance,
+  resolveClearances,
   type ClearancePurposeDef,
   type ClearanceZone,
 } from "@permitzip/bim-kernel";
@@ -56,6 +58,23 @@ describe("c11 clearance purposes are rows", () => {
       expect(derivedZoneRule("clearance:c11acc.hatch_lift")).toMatchObject({ label: "hatch lift clearance", ifcPredefinedType: "USERDEFINED" });
       expect(CLEARANCE_PURPOSE_LABELS["c11acc.hatch_lift"]).toBe("Hatch lift");
     });
+  });
+
+  it("keeps a saved floor-based hatch lift at its original height unless depth explicitly starts at the face", () => {
+    const lift = { ...ZONE, fromFloor: true };
+    const box = { min: [0, 0, 0], max: [100, 120, 300] } as const;
+    const part = { id: "hatch", position: { x: 0, y: 0 }, rotationDeg: 0 };
+    const resolve = (zone: ClearanceZone, depthFromFace?: boolean) => {
+      const overrides = depthFromFace === undefined ? undefined : { lift: { depthFromFace } };
+      const [resolved] = resolveClearances([zone], overrides, box, Number);
+      if (!resolved) throw new Error("Missing lift");
+      return placeClearance(resolved, part, 1100, 1000);
+    };
+    const anchored = { ...lift, depthFromFace: true };
+    expect(resolve(lift)).toMatchObject({ bottomMm: 1000, topMm: 1900 });
+    expect(resolve(anchored)).toMatchObject({ bottomMm: 1000, topMm: 2300 });
+    expect(resolve(anchored, false)).toMatchObject({ bottomMm: 1000, topMm: 1900 });
+    expect(resolve(lift, true)).toEqual({ ...resolve(anchored), overridden: true });
   });
 
   it("without the add-on its purpose is read and named, never written or guessed", () => {

@@ -1,16 +1,17 @@
 import type { ScriptContext } from "./context";
 import type { ScriptBranchRebaseResolution } from "./output";
-import { undoneRevisions } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
 import type { ScriptUndoHistory, SliceBranchInfo } from "./slice";
-import { ScriptBuildError, recordBranchAction, workingSlice } from "./working";
+import { ScriptBuildError, onWorkingIfAny, recordBranchAction, workingSlice } from "./working";
 
 /**
  * Script-first hosted branching kit: inspect the active hosted branch, list
  * hosted branches on the model, create a new branch (from Main or from another
- * branch), switch the thread's active branch, pull the parent's changes into
+ * branch), switch the connection's current branch, pull the parent's changes into
  * the active branch, merge one branch into another branch (never into Main),
- * propose merging the current branch into Main, or close a finished branch
- * (read-only, history kept).
+ * propose merging the current branch into its parent (each branch's open proposal
+ * and the automated checks the host ran on it ride on `list` and `current`),
+ * or close a finished branch (read-only, history kept).
  *
  * Main only changes through the reviewed merge (`proposeMerge`). A
  * branch-to-branch merge (`mergeInto`) is refused when its target is Main.
@@ -46,6 +47,16 @@ export interface BranchDiscardSpec {
   readonly reason?: string;
 }
 
+export interface BranchApprovalsSpec {
+  /**
+   * `"each_step"` (default) asks a person to approve branch work. An owner
+   * choosing `"none"` allows authorized editors' agents to work unattended
+   * on all verified development branches, including deletes, merges into
+   * the active development branch and rebases. Closure always asks.
+   */
+  readonly approvals: BranchApprovals;
+}
+
 export interface BranchUndoSpec {
   /** One of your own saved revisions; default: your newest one that isn't an undo and still stands. */
   readonly revision?: number;
@@ -60,7 +71,10 @@ export interface BranchCreateSpec {
 }
 
 export interface BranchRebaseSpec {
-  /** `"parent"` (default): the branch it was started from. `"main"`: only for a branch started from Main. */
+  /**
+   * `"parent"` (default): the branch it was started from. `"main"`: for a branch started from Main, or one whose
+   * parent already merged into Main (it re-parents onto Main). Once the parent merged, `"parent"` goes there too.
+   */
   readonly onto?: "parent" | "main";
   readonly summary?: string;
   /** Conflict resolutions (`ours` = the line rebased onto, `theirs` = this branch, `custom` = `value`). */
@@ -73,15 +87,19 @@ export interface BranchMergeIntoSpec {
   /** The branch that receives it (id or exact name). Never `"main"`: use `branches.proposeMerge`. */
   readonly target: string;
   readonly summary?: string;
-  /** Conflict resolutions (`ours` = target, `theirs` = source, `custom` = `value`). */
+  /**
+   * Conflict resolutions (`ours` = target, `theirs` = source, `custom` = `value`). `ours` on the whole element also
+   * keeps the target's copy of an element without a conflict (an auto-merged or plain incoming change), for example one
+   * locked or pinned on the target (`locked_on_target`). The preview reports each as applied, not applied or unmatched.
+   */
   readonly resolutions?: readonly BranchRebaseResolution[];
-  /** Close the source after the merge lands (its history is kept). */
+  /** Close the source after the merge lands (its history is kept). Requires edit access to the source. */
   readonly closeSource?: boolean;
 }
 
 /** Said when `branches.mergeInto` names Main as its target. */
 export const MERGE_INTO_MAIN_SCRIPT_ERROR =
-  "Main only changes through a reviewed merge. Use branches.proposeMerge(ctx) from the branch to send its work to Main; mergeInto merges a branch into another branch.";
+  "mergeInto only targets branches. For a proposal into Main, use branches.proposeMerge(ctx) from a branch whose parent is Main.";
 
 export interface BranchCheckoutSpec {
   /** Branch id, exact branch name, or `"main"`. */
@@ -140,12 +158,19 @@ function validateResolutions(raw: readonly BranchRebaseResolution[] | undefined)
 }
 
 export const branches = {
-  /** Returns the current hosted branch metadata for this script run, or `null` when on Main. */
+  /** Returns the current hosted branch metadata for this script run (with its open merge `proposal` and that proposal's automated `checks`), or `null` when on Main. */
   current(ctx: ScriptContext): SliceBranchInfo | null {
     return workingSlice(ctx, "branches.current")?.branch ?? null;
   },
 
-  /** Returns all hosted branches known on this model slice (empty when on a server without branches or when none exist). */
+  /**
+   * Returns every hosted branch on this model, open, merged and closed (empty when on a server without branches or
+   * when none exist). `proposal` is a pending merge (`null`: none; absent: the
+   * host can't tell). Approval decisions are separate. An approved proposal can still be open.
+   * A branch proposed for review may carry `proposal`: its id, summary, who proposed it and when, and `checks`, the
+   * automated checks the host ran over what the branch changed (like CI on a pull request): counts by severity, each
+   * check (clash, validation, sheet) and the top findings. The target branch can require complete checks with no errors on the latest revision.
+   */
   list(ctx: ScriptContext): readonly SliceBranchInfo[] {
     const known = workingSlice(ctx, "branches.list")?.branches;
     return known ? [...known] : [];
@@ -214,7 +239,10 @@ export const branches = {
     ctx.edit({ type: "discard_branch_changes", ids: [...new Set(clean)], ...(reason ? { reason } : {}) });
   },
 
-  /** Requests creating a new hosted branch (from Main, the current branch, or `from` another branch) and switching this thread onto it. */
+  /**
+   * Requests creating a new hosted branch (from Main, the current branch, or `from` another branch). It never moves
+   * the connection's current branch; work on it by passing `branch` to the tools, or with `checkout`.
+   */
   create(ctx: ScriptContext, spec: BranchCreateSpec): void {
     const name = validateBranchText(spec?.name, "Branch name", 80);
     const from = spec.from !== undefined ? validateBranchText(spec.from, "from", 80) : undefined;
@@ -231,13 +259,22 @@ export const branches = {
     });
   },
 
-  /** Requests switching this thread onto an existing open branch (by id or exact name), or `"main"` to return to Main. */
+  /**
+   * Requests switching this connection onto an existing open branch (by id or exact name), or `"main"` to return to
+   * Main. Calls that name no branch then read there; an apply lands only on the line its preview ran on.
+   */
   checkout(ctx: ScriptContext, spec: BranchCheckoutSpec): void {
     const target = validateBranchText(spec?.target, "Checkout target", 80);
     recordBranchAction(ctx, "branches.checkout", { action: "checkout", target });
   },
 
-  /** Requests proposing a merge of the current hosted branch into Main (a person approves the merge). */
+  /**
+   * Requests a merge proposal into the parent branch or Main. Once the parent branch has merged into its own parent
+   * (Main), the proposal goes there, compared from where this branch started: the parent's work is already there.
+   * The author or owner can refresh a stale open pull request.
+   * The person approves each apply; it never applies the merge.
+   * Read available checks on the branch proposal in `branches.list`. The target branch can require complete checks with no errors on the latest revision.
+   */
   proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void {
     let summary: string | undefined;
     if (spec?.summary !== undefined) {
@@ -251,7 +288,9 @@ export const branches = {
 
   /**
    * Requests pulling the parent's latest changes into the current open branch (#1339): its parent branch, or Main
-   * for a branch started from Main. `onto: "main"` is only for a branch started from Main. A person approves it.
+   * for a branch started from Main. Once the parent has merged into Main, the rebase goes onto Main and the branch
+   * then starts from Main (re-parent on merge). `onto: "main"` is for a branch started from Main or one whose parent
+   * already merged into Main. The branch approval rule applies.
    */
   rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void {
     const onto = spec?.onto;
@@ -268,9 +307,11 @@ export const branches = {
 
   /**
    * Requests merging one hosted branch into another (#1339): `source` (default: the current branch) into `target`.
-   * Never into Main (refused: use `branches.proposeMerge`). The preview lists creates, edits, deletes and conflicts;
-   * a person approves every merge, which lands as one revision on the target. Resolve conflicts with `resolutions`
-   * (`ours` = target, `theirs` = source, `custom` = `value`).
+   * Never into Main (refused: use `branches.proposeMerge`). The preview lists creates, edits, deletes and conflicts,
+   * including every element the merge would change that is locked or pinned on the target (`locked_on_target`, with
+   * the lock's kind, reason and who locked it), since landing it would be refused. The branch approval rule
+   * applies, and each merge lands as one revision on the target. Resolve conflicts with `resolutions` (`ours` = target, `theirs` =
+   * source, `custom` = `value`); `ours` on a whole element also keeps the target's copy of one without a conflict.
    */
   mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void {
     const target = validateBranchText(spec?.target, "Merge target", 80);
@@ -329,6 +370,38 @@ export const branches = {
       ...(summary !== undefined ? { summary } : {}),
       ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
     });
+  },
+
+  /**
+   * The branch approval rule in force (#1402), read on Main: `"none"` lets
+   * agent edits on branches land without a per-step approval, `"each_step"` (default)
+   * asks a person for each. Main always asks. On a branch this reads the
+   * value Main had when the branch started; previews say the rule in force.
+   */
+  approvals(ctx: ScriptContext): BranchApprovals {
+    return onWorkingIfAny(ctx, (model) => branchApprovalsOf(model.settings)) ?? branchApprovalsOf(undefined);
+  },
+
+  /**
+   * Main's owner only (a model manager): turn per-step approval on branches
+   * on (default `"each_step"`) or off (`"none"`) for all eligible development branches. Run it
+   * on Main; a person approves it, it lands as one revision in Main's
+   * history, and anyone else is refused by the model server. No-op when the
+   * rule is already `approvals`. Sign-offs and locks, library writes, file
+   * exports, proposing a merge and closing a branch ask every time
+   * whatever the rule.
+   */
+  setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void {
+    const approvals = spec?.approvals;
+    if (approvals !== "each_step" && approvals !== "none") {
+      throw new ScriptBuildError('branches.setApprovals: approvals must be "each_step" (ask at each step) or "none" (no per-step approval on branches).');
+    }
+    if (workingSlice(ctx, "branches.setApprovals")?.branch) {
+      throw new ScriptBuildError('branches.setApprovals: the rule is set on Main. Run this script with branch: "main".');
+    }
+    const current = branches.approvals(ctx);
+    if (current === approvals) return;
+    ctx.edit({ type: "set_branch_approvals", approvals, expected: current });
   },
 
   /**

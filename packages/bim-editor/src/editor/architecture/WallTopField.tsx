@@ -1,6 +1,6 @@
 'use client'
 
-import { editableLinePlacement, elementsOfKind, topLevelOf, unitSystemOf, type UnitSystem, type BimElement, type Command, type LinePlacement, type ModelState, type SurfaceBinding } from '@permitzip/bim-kernel'
+import { asElementId, editableLinePlacement, elementsOfKind, topLevelOf, unitSystemOf, withLineBase, withLineTop, withoutLineTop, type UnitSystem, type BimElement, type Command, type ModelState, type SurfaceBinding } from '@permitzip/bim-kernel'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
@@ -41,12 +41,6 @@ const OLD_SURFACE_SERVER = 'Running to a slab, ceiling or roof needs a newer mod
 export type WallTopChoice = { readonly topLevelId: string; readonly offsetMm?: number } | { readonly surface: TopSurface; readonly offsetMm?: number } | { readonly heightMm: number }
 export type WallBaseChoice = { readonly on: 'level' | 'floor'; readonly offsetMm?: number }
 
-/** The placement less its top, and the top offset the person set (kept when they pick another top). */
-function splitTop(p: LinePlacement): { readonly untied: LinePlacement; readonly offsetMm: number | undefined } {
-  const { topLevelId: _top, topOffsetMm, topSurface, ...untied } = p
-  return { untied, offsetMm: topOffsetMm ?? topSurface?.offsetMm }
-}
-
 /**
  * What a wall's top does: run up to a level above or to a surface over it
  * (the slab above's underside, a ceiling, a roof), its height following it,
@@ -57,25 +51,24 @@ function splitTop(p: LinePlacement): { readonly untied: LinePlacement; readonly 
 export function wallTopCommand(model: ModelState, el: BimElement, choice: WallTopChoice): Command | string {
   const p = editableLinePlacement(el, model.elements)
   if (!p) return 'This wall has no level to measure its top from; move it onto a level first'
-  const { untied, offsetMm: kept } = splitTop(p)
   if ('heightMm' in choice) {
     if (!(choice.heightMm > 0)) return 'A wall needs a height above zero'
-    return { type: 'set_element_placement', elementId: el.id, placement: untied, heightMm: Math.round(choice.heightMm) }
+    return { type: 'set_element_placement', elementId: el.id, placement: withoutLineTop(p), heightMm: Math.round(choice.heightMm) }
   }
-  const offsetMm = Math.round(choice.offsetMm ?? kept ?? 0)
-  if ('topLevelId' in choice) return { type: 'set_element_placement', elementId: el.id, placement: { ...untied, topLevelId: choice.topLevelId, ...(offsetMm ? { topOffsetMm: offsetMm } : {}) } }
+  // The top offset the person set is kept when they pick another top.
+  const offsetMm = Math.round(choice.offsetMm ?? p.topOffsetMm ?? p.topSurface?.offsetMm ?? 0)
+  if ('topLevelId' in choice) return { type: 'set_element_placement', elementId: el.id, placement: withLineTop(p, { topLevelId: asElementId(choice.topLevelId), offsetMm }) }
   const topSurface: SurfaceBinding = { to: choice.surface, ...(offsetMm ? { offsetMm } : {}) }
-  return { type: 'set_element_placement', elementId: el.id, placement: { ...untied, topSurface } }
+  return { type: 'set_element_placement', elementId: el.id, placement: withLineTop(p, { surface: topSurface }) }
 }
 
 /** What a wall's base does: stand on its level (raised by the offset) or on the top of the floor under it. */
 export function wallBaseCommand(model: ModelState, el: BimElement, choice: WallBaseChoice): Command | string {
   const p = editableLinePlacement(el, model.elements)
   if (!p) return 'This wall has no level to stand on; move it onto a level first'
-  const { baseSurface, ...rest } = p
-  const offsetMm = Math.round(choice.offsetMm ?? baseSurface?.offsetMm ?? (baseSurface ? 0 : p.startOffsetMm))
-  if (choice.on === 'floor') return { type: 'set_element_placement', elementId: el.id, placement: { ...rest, baseSurface: { to: 'floor', ...(offsetMm ? { offsetMm } : {}) } } }
-  return { type: 'set_element_placement', elementId: el.id, placement: { ...rest, startOffsetMm: offsetMm, endOffsetMm: offsetMm } }
+  const offsetMm = Math.round(choice.offsetMm ?? p.baseSurface?.offsetMm ?? (p.baseSurface ? 0 : p.startOffsetMm))
+  const base = choice.on === 'floor' ? { surface: { to: 'floor' as const, ...(offsetMm ? { offsetMm } : {}) } } : { offsetMm }
+  return { type: 'set_element_placement', elementId: el.id, placement: withLineBase(p, base) }
 }
 
 /** A wall height as typed (10'-0", 9 ft 6 in, 108", 9.5; in a metric model 3000, 2.4 m), in mm; or why it doesn't read as one. */

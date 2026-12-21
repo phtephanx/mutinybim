@@ -85,6 +85,8 @@ describe('local linked models', () => {
 
       const refs = await s.demo.sessionReferences(projectId);
       expect(refs).toEqual([expect.objectContaining({ id: started.referenceId, label: 'House', discipline: 'architecture', bytes: 4, ifcPlacement: null, source: 'linked' })]);
+      // Converted elements name this version; the editor matches them to this link only.
+      expect(refs[0]!.versionIds).toEqual([started.versionId]);
       const file = await s.demo.references.bytes({ url: refs[0]!.url });
       expect(Buffer.from(await file.arrayBuffer()).toString()).toBe('FRAG');
       // The 3D port fetches nothing outside these routes.

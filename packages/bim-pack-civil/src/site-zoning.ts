@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   elementsOfKind,
+  isFloorAreaSlab,
   outlineAreaMm2,
   type BimElement,
   type ModelState,
@@ -324,6 +325,7 @@ export function discoverBuildingGeometry(model: Pick<ModelState, "elements">): {
   let allSlabSqFt = 0;
 
   for (const slab of slabs) {
+    if (!isFloorAreaSlab(model.elements, slab)) continue;
     if (!Array.isArray(slab.outline) || slab.outline.length < 3) continue;
     const slabRole = (slab as unknown as { readonly role?: string }).role;
     if (slabRole === "roof") continue;

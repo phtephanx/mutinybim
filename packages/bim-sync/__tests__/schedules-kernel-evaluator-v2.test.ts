@@ -29,6 +29,32 @@ describe("kernelScheduleEvaluator on a v2 schedule view", () => {
     expect(opened.instance.rows().rowCount).toBeGreaterThan(0);
   });
 
+  it("refreshes open saved and ad hoc tables when only the model units change", () => {
+    const definition: ScheduleDefinitionV2 = {
+      ...scheduleV1ToV2(TERMINALS), name: "Clearance",
+      source: {
+        kind: "static", columns: [{ key: "rise", label: "Rise" }],
+        rows: [{ rise: { kind: "length", prefix: "Rise ", mm: 304.8, suffix: "", units: "imperial" } }],
+      },
+      filters: [], groups: [], sort: [], itemize: true,
+      columns: [{ id: "rise", kind: "field", path: "rise" }],
+    };
+    const m = run(createDemoModel(), { type: "create_view", viewId: "rise", name: "Rise", viewType: "schedule", props: { scheduleV2: definition } });
+    const metric = run(m, { type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    for (const target of [{ viewId: "rise" }, { definition: { ...definition } }]) {
+      const opened = kernelScheduleEvaluator().open(m, target);
+      if (!opened.ok) throw new Error(opened.message);
+      const { instance } = opened;
+      const cells = () => instance.rows().values.get("rise")?.values;
+      expect(cells()).toEqual(["Rise 1'-0\""]);
+      expect(instance.apply(metric, [])).toEqual({ kind: "reset" });
+      expect(cells()).toEqual(["Rise 305 mm"]);
+      expect(instance.apply(metric, [])).toEqual({ kind: "unchanged" });
+      expect(instance.apply(m, [])).toEqual({ kind: "reset" });
+      expect(cells()).toEqual(["Rise 1'-0\""]);
+    }
+  });
+
   it("opens a v1 view converted in place by set_view_properties", () => {
     let m = run(createDemoModel(), { type: "create_view", viewId: "sched", name: "Terminals", viewType: "schedule", props: { schedule: TERMINALS } });
     const before = kernelScheduleEvaluator().open(m, { viewId: "sched" });

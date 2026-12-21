@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { FileDropzone, NativeSelect } from '@permitzip/bim-ui'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileImage, FileText, FileX, Layers, Upload } from 'lucide-react'
 import {
   elementsOfKind,
@@ -48,6 +49,7 @@ interface Props {
 type HostChoice = `level:${string}` | `ref:${string}` | `view:${string}`
 
 interface ParsedLocalCad {
+  readonly storedId?: string
   readonly fileName: string
   readonly format: 'dwg' | 'dxf' | 'pdf'
   readonly sourceFileDigest: string
@@ -74,7 +76,7 @@ const PAPER_SCALES = [
  * onto a Level, vertical Reference Plane, or Section/Elevation View Plane.
  */
 export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelId, levelName, submit, onPlaced }: Props) {
-  const underlays = useEditorHost().data.underlays
+  const { underlays, drawingFiles } = useEditorHost().data
   const { files } = useUnderlayCandidatesFrom(underlays, projectId, open)
   const [tab, setTab] = useState<'local' | 'workspace'>(() => (underlays ? 'workspace' : 'local'))
 
@@ -88,6 +90,13 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
   // Local CAD / Vector PDF tab state
   const [localParsed, setLocalParsed] = useState<ParsedLocalCad | null>(null)
   const [localBusy, setLocalBusy] = useState(false)
+  const [reload, setReload] = useState<{ id: ElementId; digest: string } | null>(null)
+  const links = useMemo(() => model && localParsed?.storedId
+    ? elementsOfKind(model.elements, 'drawing_underlay').filter(u =>
+      u.vectors && u.source.sourceFileDigest && !u.source.sourceDigest &&
+      u.source.format === localParsed.format && u.source.page === localParsed.page)
+    : [], [model, localParsed])
+  const reading = useRef(0)
   const [pdfPage, setPdfPage] = useState('1')
   const [cadUnit, setCadUnit] = useState<CadUnit>('in')
   const [paperScale, setPaperScale] = useState<string>(`1/8" = 1'-0"`)
@@ -128,12 +137,14 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
   const defaultsApplied = useRef(false)
   useEffect(() => {
     if (!open) {
+      reading.current++
       defaultsApplied.current = false
       setPicked(null)
       setPage('1')
       setPageCount(null)
       setError(null)
       setLocalParsed(null)
+      setReload(null)
       setLocalBusy(false)
       setPdfPage('1')
       setViewOnlyId('__all__')
@@ -178,33 +189,58 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
     }
   }, [underlays, projectId, picked])
 
-  const handleLocalFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
+  const [drawings, setDrawings] = useState<readonly { id: string; name: string }[]>([])
+  useEffect(() => {
+    setDrawings([])
+    if (!open || !drawingFiles) return
+    const abort = new AbortController()
+    void drawingFiles.list(projectId, abort.signal).then(rows => {
+      if (!abort.signal.aborted) setDrawings(rows)
+    }).catch(() => { if (!abort.signal.aborted) setError('Model drawings are unavailable. You can still choose a local file.') })
+    return () => abort.abort()
+  }, [drawingFiles, open, projectId])
+
+  const handleLocalFile = async (file: File | { id: string; name: string } | undefined) => {
     if (!file) return
     setError(null)
+    const ticket = ++reading.current
+    setReload(null)
     setLocalBusy(true)
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer())
+      const storedId = 'id' in file ? file.id : undefined
+      const source = 'id' in file ? await drawingFiles?.read(projectId, file.id) : file
+      if (ticket !== reading.current) return
+      if (!source) throw new Error('The drawing is no longer available.')
+      const bytes = new Uint8Array(await source.arrayBuffer())
       // Hash before opening the vectors. The digest identifies the actual file,
       // even when two revisions produce identical supported linework.
       const sourceFileDigest = payloadDigest(bytes)
       const lower = file.name.toLowerCase()
       const cad = await import('@permitzip/bim-cad')
+      if (ticket !== reading.current) return
       if (lower.endsWith('.dwg') || lower.endsWith('.dxf')) {
         const parsed = cad.parseCadFile(bytes, { fileName: file.name })
         setLocalParsed({
           fileName: file.name,
+          storedId,
           format: parsed.format,
           sourceFileDigest,
           vectors: parsed.vectors,
           warnings: parsed.warnings,
         })
-        if (parsed.cadUnit) setCadUnit(parsed.cadUnit)
+        setCadUnit(parsed.cadUnit ?? 'in')
       } else if (lower.endsWith('.pdf')) {
-        const wantedPage = Math.max(1, Number.parseInt(pdfPage, 10) || 1)
+        const wantedPage = Number(pdfPage)
+        if (!Number.isInteger(wantedPage) || wantedPage < 1) throw new Error('Enter a positive page number.')
+        // A drawing may be the first PDF opened in this editor session.
+        const [{ PDF_WORKER_SRC }, pdfjs] = await Promise.all([import('../../assets/pdf-worker'), import('pdfjs-dist')])
+        pdfjs.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC
         const parsed = await cad.parseVectorPdf(bytes, { page: wantedPage })
+        if (ticket !== reading.current) return
+        if (parsed.page !== wantedPage) throw new Error(`Choose a page from 1 to ${parsed.pageCount}.`)
         setLocalParsed({
           fileName: file.name,
+          storedId,
           format: 'pdf',
           sourceFileDigest,
           page: parsed.page,
@@ -216,16 +252,31 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
         throw new Error('Pick a .dwg, .dxf, or vector .pdf file.')
       }
     } catch (err) {
+      if (ticket !== reading.current) return
       console.error('[AddUnderlayDialog] parsing CAD/PDF file failed', err)
       setLocalParsed(null)
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setLocalBusy(false)
+      if (ticket === reading.current) setLocalBusy(false)
     }
   }
 
   const placeLocalCad = () => {
     if (!localParsed) return
+    if (reload && localParsed.storedId) {
+      const { storedId, sourceFileDigest, format, fileName, page, vectors } = localParsed
+      const refused = submit({
+        type: 'edit_underlay', underlayId: reload.id,
+        replacement: {
+          provider: 'model.files', ref: storedId, sourceFileDigest, format, name: fileName,
+          expectedDigest: reload.digest, ...(page ? { page } : {}),
+        },
+        vectors: format === 'pdf' ? vectors : { ...vectors, cadUnit },
+      }, `Reload drawing from ${fileName}`)
+      if (refused) setError(refused)
+      else onOpenChange(false)
+      return
+    }
     const fallbackLevel = levelId ?? levels[0]?.id ?? null
     if (!fallbackLevel) {
       setError('Create a level first before linking a CAD or PDF drawing.')
@@ -261,8 +312,8 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
         levelId: targetLevelId,
         source: {
           format: localParsed.format,
-          provider: 'local.cad',
-          ref: `${underlayId}.${localParsed.format}`,
+          provider: localParsed.storedId ? 'model.files' : 'local.cad',
+          ref: localParsed.storedId ?? `${underlayId}.${localParsed.format}`,
           ...(localParsed.format === 'pdf' ? { page: localParsed.page ?? 1 } : {}),
           name: localParsed.fileName,
           sourceFileDigest: localParsed.sourceFileDigest,
@@ -335,20 +386,41 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={(v) => { setTab(v as 'local' | 'workspace'); setError(null) }}>
-          <TabsList className="grid w-full grid-cols-2">
+          {underlays && <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="local" data-testid="underlay-tab-local">Link CAD / Vector PDF</TabsTrigger>
             <TabsTrigger value="workspace" data-testid="underlay-tab-workspace">Project Workspace</TabsTrigger>
-          </TabsList>
+          </TabsList>}
 
           <TabsContent value="local" className="flex flex-col gap-3 pt-2">
             <div className="grid gap-1.5">
-              <Label htmlFor="cad-file-input">CAD or Vector PDF file (.dwg, .dxf, .pdf)</Label>
+              {drawings.length > 0 && <>
+                <Label htmlFor="cad-model-file">Model files</Label>
+                <NativeSelect id="cad-model-file" aria-label="Open a model drawing" disabled={localBusy}
+                value={localParsed?.storedId ?? ''} onChange={e => void handleLocalFile(drawings.find(f => f.id === e.target.value))}>
+                <option value="" disabled>Choose a drawing from model files</option>
+                {drawings.map(f => <option value={f.id} key={f.id}>{f.name}</option>)}
+                </NativeSelect>
+              </>}
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="cad-file-input">{drawings.length ? 'Or choose a local file' : 'Local file'}</Label>
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="cad-page">PDF page</Label>
+                  <Input id="cad-page" type="number" min={1} max={10000} value={pdfPage} className="w-20"
+                    disabled={localBusy} onChange={e => {
+                      setPdfPage(e.target.value)
+                      if (localParsed?.format === 'pdf') {
+                        setLocalParsed(null)
+                        setReload(null)
+                      }
+                    }} />
+                </div>
+              </div>
               <div className="flex items-center gap-2">
-                <Input
+                <FileDropzone
                   id="cad-file-input"
-                  type="file"
+                  hint="DWG, DXF or PDF"
                   accept=".dwg,.dxf,.pdf,application/pdf,image/vnd.dwg,image/vnd.dxf"
-                  onChange={(e) => void handleLocalFile(e)}
+                  onChange={e => { void handleLocalFile(e.target.files?.[0]); e.target.value = '' }}
                   disabled={localBusy}
                   data-testid="cad-file-input"
                 />
@@ -361,10 +433,11 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
                 <Upload className="size-3.5 text-muted-foreground" />
                 <span className="font-medium">{localParsed.fileName}</span>
                 <Badge variant="secondary">{localParsed.format.toUpperCase()}</Badge>
-                <span>{localParsed.vectors.segments.length.toLocaleString()} segments</span>
-                <span>· {localParsed.vectors.layers.length} layers</span>
+                {localParsed.page && <span>Page {localParsed.page} of {localParsed.pageCount}</span>}
+                <span>{localParsed.vectors.segments.length.toLocaleString()} {localParsed.vectors.segments.length === 1 ? 'segment' : 'segments'}</span>
+                <span>· {localParsed.vectors.layers.length} {localParsed.vectors.layers.length === 1 ? 'layer' : 'layers'}</span>
                 {localParsed.vectors.texts && localParsed.vectors.texts.length > 0 && (
-                  <span>· {localParsed.vectors.texts.length} labels</span>
+                  <span>· {localParsed.vectors.texts.length} {localParsed.vectors.texts.length === 1 ? 'label' : 'labels'}</span>
                 )}
               </div>
             )}
@@ -380,8 +453,19 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
               </Alert>
             )}
 
+            {links.length > 0 && <div className="grid gap-1.5">
+              <Label htmlFor="cad-target">Drawing link</Label>
+              <NativeSelect id="cad-target" value={reload?.id ?? ''} onChange={e => {
+                const link = links.find(u => u.id === e.target.value)
+                setReload(link?.source.sourceFileDigest ? { id: link.id, digest: link.source.sourceFileDigest } : null)
+              }}>
+                <option value="">Add a new link</option>
+                {links.map(u => <option key={u.id} value={u.id}>Reload {u.source.name} · {u.id}</option>)}
+              </NativeSelect>
+              {reload && <p className="text-xs text-muted-foreground">Keeps the current scale, position and display settings. Drawing units must match.</p>}
+            </div>}
             <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
+              <div hidden={!!reload} className={reload ? 'hidden' : 'grid gap-1.5'}>
                 <Label htmlFor="cad-host-plane">3D Host Plane</Label>
                 <Select value={hostChoice} onValueChange={(v) => setHostChoice(v as HostChoice)}>
                   <SelectTrigger id="cad-host-plane" data-testid="cad-host-plane">
@@ -402,7 +486,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
               </div>
 
               {localParsed?.format === 'pdf' ? (
-                <div className="grid gap-1.5">
+                <div className={reload ? 'hidden' : 'grid gap-1.5'}>
                   <Label htmlFor="cad-paper-scale">Drawing scale</Label>
                   <Select value={paperScale} onValueChange={setPaperScale}>
                     <SelectTrigger id="cad-paper-scale" data-testid="cad-paper-scale">
@@ -435,7 +519,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-              <div className="grid gap-1.5">
+              <div className={reload ? 'hidden' : 'grid gap-1.5'}>
                 <Label htmlFor="cad-display-mode">Draw order</Label>
                 <Select value={displayMode} onValueChange={(v) => setDisplayMode(v as UnderlayDisplayMode)}>
                   <SelectTrigger id="cad-display-mode">
@@ -448,7 +532,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
                 </Select>
               </div>
 
-              <div className="grid gap-1.5">
+              <div className={reload ? 'hidden' : 'grid gap-1.5'}>
                 <Label htmlFor="cad-color-mode">Colors</Label>
                 <Select value={colorMode} onValueChange={(v) => setColorMode(v as UnderlayColorMode)}>
                   <SelectTrigger id="cad-color-mode">
@@ -462,7 +546,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
                 </Select>
               </div>
 
-              <div className="grid gap-1.5">
+              <div className={reload ? 'hidden' : 'grid gap-1.5'}>
                 <Label htmlFor="cad-view-only">Visibility</Label>
                 <Select value={viewOnlyId} onValueChange={setViewOnlyId}>
                   <SelectTrigger id="cad-view-only">
@@ -554,7 +638,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
           </Button>
           {tab === 'local' ? (
             <Button onClick={placeLocalCad} disabled={!localParsed || localBusy} data-testid="add-underlay-link-cad">
-              Link into model
+              {reload ? 'Reload drawing' : 'Link into model'}
             </Button>
           ) : (
             <Button onClick={() => void placeWorkspace()} disabled={placeReason !== null || busy} title={placeReason ?? undefined} data-testid="add-underlay-place">

@@ -162,7 +162,8 @@ describe("branches.close through the core MCP tools (#1244)", () => {
 
   it("closes a branch after approval: history kept, read-only, thread back on Main, never deleted", async () => {
     const created = await apply(script('branches.create(ctx, { name: "Test branch" });'));
-    expect(created).toMatchObject({ status: "saved", branch_result: "started", thread: "switched" });
+    expect(created).toMatchObject({ status: "saved", branch_result: "started", thread: "not_switched" });
+    expect(await apply(script('branches.checkout(ctx, { target: "Test branch" });'))).toMatchObject({ status: "saved", branch_result: "checked_out", thread: "switched" });
     const branchId = (created.branch as { id: string }).id;
     const edited = await apply(script('ctx.edit({ type: "create_level", levelId: "level-close-test", name: "Branch level", elevationMm: 3600 });', "{ levels: true }"));
     expect(edited).toMatchObject({ status: "saved" });

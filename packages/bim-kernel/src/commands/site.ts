@@ -9,6 +9,7 @@ import {
   DEFAULT_SITE,
   SITE_CRS_FEATURE,
   SITE_ID,
+  SITE_IMAGERY_MAX_URI_CHARS,
   SITE_LINEAR_UNITS,
   SITE_LOCATION_FEATURE,
   bearingDeg,
@@ -179,7 +180,7 @@ export const siteCommandSchemas = [
     /** Georeferenced imagery drape (`null` to clear). */
     imageryDrape: z
       .object({
-        uri: z.string().min(1).max(200_000),
+        uri: z.string().min(1).max(SITE_IMAGERY_MAX_URI_CHARS),
         boundsMm: z.object({
           minX: z.number().finite(),
           minY: z.number().finite(),
@@ -187,6 +188,12 @@ export const siteCommandSchemas = [
           maxY: z.number().finite(),
         }),
         opacity: z.number().finite().gt(0).lte(1).optional(),
+        /** Counter-clockwise turn about the centre of `boundsMm`, plan degrees. */
+        rotationDeg: z.number().finite().min(-360).max(360).optional(),
+        attribution: z.string().trim().min(1).max(300).optional(),
+        provider: z.string().trim().min(1).max(80).optional(),
+        capturedOn: z.string().trim().min(1).max(40).optional(),
+        license: z.string().trim().min(1).max(120).optional(),
       })
       .nullable()
       .optional(),
@@ -329,10 +336,21 @@ export const normalizeSiteLocation = (loc: SiteLocation): SiteLocation => ({
 
 export function normalizeSiteDrape(drape: SiteImageryDrape): SiteImageryDrape {
   const b = drape.boundsMm;
+  const rotation = drape.rotationDeg !== undefined ? normalizeAngleDeg(drape.rotationDeg) : 0;
+  const text = (v: string | undefined) => (v !== undefined && v.trim() !== "" ? v.trim() : undefined);
+  const attribution = text(drape.attribution);
+  const provider = text(drape.provider);
+  const capturedOn = text(drape.capturedOn);
+  const license = text(drape.license);
   return {
     uri: drape.uri,
     boundsMm: { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) },
     ...(drape.opacity !== undefined ? { opacity: Math.round(drape.opacity * 1000) / 1000 } : {}),
+    ...(rotation !== 0 ? { rotationDeg: Math.round(rotation * 10000) / 10000 } : {}),
+    ...(attribution !== undefined ? { attribution } : {}),
+    ...(provider !== undefined ? { provider } : {}),
+    ...(capturedOn !== undefined ? { capturedOn } : {}),
+    ...(license !== undefined ? { license } : {}),
   };
 }
 

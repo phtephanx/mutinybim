@@ -2,7 +2,7 @@ import { isRegistryIdShape, rawRegistryWords } from "../ids";
 import { activePackSet } from "../packs/scope";
 import { containsPoint } from "../spaces/space-geometry";
 import type { BimElement, Vec2 } from "../types";
-import { KNOWN_CEILING_FORMS, SURFACE_ROLE_POINT, type Ceiling, type CeilingForm, type CeilingGrid, type CeilingSlope, type SurfaceRoleDef } from "./types";
+import { CEILING_DEFAULT_THICKNESS_MM, CEILING_THICKNESS_MAX_MM, KNOWN_CEILING_FORMS, SURFACE_ROLE_POINT, type Ceiling, type CeilingForm, type CeilingGrid, type CeilingSlope, type SurfaceRoleDef } from "./types";
 
 /**
  * Tolerant readers for stored ceilings (expand, then contract). A form or a
@@ -28,11 +28,30 @@ export function ceilingForm(c: Ceiling): CeilingForm {
   return typeof c.form === "string" && c.form.length > 0 ? c.form : "flat";
 }
 
+/** An exposed area marks the ceiling plan, but has no board to draw or export. */
+export function isOpenToStructure(c: Pick<Ceiling, "form" | "role">): boolean {
+  return c.form === "open_to_structure" || c.role === "open_to_structure";
+}
+
 /** The plane's slope, or null for a flat plane (no slope, a zero pitch, or numbers this release can't read). */
 export function ceilingSlope(c: Ceiling): CeilingSlope | null {
   const s = c.slope;
   if (!s || !Number.isFinite(s.directionDeg) || !Number.isFinite(s.pitch) || s.pitch === 0) return null;
   return s;
+}
+
+/**
+ * A ceiling's own thickness, mm: a finite number above 0 and at most `CEILING_THICKNESS_MAX_MM`.
+ * Null when it has none, or a stored value a reader can't draw (a newer peer's, a broken file's).
+ */
+export function storedCeilingThicknessMm(c: Pick<Ceiling, "thicknessMm">): number | null {
+  const t: unknown = c.thicknessMm;
+  return typeof t === "number" && Number.isFinite(t) && t > 0 && t <= CEILING_THICKNESS_MAX_MM ? t : null;
+}
+
+/** How thick the ceiling is drawn, mm, up from its underside: its own thickness, else 20 mm as before. */
+export function ceilingThicknessMm(c: Pick<Ceiling, "thicknessMm">): number {
+  return storedCeilingThicknessMm(c) ?? CEILING_DEFAULT_THICKNESS_MM;
 }
 
 /** Where the stated height is measured: the reference point, else the outline's first corner. */

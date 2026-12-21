@@ -52,6 +52,17 @@ const damper = (ctx: ScriptContext) => {
   mechanical.placeDamper(ctx, { segment: run.segment(1), fromEnd: units.ft(18) });
 };
 
+/** A 6 in round riser turning through a 90° elbow at the far end. */
+const riserDamper = (riseMm: number, atMm: number) => (ctx: ScriptContext) => {
+  const run = routes.along(ctx, {
+    level: "L1", domain: "duct", size: routes.round(units.in(6)),
+    system: { id: "sa-1", kind: "supply_air", name: "Supply air" },
+    height: units.mm(0),
+    points: [at(0, 0), { ...at(0, 0), height: units.mm(riseMm) }, { ...at(5, 0), height: units.mm(riseMm) }],
+  });
+  mechanical.placeDamper(ctx, { segment: run.segment(1), at: units.mm(atMm) });
+};
+
 describe("r257 kit refusals in display units", () => {
   it("a door too wide for its wall reads in feet and inches on a model with no unit system", async () => {
     expect(await stoppedBy(DEFAULT_SETTINGS, door)).toMatch(/The door is 6'-0" wide and doesn't fit there: the wall is 16'-0" long\. Move it along the wall or make it narrower$/);
@@ -59,6 +70,34 @@ describe("r257 kit refusals in display units", () => {
 
   it("the same door reads in millimetres on a metric model", async () => {
     expect(await stoppedBy(METRIC, door)).toMatch(/The door is 1 829 mm wide and doesn't fit there: the wall is 4 877 mm long\. Move it along the wall or make it narrower$/);
+  });
+
+  it("counts the elbow and both straight limits before suggesting a move", async () => {
+    // 150 mm at the start + 150 mm body + max(150, 228.6 mm elbow) = 528.6 mm.
+    for (const station of [114.3, 225.1]) {
+      const message = await stoppedBy(METRIC, riserDamper(457.2, station));
+      expect(message).toMatch(/mechanical\.placeDamper: .*can't fit anywhere on the .*duct.*Reroute.*at least 529 mm/);
+      expect(message).not.toMatch(/Move|pipe/);
+    }
+    expect(await stoppedBy(DEFAULT_SETTINGS, riserDamper(457.2, 225.1))).toContain(`at least 1'-8 13/16"`);
+  });
+
+  it("checks the suggested center against both clearances after rounding", async () => {
+    // At the limiting length, 304 mm from the end is only 224.6 mm from the start.
+    for (const station of [100, 400]) {
+      const metric = await stoppedBy(METRIC, riserDamper(528.6, station));
+      expect(metric).toContain("225 mm from its start to clear both ends");
+      const imperial = await stoppedBy(DEFAULT_SETTINGS, riserDamper(528.6, station));
+      expect(imperial).toMatch(/Center .* between the two end clearances using finer precision/);
+      expect(imperial).not.toMatch(/Move it at least|can.t fit anywhere/);
+    }
+    const script = defineScript({ kind: "layout", reads: READS, parameters: {}, run: riserDamper(528.6, 225) });
+    const output = await withFeatures(() => runScript(script, { slice: sliceModel(modelWithLevel(METRIC), script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:r257-exact" }));
+    expect(output.kind).toBe("edits");
+  });
+
+  it("still suggests moving a damper when only one end is too close", async () => {
+    expect(await stoppedBy(METRIC, riserDamper(1000, 900))).toMatch(/duct beside it.*Move it at least 304 mm from its end/);
   });
 
   it("the kit's own refusal follows the model too", async () => {

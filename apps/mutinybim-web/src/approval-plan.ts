@@ -1,5 +1,5 @@
 import { graphicSegments, levelOf, partPlanOutline, planGraphicsContext, planGraphicsOf, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
-import type { ScriptApprovalPlan } from "@permitzip/bim-mcp";
+import { MAX_TOUCHED_IDS, type ScriptApprovalPlan } from "@permitzip/bim-mcp";
 
 const MAX_RECORDS = 24;
 const MAX_LEVELS = 4;
@@ -94,7 +94,12 @@ export interface ApprovalPlanEvidence {
   readonly format: "script-plan/v1";
   readonly baseRevision: number;
   readonly plan: ScriptApprovalPlan;
+  /** What the change touches and reads (#1401): a later change elsewhere on the same model or branch leaves it approvable. Absent: any later change makes it stale. */
+  readonly touchedIds?: readonly string[];
 }
+
+/** Touched ids a waiting plan keeps (the tool server sends at most this many). */
+export const MAX_PLAN_TOUCHED_IDS = MAX_TOUCHED_IDS;
 
 /** A bounded, server-authored review payload in the existing approval row. */
 export function approvalPlanEvidence(value: unknown): ApprovalPlanEvidence | undefined {
@@ -104,5 +109,47 @@ export function approvalPlanEvidence(value: unknown): ApprovalPlanEvidence | und
   const validPath = (s: unknown) => typeof s === "string" && s.length <= MAX_SEGMENTS * 40 && /^(?:M\d{1,3}\.\d{2} \d{1,3}\.\d{2}L\d{1,3}\.\d{2} \d{1,3}\.\d{2})*$/.test(s);
   if (!v.plan.panels.every((p) => p && typeof p.level === "string" && p.level.length <= 100 && validPath(p.before) && validPath(p.after) && validPath(p.unchanged)
     && (p.worldBasis === undefined || (Math.abs(p.worldBasis?.centerXmm) <= 1e12 && Math.abs(p.worldBasis?.centerYmm) <= 1e12 && p.worldBasis.mmPerUnit > 0 && p.worldBasis.mmPerUnit <= 1e10)))) return undefined;
+  if (v.touchedIds !== undefined && (!Array.isArray(v.touchedIds) || v.touchedIds.length > MAX_PLAN_TOUCHED_IDS || !v.touchedIds.every((id) => typeof id === "string" && id.length > 0 && id.length <= 200))) return undefined;
   return v;
+}
+
+/**
+ * Where a waiting plan stands against the model or branch it would change
+ * (#1401): `current` (nothing landed since), `rebased` (later changes touch
+ * none of its ids, so it stays approvable and the assistant's retry re-checks
+ * it on the latest revision), `conflict` (a later change touched its ids) or
+ * `stale` (the model is gone or the plan carries no ids to compare).
+ */
+export type ApprovalStanding =
+  | { readonly state: "current" }
+  | { readonly state: "rebased"; readonly onto: number; readonly later: number }
+  | { readonly state: "conflict"; readonly onto: number; readonly ids: readonly string[] }
+  | { readonly state: "stale" };
+
+/** Whether a standing still lets the person approve. */
+export function standingAllowsApproval(standing: ApprovalStanding): boolean {
+  return standing.state === "current" || standing.state === "rebased";
+}
+
+/** Compare a waiting plan with what landed since its base revision. `changesSince` reads only the changesets after that revision. */
+export async function approvalStanding(
+  review: ApprovalPlanEvidence,
+  modelId: string,
+  head: { readonly modelId: string; readonly revision: number } | null,
+  changesSince: (revision: number) => Promise<readonly { readonly revision: number; readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[] | null>,
+): Promise<ApprovalStanding> {
+  if (!head || head.modelId !== modelId || head.revision < review.baseRevision) return { state: "stale" };
+  if (head.revision === review.baseRevision) return { state: "current" };
+  if (!review.touchedIds?.length) return { state: "stale" };
+  const touched = new Set(review.touchedIds);
+  const hit = new Set<string>();
+  const later = await changesSince(review.baseRevision);
+  // A missing, compacted or advancing history cannot prove a disjoint edit.
+  if (!later || later.length !== head.revision - review.baseRevision ||
+      later.some((cs, i) => cs.revision !== review.baseRevision + i + 1)) return { state: "stale" };
+  for (const cs of later) {
+    for (const el of cs.elements) if (touched.has(el.id)) hit.add(el.id);
+    for (const id of cs.removedIds ?? []) if (touched.has(id)) hit.add(id);
+  }
+  return hit.size > 0 ? { state: "conflict", onto: head.revision, ids: [...hit] } : { state: "rebased", onto: head.revision, later: later.length };
 }

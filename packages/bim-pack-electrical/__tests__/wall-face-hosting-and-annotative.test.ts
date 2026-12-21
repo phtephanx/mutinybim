@@ -79,6 +79,51 @@ function runCmds(m: ModelState, cmds: readonly Command[]): ModelState {
 }
 
 describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolScale, and built-in symbol refresh", () => {
+
+  it.each(["native", "linked"] as const)("keeps a %s wall symbol visible below a double-line overhead run", (hostKind) => {
+    const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
+    const m = runCmds(emptyModel(), [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      {
+        type: "add_architecture", levelId: "L1",
+        walls: [{ wallId: "w", start: { x: 0, y: 2000 }, end: { x: 6000, y: 2000 }, thicknessMm: 200, heightMm: 3000 }],
+        openings: [], casework: [], rooms: [],
+      },
+      {
+        type: "place_part", partId: "r", typeId: duplex.id, partType: duplex.definition,
+        levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 420, mark: "R",
+        host: hostKind === "native"
+          ? { kind: "wall_face", elementId: "w", stationMm: 3000, side: 1 }
+          : { kind: "linked_wall_face", linkedModelId: "ref", globalId: "wall", stationMm: 3000,
+              start: { x: 0, y: 2100 }, end: { x: 6000, y: 2100 }, side: 1 },
+      },
+      {
+        type: "create_view", viewId: "v", name: "Plan", viewType: "floor_plan",
+        crop: { min: { x: 0, y: 0 }, max: { x: 6000, y: 6000 } },
+        props: { level: "Level 1", scale: 48, visualStyle: "hidden_line" },
+      },
+    ]);
+    const before = buildViewScene(m, "v")!.scene.primitives.filter(p => p.kind === "circle");
+    expect(before).toHaveLength(1);
+    const overhead = runCmds(m, [{
+      type: "route_run", idPrefix: "over", levelId: "L1", domain: "duct",
+      size: { shape: "rect", width: 500, height: 254 }, elevationMm: 3150,
+      system: { id: "sys", kind: "supply_air", name: "Supply Air" },
+      points: [{ x: 1000, y: 2250 }, { x: 5000, y: 2250 }],
+    }]);
+    const after = buildViewScene(overhead, "v")!.scene.primitives;
+    expect(after.filter(p => p.kind === "circle")).toEqual(before);
+    const lastMask = after.findLastIndex(p => p.kind === "fill");
+    expect(lastMask).toBeGreaterThanOrEqual(0);
+    expect(after.findIndex(p => p.kind === "circle")).toBeGreaterThan(lastMask);
+    // A model-size symbol on the very same host stays behind the duct.
+    const body = runCmds(overhead, [{
+      type: "save_part_types",
+      types: [{ typeId: duplex.id, definition: { ...duplex.definition,
+        symbol: [{ kind: "circle", center: [0, 100], radius: 50, pen: "medium" }] } }],
+    }]);
+    expect(buildViewScene(body, "v").scene.primitives.some(p => p.kind === "circle")).toBe(false);
+  });
   it("refuses wall_face hosts and view symbolScale when older peers do not advertise their protocol features", () => {
     const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
     const base = runCmds(emptyModel(), [
@@ -476,7 +521,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
     const swD = builtinPartType("builtin:switch-dimmer@1")!;
     const ctrlRec = builtinPartType("builtin:controlled-receptacle@1")!;
     const troffer = builtinPartType("builtin:troffer-2x4-led@1")!;
-    const panel = builtinPartType("builtin:panelboard-225-mcb@2")!;
+    const panel = builtinPartType("builtin:panelboard-225-mcb@3")!;
 
     m = runCmds(m, [
       {
@@ -870,7 +915,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
         const forms = documents.formKinds(ctx).map((f) => f.kind);
         if (!forms.includes("lighting_controls")) throw new Error(`Missing lighting_controls in ${forms.join(", ")}`);
 
-        const pnl = equipment.place(ctx, { level: "Level 1", type: "builtin:panelboard-225-480@2", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
+        const pnl = equipment.place(ctx, { level: "Level 1", type: "builtin:panelboard-225-480@3", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
         const f1 = equipment.place(ctx, { level: "Level 1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(10), y: units.ft(8) }, mark: "F2-1" });
         ctx.edit({
           type: "create_service_link",

@@ -3,6 +3,7 @@ import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { scriptCodeAtSourceOffsets, scriptDefaultExport, scriptSourceFindings, type ScriptReads, type ScriptSourceFinding } from "@permitzip/bim-library";
 import { KIT_NAMESPACES, ctxFirstCallWords, ctxFirstKitCalls } from "./kit-ctx";
 import { scriptCommands, searchCommands } from "./reference";
+import { sheetNameWarnings, sheetReadsWarnings } from "./sheet-check";
 export { nativeFirstOutputWarnings, nativeFirstSourceWarnings, type NativeFirstWarning, type NativeFirstWarningCode } from "./native-first-check";
 
 /**
@@ -63,6 +64,7 @@ export function readsWarnings(source: string, reads: ScriptReads): ScriptReadsWa
       if (named) out.push({ line: i + 1, rule: "reads", message: `Line ${i + 1} gives the level as "${named[1]}". A level argument is the level's id; to use its name instead, read the levels (reads.levels: true).` });
     });
   }
+  out.push(...sheetReadsWarnings(source, reads).map((w) => ({ line: w.line, rule: "reads" as const, message: w.message })));
   return out;
 }
 
@@ -171,6 +173,7 @@ export function kitUseWarnings(source: string): ScriptKitWarning[] {
     out.push({ line, rule: "kit", message: `Line ${line} sends ctx.edit a "${type}" command, and there is no such command.${near.length > 0 ? ` Near: ${near.join(", ")}.` : ""} bim_script_reference({ command: "<name>" }) gives one command's fields; ({ search }) finds one.` });
   }
   out.push(...disciplineLiteralWarnings(source, code, body, lineAt, imported));
+  out.push(...sheetNameWarnings(source).map((w) => ({ line: w.line, rule: "kit" as const, message: w.message })));
   return out.sort((a, b) => a.line - b.line);
 }
 

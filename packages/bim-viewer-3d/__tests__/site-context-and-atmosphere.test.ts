@@ -586,6 +586,30 @@ describe("SiteContextRenderer", () => {
     });
   });
 
+  it("turns a drape by its rotationDeg about its centre, keeping its true size", () => {
+    const vc: SiteVisualContext = {
+      imageryDrape: {
+        uri: "data:image/png;base64,iVBORw0KGgo=",
+        // 20 m east-west × 10 m north-south, turned a quarter: 10 m × 20 m on plan.
+        boundsMm: { minX: 0, minY: 5_000, maxX: 20_000, maxY: 15_000 },
+        rotationDeg: 90,
+        attribution: "USDA NAIP, public domain",
+      },
+    };
+    const renderer = new SiteContextRenderer({
+      textureLoader: (_uri, onLoad) => onLoad(new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)),
+    });
+    withPackSet(makeTestPackSet(), () => renderer.sync(makeModelWithSiteContext(vc)));
+    const mesh = renderer.imageryGroup.children[0] as THREE.Mesh;
+    expect(mesh.userData.attribution).toBe("USDA NAIP, public domain");
+    mesh.geometry.computeBoundingBox();
+    const box = mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld);
+    const size = box.getSize(new THREE.Vector3());
+    expect(size.x).toBeCloseTo(10, 3);
+    expect(size.z).toBeCloseTo(20, 3);
+    renderer.dispose();
+  });
+
   it("rejects unsafe imagery URIs and upgrades scatter asynchronously via prototype loader", async () => {
     const packSet = makeTestPackSet();
     let renderRequests = 0;

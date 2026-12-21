@@ -1,3 +1,5 @@
+import { lengthLabelText } from "../length-label";
+import type { UnitSystem } from "../display-units";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
@@ -36,14 +38,17 @@ export interface ResolvedNote {
 }
 
 /** Content, box and anchor of a note item; null for other drawing items. */
-export function resolveNote(item: DrawingItem): ResolvedNote | null {
+export function resolveNote(item: DrawingItem, units?: UnitSystem): ResolvedNote | null {
   if (item.shape !== "text") return null;
   const at = item.points[0];
   if (!at) return null;
   const size = item.textSize ?? DEFAULT_NOTE_SIZE_MM;
   if (item.note) return { note: item.note, size, anchor: at, liftMm: 0 };
   // Written before notes were rich: one unwrapped line, as wide as its text, its baseline where it always was.
-  const paragraphs = paragraphsFromPlain(item.text ?? "");
+  // A person's edit takes precedence over the generated wording, including on replay.
+  const label = item.lengthLabel;
+  const text = label && item.text === lengthLabelText(label) ? lengthLabelText(label, units) : item.text;
+  const paragraphs = paragraphsFromPlain(text ?? "");
   const wide = layoutNote(paragraphs, { width: NOTE_LIMITS.maxWidthMm, height: null, size });
   const width = Math.max(NOTE_LIMITS.minWidthMm, Math.ceil(Math.max(...wide.lines.map((l) => l.right), 0) * 100) / 100 + 0.5);
   return {
@@ -61,8 +66,8 @@ export function noteOrigin(resolved: ResolvedNote, toPaper: (p: Vec2) => Vec2): 
 }
 
 /** A note item as it draws on paper; null for other drawing items. */
-export function textBlockFor(item: DrawingItem, toPaper: (p: Vec2) => Vec2): TextBlock | null {
-  const resolved = resolveNote(item);
+export function textBlockFor(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units?: UnitSystem): TextBlock | null {
+  const resolved = resolveNote(item, units);
   if (!resolved) return null;
   return {
     itemId: item.id,
@@ -186,8 +191,8 @@ export function leaderSegments(block: TextBlock, to: Vec2): Array<[Vec2, Vec2]> 
 }
 
 /** A detail-view note's box corners in model mm at the view's `scale` (model y runs up the paper), plus its leader's target. */
-export function noteCornersInModel(item: DrawingItem, scale: number): Vec2[] {
-  const resolved = resolveNote(item);
+export function noteCornersInModel(item: DrawingItem, scale: number, units?: UnitSystem): Vec2[] {
+  const resolved = resolveNote(item, units);
   if (!resolved) return [];
   const block: TextBlock = { itemId: item.id, origin: { x: 0, y: -resolved.liftMm }, rotation: resolved.note.box.rotation, layout: layoutResolved(resolved) };
   const leader = [...(resolved.note.leader ? [resolved.note.leader] : []), ...(resolved.note.leaders ?? [])].flatMap((l) => (l.elbow ? [l.to, l.elbow] : [l.to]));
@@ -221,8 +226,9 @@ export function noteDrawing(
   item: DrawingItem,
   toPaper: (p: Vec2) => Vec2,
   fits?: (corners: readonly Vec2[]) => boolean,
+  units?: UnitSystem,
 ): { block: TextBlock; leader: Array<[Vec2, Vec2]>; primitives: Primitive[] } | null {
-  const block = textBlockFor(item, toPaper);
+  const block = textBlockFor(item, toPaper, units);
   if (!block) return null;
   if (fits && !fits(textBlockCorners(block))) return null;
   const all = [...(item.note?.leader ? [item.note.leader] : []), ...(item.note?.leaders ?? [])];

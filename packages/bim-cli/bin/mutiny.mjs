@@ -4,6 +4,7 @@
 // and `npm run example` run them: run only scripts you trust. Nothing here is a
 // sealed runner for other people's scripts.
 import { randomUUID } from "node:crypto";
+import { openAsBlob } from "node:fs";
 import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +21,7 @@ const packsFor = packs?.localToolPacks ? (host, dir) => [packs.localToolPacks(ho
 const io = {
   repoRoot,
   packsFor,
+  readBlob: openAsBlob,
   readFile: async (file) => new Uint8Array(await readFile(file)),
   readFileIfExists: async (file) => {
     try {

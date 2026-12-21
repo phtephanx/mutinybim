@@ -4,8 +4,10 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { asRevision, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLE_SOURCES, type CampusDisciplineHandoffResult } from "@permitzip/bim-script";
 import { runScriptThroughCoreTools, type CoreToolRun } from "../src/examples";
+import { withSuiteRunner } from "../testing/local-runner";
 
 const repoRoot = resolve(__dirname, "../../..");
+const runner = withSuiteRunner(repoRoot);
 const example = KIT_EXAMPLE_SOURCES["campus-discipline-handoff"]!;
 function report(run: CoreToolRun): CampusDisciplineHandoffResult {
   if (!run.ok) throw new Error(JSON.stringify({ checked: run.checked, preview: run.preview, applied: run.applied }));
@@ -14,7 +16,7 @@ function report(run: CoreToolRun): CampusDisciplineHandoffResult {
 
 test("scopes the real Showcase studio zone and hall routes without converting the yard or a tray into thermal inputs", async () => {
   const model = createShowcaseDemoModel("synthetic-showcase-discipline");
-  const run = (source = example) => runScriptThroughCoreTools(model, source, { repoRoot, apply: true, acceptReports: true });
+  const run = (source = example) => runScriptThroughCoreTools(model, source, { repoRoot, runner, apply: true, acceptReports: true });
   const checked = await run();
   expect(report(checked)).toMatchObject({ state: "reviewed", source: { modelId: model.modelId, revision: model.revision }, scope: "selected_native_plan_anchors", buildings: [
     { buildingId: "data-hall", footprintId: "slab-dh-l1", levels: [{ id: "L1", storeyKey: "data-hall:L1" }],
@@ -58,7 +60,7 @@ test("only a placed serving unit and a checked thermal zone establish a thermal 
   const partId = "candidate-rtu", zoneId = "zone-thermal-rtu1";
   const source = example.replaceAll('"rtu-1"', '"candidate-rtu"');
   const review = async (saved: ModelState) => {
-    const run = await runScriptThroughCoreTools(saved, source, { repoRoot, apply: true, acceptReports: true });
+    const run = await runScriptThroughCoreTools(saved, source, { repoRoot, runner, apply: true, acceptReports: true });
     expect(run.applied).toBeNull();
     const result = report(run);
     if (result.state !== "reviewed") throw new Error(result.reason);

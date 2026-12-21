@@ -191,7 +191,7 @@ async function main(): Promise<void> {
       let last = f.size;
       for (let k = 0; k < 60; k++) {
         const next = { min: crop.min, max: { x: crop.max.x + (grow * k) / 60, y: crop.max.y } };
-        last = windowPaperSize(viewWindow(planView, next), planVp.scale);
+        last = windowPaperSize(viewWindow(planView, next, head), planVp.scale);
       }
       return last;
     });

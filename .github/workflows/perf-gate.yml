@@ -16,12 +16,20 @@ name: Perf gate
 #   counts and same-run ratios block; timings are measured and reported.
 #   Fork pull requests never reach PERF_RUNNER, whoever pays for it.
 #
-# Required on pull requests: the job always reports a result. When a pull
-# request touches none of the paths in "Decide scope" it passes without
-# measuring (the in-job skip), so a branch rule can require "Perf gate".
+# Required on pull requests and in the merge queue: the job always reports a
+# result. When a pull request (or a merge group, base_sha...head_sha) touches
+# none of the paths in "Decide scope" it passes without measuring (the in-job
+# skip), so a branch rule can require "Perf gate".
+#
+# Merge queue runs (merge_group) always go to ubuntu-latest with relative
+# budgets: a queue branch can hold a fork's code, and the event does not say
+# whose, so it never reaches PERF_RUNNER. The push to main that follows runs
+# the absolute budgets as before.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   workflow_dispatch:
@@ -46,12 +54,12 @@ jobs:
   perf-gate:
     name: Perf gate
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PERF_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PERF_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     env:
       CI_JOB_KEY: perf-gate
       CI_JOB_NAME: Perf gate
-      MUTINYBIM_PERF_BUDGETS: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PERF_RUNNER && 'absolute' || 'relative' }}
+      MUTINYBIM_PERF_BUDGETS: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PERF_RUNNER && 'absolute' || 'relative' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,21 +70,22 @@ jobs:
         id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" != "pull_request" ]; then
+          if [ "$EVENT" != "pull_request" ] && [ "$EVENT" != "merge_group" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Measuring: $EVENT runs the whole gate."
             exit 0
           fi
+          what="pull request"; [ "$EVENT" = "merge_group" ] && what="merge group"
           changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
           scope='^(packages/bim-kernel/|packages/bim-sync/|packages/bim-viewer[^/]*/|packages/bim-editor/|services/bim-authority/|scripts/perf/mutinybim/|docs/perf/mutinybim-budgets\.json$|tools/perf/|\.github/workflows/perf-gate\.yml$|\.github/scripts/report\.sh$)'
           hits="$(printf '%s\n' "$changed" | grep -E "$scope" || true)"
           if [ -n "$hits" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Measuring: this pull request changes $(printf '%s\n' "$hits" | wc -l | tr -d ' ') gated file(s), e.g. $(printf '%s\n' "$hits" | head -1)."
+            echo "Measuring: this $what changes $(printf '%s\n' "$hits" | wc -l | tr -d ' ') gated file(s), e.g. $(printf '%s\n' "$hits" | head -1)."
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "Not measured: no file under the kernel, sync, viewers, editor, model server or the gate itself changed." | tee -a "$GITHUB_STEP_SUMMARY"

@@ -295,9 +295,47 @@ function shortPortLabel(label: string, maxChars = 18): string {
   return `${trimmed.slice(0, maxChars - 1)}…`;
 }
 
+/** Port tags on one top or bottom side closer than this (paper mm, between estimated text widths) read as one phrase. */
+const TAG_CLEAR_MM = 1.5;
+/** How far a tag that still crowds its neighbour steps out to the next row, paper mm (2.4 mm text and its gap). */
+const TAG_ROW_MM = 3.4;
+
+/** A port tag's box: its estimated printed width (≈2.0 mm per character at 2.4 mm text, generous) and 1 mm so it never wraps. */
+function tagTextWidth(tag: string): number {
+  return tag.length * 2.0 + 1;
+}
+
+/**
+ * Where each top/bottom port tag sits along its side. Tags centre on their stubs. Where two would run together
+ * ("In" and "North" on a tank's top read as "In North"), the first steps left of its stub and the last right of its
+ * stub, so each reads beside its own stub; a tag that still crowds a neighbour steps out one row.
+ */
+function sideTagSlots(entries: readonly { readonly id: string; readonly x: number; readonly tag: string }[]): Map<string, { readonly left: number; readonly align: "left" | "center"; readonly row: number }> {
+  const sorted = [...entries].sort((a, b) => a.x - b.x);
+  const centred = sorted.map((e) => ({ id: e.id, left: e.x - tagTextWidth(e.tag) / 2, right: e.x + tagTextWidth(e.tag) / 2 }));
+  const crowded = centred.some((c, i) => i > 0 && c.left < centred[i - 1]!.right + TAG_CLEAR_MM);
+  const out = new Map<string, { left: number; align: "left" | "center"; row: number }>();
+  if (!crowded) return out;
+  const rowRight: number[] = [];
+  sorted.forEach((e, i) => {
+    const w = tagTextWidth(e.tag);
+    const left = i === 0 ? e.x - 0.8 - w : i === sorted.length - 1 ? e.x + 0.8 : e.x - w / 2;
+    let row = 0;
+    while ((rowRight[row] ?? Number.NEGATIVE_INFINITY) > left - TAG_CLEAR_MM) row += 1;
+    rowRight[row] = left + w;
+    out.set(e.id, { left, align: i === 0 || i === sorted.length - 1 ? "left" : "center", row });
+  });
+  return out;
+}
+
 function stubItems(anchors: ReadonlyMap<string, ComposedPortAnchor>, nodeId: string): OneLineItem[] {
   const out: OneLineItem[] = [];
   const stubLen = 3.2;
+  const slots = new Map<string, { readonly left: number; readonly align: "left" | "center"; readonly row: number }>();
+  for (const side of ["top", "bottom"] as const) {
+    const onSide = [...anchors.values()].filter((a) => a.side === side).map((a) => ({ id: a.connectorId, x: a.point.x, tag: shortPortLabel(a.label) }));
+    for (const [id, slot] of sideTagSlots(onSide)) slots.set(id, slot);
+  }
   for (const a of anchors.values()) {
     const dx = a.side === "left" ? -stubLen : a.side === "right" ? stubLen : 0;
     const dy = a.side === "top" ? stubLen : a.side === "bottom" ? -stubLen : 0;
@@ -305,23 +343,30 @@ function stubItems(anchors: ReadonlyMap<string, ComposedPortAnchor>, nodeId: str
     out.push({ shape: "line", points: [a.point, tip], weight: "thin", nodeId });
     const shortTag = shortPortLabel(a.label);
     // Size the tag box to its text (≈2.0 mm per character) so a tag never wraps mid-word.
-    const tagW = Math.max(6, shortTag.length * 2.0 + 1);
+    const slot = slots.get(a.connectorId);
+    // A tag moved beside its stub keeps a box just its text's width, so it ends (or starts) at the stub.
+    const tagW = slot?.align === "left" ? tagTextWidth(shortTag) : Math.max(6, shortTag.length * 2.0 + 1);
     const tx =
-      a.side === "left"
-        ? tip.x - tagW - 0.8
-        : a.side === "right"
-          ? tip.x + 1.0
-          : tip.x - tagW / 2;
+      slot !== undefined
+        ? slot.align === "left"
+          ? slot.left
+          : tip.x - tagW / 2
+        : a.side === "left"
+          ? tip.x - tagW - 0.8
+          : a.side === "right"
+            ? tip.x + 1.0
+            : tip.x - tagW / 2;
+    const rowShift = (slot?.row ?? 0) * TAG_ROW_MM;
     // Left/right tags sit cleanly above the horizontal stub line (cap height 2.4 mm hangs down from `at.y`)
     // so an attached horizontal run never strikes through the label.
-    const ty = a.side === "bottom" ? tip.y - 0.8 : a.side === "top" ? tip.y + 3.6 : tip.y + 4.2;
+    const ty = a.side === "bottom" ? tip.y - 0.8 - rowShift : a.side === "top" ? tip.y + 3.6 + rowShift : tip.y + 4.2;
     out.push({
       shape: "text",
       at: pt(tx, ty),
       widthMm: tagW,
       lines: [{ text: shortTag }],
       nodeId,
-      align: a.side === "left" || a.side === "right" ? "left" : "center",
+      align: slot?.align ?? (a.side === "left" || a.side === "right" ? "left" : "center"),
     });
   }
   return out;

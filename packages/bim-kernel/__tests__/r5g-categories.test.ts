@@ -47,15 +47,16 @@ import { PART_CATEGORY_CLASSES } from "../src/registry/builtin";
 import { partHiddenInView, partViewCategory } from "../src/view-categories";
 import { Building } from "./fixtures/electrical-building";
 
-// ── The old path, verbatim (view-categories.ts and drawing/views.ts before 5b) ──
+// ── The old path for fixed view categories; generic geometry now uses its class category. ──
 
-const OLD_PART_VIEW_CATEGORY: Readonly<Partial<Record<PartCategory, ViewCategory>>> = {
+const OLD_PART_VIEW_CATEGORY: Readonly<Partial<Record<PartCategory, ViewCategory | null>>> = {
   air_terminal: "air_terminal",
   duct_accessory: "duct_fitting",
   pipe_accessory: "pipe",
   electrical_device: "electrical_devices",
   lighting_fixture: "lighting_fixtures",
   electrical_equipment: "electrical_equipment",
+  generic: null,
 };
 const OLD_CATEGORY_OF: Partial<Record<BimElement["kind"], ViewCategory>> = {
   duct_segment: "duct",
@@ -81,7 +82,7 @@ function oldPartViewCategory(model: Pick<ModelState, "elements">, el: BimElement
   if (el.kind !== "part") return null;
   const type = model.elements[el.typeId];
   if (type?.kind !== "part_type") return null;
-  return OLD_PART_VIEW_CATEGORY[type.definition.category] ?? "equipment";
+  return OLD_PART_VIEW_CATEGORY[type.definition.category] === null ? null : OLD_PART_VIEW_CATEGORY[type.definition.category] ?? "equipment";
 }
 function oldHidden(model: ModelState, view: ViewElement, el: BimElement): boolean {
   const c = oldRunCategory(el) ?? OLD_CATEGORY_OF[el.kind];
@@ -184,7 +185,8 @@ describe("r5g category registry", () => {
 
   it("PART_VIEW_CATEGORY is now a view of the registry: identical for every part category", () => {
     for (const cat of Object.keys(PART_CATEGORY_CLASSES) as PartCategory[]) {
-      expect(viewCategoryOfPartCategory(cat)).toBe(OLD_PART_VIEW_CATEGORY[cat] ?? "equipment");
+      const oldCategory = OLD_PART_VIEW_CATEGORY[cat];
+      expect(viewCategoryOfPartCategory(cat)).toBe(oldCategory === undefined ? "equipment" : oldCategory);
     }
     expect(Object.values(CLASS_VIEW_CATEGORY).every((c) => (VIEW_CATEGORIES as readonly string[]).includes(c))).toBe(true);
   });

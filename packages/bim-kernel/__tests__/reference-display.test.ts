@@ -61,9 +61,9 @@ function linkedTones(m: ModelState): string[] {
 
 describe("linked model display defaults", () => {
   it("architecture is halftone in drawings and halftone + 30% see-through in 3D; MEP stays in colour in 3D", () => {
-    expect(resolveReferenceDisplay(undefined, "drawing", "architecture")).toEqual({ visible: true, halftone: true, transparencyPct: 0, underlay: false, categories: {}, cutPen: null, beyondPen: null });
-    expect(resolveReferenceDisplay(undefined, "3d", "architecture")).toEqual({ visible: true, halftone: true, transparencyPct: 30, underlay: false, categories: {}, cutPen: null, beyondPen: null });
-    expect(resolveReferenceDisplay(undefined, "3d", "mep")).toEqual({ visible: true, halftone: false, transparencyPct: 0, underlay: false, categories: {}, cutPen: null, beyondPen: null });
+    expect(resolveReferenceDisplay(undefined, "drawing", "architecture")).toEqual({ visible: true, halftone: true, transparencyPct: 0, underlay: false, categories: {}, cutPen: null, beyondPen: null, hiddenElements: [] });
+    expect(resolveReferenceDisplay(undefined, "3d", "architecture")).toEqual({ visible: true, halftone: true, transparencyPct: 30, underlay: false, categories: {}, cutPen: null, beyondPen: null, hiddenElements: [] });
+    expect(resolveReferenceDisplay(undefined, "3d", "mep")).toEqual({ visible: true, halftone: false, transparencyPct: 0, underlay: false, categories: {}, cutPen: null, beyondPen: null, hiddenElements: [] });
   });
 
   it("an underlay is greyed everywhere and at least 65% see-through in 3D", () => {

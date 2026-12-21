@@ -106,6 +106,7 @@ export function RoutePanel({ choices, onChange, systems, levels, levelId, onLeve
   }
   const typesHere = pipeTypes && choices.kind === 'pipe' && kindNow ? pipeTypes.typesFor(kindNow) : []
   const typeNow = pipeTypes?.chosen(choices) ?? null
+  const takeoffs = takeoffFamiliesFor(choices, kindNow)
   const gravity = choices.kind === 'pipe' && kindNow !== null && isGravity(kindNow)
   // Drains always fall; a vent falls when given a slope.
   const graded = choices.kind === 'pipe' && kindNow !== null && takesSlope(kindNow)
@@ -404,14 +405,15 @@ export function RoutePanel({ choices, onChange, systems, levels, levelId, onLeve
           <FieldDescription>Takes the height there, and the size, system and slope of what you click. Esc or press it again to stop.</FieldDescription>
         </Field>
       )}
-      {(choices.kind === 'duct' || elbowFamiliesFor(choices).length > 0 || takeoffFamiliesFor(choices).length > 0) && (
+      {(choices.kind === 'duct' || elbowFamiliesFor(choices).length > 0 || takeoffs.length > 0) && (
         <div className="grid grid-cols-1 gap-2">
           {elbowFamiliesFor(choices).length > 0 && (
             <FamilySelect id="bm-route-elbow" label="Elbows" value={choices.elbowFamily} families={elbowFamiliesFor(choices)} onChange={(v) => set({ elbowFamily: v })} testId="route-elbow" />
           )}
-          {takeoffFamiliesFor(choices).length > 0 && (
-            <FamilySelect id="bm-route-takeoff" label="Branch takeoffs" value={choices.takeoffFamily} families={takeoffFamiliesFor(choices)} onChange={(v) => set({ takeoffFamily: v })} testId="route-takeoff" />
+          {takeoffs.length > 0 && (
+            <FamilySelect id="bm-route-takeoff" label="Branch takeoffs" value={choices.takeoffFamily} families={takeoffs} onChange={(v) => set({ takeoffFamily: v })} testId="route-takeoff" />
           )}
+          {gravity && <FieldDescription>Drain branches use the fitting for their angle and flow direction.</FieldDescription>}
           {!gravity && (
             <Field>
               <FieldLabel>Branch face</FieldLabel>

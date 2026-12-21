@@ -1,5 +1,5 @@
 import { defineExtensionPoint } from "../packs/contract";
-import type { MaterialLayerSet } from "../types";
+import { isMaterialLayerFunction, KNOWN_MATERIAL_LAYER_FUNCTIONS, type MaterialLayerSet } from "../types";
 
 /**
  * Element/type value key pointing to a registered material id (`kernel.material`).
@@ -117,9 +117,12 @@ export const MATERIAL_PATTERNS = [
   "stone",
   "fabric",
   "foliage",
+  /** Open water: clear and refractive in realistic views (set `ior` ~1.33 and `transmission`), a flat colour in shaded ones. */
+  "water",
 ] as const;
 
 export type MaterialPattern = (typeof MATERIAL_PATTERNS)[number];
+export const MATERIAL_RIPPLES = ["still", "gentle", "agitated"] as const;
 
 /** Optional PBR texture map URIs and real-world tiling transform for a material. */
 export interface MaterialTextureMaps {
@@ -156,6 +159,8 @@ export const MATERIAL_SURFACE_HATCHES = [
   "grid_600x1200",
   "diagonal",
   "brick",
+  /** Staggered short dashes: the drafting symbol for a water surface, drawn inside a slab's outline in plan. */
+  "water",
 ] as const;
 export type MaterialSurfaceHatch = (typeof MATERIAL_SURFACE_HATCHES)[number];
 
@@ -177,6 +182,10 @@ export interface MaterialDef {
   readonly opacity?: number;
   /** Procedural surface texture pattern for 3D rendering. */
   readonly pattern?: MaterialPattern;
+  /** Variation of the procedural water texture. Independent of the material's ID and name. */
+  readonly ripples?: (typeof MATERIAL_RIPPLES)[number];
+  /** False for volumes such as liquids. Only the body material can exclude a slab as a placement surface. */
+  readonly supportsPlacement?: boolean;
   /**
    * 2D plan/section cut poché fill: #rrggbb hex or greyscale shade in [0, 1]
    * (where 0 = black, 1 = white). Omit to use a light neutral cut fill.
@@ -198,6 +207,10 @@ export interface MaterialDef {
   readonly reflectance?: number;
   /** Visible light transmittance (T_vis) in [0, 1] for glazing or translucent materials (0 = opaque). */
   readonly visibleTransmittance?: number;
+  /** Initial solar reflectance in [0, 1] (whole solar spectrum, as a roofing product is rated; 1 - solar absorptance). */
+  readonly solarReflectance?: number;
+  /** Thermal (infrared) emittance in [0, 1], as a roofing product is rated. */
+  readonly thermalEmittance?: number;
   /** Optional physical PBR clearcoat layer strength in [0, 1] (lacquered wood, polished stone, enamel). */
   readonly clearcoat?: number;
   /** Optional physical PBR clearcoat roughness in [0, 1]. */
@@ -253,6 +266,12 @@ export function materialRowProblems(items: readonly MaterialDef[]): string[] {
     if (item.pattern !== undefined && !(MATERIAL_PATTERNS as readonly string[]).includes(item.pattern)) {
       out.push(`material ${item.id} has unknown pattern "${item.pattern}"`);
     }
+    if (item.ripples !== undefined && !(MATERIAL_RIPPLES as readonly string[]).includes(item.ripples)) {
+      out.push(`material ${item.id} has unknown ripples "${item.ripples}"`);
+    }
+    if (item.supportsPlacement !== undefined && typeof item.supportsPlacement !== "boolean") {
+      out.push(`material ${item.id} supportsPlacement must be a boolean`);
+    }
     if (item.planCutFill !== undefined) {
       if (typeof item.planCutFill === "number") {
         if (!Number.isFinite(item.planCutFill) || item.planCutFill < 0 || item.planCutFill > 1) {
@@ -278,6 +297,8 @@ export function materialRowProblems(items: readonly MaterialDef[]): string[] {
       out.push(`material ${item.id} visibleTransmittance must be in [0, 1]`);
     }
     for (const [label, val] of [
+      ["solarReflectance", item.solarReflectance],
+      ["thermalEmittance", item.thermalEmittance],
       ["clearcoat", item.clearcoat],
       ["clearcoatRoughness", item.clearcoatRoughness],
       ["transmission", item.transmission],
@@ -357,6 +378,8 @@ export function materialLayerSetRowProblems(items: readonly MaterialLayerSet[]):
       }
       if (layer.function !== undefined && typeof layer.function !== "string") {
         out.push(`material layer set ${item.id} layer ${i + 1} function must be a string`);
+      } else if (typeof layer.function === "string" && !isMaterialLayerFunction(layer.function)) {
+        out.push(`material layer set ${item.id} layer ${i + 1} function "${layer.function}" is not one of ${KNOWN_MATERIAL_LAYER_FUNCTIONS.join(", ")}, or an add-on's <pack>.<word>`);
       }
     }
   }

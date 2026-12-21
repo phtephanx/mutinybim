@@ -10,6 +10,7 @@ export * from "./file-provider";
 export * from "./conformance";
 export * from "./builtin/aec";
 export * from "./builtin/mep";
+export * from "./builtin/round-damper";
 export * from "./space-uses";
 export { SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN } from "./item-base";
 export * from "./items/part-type";

@@ -3,7 +3,7 @@ import { CLASS_POINT, ELEMENT_KIND_POINT, IFC_RELATION_POINT, type BimElement, t
 import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { runPackConformance } from "@permitzip/bim-pack";
 import type { IfcRelationEndpoint } from "@permitzip/bim-pack/runtime";
-import { danglingReferences, exportIfc, readStep } from "../src";
+import { GeometryReader, danglingReferences, exportIfc, readStep, scoreIfcExport } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { ofType, ref, refs, text } from "./a13a-ifc-support";
 
@@ -30,6 +30,27 @@ function pack(kind = row, taggedEndpoints = false, missingSyntheticKey?: string)
 }
 
 describe("optional IFC kind and synthetic-object faces", () => {
+  it("keeps a complete source notice on the credited add-on object alone", () => {
+    const m = twoLevels("source-notice").head;
+    const sourceNotice = "© Provider's data. " + "Use subject to the source agreement. ".repeat(9) + "No liability.";
+    const object = (id: string, credit?: string) => ({
+      id, kind: row.kind, levelId: "L1", position: { x: 1000, y: 2000, z: 300 }, rotationDeg: 0,
+      version: 0, authoredRev: {}, ...(credit ? { sourceNotice: credit } : {}),
+    }) as unknown as BimElement;
+    const elements = { ...m.elements, imported: object("imported", sourceNotice), local: object("local") };
+    const out = withPackSet(PackSet.create([pack()]), () => exportIfc({
+      model: { ...m, elements }, project: { id: "sources", name: "Sources" }, timeStamp: "2026-01-01T00:00:00Z",
+    }));
+    const file = readStep(out.text);
+    const source = ofType(file, "IFCPROPERTYSET").filter(p => text(p, 2) === "MutinyBIM_Source");
+    expect(source).toHaveLength(1);
+    const property = file.entities.get(refs(source[0]!, 4)[0]!);
+    expect(text(property, 0)).toBe("Notice");
+    expect(property?.args[2]).toEqual({ kind: "typed", type: "IFCTEXT", value: { kind: "string", value: sourceNotice } });
+    const links = ofType(file, "IFCRELDEFINESBYPROPERTIES").filter(r => ref(r, 5) === source[0]!.id);
+    expect(links.flatMap(r => refs(r, 4)).map(id => text(file.entities.get(id), 0))).toEqual([out.report.globalIds.imported]);
+  });
+
   it("an outside add-on can supply a subtype and part placement without exporter kind checks", () => {
     const addon = pack();
     expect(runPackConformance(addon)).toEqual({ ok: true, problems: [] });
@@ -56,6 +77,82 @@ describe("optional IFC kind and synthetic-object faces", () => {
         values.items.forEach((v, i) => expect(v.kind === "number" ? v.value : NaN).toBeCloseTo(direction[i]!, 6));
       }
     }
+  });
+
+  it("exports line-only kinds in the storey frame and reports unresolved paths", () => {
+    const first = { x: 125, y: 250, z: 4300 };
+    const addon = pack({ ...row, shape: {
+      fields: [],
+      polyline3d: (el, elements) => {
+        if (!elements.L2 || el.id === "missing") return null;
+        if (el.id === "collapsed") return [first, first];
+        if (el.id === "invalid") return [first, { ...first, z: NaN }];
+        return [first, first, { ...first, z: 4700 }, { ...first, x: 625 }, first];
+      },
+    } });
+    expect(runPackConformance(addon)).toEqual({ ok: true, problems: [] });
+    const head = twoLevels("paths").head;
+    const elements = { ...head.elements };
+    for (const id of ["route", "missing", "collapsed", "invalid"]) {
+      elements[id] = { id, kind: row.kind, levelId: "L2", version: 0, authoredRev: {} } as unknown as BimElement;
+    }
+    const out = withPackSet(PackSet.create([addon]), () => exportIfc({
+      model: { ...head, elements }, project: { id: "paths", name: "Paths" }, timeStamp: "2026-01-01T00:00:00Z",
+    }));
+    const file = readStep(out.text);
+    expect(danglingReferences(file)).toEqual([]);
+    const item = (id: string) => ofType(file, "IFCBUILDINGELEMENTPROXY").find(p => text(p, 0) === out.report.globalIds[id])!;
+    const route = item("route");
+    expect(file.entities.get(ref(route, 5))?.type).toBe("IFCLOCALPLACEMENT");
+    const shape = file.entities.get(ref(route, 6))!;
+    const rep = file.entities.get(refs(shape, 2)[0]!)!;
+    expect([text(rep, 1), text(rep, 2)]).toEqual(["Axis", "Curve3D"]);
+    const curve = file.entities.get(refs(rep, 3)[0]!)!;
+    expect(curve.type).toBe("IFCPOLYLINE");
+    const points = refs(curve, 0);
+    expect(points.at(-1)).toBe(points[0]);
+    expect(points.map(id => file.entities.get(id)?.args[0])).toEqual(
+      [[125, 250, 300], [125, 250, 700], [625, 250, 300], [125, 250, 300]].map(xyz => ({
+        kind: "list", items: xyz.map(value => ({ kind: "number", value })),
+      })),
+    );
+    const score = withPackSet(PackSet.create([addon]), () => scoreIfcExport({ ...head, elements }, {
+      project: { id: "paths", name: "Paths" }, timeStamp: "2026-01-01T00:00:00Z",
+    }));
+    expect(score.findings.filter(f => f.elementId === "route")).toEqual([]);
+    for (const id of ["missing", "collapsed", "invalid"]) {
+      expect(score.findings.filter(f => f.elementId === id).map(f => f.kind)).toEqual(["bodiless_warned"]);
+      expect(ref(item(id), 6)).toBe(-1);
+      expect(out.report.warnings).toContainEqual(expect.stringContaining(`${id}: no valid 3D path`));
+    }
+  });
+
+  it("keeps path elevations when the storey name is unreadable but its elevation is known", () => {
+    const addon = pack({ ...row, shape: {
+      fields: [],
+      polyline3d: () => [{ x: 125, y: 250, z: 4300 }, { x: 125, y: 250, z: 4700 }],
+    } });
+    const head = twoLevels("skipped-storey-path").head;
+    // Simulate a damaged stored level. The exporter skips L2 but keeps its 4000 mm frame.
+    const L2 = { ...head.elements.L2, name: null } as unknown as BimElement;
+    const route = { id: "route", kind: row.kind, levelId: "L2", version: 0, authoredRev: {} } as unknown as BimElement;
+    const out = withPackSet(PackSet.create([addon]), () => exportIfc({
+      model: { ...head, elements: { ...head.elements, L2, route } },
+      project: { id: "paths", name: "Paths" }, timeStamp: "2026-01-01T00:00:00Z",
+    }));
+    expect(out.report.warnings.some(w => w.startsWith("L2:") && w.includes("left out"))).toBe(true);
+    const file = readStep(out.text);
+    expect(danglingReferences(file)).toEqual([]);
+    expect(ofType(file, "IFCBUILDINGSTOREY")).toHaveLength(1);
+    const product = ofType(file, "IFCBUILDINGELEMENTPROXY").find(p => text(p, 0) === out.report.globalIds.route)!;
+    const reader = new GeometryReader(file, 1);
+    const origin = reader.placement(product.args[5]).o;
+    expect(origin.z).toBe(4000);
+    const shape = file.entities.get(ref(product, 6))!;
+    const rep = file.entities.get(refs(shape, 2)[0]!)!;
+    const curve = file.entities.get(refs(rep, 3)[0]!)!;
+    const points = curve.args[0];
+    expect(points?.kind === "list" && points.items.map(t => origin.z + reader.point(t)!.z)).toEqual([4300, 4700]);
   });
 
   it("an older contract refuses a pack requiring the new faces", () => {

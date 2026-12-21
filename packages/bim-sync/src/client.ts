@@ -469,7 +469,9 @@ export class SyncClient implements SyncAdapter {
    * refusal arrives as a `request_refused` answer, not a rejection.
    */
   request(msg: BranchRequest, timeoutMs = BRANCH_REQUEST_TIMEOUT_MS): Promise<BranchServerMessage> {
-    return this.ask(msg, timeoutMs, isBranchAnswer);
+    // Older clients assume every listed branch lands on Main.
+    const request = msg.type === "branch_list" && this.mergeIntoAvailable() ? { includeNested: true, ...msg } : msg;
+    return this.ask(request, timeoutMs, isBranchAnswer);
   }
 
   /** The server previews and lands merges of this branch into Main (its welcome advertised `branches:merge`). */
@@ -862,6 +864,11 @@ export class SyncClient implements SyncAdapter {
     }
     this.viewCache = { confirmed: this.confirmed, pending: [...this.pending], view: model };
     return model;
+  }
+
+  /** Highest revision the authority has confirmed as durable on this connection. */
+  savedThrough(): number {
+    return this.durableRevision;
   }
 
   confirmedRevision(): number {

@@ -52,11 +52,11 @@ export function ScrollStrip({
   const arrows = edges.back || edges.forward;
   return (
     <div className={cn("flex min-w-0 flex-1 items-center", className)}>
-      {arrows && <Button type="button" variant="ghost" size="icon-sm" className="w-5 aria-disabled:opacity-50" aria-label={`Previous ${label}`} aria-disabled={!edges.back} onClick={() => edges.back && step(-1)}><ChevronLeft /></Button>}
+      {arrows && <Button type="button" variant="ghost" size="icon-sm" className="w-6 aria-disabled:opacity-50" aria-label={`Previous ${label}`} aria-disabled={!edges.back} onClick={() => edges.back && step(-1)}><ChevronLeft /></Button>}
       <div {...props} ref={viewport} className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none]">
         <div className={cn("flex w-max min-w-full items-center", rowClassName)}>{children}</div>
       </div>
-      {arrows && <Button type="button" variant="ghost" size="icon-sm" className="w-5 aria-disabled:opacity-50" aria-label={`Next ${label}`} aria-disabled={!edges.forward} onClick={() => edges.forward && step(1)}><ChevronRight /></Button>}
+      {arrows && <Button type="button" variant="ghost" size="icon-sm" className="w-6 aria-disabled:opacity-50" aria-label={`Next ${label}`} aria-disabled={!edges.forward} onClick={() => edges.forward && step(1)}><ChevronRight /></Button>}
     </div>
   );
 }

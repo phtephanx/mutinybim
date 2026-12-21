@@ -8,6 +8,7 @@ import {
   DEFAULT_SETTINGS,
   elementsOfKind,
   extractModelAnalyticalBoundaries,
+  leafSpaceIndex,
   paramValue,
   resolveField,
   SITE_ID,
@@ -216,7 +217,9 @@ function scopedSpaceBoundaries(
     case "zone": {
       const z = fullModel.elements[scope.zoneId];
       scopeZone = z?.kind === "zone" ? z : null;
-      const memberIds = new Set<ElementId>(scopeZone ? spacesOfZone(fullModel.elements, scopeZone.id).map((s) => s.id) : []);
+      // A zone naming a room split into sub-rooms covers its sub-rooms (the rows the boundaries list).
+      const leavesOf = leafSpaceIndex(fullModel.elements);
+      const memberIds = new Set<ElementId>(scopeZone ? spacesOfZone(fullModel.elements, scopeZone.id).flatMap((s) => leavesOf(s.id)) : []);
       filtered = extracted.spaces.filter((s) => memberIds.has(s.spaceId));
       break;
     }

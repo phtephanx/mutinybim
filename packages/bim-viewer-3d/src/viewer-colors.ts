@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { HighlightLook, InkGround, TEXT_INK } from "./adaptive-ink";
 
 /**
  * The on-screen colors of the 3D / plan view. The host passes them from its
@@ -53,14 +54,19 @@ export class ViewerPalette {
   readonly planBackground = new THREE.Color();
   readonly pickHighlight = new THREE.Color();
   readonly axes: readonly [THREE.Color, THREE.Color, THREE.Color] = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
-  readonly selected = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.1, transparent: true, opacity: 0.24, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  private readonly inkGround = new InkGround();
+  readonly selected = new HighlightLook(3, 3.1);
   /** A selected group (run, branch, system, box selection), drawn over the model. */
-  readonly groupSelected = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  readonly hover = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.1, transparent: true, opacity: 0.65, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
+  readonly groupSelected = new HighlightLook(3, 3.5);
+  readonly hover = new HighlightLook(2, 9.1);
   readonly provisional = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.1, transparent: true, opacity: 0.85 });
-  readonly edge = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.28 });
+  readonly edge = this.inkGround.adapt(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.28 }), TEXT_INK);
+  /** Plan symbols and tags. Always drawn, whatever the visual style does with edges. */
+  readonly planLine = this.adaptInk(new THREE.LineBasicMaterial({ depthTest: false, transparent: true }));
   /** The selected object's edges: opaque, and drawn in every visual style. */
   readonly selectedEdge = new THREE.LineBasicMaterial();
+  /** X-ray annotations show one reviewed object through the surrounding solids. */
+  readonly xray = new HighlightLook(3, 22.1, true);
   /** Historical outlines & ghost fills are annotations, readable over the live model without depth fighting. */
   readonly redlineBefore = new THREE.LineDashedMaterial({ color: 0xdc2626, depthTest: false, depthWrite: false, dashSize: 0.14, gapSize: 0.08 });
   readonly redlineAfter = new THREE.LineBasicMaterial({ color: 0x16a34a, depthTest: false, depthWrite: false });
@@ -85,10 +91,7 @@ export class ViewerPalette {
     this.planBackground.copy(color(next.planBackground, d.planBackground, "planBackground"));
     const selection = color(next.selection, d.selection, "selection");
     this.pickHighlight.copy(selection);
-    this.selected.color.copy(selection);
-    this.selected.emissive.copy(selection).multiplyScalar(0.3);
-    this.groupSelected.color.copy(selection);
-    this.groupSelected.emissive.copy(selection).multiplyScalar(0.3);
+    for (const look of [this.selected, this.groupSelected, this.xray]) look.setColor(selection);
     const selectionOutline = color(next.selectionOutline, d.selectionOutline, "selectionOutline");
     this.selectedEdge.color.copy(selectionOutline);
     const hover = color(next.hover, d.hover, "hover");
@@ -96,13 +99,18 @@ export class ViewerPalette {
     this.redlineAfter.color.copy(next.redlineAfter ? color(next.redlineAfter, "#16a34a", "redlineAfter") : selectionOutline);
     this.redlineBeforeFill.color.setStyle(next.redlineBefore ?? "#dc2626");
     this.redlineAfterFill.color.setStyle(next.redlineAfter ?? "#16a34a");
-    this.hover.color.copy(hover);
-    this.hover.emissive.copy(hover).multiplyScalar(0.35);
+    this.hover.setColor(hover);
     this.provisional.color.copy(color(next.provisional, d.provisional, "provisional"));
     this.edge.color.copy(color(next.edges, d.edges, "edges"));
+    this.planLine.color.copy(this.edge.color);
     this.axes[0].copy(color(next.axisX, d.axisX, "axisX"));
     this.axes[1].copy(color(next.axisY, d.axisY, "axisY"));
     this.axes[2].copy(color(next.axisZ, d.axisZ, "axisZ"));
+  }
+
+  /** Makes a line or text material readable on any surface it crosses. */
+  adaptInk<M extends THREE.Material>(material: M): M {
+    return this.inkGround.adapt(material, TEXT_INK);
   }
 
   /** `#rrggbb` for canvas-drawn symbols. */
@@ -118,6 +126,9 @@ export class ViewerPalette {
     this.provisional.dispose();
     this.edge.dispose();
     this.selectedEdge.dispose();
+    this.xray.dispose();
+    this.planLine.dispose();
+    this.inkGround.dispose();
     this.redlineBefore.dispose();
     this.redlineAfter.dispose();
     this.redlineBeforeFill.dispose();

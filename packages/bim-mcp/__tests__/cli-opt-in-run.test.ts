@@ -49,7 +49,7 @@ export default defineScript({
 
 function level(modelId: string, packs: readonly { id: string; version: string }[]): ModelState {
   const empty: ModelState = { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: { ...DEFAULT_SETTINGS, packs: [...packs] } };
-  const made = executeCommand(empty, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+  const made = executeCommand(empty, { type: "create_level", levelId: "level-1", name: "Level 1", elevationMm: 0 });
   if (!made.ok) throw new Error(made.error.message);
   return { ...made.model, revision: 0 as ModelState["revision"] };
 }
@@ -101,7 +101,7 @@ describe("an opt-in add-on through bim_run_script", () => {
     ]);
   }, 120_000);
 
-  it("the example the reference serves for the add-on's Showcase read runs on the pinned model", async () => {
+  it("the example the reference serves for the add-on's Showcase read uses the pinned model’s actual level", async () => {
     const topic = (await client.callTool({ name: "bim_script_reference", arguments: { target_add_ons: ["optintest"], topic: "optintest.showcase_commands" } })) as { content: { text: string }[] };
     const { example } = JSON.parse(topic.content[0]?.text ?? "{}") as { example?: string };
     expect(example).toBe(OPT_IN_EXAMPLE_SOURCES.showcase);

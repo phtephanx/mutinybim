@@ -9,6 +9,8 @@
  * a convenience layer, not the boundary; the boundary is this process's
  * permissions and caps and the sandbox's deny-all network.
  */
+import { withPackSet } from "@permitzip/bim-kernel/packs";
+import { discover } from "./discovery";
 import { scriptDefaultExport } from "@permitzip/bim-library";
 import * as kit from "@permitzip/bim-script";
 import { stripTypeScriptTypes } from "node:module";
@@ -57,6 +59,14 @@ function isDefinition(value: unknown): value is kit.ScriptDefinition {
 async function runOnce(raw: string): Promise<ChildLine> {
   const request: unknown = JSON.parse(raw);
   if (typeof request !== "object" || request === null) throw new Error("The run request isn't an object.");
+  if ("discover" in request) {
+    const { discover: source, offset, addOns } = request as kit.DiscoveryRequest;
+    if (typeof source !== "string" || !Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid discovery request.");
+    const pins = kit.modelSliceSchema.shape.addOns.unwrap().parse(addOns);
+    const packs = await (await import("./addons")).installRunAddOns(pins);
+    const output = withPackSet(packs, () => discover(source, offset));
+    return { ok: true, output, manifest: undefined };
+  }
   const { source, scriptHash, values, slice } = request as { source?: unknown; scriptHash?: unknown; values?: unknown; slice?: unknown };
   if (typeof source !== "string" || typeof scriptHash !== "string") throw new Error("The run request needs source and scriptHash.");
   const parsedSlice = kit.modelSliceSchema.safeParse(slice);
@@ -109,7 +119,13 @@ export function stoppedLine(err: unknown, words = scriptErrorWords(err)): Extrac
   return { ok: false, message: words, ...kit.scriptRefusalOf(err) };
 }
 
-function main(): void {
+async function main(): Promise<void> {
+  if (process.argv[2] === "--discovery") {
+    // Load the bundled catalog and index common option names before the
+    // ready signal. Only the request can select and install opt-in packs.
+    await import("./addons");
+    kit.prepareDiscoveryCatalog();
+  }
   say({ ready: true, heapLimitMb: getHeapStatistics().heap_size_limit / 1048576 });
   let raw = "";
   let answered = false;
@@ -141,4 +157,4 @@ function main(): void {
 }
 
 // Run as the bundled CommonJS entry only; an ES module import has no `require`.
-if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) main();
+if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) void main();

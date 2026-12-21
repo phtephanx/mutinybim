@@ -8,7 +8,7 @@
  * whose class adds no symbol are left to the cut. Pure, no three.js: plan
  * model millimetres in, segments and texts out.
  */
-import { activeClassRegistry, classPlanGraphicsFace, drawViewGraphics, elementValues, graphicSegments, kindRowOf, planGraphicsContext, planGraphicsOf, resolveViewProps, type BimElement, type ElementId, type ModelState, type PartInstance, type PlanGraphic, type PlanPen, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { activeClassRegistry, classPlanGraphicsFace, drawViewGraphics, elementValues, graphicSegments, kindRowOf, planGraphicsContext, planGraphicsOf, referenceMemberLabelHidden, resolveViewProps, type BimElement, type ElementId, type ModelState, type PartInstance, type PlanGraphic, type PlanPen, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { kernelToScene } from "./coords";
 
 export interface LivePlanSegment {
@@ -76,13 +76,14 @@ function drawsSymbols(el: BimElement, model: ModelState, opts: LivePlanOptions):
   return !opts.hasBody(el.id) && kindRowOf(el.kind)?.planGraphics !== undefined;
 }
 
-function take(g: PlanGraphic, owner: string, segments: LivePlanSegment[], texts: LivePlanText[]): void {
+function take(g: PlanGraphic, owner: string, segments: LivePlanSegment[], texts: LivePlanText[], labelHidden = false): void {
   if (g.form === "text") {
     texts.push({ at: g.at, text: g.text, heightMm: g.heightMm, rotationDeg: g.rotationDeg, owner });
     return;
   }
   if (g.form === "tag_place") {
-    if (g.text !== undefined && g.text.trim().length > 0) texts.push({ at: g.at, text: g.text, heightMm: g.heightMm ?? 2.5, rotationDeg: g.rotationDeg, owner });
+    // The printed plan's rule: another discipline's members print without their labels unless the view asks.
+    if (!labelHidden && g.text !== undefined && g.text.trim().length > 0) texts.push({ at: g.at, text: g.text, heightMm: g.heightMm ?? 2.5, rotationDeg: g.rotationDeg, owner });
     return;
   }
   if (g.pen === "none") return;
@@ -104,7 +105,8 @@ export function livePlanSymbols(model: ModelState, opts: LivePlanOptions): LiveP
     if (!drawsSymbols(el, model, opts)) continue;
     const graphics = planGraphicsOf(el, ctx);
     if (!graphics) continue;
-    for (const g of graphics) take(g, el.id, segments, texts);
+    const labelHidden = props !== undefined && referenceMemberLabelHidden(model, { props }, el);
+    for (const g of graphics) take(g, el.id, segments, texts, labelHidden);
   }
   liveViewGraphics(model, props ? { ...opts, view: { props } } : opts, segments, texts);
   return segments.length === 0 && texts.length === 0 ? EMPTY : { segments, texts };

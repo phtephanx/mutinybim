@@ -27,6 +27,7 @@ import { Item, ItemActions } from '../../ui/item'
 import { Tooltip, TooltipContent, TooltipHint, TooltipTrigger } from '../../ui/tooltip'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { drawingSetsUnavailableReason } from '../host-capability-reasons'
+import { startsGameWalk } from './view-camera-memory'
 import { VIEW_DRAG_TYPE, VIEW_TYPE_LABEL, sameOpen, type CreatableViewType, type OpenItem } from './types'
 import { SHEET_DISCIPLINE_NONE, disciplineDisplayLabel, sheetDisciplineChoices, sheetGroupLabel, suggestSheetDiscipline } from './sheet-category'
 import { availableDiagramKinds } from '../diagrams/diagram-commands'
@@ -213,13 +214,6 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
       onOpenChange: (next: boolean) => setOverrides((prev) => new Map(prev).set(id, next)),
     }
   }
-  const viewsState = groupState('views', open.kind !== 'sheet')
-  const sheetsState = groupState('sheets')
-  const allCollapsed = !viewsState.open && !sheetsState.open
-  function toggleCollapseAll() {
-    setBulkOpen(allCollapsed)
-    setOverrides(new Map())
-  }
   const [viewGroupChoice, setViewGroupChoice] = useState<ViewGroupMode | null>(null)
   const [viewSortBy, setViewSortBy] = useState<ViewSortMode>('default')
   const index = useMemo(() => (model ? documentIndex(model) : null), [model])
@@ -243,6 +237,16 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
     () => (index?.views ?? []).filter((v) => !v.props?.workingFor || v.props.workingFor === userId),
     [index, userId],
   )
+  // Keep Views expanded while a sheet is open unless the project is large and
+  // the sheet already has viewports, so dragging views onto a new sheet stays direct.
+  const openSheetViewportCount = open.kind === 'sheet' ? (index?.viewportsBySheet.get(open.id)?.length ?? 0) : 0
+  const viewsState = groupState('views', open.kind !== 'sheet' || visibleViews.length <= 20 || openSheetViewportCount === 0)
+  const sheetsState = groupState('sheets')
+  const allCollapsed = !viewsState.open && !sheetsState.open
+  function toggleCollapseAll() {
+    setBulkOpen(allCollapsed)
+    setOverrides(new Map())
+  }
   const effectivePropsOf = useCallback(
     (v: ViewElement) => (model ? resolveViewProps(model.elements, v).props : (v.props ?? {})),
     [model],
@@ -442,7 +446,11 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                 const sheet = results.sheets[0]
                 const view = results.views[0]
                 if (sheet) onOpen({ kind: 'sheet', id: sheet.id })
-                else if (view) onOpen({ kind: 'view', id: view.id })
+                else if (view) {
+                  // Walk keys intentionally ignore inputs. Release search before the controller starts.
+                  if (startsGameWalk(view)) e.currentTarget.blur()
+                  onOpen({ kind: 'view', id: view.id })
+                }
               } else if (e.key === 'Escape' && query) {
                 e.preventDefault()
                 e.stopPropagation()

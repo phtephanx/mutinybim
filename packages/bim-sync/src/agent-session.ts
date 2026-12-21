@@ -203,6 +203,11 @@ export class AgentSession {
     return model;
   }
 
+  /** Durable watermark from the connected authority. The visible head can be ahead. */
+  savedThrough(): number {
+    return this.client.savedThrough();
+  }
+
   revision(): number {
     return this.client.confirmedRevision();
   }

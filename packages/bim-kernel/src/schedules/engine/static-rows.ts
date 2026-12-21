@@ -1,3 +1,5 @@
+import { lengthLabelText } from "../../length-label";
+import type { UnitSystem } from "../../display-units";
 import type { Kind, Measure } from "@permitzip/bim-units";
 import type {
   ScheduleColumnDef,
@@ -326,6 +328,7 @@ class StaticScheduleSession implements ScheduleSession {
     readonly definition: ScheduleDefinitionV2 & { readonly source: StaticScheduleSource },
     private readonly viewId: string,
     revision: number,
+    units?: UnitSystem,
   ) {
     this.revision = revision;
     const { plans, countColumn, sourceByKey, problems } = planStaticSchedule(definition);
@@ -344,9 +347,15 @@ class StaticScheduleSession implements ScheduleSession {
     const srcRows = definition.source.rows;
     for (let idx = 0; idx < srcRows.length; idx++) {
       const rawRow = srcRows[idx] ?? {};
+      // Resolve before filtering and grouping so grid, print and export share the same label.
+      const value = (key: string): CellValue => {
+        if (key === "count" && !sourceByKey.has(key)) return 1;
+        const raw = rawRow[key] ?? null;
+        return raw && typeof raw === "object" ? lengthLabelText(raw, units) : raw;
+      };
       let ok = true;
       for (const f of definition.filters) {
-        const val = f.path === "count" && !sourceByKey.has("count") ? 1 : (rawRow[f.path] ?? null);
+        const val = value(f.path);
         if (!passesStaticFilter(val, f)) {
           ok = false;
           break;
@@ -354,13 +363,13 @@ class StaticScheduleSession implements ScheduleSession {
       }
       if (!ok) continue;
 
-      const cells = plans.map((p) => (p.isCount ? 1 : coerceCell(rawRow[p.key], p.storage)));
+      const cells = plans.map((p) => (p.isCount ? 1 : coerceCell(value(p.key), p.storage)));
       const sortKeys = sortSpecs.map((s) => {
-        const v = s.path === "count" && !sourceByKey.has("count") ? 1 : (rawRow[s.path] ?? null);
+        const v = value(s.path);
         return typeof v === "number" ? v : v === null ? null : typeof v === "boolean" ? (v ? "YES" : "NO") : String(v);
       });
       const groupKeys = groupPaths.map((p) => {
-        const v = p === "count" && !sourceByKey.has("count") ? 1 : (rawRow[p] ?? null);
+        const v = value(p);
         return cellText(v);
       });
       rows.push({ key: `static:${idx}`, index: idx, cells, sortKeys, groupKeys });
@@ -517,11 +526,11 @@ export function validateStaticScheduleDefinition(definition: ScheduleDefinitionV
 }
 
 /** Open a static custom table as a standard `ScheduleSession`. */
-export function openStaticSchedule(definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
+export function openStaticSchedule(definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext, units?: UnitSystem): ScheduleSession {
   if (!isStaticScheduleDefinition(definition)) {
     throw new ScheduleDefinitionError([{ code: "unsupported_source", message: "Expected a static schedule source." }]);
   }
-  return new StaticScheduleSession(definition, ctx.viewId, ctx.revision);
+  return new StaticScheduleSession(definition, ctx.viewId, ctx.revision, units);
 }
 
 /** Evaluate a static custom table directly into a `RowSet`. */
