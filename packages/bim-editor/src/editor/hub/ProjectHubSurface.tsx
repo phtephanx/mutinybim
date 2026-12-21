@@ -25,6 +25,7 @@ import {
   divergencesIn,
   elementsOfKind,
   organizationOf,
+  sheetsByNumber,
   sheetsShowingElements,
   stageMembersOf,
   submittalsIn,
@@ -194,7 +195,7 @@ function ProjectRecords({
   const org = useMemo(() => (model ? organizationOf(model) : null), [model])
   const questions = useMemo(() => (model ? elementsOfKind(model.elements, 'question') : []), [model])
   const { submittals, divergences } = useMemo(() => readSubmittalsAndDivergences(model), [model])
-  const sheets = useMemo(() => (model ? elementsOfKind(model.elements, 'sheet').filter((s) => !s.deleted) : []), [model])
+  const sheets = useMemo(() => (model ? sheetsByNumber(elementsOfKind(model.elements, 'sheet').filter((s) => !s.deleted)) : []), [model])
   const views = useMemo(() => (model ? elementsOfKind(model.elements, 'view').filter((v) => !v.deleted) : []), [model])
   const codes = useMemo(() => (model ? currentCodesFor(model).codesOfRecord : []), [model])
 
@@ -213,7 +214,8 @@ function ProjectRecords({
     [views],
   )
 
-  const [changeOrders, setChangeOrders] = useState<readonly HubChangeOrderRow[]>([])
+  const [orderList, setOrderList] = useState<{ projectId: string; rows: readonly HubChangeOrderRow[] } | null>(null)
+  const changeOrders = orderList?.projectId === projectId && host.data.changeOrders ? orderList.rows : []
   const [coReloadNonce, setCoReloadNonce] = useState(0)
   const [responsibilities, setResponsibilities] = useState<readonly LocalResponsibilityRow[]>([])
 
@@ -227,7 +229,7 @@ function ProjectRecords({
         .then((body) => {
           if (!live || typeof body !== 'object' || body === null) return
           const rows = (body as { readonly orders?: readonly HubChangeOrderRow[] }).orders ?? []
-          setChangeOrders(rows)
+          setOrderList({ projectId, rows })
         })
         .catch(() => {})
     }

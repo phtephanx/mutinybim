@@ -174,7 +174,7 @@ const isCommandModule = (f: string) => {
   const p = kernelPath(f);
   return p !== null && p !== "command-core.ts" && (p === "commands.ts" || p.startsWith("commands/") || /(^|\/)commands\.ts$/.test(p) || /-commands\.ts$/.test(p));
 };
-const UPPER_PACKAGES = ["bim-agent", "bim-ai", "bim-calc", "bim-lint", "bim-sheets", "bim-sync", "bim-library", "bim-ui", "bim-viewer", "bim-viewer-3d", "bim-grid", "bim-schedules-ui", "bim-devserver", "bim-mcp", "bim-mcp-packs", "bim-script-runner", "bim-cli", "bim-object-store"];
+const UPPER_PACKAGES = ["bim-agent", "bim-ai", "bim-calc", "bim-lint", "bim-sheets", "bim-sync", "bim-library", "bim-ui", "bim-viewer", "bim-viewer-3d", "bim-grid", "bim-schedules-ui", "bim-devserver", "bim-mcp", "bim-mcp-packs", "bim-script-runner", "bim-cli", "bim-object-store", "bim-site-context"];
 const packageOf = (f: string) => f.match(/^packages\/(bim-[a-z0-9-]+)\//)?.[1] ?? (f.startsWith("services/bim-authority/") ? "bim-authority" : null);
 
 const LAYER_RULES: readonly LayerRule[] = [

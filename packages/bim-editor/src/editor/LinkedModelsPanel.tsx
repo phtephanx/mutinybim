@@ -191,6 +191,7 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
 
   // Asking Autodesk takes a moment, so it loads after the list, and again whenever an update finishes.
   const hasReferences = (data?.references.length ?? 0) > 0
+  const hasRows = hasReferences || fixtureReferences.length > 0
   useEffect(() => {
     if (!hasReferences || busy || !checksFreshness) return
     const controller = new AbortController()
@@ -426,14 +427,14 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
       ))}
 
       {/* With nothing linked this holds a message, not a list. */}
-      <ItemGroup className="gap-1" role={data?.references.length || fixtureReferences.length ? 'list' : 'none'}>
+      <ItemGroup className="gap-1" role={hasRows ? 'list' : 'none'}>
         {linked && data === null && !loadError && (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             <Spinner className="size-3" />
             Loading…
           </span>
         )}
-        {data?.references.length === 0 && fixtureReferences.length === 0 && (
+        {data !== null && !hasRows && (
           <span className="text-xs text-muted-foreground" data-testid="linked-models-empty">
             None linked yet. Linking is optional: start modeling now and bring in the architect&apos;s model with Link whenever you have it.
           </span>

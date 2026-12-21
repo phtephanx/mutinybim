@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA, Ifc4ArchitectureRefusal, exportIfc, exportIfc4Architecture } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, canonicalJson, elementValues, FederationError, payloadDigest, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, canonicalJson, compareSheetNumbers, elementValues, FederationError, payloadDigest, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
@@ -204,7 +204,7 @@ function levelsOf(model: ModelState) {
 function sheetsOf(model: ModelState) {
   return elementValues(model.elements)
     .flatMap((el) => (el.kind === "sheet" && !el.deleted ? [{ id: el.id, number: el.number, title: el.title }] : []))
-    .sort((a, b) => a.number.localeCompare(b.number));
+    .sort(compareSheetNumbers);
 }
 
 function exampleNames(): string {

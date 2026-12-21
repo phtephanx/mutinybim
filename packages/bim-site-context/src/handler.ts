@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Local `/api/site-context` handler for `bim-devserver`.
+ * `POST /api/site-context`, the server half of the editor's site context, for
+ * any host to mount.
  *
  * Serves deterministic georeferenced site context (`SiteContextProviderBundle`)
- * offline by default via `generateSyntheticSiteContextBundle`, and optionally
- * proxies live OSM Overpass building footprints, Open-Elevation DEM grids, and
- * aerial imagery tiles when `liveEnabled === true` (or
- * `process.env.BIM_LIVE_SITE_CONTEXT === "1"`), always guarded by a 6-second
- * `AbortController` timeout. An incomplete live DEM is never filled with synthetic terrain.
+ * offline by default via `generateSyntheticSiteContextBundle`. With
+ * `liveEnabled === true` (or `process.env.BIM_LIVE_SITE_CONTEXT === "1"`) it
+ * proxies OSM Overpass building footprints, a DEM grid from the host's
+ * `DemSource` and an aerial imagery tile. Each layer has six seconds in total.
+ * An incomplete live DEM is never filled with synthetic terrain.
  */
-import { copernicusGlo30 } from "./copernicus-dem";
 import { openElevation, type DemSource } from "./dem-source";
-export type { DemSource } from "./dem-source";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   generateSyntheticSiteContextBundle,
@@ -26,12 +25,12 @@ import {
 
 export type SiteContextLayer = "buildings" | "terrain" | "imagery";
 
-export interface LocalSiteContextHandlerOptions {
+export interface SiteContextHandlerOptions {
   /** Enable live external GIS fetches (default: `process.env.BIM_LIVE_SITE_CONTEXT === "1"`). */
   readonly liveEnabled?: boolean;
   /** Optional custom `fetch` implementation for tests or proxy injection. */
   readonly fetchImpl?: typeof fetch;
-  /** Trusted server configuration only. The request cannot supply a URL. */
+  /** Where live elevations come from (default: Open-Elevation). Trusted server configuration only. The request cannot supply a URL. */
   readonly demSource?: DemSource;
 }
 
@@ -544,16 +543,16 @@ async function fetchLiveTileImagery(
 }
 
 /**
- * Create a Node HTTP route handler for `POST /api/site-context` in `bim-devserver`.
+ * Create a Node HTTP route handler for `POST /api/site-context`.
  * Returns `true` when the request path was handled, or `false` to pass through.
  */
-export function createLocalSiteContextHandler(opts?: LocalSiteContextHandlerOptions) {
+export function createSiteContextHandler(opts?: SiteContextHandlerOptions) {
   const liveEnabled =
     opts?.liveEnabled !== undefined ? opts.liveEnabled : process.env.BIM_LIVE_SITE_CONTEXT === "1";
   const fetchImpl = opts?.fetchImpl ?? globalThis.fetch;
-  const source = opts?.demSource ?? (process.env.BIM_DEM_SOURCE === "copernicus-glo30" ? copernicusGlo30() : openElevation);
+  const source = opts?.demSource ?? openElevation;
 
-  return async function handleLocalSiteContext(
+  return async function handleSiteContext(
     req: IncomingMessage,
     res: ServerResponse,
     url?: URL,

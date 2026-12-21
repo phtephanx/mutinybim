@@ -56,7 +56,7 @@ import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
 import type { LocalFirmParts } from "./firm-parts";
 import type { localDrawingSets } from "./drawing-sets";
 import { createLocalLibraryHandler } from "./local-library";
-import { createLocalSiteContextHandler } from "./local-site-context";
+import { createLocalSiteContextHandler } from "./site-context";
 
 // The kernel carries no trade: gas, plumbing and air systems are first-party add-ons, installed before any model is built.
 installFirstPartyAddOns();

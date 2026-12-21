@@ -1,3 +1,4 @@
+import { wallSpan } from "../placement/wall-span";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
@@ -295,6 +296,14 @@ function meetingWith(half: number, p: Vec2, other: JoinLine, el: BimElement | un
   return t > JOIN_TOLERANCE_MM && t < f.length - JOIN_TOLERANCE_MM && off <= f.half + JOIN_TOLERANCE_MM ? { frame: f, end: null } : null;
 }
 
+/** Walls on the same level can be stacked. Mere contact at a horizontal face
+ * must not trim the other wall's plan outline or carry its ends on a move. */
+function verticallyApart(a: BimElement | undefined, b: BimElement | undefined, at: Vec2): boolean {
+  if (a?.kind !== "wall" || b?.kind !== "wall") return false;
+  const one = wallSpan(a, at), two = wallSpan(b, at);
+  return one.top <= two.base || two.top <= one.base;
+}
+
 function meetingsAt(ctx: Ctx, me: Frame, p: Vec2): Meeting[] {
   const out: Meeting[] = [];
   for (const id of lookupCell(ctx.layer, pointKey(me.line.levelId, p))) {
@@ -302,21 +311,21 @@ function meetingsAt(ctx: Ctx, me: Frame, p: Vec2): Meeting[] {
     const other = lookupLine(ctx.layer, id);
     if (!other || other.levelId !== me.line.levelId || !canJoin(ctx.table, me.line.kind, other.kind)) continue;
     const meeting = meetingWith(me.half, p, other, ctx.elements[id]);
-    if (meeting) out.push(meeting);
+    if (meeting && !verticallyApart(ctx.elements[me.line.id], ctx.elements[id], p)) out.push(meeting);
   }
   return out.sort((a, b) => (a.frame.line.id < b.frame.line.id ? -1 : 1));
 }
 
 /**
  * How a wall end stands to the wall part it names. When they do not meet, `why` says what is in the way:
- * the named wall is gone (`target`) or on another level (`level`), "Disallow join" is on at this end
+ * the named wall is gone (`target`) or on another level (`level`), their heights do not overlap (`elevation`), "Disallow join" is on at this end
  * (`own_end_disallowed`) or at the named end (`target_end_disallowed`), the end meets another part of
  * the named wall (`other_part`), the two are apart in plan by `gapMm` (`apart`), or one of the two has
  * no line to measure (`geometry`).
  */
 export type WallEndAttachmentContact =
   | { readonly met: true }
-  | { readonly met: false; readonly why: "target" | "level" | "own_end_disallowed" | "target_end_disallowed" | "geometry" }
+  | { readonly met: false; readonly why: "target" | "level" | "elevation" | "own_end_disallowed" | "target_end_disallowed" | "geometry" }
   | { readonly met: false; readonly why: "other_part"; readonly meets: End | "face"; readonly joinDisabled: boolean }
   | { readonly met: false; readonly why: "apart"; readonly gapMm: number };
 
@@ -347,6 +356,7 @@ export function wallEndAttachmentContact(elements: Elements, wall: Wall, end: En
   // Locate the counterpart within join tolerance before applying either wall's join settings.
   const touching = meetingWith(half, p, targetLine, undefined);
   if (!touching) return { met: false, why: "apart", gapMm: gapToPart(p, targetLine, target.part) };
+  if (verticallyApart(wall, other, p)) return { met: false, why: "elevation" };
   const part = touching.end ?? "face";
   const ownDisabled = instanceTrue(wall, DISALLOW_JOIN_KEYS[end]);
   const targetDisabled = touching.end !== null && instanceTrue(other, DISALLOW_JOIN_KEYS[touching.end]);
@@ -526,7 +536,10 @@ export function lineMeetingsOf(elements: Elements, id: string, set: PackSet = ac
         if (dist(p, line.start) <= reach || dist(p, line.end) <= reach) continue;
         const t = dot(sub(p, line.start), me.u);
         const off = Math.abs(cross(me.u, sub(p, line.start)));
-        if (t > JOIN_TOLERANCE_MM && t < me.length - JOIN_TOLERANCE_MM && off <= me.half + JOIN_TOLERANCE_MM) onFace.push({ otherId: asElementId(otherId), otherEnd: end });
+        if (t > JOIN_TOLERANCE_MM && t < me.length - JOIN_TOLERANCE_MM && off <= me.half + JOIN_TOLERANCE_MM &&
+            !verticallyApart(elements[id], elements[otherId], p)) {
+          onFace.push({ otherId: asElementId(otherId), otherEnd: end });
+        }
       }
     }
   }

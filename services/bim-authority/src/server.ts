@@ -1046,7 +1046,7 @@ let rechecking = false;
 setInterval(() => {
   if (rechecking) return;
   rechecking = true;
-  Promise.all([
+  void Promise.all([
     recheckAccess().catch((err) => console.error("[bim-authority] access re-check pass failed", err)),
     refreshServedBranchStates().catch((err) => console.error("[bim-authority] reading served branches' states failed; their write fence still refuses a closed branch", err)),
   ]).finally(() => {

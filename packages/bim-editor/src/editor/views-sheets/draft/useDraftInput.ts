@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { asElementId, drawDetailItem, modifyCommand, resolveNote, type DrawingItem, type Primitive, type Vec2 } from '@permitzip/bim-kernel'
+import { asElementId, drawDetailItem, modifyCommand, resolveNote, type DrawingItem, type Primitive, type UnitSystem, type Vec2 } from '@permitzip/bim-kernel'
 import { newId, type SubmitCommand } from '../types'
 import type { GraphicsSnapIndex, SnapPoint } from '../annotation-tools'
 import {
@@ -37,6 +37,7 @@ export interface DraftInputContext {
   readonly ownerId: string
   readonly toPaper: (p: Vec2) => Vec2
   readonly toStored: (p: Vec2) => Vec2
+  readonly unitSystem?: UnitSystem
   /** Stored units per paper mm (the view scale; 1 on a sheet). */
   readonly storedPerPaperMm: number
   readonly reachMm: number
@@ -388,11 +389,11 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
         if (add.type !== 'add_drawing_item') continue
         const { type: _type, itemId, ownerId, ...fields } = add
         const item: DrawingItem = { ...fields, id: asElementId(itemId), ownerId: asElementId(ownerId), kind: 'drawing_item', version: 0, authoredRev: {} }
-        drawDetailItem({ toPaper: ctx.toPaper, scale: ctx.storedPerPaperMm, prims }, item)
+        drawDetailItem({ ...(ctx.unitSystem ? { unitSystem: ctx.unitSystem } : {}), toPaper: ctx.toPaper, scale: ctx.storedPerPaperMm, prims }, item)
       }
     }
     return { tool: shapeTool, prims, rubber: active ? pts : [], marker: hover && (hover.snapLabel || hover.tracking || hover.guideLine || hover.closeLoop) ? hover : null, typedLength, storedPerPaperMm: ctx.storedPerPaperMm }
-  }, [clicks, hover, shapeTool, settings, ctx.toStored, ctx.toPaper, ctx.storedPerPaperMm, ctx.ownerId, active, typedLength])
+  }, [clicks, hover, shapeTool, settings, ctx.toStored, ctx.toPaper, ctx.storedPerPaperMm, ctx.unitSystem, ctx.ownerId, active, typedLength])
 
   const constrainDrag = useCallback((at: Vec2, from: Vec2 | null) => constrain(at, from), [constrain])
 

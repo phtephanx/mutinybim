@@ -17,7 +17,8 @@ export default defineScript({
   run(ctx, values) {
     const result = building.storeyWallFacePartCopy(ctx, values.showcase ? {
       sourcePartId: "rec-remap", sourceWallId: "w-l1-studio-div", targetWallId: "w-l2-core", copyId: "rec-remap-l2",
-      targetStation: units.mm(900), targetSide: -1,
+      // Between Q-201 and the wet wall. CO201 now occupies the original 900 mm station.
+      targetStation: units.mm(5500), targetSide: -1,
       circuit: { sourceLinkId: "ckt-lp-remap", copyLinkId: "ckt-lp-remap-l2", panelId: "lp-1", position: 19 },
       ...(values.digest ? { reviewDigest: values.digest } : {}),
     } : {

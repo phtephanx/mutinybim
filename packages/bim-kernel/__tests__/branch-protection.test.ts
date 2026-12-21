@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { branchWriteRefusal, evaluateBranchProtection, pullRuleFor, type BranchProtectionInput } from "../src/branches/protection";
+import { hasPullMergeRole, branchWriteRefusal, evaluateBranchProtection, pullRuleFor, type BranchProtectionInput } from "../src/branches/protection";
 
 const vote = (approver_id: string, delta_digest: string, signoff_seq = 1, decision = "approved") =>
   ({ approver_id, delta_digest, signoff_seq, decision });
@@ -56,4 +56,17 @@ it("requires complete successful checks on the current revision and resolved dis
   }
   expect(evaluateBranchProtection({ ...input, unresolved: 1 }).allowed).toBe(false);
   expect(evaluateBranchProtection({ ...input, unresolved: 1, requireResolved: false, checks: null, requireChecks: false }).allowed).toBe(true);
+});
+
+it("extends the author role only on the configured destination, independently of reviewers", () => {
+  const old = { ...pullRuleFor(undefined, null), reviewerIds: ["reviewer"] };
+  const rules = { version: 1, defaults: old, branches: {
+    main: { ...old, allowOwnerMerge: true }, nested: { ...old, mergeAdminIds: ["admin"] },
+  } };
+  const allowed = (target: string | null) => ["author", "owner", "admin", "reviewer"]
+    .filter(id => hasPullMergeRole(pullRuleFor(rules, target), id, "author", "owner"));
+  expect(allowed("other")).toEqual(["author"]);
+  expect(allowed(null)).toEqual(["author", "owner"]);
+  expect(allowed("nested")).toEqual(["author", "admin"]);
+  expect(hasPullMergeRole({ ...old, mergeAdminIds: ["owner"] }, "owner", "author", "owner")).toBe(false);
 });

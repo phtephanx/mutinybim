@@ -5,6 +5,10 @@
  * A person confirms the exact post in MutinyBIM. No step approves a review,
  * changes the reviewers, edits the model or merges a branch.
  *
+ * The inspect step includes destination merge roles when available. An
+ * owner can configure them in Pull requests under Branch rules. The flags
+ * describe the rule only. Check the current approvals and access in the editor.
+ *
  * Step "conflicts" (with one id in reads, as for the discussion step)
  * answers a request whose blocker says "Resolve the merge conflicts on the
  * branch": it reports each conflicting element (id, record
@@ -40,7 +44,7 @@ export default defineScript({
     if (step === "inspect") {
       const rows = pullRequests.list(ctx);
       ctx.report("Model pull requests", rows === null ? "This host has no model review service." :
-        rows.map(p => ({ id: p.id, number: p.number, title: p.title, status: p.status, version: p.version, blockers: p.blockers })));
+        rows.map(p => ({ id: p.id, number: p.number, title: p.title, status: p.status, version: p.version, mergePolicy: p.mergePolicy ?? null, blockers: p.blockers })));
       return;
     }
     const pull = pullRequests.get(ctx);

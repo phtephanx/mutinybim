@@ -16,6 +16,8 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "isolatedModules": true,
+    "allowArbitraryExtensions": true,
+    "noUncheckedSideEffectImports": true,
     "types": ["node", "jest", "@testing-library/jest-dom"],
     "paths": {
       "@permitzip/bim-kernel": ["./bim-kernel/src/index.ts"],
@@ -93,6 +95,7 @@
       "@permitzip/bim-script-runner/result": ["./bim-script-runner/src/result.ts"],
       "@permitzip/bim-script-runner/local": ["./bim-script-runner/src/local.ts"],
       "@permitzip/bim-script-runner/container": ["./bim-script-runner/src/container.ts"],
+      "@permitzip/bim-site-context": ["./bim-site-context/src/index.ts"],
       "@permitzip/bim-object-store": ["./bim-object-store/src/object-store.ts"],
       "@permitzip/bim-object-store/*": ["./bim-object-store/src/*"],
       "@permitzip/bim-units": ["./bim-units/src/index.ts"],

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import type { ModelState } from '@permitzip/bim-kernel'
-import { mergeProposalChecksAsync, MERGE_CHECK_KINDS, type MergeCheckKind, type MergeProposalChecks } from '@permitzip/bim-lint'
+import { mergeProposalChecksAsync, onlyMergeRemovals, MERGE_CHECK_KINDS, type MergeCheckKind, type MergeProposalChecks } from '@permitzip/bim-lint'
 import { Badge, Spinner } from '@permitzip/bim-ui'
 
 /**
@@ -28,6 +28,8 @@ export interface MergeChecksPanelProps {
   /** What the branch changed (the merge preview's element ids). */
   readonly changedIds: readonly string[]
   readonly projectName?: string
+  readonly baseRevision: number
+  readonly mainHead: number
 }
 
 type Run = { readonly key: string; readonly checks: MergeProposalChecks | null; readonly error?: string }
@@ -36,23 +38,24 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
-export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecksPanelProps) {
-  const key = JSON.stringify([model.modelId, model.revision, projectName, changedIds])
+export function MergeChecksPanel({ model, changedIds, projectName, baseRevision, mainHead }: MergeChecksPanelProps) {
+  const key = JSON.stringify([model.modelId, model.revision, projectName, changedIds, baseRevision, mainHead])
   const [run, setRun] = useState<Run | null>(null)
 
   useEffect(() => {
     // After the dialog paints: the clash check reads the whole branch.
     const controller = new AbortController()
-    const timer = setTimeout(async () => {
+    const check = async () => {
       try {
-        const checks = await mergeProposalChecksAsync(model, changedIds, projectName !== undefined ? { projectName } : {}, controller.signal)
+        const checks = await mergeProposalChecksAsync(model, changedIds, { comparison: { baseRevision, mainHead }, ...(projectName !== undefined ? { projectName } : {}) }, controller.signal)
         if (!controller.signal.aborted) setRun({ key, checks })
       } catch (err) {
         if (controller.signal.aborted) return
         console.error('[ProposeMerge] the automated checks failed', err)
         setRun({ key, checks: null, error: err instanceof Error ? err.message : 'The checks did not run.' })
       }
-    }, 0)
+    }
+    const timer = setTimeout(() => void check(), 0)
     return () => { clearTimeout(timer); controller.abort() }
     // `key` covers the model's revision and the changed ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -60,7 +63,7 @@ export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecks
 
   const current = run && run.key === key ? run : null
   const checks = current?.checks ?? null
-  const onlyRemovals = checks && checks.removed > 0 && checks.checked === 0 && checks.complete && checks.total === 0
+  const onlyRemovals = checks && onlyMergeRemovals(checks)
   return (
     <section aria-label="Automated checks" className="flex flex-col gap-2 rounded-(--mutiny-radius) border border-(--mutiny-border) p-3" data-testid="propose-merge-checks">
       <div className="flex flex-wrap items-center gap-2">

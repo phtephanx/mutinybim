@@ -81,6 +81,21 @@ describe("bim-script reference auto-discovery coverage", () => {
     expect(incomplete).toEqual([]);
   });
 
+  it("lists the local trial controls together and keeps builder internals out of the public methods", () => {
+    const trial = sdk.referenceTopic("ctx.history");
+    expect(trial?.example).toContain("ctx.history.begin()");
+    expect(trial?.example).toContain("ctx.history.commit()");
+    expect(trial?.example).toContain("ctx.history.undo()");
+    const methods = Object.getOwnPropertyNames(sdk.PartBuilder.prototype).filter((key) => key !== "constructor");
+    expect(methods.filter((key) => !entryByName.has(`PartBuilder.${key}`))).toEqual([]);
+  });
+
+  it.each(["rooftop unit", "how do I make a rooftop unit"])("finds the recipe and both its part and placement helpers for %s", (query) => {
+    const hits = sdk.searchReference(query);
+    expect(hits[0]).toMatchObject({ kind: "recipe", name: "Rooftop unit" });
+    expect(hits.map((hit) => hit.name)).toEqual(expect.arrayContaining(["parts.part", "equipment.place"]));
+  });
+
   it("keeps long descriptions discoverable when a namespace shows a shorter preview", () => {
     const name = "documents.proofSheet";
     const entry = KIT_ENTRIES.find((row) => row.name === name)!;

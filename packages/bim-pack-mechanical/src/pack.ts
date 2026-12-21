@@ -67,6 +67,7 @@ import { PRESSURIZATION_TABLE_TITLE, renderPressurizationTable } from "./blocks/
 import { ENVELOPE_ASSUMPTIONS_BLOCK_TABLES } from "./blocks/envelope-assumptions-tables";
 import { THERMAL_BLOCK_TABLES } from "./blocks/thermal-loads-table";
 import { VENTILATION_TABLE_TITLE, renderVentilationTable } from "./blocks/ventilation-table";
+import { DUCT_ACOUSTIC_CALCS } from "./calc/acoustics";
 import { MECHANICAL_CALCS } from "./calc/mechanical/plugins";
 import { PRESSURIZATION_CALCS } from "./calc/mechanical/pressurization";
 import { PSYCHROMETRIC_CALCS } from "./calc/psychrometrics/plugin";
@@ -188,7 +189,7 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(BLOCK_TABLE_POINT, TABLES),
   ventilationReaderContribution(OUTDOOR_AIR_ENGINE),
   contribute(PRESSURE_TARGET_POINT, [SPACE_USE_TARGETS]),
-  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...THERMAL_DESIGN_DAY_CALCS]),
+  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...THERMAL_DESIGN_DAY_CALCS, ...DUCT_ACOUSTIC_CALCS]),
   contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, MECHANICAL_PACK_READS),

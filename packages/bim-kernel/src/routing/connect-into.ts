@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { lengthText, unitSystemOf } from "../display-units";
 import type { Command } from "../commands";
-import { refuse, type ExecuteResult } from "../command-core";
+import { refuse, refuseMissing, type ExecuteResult } from "../command-core";
 import { KernelError } from "../model";
 import { peerReads } from "../elements/feature";
 import type { ConnectFace, SourceCandidate, SourceEndRef, SourcesForFace } from "../connections/faces";
@@ -610,7 +610,8 @@ export function executeConnectIntoCommand(model: ModelState, command: ConnectInt
     // script whose reads left the record out is told what to add instead of "there is no run" (MutinyBench RJ-03).
     const missing = [...new Set(refusals.flatMap((r) => r.missing ?? []))];
     if (missing.length > 0 && refusals.every((r) => r.missing !== undefined)) {
-      refuse("element_not_found", refusals.length === 1 ? (refusals[0]?.refused ?? "Nothing could be connected") : `None could be connected. ${refusals.map((r) => r.refused).join(". ")}`, missing);
+      const reason = refusals.length === 1 ? (refusals[0]?.refused ?? "Nothing could be connected") : `None could be connected. ${refusals.map((r) => r.refused).join(". ")}`;
+      refuseMissing(reason, missing.map((id) => command.into !== "nearest" && id === command.into ? { id, kind: "run_segment" } : { id }));
     }
     refuse("unsupported_geometry", refusals.length === 1 ? (refusals[0]?.refused ?? "Nothing could be connected") : `None could be connected. ${refusals.map((r) => r.refused).join(". ")}`);
   }

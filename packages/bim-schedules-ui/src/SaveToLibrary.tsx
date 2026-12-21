@@ -69,7 +69,7 @@ export function SaveToLibraryDialog({ open, onOpenChange, provider, expression, 
   useEffect(() => {
     if (!open) return;
     let live = true;
-    (async () => {
+    const load = async () => {
       try {
         const list = await provider.scopes();
         const rows = await Promise.all(list.map(async (s) => ({ ...s, caps: await provider.capabilities(s.id) })));
@@ -81,7 +81,8 @@ export function SaveToLibraryDialog({ open, onOpenChange, provider, expression, 
         console.error("[SaveToLibraryDialog] loading libraries failed", err);
         if (live) setLoadError("Couldn't load your libraries. Check your connection and try again.");
       }
-    })();
+    };
+    void load();
     return () => {
       live = false;
     };

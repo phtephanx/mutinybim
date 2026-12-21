@@ -93,6 +93,7 @@ store, run `docker compose up --build` instead (see the README).
 npm test               # unit tests (Jest)
 npm run typecheck      # TypeScript for packages
 npm run typecheck:web  # Web server, client and tests
+npm run typecheck:fast # Packages, web and model server with TypeScript 7
 npm run lint           # TypeScript, React Hooks, boundaries and licenses
 ```
 
@@ -101,18 +102,27 @@ Fetch `origin/main` first. Local checks compare with the common ancestor of
 your branch and `origin/main`. CI uses the base of the PR or merge group.
 Run `npm run typecheck:authority` separately for the model server.
 
+While you work, run `npm run typecheck:fast`. It checks all three projects with
+TypeScript 7, much faster than the TypeScript 5.9 checks, and stops at the
+first project with errors. Run `npm ci` in `services/bim-authority` once first,
+or that project reports missing modules. CI runs the fast check too.
+TypeScript 5.9 remains the authoritative check, so run the commands above
+before you open a pull request.
+
 Mark class members that override a base member with `override`. In product
 TypeScript, use `unknown` for untyped inputs and narrow them before use.
 ESLint checks hook order and dependencies in TSX files and in TypeScript
 files in the UI packages and web client.
 
-Narrow nullable values before use. Check parsed JSON before treating it as a
-domain type and avoid double casts through `unknown`. ESLint records existing
+Narrow nullable values before use. Check replies, files and parsed JSON with a
+schema before treating them as a domain type (see "Data from outside" in
+[AGENTS.md](AGENTS.md)) and avoid double casts through `unknown`. ESLint records existing
 exceptions in `eslint-suppressions.json` by file and rule. The two cast checks
 share one count. New paths start at zero, including renamed files.
 When you remove a violation, run
 `npx eslint packages services apps --prune-suppressions` and commit the
-decrease. CI rejects increases even if you regenerate the file.
+decrease. CI rejects increases even if you regenerate the file. Only the pull
+request that adds a rule to `eslint.config.mjs` can record counts for it.
 
 Run one package's tests while you work, for example:
 

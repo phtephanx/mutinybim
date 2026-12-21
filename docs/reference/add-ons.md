@@ -116,7 +116,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Add-on library rows | 5 |
 | Block tables | 6 |
 | Built-in part types | 41 |
-| Calculations | 14 |
+| Calculations | 16 |
 | Clearance purposes | 1 |
 | Commands | 6 |
 | Connector end types | 6 |
@@ -175,9 +175,9 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | --- | --- |
 | Add-on library rows | 5 |
 | Assembly rating kinds | 2 |
-| Bodies by class | 4 |
+| Bodies by class | 5 |
 | Derived-zone rules | 1 |
-| Element classes | 13 |
+| Element classes | 14 |
 | Element kinds | 5 |
 | Field providers | 1 |
 | IFC import rules | 3 |
@@ -187,7 +187,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Material layer sets | 9 |
 | Materials | 42 |
 | Parameter sets | 1 |
-| Plan graphics by class | 2 |
+| Plan graphics by class | 3 |
 | Starter element types | 7 |
 | Surface faces | 1 |
 | Tag style presets | 5 |
@@ -211,7 +211,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Element classes | 17 |
 | Element kinds | 1 |
 | Field providers | 2 |
-| Field resolvers | 1 |
+| Field resolvers | 2 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
 | Lint rules | 11 |
@@ -220,14 +220,14 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Network adapters | 1 |
 | Pack reads | 2 |
 | Parameter sets | 1 |
-| Parametric detail components | 13 |
+| Parametric detail components | 17 |
 | Plan graphics by class | 12 |
 | Section parameters | 1 |
 | Services | 1 |
 | Space uses | 1 |
 | Space-use rate values | 4 |
 | Space-use rates | 1 |
-| Symbols | 13 |
+| Symbols | 17 |
 | Tag style presets | 3 |
 | View graphics | 1 |
 | Zone purposes | 1 |

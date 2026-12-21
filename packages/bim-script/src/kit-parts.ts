@@ -1104,7 +1104,7 @@ export class PartBuilder {
    * Restore those append-only drafts so a caller can check headroom and retry.
    * Features and symbols are committed only as the last step of each operation.
    */
-  private drawGeometry(draw: () => void): this {
+  #drawGeometry(draw: () => void): this {
     const sketches = this.sketches.length;
     const profiles = this.profiles.length;
     const planes = this.planes.length;
@@ -1293,7 +1293,7 @@ export class PartBuilder {
     const to = mm(spec.to, "To");
     // The side plane's normal points right (-y); "to the left" is negative along it.
     const [start, end] = on === "side" ? [neg(to), neg(from)] : [from, to];
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(spec, `Extrude (${on})`);
       const pr = this.profileOn(profile, axis, at, `${base.name} profile`);
       this.body({ kind: "extrude", ...base, profile: pr, start, end });
@@ -1311,7 +1311,7 @@ export class PartBuilder {
     assertKnownOptions(spec, PART_REVOLVE_OPTIONS, "PartBuilder.revolve");
     const on = spec.on ?? "front";
     const at = spec.at === undefined ? 0 : mm(spec.at, "Plane position");
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(spec, `Revolve (${on})`);
       const pr = this.profileOn(profile, VIEW_AXIS[on], at, `${base.name} profile`);
       const sketch = this.sketches[this.sketches.length - 1] as SketchDraft;
@@ -1334,7 +1334,7 @@ export class PartBuilder {
     const axis = VIEW_AXIS[path.on];
     const at = path.at === undefined ? 0 : fixed(path.at, "Path plane position");
     const frame = planeFrame(axis, at);
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(opts, `Sweep (${path.on})`);
       const s = this.sketchOn(this.plane(axis, at), `${base.name} path`);
       let u = fixed(path.start[0], "Path start");
@@ -1396,7 +1396,7 @@ export class PartBuilder {
   loft(sections: readonly { readonly profile: Profile; readonly on?: View; readonly at: Length }[], opts: BodyOptions = {}): this {
     assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.loft");
     if (sections.length < 2) throw new PartBuildError("A loft needs two or more sections.");
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(opts, "Loft");
       const ids = sections.map((sec, i) => {
         assertKnownOptions(sec, PART_LOFT_SECTION_OPTIONS, `PartBuilder.loft section ${i + 1}`);
@@ -1512,7 +1512,7 @@ export class PartBuilder {
   /** A mirrored copy of earlier bodies across the plane square to an axis (`at` along it; default the centre). */
   mirror(ids: readonly string[] | "last", spec: { readonly across: "x" | "y" | "z"; readonly at?: Length }, opts: { readonly id?: string } = {}): this {
     const features = this.refs(ids);
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const id = opts.id ?? this.nextId("f");
       this.body({ kind: "mirror", id, name: "Mirror", features, plane: this.plane(spec.across, spec.at === undefined ? 0 : mm(spec.at, "Mirror plane")) });
     });
@@ -1567,7 +1567,7 @@ export class PartBuilder {
     const hasGeom = (draw.shapes?.length ?? 0) > 0 || (draw.lines?.length ?? 0) > 0;
     const hasTexts = (draw.texts?.length ?? 0) > 0;
     if (!hasGeom && !hasTexts) throw new PartBuildError("A symbol needs shapes, lines, or texts.");
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       let sketchId: string | undefined;
       if (hasGeom) {
         const s = this.sketchOn("base", `${view} symbol`);

@@ -2,7 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { PanelsTopLeft, Fullscreen } from 'lucide-react'
+import PanelsTopLeft from 'lucide-react/icons/panels-top-left'
+import Fullscreen from 'lucide-react/icons/fullscreen'
 import { ScrollStrip } from '@permitzip/bim-ui'
 import { Button } from '../../ui/button'
 import { TooltipHint } from '../../ui/tooltip'

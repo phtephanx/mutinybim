@@ -647,6 +647,8 @@ function footprintOf(ctx: RuleContext, el: BimElement, box: BodyRecord["box"]): 
 }
 
 function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
+  // Either member can report the pair. Keep standing errors in the edit's open_errors count.
+  if (ctx.pairsFrom !== null && !ctx.pairsFrom.has(el.id) && ctx.config.rule_overrides?.["duplicate-footprint"]?.severity !== "error") return;
   const group = duplicateGroup(ctx, el);
   const body = ctx.body(el.id);
   if (group === null || !body) return;
@@ -663,16 +665,22 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
     const theirs = footprintOf(ctx, them, other.box);
     const smaller = Math.min(myArea, footprintArea(theirs));
     if (smaller <= 0) continue;
-    const share = sharedFootprintArea(mine, theirs) / smaller;
-    if (share <= DUPLICATE_SHARE) continue;
-    const [first, second] = [el.id, other.elementId].sort() as [string, string];
+    // A scoped edit may visit only the second member. Use the same clipping
+    // order and reference level as a full scan, which visits ids in order.
+    const mineFirst = el.id < them.id;
+    const share = (mineFirst ? sharedFootprintArea(mine, theirs) : sharedFootprintArea(theirs, mine)) / smaller;
+    // Ignore only floating-point noise from conversion, clipping and area
+    // division at the exact threshold. The share is unitless and at most 1.
+    if (share - DUPLICATE_SHARE <= 8 * Number.EPSILON) continue;
+    const first = mineFirst ? el : them;
+    const second = mineFirst ? them : el;
     const c = sharedCentre(body.box, other.box);
     ctx.emit({
       rule: "duplicate-footprint",
       severity: "warning",
-      elementIds: [first, second],
-      at: { level: ctx.levelNameOf(el), x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(c.z) },
-      message: clip(`${ctx.name(first)} ${first} and ${ctx.name(second)} ${second} share ${Math.min(100, Math.floor(share * 100))}% of the smaller footprint. Check for double counting.`),
+      elementIds: [first.id, second.id],
+      at: { level: ctx.levelNameOf(first), x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(c.z) },
+      message: clip(`${ctx.name(first.id)} ${first.id} and ${ctx.name(second.id)} ${second.id} share ${Math.min(100, Math.floor(share * 100))}% of the smaller footprint. Check for double counting.`),
       fix: { tool: "bim_move_elements", hint: "Review both elements and their hosts before adjusting the layout" },
     });
   }

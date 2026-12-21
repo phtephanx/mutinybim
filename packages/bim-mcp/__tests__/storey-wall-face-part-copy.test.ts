@@ -9,6 +9,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { planWallFaceDeviceCopy } from "@permitzip/bim-pack-electrical";
 import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { runScriptThroughCoreTools } from "../src/examples";
 import { withSuiteRunner } from "../testing/local-runner";
 
@@ -198,17 +199,22 @@ it("the core recipe reports a full saved remap, withholds partial or stale reque
   expect(saved.model.connections).toEqual(model.connections);
 }, 120_000);
 
+const freshShowcase = withShowcaseFixture();
 const circuit = { sourceLinkId: "ckt-lp-remap", copyLinkId: "ckt-lp-remap-l2", panelId: "lp-1", position: 19 };
 const onShowcase = { sourcePartId: "rec-remap", sourceWallId: "w-l1-studio-div", targetWallId: "w-l2-core",
-  copyId: "rec-remap-l2", targetStationMm: 900, targetSide: -1 as const, circuit };
+  copyId: "rec-remap-l2", targetStationMm: 5500, targetSide: -1 as const, circuit };
 
 it("copies one selected native branch with exact host, shared type, member, panel, connector and position", async () => {
-  const { createShowcaseDemoModel } = await import("@permitzip/bim-first-party/seed");
-  const model = createShowcaseDemoModel("storey-remap");
+  const model = freshShowcase("storey-remap");
   expect(model.elements["note-e101-remap"]).toMatchObject({ ownerId: "sheet-e101" });
   const review = (input = onShowcase) => withUpgradePolicy(() => true, () => planWallFaceDeviceCopy(model, input));
   const result = review();
   if (!result.ok) throw new Error(result.error.message);
+  // Review the actual E-101 recipe too, so an occupied target cannot be fixed in the test alone.
+  const preview = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["storey-wall-face-part-copy"]!, {
+    repoRoot, runner, values: { showcase: true }, apply: false, acceptReports: true,
+  });
+  expect(preview.preview).toMatchObject({ status: "reported", report: [{ value: { state: "reviewed", reviewDigest: result.reviewDigest } }] });
   expect(Object.isFrozen(result.basis.circuit)).toBe(true);
   expect(result.basis).toMatchObject({
     remap: { sourceLevelId: "L1", targetLevelId: "L2", sharedTypeId: "builtin:duplex-receptacle@1" },
@@ -218,7 +224,10 @@ it("copies one selected native branch with exact host, shared type, member, pane
   for (const change of [{ position: 17 }, { panelId: "hp-1" }, { sourceLinkId: "ckt-lp-rec" }, { copyLinkId: "lp-1" }]) {
     expect(review({ ...onShowcase, circuit: { ...circuit, ...change } })).toMatchObject({ ok: false });
   }
-  expect(review({ ...onShowcase, targetStationMm: 3048 })).toMatchObject({ ok: false });
+  // The cased passage CO201 and the pocket door D201 must both block a receptacle.
+  for (const targetStationMm of [900, 3048]) {
+    expect(review({ ...onShowcase, targetStationMm })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/occupies this destination/) } });
+  }
   expect(review({ ...onShowcase, sourcePartId: "rec-106", circuit: { ...circuit, sourceLinkId: "ckt-lp-rec" } })).toMatchObject({ ok: false });
   const noted = withUpgradePolicy(() => true, () => executeCommand(model, commandSchema.parse({ type: "record_determination", determinationId: "branch-review-note",
     subject: { kind: "element", id: circuit.sourceLinkId }, key: "place.review", value: "kept", reasoning: "Synthetic review", decidedBy: "Reviewer", confidence: "medium" })));
@@ -247,7 +256,7 @@ it("copies one selected native branch with exact host, shared type, member, pane
   expect([...apply.changedIds].sort()).toEqual([circuit.copyLinkId, circuit.panelId, onShowcase.copyId]);
   expect(apply.model.elements[circuit.copyLinkId]).toMatchObject({ kind: "service_link", role: "branch", source: { elementId: "lp-1", positions: [19] },
     members: [{ elementId: onShowcase.copyId, connector: result.basis.circuit!.connector }] });
-  expect(apply.model.elements[onShowcase.copyId]).toMatchObject({ typeId: result.basis.remap.sharedTypeId, host: { elementId: "w-l2-core" },
+  expect(apply.model.elements[onShowcase.copyId]).toMatchObject({ typeId: result.basis.remap.sharedTypeId, host: { elementId: "w-l2-core", stationMm: onShowcase.targetStationMm, side: onShowcase.targetSide },
     served: { [result.basis.circuit!.connector]: circuit.copyLinkId } });
   for (const [id, original] of Object.entries(model.elements)) if (id !== circuit.panelId) expect(apply.model.elements[id]).toEqual(original);
 });

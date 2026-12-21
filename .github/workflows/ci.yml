@@ -114,6 +114,12 @@ jobs:
         run: $REPORT --kind tsc --name "Web typecheck" -- npm run typecheck:web
       - name: Typecheck the packages
         run: $REPORT --kind tsc --name "Typecheck the packages" -- npm run typecheck
+      - name: Install the model server's own dependencies (typecheck:fast checks it too)
+        working-directory: services/bim-authority
+        run: node "$GITHUB_WORKSPACE/.github/scripts/ci-report.cjs" run --kind lines --name "Install the model server" -- bash -c "$INSTALL"
+      # TypeScript 5.9 is the authoritative check. This keeps the code passing TypeScript 7 too.
+      - name: Typecheck all three projects with TypeScript 7
+        run: $REPORT --kind tsc --name "TypeScript 7 typecheck" -- npm run typecheck:fast
       - name: Upload the full log
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7

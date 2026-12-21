@@ -5,6 +5,7 @@ import {
   buildSheetSceneFor,
   buildViewScene,
   detailItemBounds,
+  unitSystemOf,
   documentIndex,
   elementsAabb,
   frameForViewport,
@@ -69,8 +70,8 @@ function unionPaperBoxes(boxes: readonly PaperBox[]): PaperBox | null {
   };
 }
 
-function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2): PaperBox | null {
-  return detailItemBounds(item, toPaper) ?? unionPaperBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
+function drawnItemBox(model: ModelState, item: DrawingItem, toPaper: (p: Vec2) => Vec2): PaperBox | null {
+  return detailItemBounds(item, toPaper, unitSystemOf(model)) ?? unionPaperBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
 }
 
 function corners3d(box: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }) {
@@ -112,7 +113,7 @@ function highlightBoxesForView(model: ModelState, view: ViewElement, frame: View
   for (const id of ids) {
     const item = drawn.get(id);
     if (item && !item.deleted && item.points.length > 0) {
-      const box = drawnItemBox(item, (p) => modelToPaper(frame, p));
+      const box = drawnItemBox(model, item, (p) => modelToPaper(frame, p));
       if (box) {
         boxes.push({ min: { x: box.min.x - 1.5, y: box.min.y - 1.5 }, max: { x: box.max.x + 1.5, y: box.max.y + 1.5 } });
         continue;
@@ -214,7 +215,7 @@ function highlightBoxesForSheet(model: ModelState, sheetId: string, ids: readonl
     }
     const item = ownItems.get(id);
     if (item && !item.deleted && item.points.length > 0) {
-      const b = drawnItemBox(item, (p) => p);
+      const b = drawnItemBox(model, item, (p) => p);
       if (b) {
         boxes.push({ min: { x: b.min.x - 1.5, y: b.min.y - 1.5 }, max: { x: b.max.x + 1.5, y: b.max.y + 1.5 } });
         continue;

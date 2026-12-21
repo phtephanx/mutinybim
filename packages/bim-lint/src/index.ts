@@ -47,5 +47,5 @@ export { classSolidConvexes, partPieces, partPrimitives, placedFloor } from "./s
 export { elementShape, elementName, convexHull2 } from "./shapes";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";
-export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, SHEET_PROOF_SEVERITY, changedSheets, mergeProposalChecks, mergeProposalChecksAsync, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "./proposal-checks";
+export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, SHEET_PROOF_SEVERITY, changedSheets, mergeProposalChecks, mergeProposalChecksAsync, mergeCheckScopeWords, mergeCheckRemovalWords, onlyMergeRemovals, type MergeCheckScope, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "./proposal-checks";
 export { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE } from "./rules/packs/duplicate-proximity";

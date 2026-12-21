@@ -6,10 +6,10 @@
  * import brings footings in) have a body and a volume from their stated
  * thickness, like the pad.
  */
-import { buildSheetSceneFor, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, measureElement, planGraphicsContext, planGraphicsOf, sceneToSvg, sheetProof, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { VIEW_TITLE_BAND_MM, buildSheetSceneFor, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, frameForViewport, measureElement, planGraphicsContext, planGraphicsOf, sceneToSvg, sheetDrawingArea, sheetProof, sheetViewports, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
-import { FOOTING_BODIES_SHEET, FOOTING_BODIES_SCHEDULE_VIEW, FOOTING_BODY_IDS, FOOTING_CONCRETE_SCHEDULE } from "../src/seed/showcase-footing-bodies";
+import { FOOTING_BODIES_CROSS_SECTION_VIEW, FOOTING_BODIES_PEDESTAL_SCHEDULE_VIEW, FOOTING_BODIES_PLAN_VIEW, FOOTING_BODIES_SECTION_VIEW, FOOTING_BODIES_SHEET, FOOTING_BODIES_SCHEDULE_VIEW, FOOTING_BODY_IDS, FOOTING_CONCRETE_SCHEDULE } from "../src/seed/showcase-footing-bodies";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -132,5 +132,89 @@ describe("S-505 foundation pedestals", () => {
     const rows = buildRowSet(model, FOOTING_CONCRETE_SCHEDULE, ctx);
     const ids = evaluateScheduleV2(rows, FOOTING_CONCRETE_SCHEDULE).elementIds.flat();
     for (const id of [...ped.PEDESTAL_IDS, ...ped.PEDESTAL_PAD_IDS]) expect(ids).not.toContain(id);
+  });
+});
+
+describe("S-505 sheet layout", () => {
+  const sheet = model.elements[FOOTING_BODIES_SHEET];
+  if (sheet?.kind !== "sheet") throw new Error("missing S-505");
+  const area = sheetDrawingArea(sheet);
+  type Box = { readonly id: string; readonly min: { x: number; y: number }; readonly max: { x: number; y: number } };
+  // Each viewport's printed frame, and below it the band its view title prints in (a schedule prints its title inside).
+  const frames = sheetViewports(model, sheet).map(({ viewport, view }) => {
+    const f = frameForViewport(model, viewport, view);
+    const band = view.props?.scheduleV2 ? 0 : VIEW_TITLE_BAND_MM;
+    const box: Box = { id: view.id, min: { x: f.center.x - f.size.x / 2, y: f.center.y - f.size.y / 2 }, max: { x: f.center.x + f.size.x / 2, y: f.center.y + f.size.y / 2 + band } };
+    return { view, frame: f, box };
+  });
+  const byView = (id: string) => {
+    const found = frames.find((f) => f.view.id === id);
+    if (!found) throw new Error(`S-505 has no viewport of ${id}`);
+    return found;
+  };
+  const inside = (b: Box) => b.min.x >= area.min.x && b.min.y >= area.min.y && b.max.x <= area.max.x && b.max.y <= area.max.y;
+  const overlaps = (a: Box, b: Box) => a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y;
+  const scene = buildSheetSceneFor(model, FOOTING_BODIES_SHEET, { projectName: "Showcase" });
+  const note = scene.textBlocks?.find((b) => b.itemId === "note-s505-basis");
+  if (!note) throw new Error("S-505's basis note does not print");
+  const noteBox: Box = { id: note.itemId, min: note.origin, max: { x: note.origin.x + note.layout.width, y: note.origin.y + note.layout.height } };
+
+  it("holds its five viewports and its basis note, at their drawing scales", () => {
+    expect(frames.map((f) => f.view.id).sort()).toEqual([FOOTING_BODIES_CROSS_SECTION_VIEW, FOOTING_BODIES_PEDESTAL_SCHEDULE_VIEW, FOOTING_BODIES_SCHEDULE_VIEW, FOOTING_BODIES_PLAN_VIEW, FOOTING_BODIES_SECTION_VIEW].sort());
+    expect(byView(FOOTING_BODIES_PLAN_VIEW).frame.scale).toBe(96); // 1/8" = 1'-0"
+    expect(byView(FOOTING_BODIES_SECTION_VIEW).frame.scale).toBe(96); // 1/8" = 1'-0"
+    expect(byView(FOOTING_BODIES_CROSS_SECTION_VIEW).frame.scale).toBe(24); // 1/2" = 1'-0"
+    // The plan and the section show the whole run of footings: about 20 in. of paper each.
+    expect(byView(FOOTING_BODIES_PLAN_VIEW).frame.size.x).toBeGreaterThan(20 * IN);
+    expect(byView(FOOTING_BODIES_SECTION_VIEW).frame.size.x).toBeGreaterThan(20 * IN);
+    // The basis note prints all eight of its items.
+    expect(note.layout.overflow).toBe(false);
+    for (let item = 1; item <= 8; item++) {
+      const first = note.layout.lines.find(line => line.paragraph === item);
+      expect(first?.pieces.map(piece => piece.text).join("").trim().startsWith(`${item}.`)).toBe(true);
+    }
+  });
+
+  it("keeps every drawing, view title, schedule and the basis note inside the drawing area, clear of the title block", () => {
+    for (const { box } of frames) expect([box.id, inside(box)]).toEqual([box.id, true]);
+    expect(inside(noteBox)).toBe(true);
+    const found = sheetProof(model, FOOTING_BODIES_SHEET, { projectName: "Showcase" }).findings.filter((f) => f.kind === "viewport_overhang" || f.kind === "viewport_overlap" || f.kind === "title_block_overflow");
+    expect(found).toEqual([]);
+  });
+
+  it("prints nothing past the sheet's border", () => {
+    // The built-in 36x24 block's border is 1/2 in. in from the paper's edge. Section marks and cut lines run a few
+    // millimetres past their viewport's frame, so every printed point is checked, not only the frames.
+    const border = 12.7;
+    const points: { x: number; y: number }[] = [];
+    for (const p of scene.primitives) {
+      if (p.kind === "line") points.push(p.a, p.b);
+      else if (p.kind === "rect") points.push(p.at, { x: p.at.x + p.size.x, y: p.at.y + p.size.y });
+      else if (p.kind === "circle") points.push({ x: p.at.x - p.r, y: p.at.y - p.r }, { x: p.at.x + p.r, y: p.at.y + p.r });
+      else if (p.kind === "fill" || p.kind === "stroke") points.push(...p.points);
+      else if (p.kind === "text") points.push(p.at);
+    }
+    const outside = points.filter((q) => q.x < border - 1e-6 || q.y < border - 1e-6 || q.x > scene.paper.x - border + 1e-6 || q.y > scene.paper.y - border + 1e-6);
+    expect(points.length).toBeGreaterThan(100);
+    expect(outside).toEqual([]);
+  });
+
+  it("gives the plan and the section a row each, with the cross-section, both schedules and the note below them", () => {
+    const plan = byView(FOOTING_BODIES_PLAN_VIEW).box;
+    const section = byView(FOOTING_BODIES_SECTION_VIEW).box;
+    const below = [byView(FOOTING_BODIES_CROSS_SECTION_VIEW).box, byView(FOOTING_BODIES_SCHEDULE_VIEW).box, byView(FOOTING_BODIES_PEDESTAL_SCHEDULE_VIEW).box, noteBox];
+    // Nothing shares the plan's or the section's row, and the rows run plan, section, the rest.
+    for (const other of [section, ...below]) expect([other.id, other.min.y < plan.max.y]).toEqual([other.id, false]);
+    for (const other of below) expect([other.id, other.min.y < section.max.y]).toEqual([other.id, false]);
+    // The third row's four items stand side by side, none on another.
+    for (const [i, left] of below.entries()) for (const right of below.slice(i + 1)) {
+      expect([left.id, right.id, overlaps(left, right)]).toEqual([left.id, right.id, false]);
+    }
+    // The section lies under the plan: its crop starts 2 ft east of the plan's and both end at the same x, so each
+    // footing's cut is directly under its outline.
+    const planFrame = byView(FOOTING_BODIES_PLAN_VIEW).frame;
+    const sectionFrame = byView(FOOTING_BODIES_SECTION_VIEW).frame;
+    expect(sectionFrame.center.x - sectionFrame.size.x / 2 - (planFrame.center.x - planFrame.size.x / 2)).toBeCloseTo((2 * FT) / 96, 3);
+    expect(sectionFrame.center.x + sectionFrame.size.x / 2).toBeCloseTo(planFrame.center.x + planFrame.size.x / 2, 3);
   });
 });

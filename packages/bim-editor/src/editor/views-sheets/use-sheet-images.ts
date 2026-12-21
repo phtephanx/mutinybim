@@ -45,13 +45,33 @@ async function signedUrl(port: SheetImagesPort, projectId: string, fileId: strin
  * bytes for print, and the upload that puts a new one in the project's
  * workspace. Links are signed for an hour; a model edit re-reads only new ids.
  */
-export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, model: ModelState | null): SheetImages {
-  const fileIds = useMemo(() => {
-    const ids = new Set<string>()
-    // A picture kept in the model (`image.uri`) needs no workspace link.
-    if (model) for (const it of elementsOfKind(model.elements, 'drawing_item')) if (!it.deleted && it.figure?.kind === 'image' && it.figure.image.fileId) ids.add(it.figure.image.fileId)
-    return [...ids].sort()
+export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, model: ModelState | null, files?: EditorDataHost['drawingFiles']): SheetImages {
+  const { fileIds, pdfFiles } = useMemo(() => {
+    const images = new Set<string>()
+    const pages = new Set<string>()
+    if (model) for (const it of elementsOfKind(model.elements, 'drawing_item')) {
+      if (it.deleted) continue
+      if (it.figure?.kind === 'image' && it.figure.image.fileId) images.add(it.figure.image.fileId)
+      if (it.figure?.kind === 'pdf' && it.figure.pdf.fileId) pages.add(it.figure.pdf.fileId)
+    }
+    // Stable key: unrelated edits must not request another file listing.
+    return { fileIds: [...images].sort(), pdfFiles: JSON.stringify([...pages].sort()) }
   }, [model])
+  const [missing, setMissing] = useState<ReadonlyMap<string, string>>(new Map())
+  useEffect(() => {
+    const parsed: unknown = JSON.parse(pdfFiles)
+    if (!Array.isArray(parsed)) return
+    const ids = parsed.filter((id): id is string => typeof id === 'string')
+    const controller = new AbortController()
+    const check = (available: readonly { id: string }[]) => {
+      if (controller.signal.aborted) return
+      const found = new Set(available.map(file => file.id))
+      setMissing(new Map(ids.filter(id => !found.has(id)).map(id => [id, 'Source PDF missing or inaccessible. Printing uses the saved page.'])))
+    }
+    if (files && ids.length) void files.list(projectId, controller.signal).then(check, () => check([]))
+    else check([])
+    return () => controller.abort()
+  }, [files, projectId, pdfFiles])
   const [urls, setUrls] = useState<ReadonlyMap<string, string>>(new Map())
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map())
   const requested = useRef(new Set<string>())
@@ -100,5 +120,5 @@ export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, mod
     },
     [port, projectId],
   )
-  return { url, errors, source, upload }
+  return { url, errors: missing.size ? new Map([...errors, ...missing]) : errors, source, upload }
 }

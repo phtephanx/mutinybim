@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 6 lane K, the CI half of eslint's boundary: kernel source imports no
  * add-on package (`@permitzip/bim-pack*`) and not the first-party list

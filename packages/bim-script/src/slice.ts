@@ -737,7 +737,9 @@ export function sliceModel(
       if (hydratedReliance >= MAX_RELIANCE_HYDRATE) break;
       if (elements[fact.id]) continue;
       const target = model.elements[fact.id];
-      if (target) {
+      // A saved fact can outlive its subject. Reintroducing a deleted record
+      // would count it as live and could even mask an omitted element.
+      if (isLiveElement(target)) {
         elements[target.id] = target;
         addPhases(target);
         hydratedReliance += 1;

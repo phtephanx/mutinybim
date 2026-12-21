@@ -32,3 +32,30 @@ measurements. A preview may also pin changes staged within that script. To
 review the saved state, run the read in a separate script after applying any
 authoring edits. The checksum is not a signature, and the read does not change
 the model.
+
+## Before relying on an imported elevation grid
+
+Keep the original grid and its source information with the review. Untagged
+imports can reduce each axis independently: the Civil import and script kit
+default to 24 samples per axis; the editor's site-context command uses
+20 for untagged input. Untagged imports are capped at 64 per axis. Reduced grids take the nearest source height
+but place it at the evenly spaced target coordinate. A point count tells
+you how many points were emitted, not their source spacing or coverage.
+
+The [synthetic regression](../packages/bim-pack-civil/__tests__/site-dem-sampling.test.ts)
+uses a 25 × 3 grid
+with a 4 m ridge at source column 12. At the same model XY, the default
+24-column TIN gives 3 m; setting `maxGridDim: 25` gives 7 m.
+The corners agree in both. A tagged complete grid keeps all its samples
+within the 64 × 64 input limit and retains the supplied source notice.
+Run the comparison with:
+
+```sh
+npx jest --runInBand packages/bim-pack-civil/__tests__/site-dem-sampling.test.ts
+```
+
+Missing values are not zero. A tagged grid with a missing elevation is
+refused before triangulation. The legacy untagged path skips selected
+missing posts and can form triangles across them; a height inside that
+TIN does not establish source coverage. Do not use that interpolation
+as evidence of a drainage route, design grade, or a surveyed elevation.

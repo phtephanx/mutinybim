@@ -20,6 +20,7 @@ known debts; that list may only shrink.
  4  bim-pack-* · bim-first-party                      trades, through bim-pack only
  3  bim-sync · bim-sheets · bim-ifc · bim-calc        services built on the kernel
     bim-lint · bim-library · bim-script · bim-plugin
+    bim-site-context (site data for every host)
     bim-pack (the add-on authoring surface)
  2  bim-kernel                                         the model engine
  1  bim-units · bim-formula · bim-geometry             pure primitives

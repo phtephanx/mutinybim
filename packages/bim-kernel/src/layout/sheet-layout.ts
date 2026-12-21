@@ -1,7 +1,7 @@
 import { DEFAULT_UNIT_SYSTEM, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { documentIndex, viewportAnchorSize, viewportFrameSize } from "../commands/views";
 import { STANDARD_SCALES, PAPER_SIZES, sheetPaperSize, viewportHasTitle } from "../documents";
-import { titleBlockDrawingArea } from "../drawing/title-block-definition";
+import { DEFAULT_ALIGNMENT_GUIDES, titleBlockDrawingArea } from "../drawing/title-block-definition";
 import type { ModelState, Sheet, Vec2, ViewElement } from "../types";
 import type { BatchCommand } from "../commands/batch";
 import type { ViewCommand } from "../commands/views";
@@ -75,6 +75,51 @@ export function sheetDrawingArea(sheet: Pick<Sheet, "props">): Rect {
   const pad = 6;
   const area = sheetDrawingBounds(sheet);
   return { min: { x: area.min.x + pad, y: area.min.y + pad }, max: { x: area.max.x - pad, y: area.max.y - pad } };
+}
+
+/** Nonprinting paper coordinates, independent of sheet linework and review markups. */
+export interface AlignmentGrid {
+  readonly columns: readonly number[];
+  readonly rows: readonly number[];
+  readonly columnCenters: readonly number[];
+  readonly rowCenters: readonly number[];
+  readonly headerRows: readonly number[];
+}
+
+/** Boundaries include the outer edges so an item can span any number of cells. */
+export function sheetAlignmentGuides(sheet: Pick<Sheet, "props">): AlignmentGrid | null {
+  if (!sheet.props?.showAlignmentGuides) return null;
+  const grid = sheet.props.titleBlockRow?.definition.alignmentGuides ?? DEFAULT_ALIGNMENT_GUIDES;
+  const { min, max } = sheetDrawingArea(sheet);
+  if (max.x <= min.x || max.y <= min.y) return null;
+  function axis(start: number, end: number, count: number, centers: boolean) {
+    if (centers && !grid.centerlines) return [];
+    return Array.from({ length: count + (centers ? 0 : 1) }, (_, i) => start + (i + (centers ? 0.5 : 0)) * (end - start) / count);
+  }
+  const rows = axis(min.y, max.y, grid.rows, false);
+  const offset = grid.headerOffsetMm;
+  // A short row never borrows the next row’s header when the paper changes.
+  const headerRows = offset && offset < (max.y - min.y) / grid.rows ? rows.slice(0, -1).map(y => y + offset) : [];
+  return {
+    columns: axis(min.x, max.x, grid.columns, false), rows, headerRows,
+    columnCenters: axis(min.x, max.x, grid.columns, true), rowCenters: axis(min.y, max.y, grid.rows, true),
+  };
+}
+
+/** Snap the closest edge or centre per axis. Return the adjusted travel, preserving size. */
+export function snapSheetDelta(grid: AlignmentGrid | null, box: Rect, delta: Vec2, reachMm: number): Vec2 {
+  if (!grid) return delta;
+  function snap(axis: "x" | "y", targets: readonly number[]) {
+    const d = delta[axis];
+    const anchors = [box.min[axis], box.max[axis], (box.min[axis] + box.max[axis]) / 2];
+    let best = Infinity;
+    for (const target of targets) for (const anchor of anchors) {
+      const gap = target - anchor - d;
+      if (Math.abs(gap) < Math.abs(best)) best = gap;
+    }
+    return Math.abs(best) <= reachMm ? d + best : d;
+  }
+  return { x: snap("x", [...grid.columns, ...grid.columnCenters]), y: snap("y", [...grid.rows, ...grid.rowCenters, ...grid.headerRows]) };
 }
 
 /** A viewport whose frame runs past its sheet's drawing area, in words an agent or a person can act on. */

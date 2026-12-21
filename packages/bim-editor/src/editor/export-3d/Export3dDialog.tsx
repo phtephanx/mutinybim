@@ -7,6 +7,7 @@ import {
   allUnderlays,
   asElementId,
   elementsOfKind,
+  sheetsByNumber,
   type ModelState,
 } from '@permitzip/bim-kernel'
 import {
@@ -216,9 +217,7 @@ export function Export3dDialog({
   )
   const sheets = useMemo(
     () =>
-      elementsOfKind(model.elements, 'sheet')
-        .filter((s) => !('deleted' in s && s.deleted))
-        .sort((a, b) => a.number.localeCompare(b.number)),
+      sheetsByNumber(elementsOfKind(model.elements, 'sheet').filter((s) => !('deleted' in s && s.deleted))),
     [model.elements],
   )
   const hasSelection = selectedIds.length > 0

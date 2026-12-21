@@ -18,6 +18,12 @@ export interface DemSource {
   }): Promise<void | "quota" | "denied">;
 }
 
+/** Land DSM bounds in metres. Reject finite raster fill values (e.g. -32768)
+ * without imposing terrestrial limits on other injected sources. */
+export function isLandElevationM(value: unknown): boolean {
+  return typeof value === "number" && value >= -500 && value <= 9000;
+}
+
 // https://open-elevation.com/ • 500 coordinates per IP per month without a key.
 // Keep the old total. Our 25-point POST limit is local, not a provider promise.
 export const openElevation: DemSource = {
@@ -37,7 +43,7 @@ export const openElevation: DemSource = {
     // With a dataset selector, null marks missing data and a tagged zero is real.
     // Legacy servers omit the tag and return zero for missing ground.
     for (const item of raw.results) {
-      if (!Number.isFinite(item?.latitude) || !Number.isFinite(item.longitude) || !Number.isFinite(item.elevation)) continue;
+      if (!Number.isFinite(item?.latitude) || !Number.isFinite(item.longitude) || !isLandElevationM(item.elevation)) continue;
       if (item.dataset === undefined ? item.elevation === 0 : item.dataset !== "srtm-250m") continue;
       const index = locations.findIndex(p => Math.abs(item.latitude - p.latitude) <= 1e-6 && Math.abs(item.longitude - p.longitude) <= 1e-6);
       if (index >= 0) accept(index, item.elevation);

@@ -608,6 +608,7 @@ Used to test, lint and typecheck; not needed to run MutinyBIM.
 | @typescript-eslint/typescript-estree | 8.74.0 | MIT | https://github.com/typescript-eslint/typescript-eslint |
 | @typescript-eslint/utils | 8.74.0 | MIT | https://github.com/typescript-eslint/typescript-eslint |
 | @typescript-eslint/visitor-keys | 8.74.0 | MIT | https://github.com/typescript-eslint/typescript-eslint |
+| @typescript/typescript-darwin-arm64 | 7.1.2 | Apache-2.0 | https://github.com/microsoft/TypeScript |
 | @ungap/structured-clone | 1.4.0 | ISC | https://github.com/ungap/structured-clone |
 | @unrs/resolver-binding-darwin-arm64 | 1.13.0 | MIT | https://github.com/unrs/unrs-resolver |
 | acorn | 8.19.0 | MIT | https://github.com/acornjs/acorn |
@@ -892,6 +893,7 @@ Used to test, lint and typecheck; not needed to run MutinyBIM.
 | type-fest | 0.21.3 | (MIT OR CC0-1.0) | https://github.com/sindresorhus/type-fest |
 | typescript | 5.9.3 | Apache-2.0 | https://github.com/microsoft/TypeScript |
 | typescript | 5.9.3 | Apache-2.0 | https://github.com/microsoft/TypeScript |
+| typescript | 7.1.2 | Apache-2.0 | https://github.com/microsoft/TypeScript |
 | undici-types | 6.21.0 | MIT | https://github.com/nodejs/undici |
 | undici-types | 6.21.0 | MIT | https://github.com/nodejs/undici |
 | unrs-resolver | 1.13.0 | MIT | https://github.com/unrs/unrs-resolver |

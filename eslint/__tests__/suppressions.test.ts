@@ -49,3 +49,33 @@ it("allows the initial baseline and decreases but rejects growth per file and ru
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+it("records a new rule's first counts, then holds them, even after they reach zero", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "lint-new-rule-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const check = (base: string) => spawnSync(process.execPath, [resolve("eslint/check-suppressions.mjs"), base], { cwd, encoding: "utf8" });
+  const save = (rules: string[], counts: Record<string, Record<string, { count: number }>>) => {
+    writeFileSync(join(cwd, "eslint.config.mjs"), `export default [{ rules: { ${rules.map((r) => `"${r}": "error"`).join(", ")} } }];`);
+    writeFileSync(join(cwd, "eslint-suppressions.json"), JSON.stringify(counts));
+  };
+  const tree = () => { git("add", "."); return git("write-tree"); };
+  try {
+    git("init", "-q");
+    save(["old"], { "a.ts": { inherited: { count: 1 } } });
+    const before = tree();
+    save(["old", "inherited"], { "a.ts": { inherited: { count: 2 }, unlisted: { count: 1 } } });
+    const growth = check(before);
+    expect(growth.stderr).toContain("a.ts: inherited suppressions grew from 1 to 2");
+    expect(growth.stderr).toContain("a.ts: unlisted suppressions grew from 0 to 1");
+    save(["old", "new"], { "a.ts": { new: { count: 2 } } });
+    expect(check(before).status).toBe(0);
+    save(["old", "new"], { "a.ts": { new: { count: 2 }, old: { count: 1 } } });
+    expect(check(before).stderr).toContain("a.ts: old suppressions grew from 0 to 1");
+    save(["old", "new"], {});
+    const paidOff = tree();
+    save(["old", "new"], { "a.ts": { new: { count: 1 } } });
+    expect(check(paidOff).stderr).toContain("a.ts: new suppressions grew from 0 to 1");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

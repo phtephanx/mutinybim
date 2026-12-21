@@ -113,7 +113,8 @@ describe("merge proposal checks (script path)", () => {
     const proposed = await runAndApply("checks", script('branches.proposeMerge(ctx, { summary: "Reroute the return duct" }); ctx.label("Propose");'));
     expect(proposed).toMatchObject({ status: "saved", action: "propose_merge", branch_result: "proposed" });
     const checks = proposed.checks as { blocking: boolean; total: number; counts: Body; checks: Record<string, { ran: boolean }>; top: { check: string; rule: string; elementIds: string[] }[]; words: string };
-    expect(checks).toBeDefined();
+    expect(checks).toMatchObject({ scope: { model: "source", baseRevision: expect.any(Number), targetRevision: expect.any(Number) } });
+    expect(checks.words).toContain("Source branch");
     expect(checks.blocking).toBe(false);
     expect(checks.checks.clash?.ran).toBe(true);
     expect(checks.checks.validation?.ran).toBe(true);

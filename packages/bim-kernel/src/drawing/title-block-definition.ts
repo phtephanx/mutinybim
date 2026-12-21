@@ -220,9 +220,20 @@ export const titleBlockSlotSchema = z.discriminatedUnion("kind", [
     .strict(),
 ]);
 
+export const ALIGNMENT_GUIDES_FEATURE = "documents:alignment_guides";
+export const alignmentGuidesSchema = z.object({
+  columns: z.number().int().min(1).max(24),
+  rows: z.number().int().min(1).max(24),
+  centerlines: z.boolean(),
+  /** Optional horizontal guide below the top of each row, in paper mm. */
+  headerOffsetMm: z.number().finite().positive().max(3000).optional(),
+}).strict();
+export const DEFAULT_ALIGNMENT_GUIDES: z.infer<typeof alignmentGuidesSchema> = { columns: 4, rows: 2, centerlines: true };
+
 export const titleBlockDefinitionSchema = z
   .object({
     schema: z.literal(1),
+    alignmentGuides: alignmentGuidesSchema.optional(),
     /** As sheets name it (`ARCH E1`, `ARCH D`). */
     paperName: z.string().trim().min(1).max(40),
     /** Landscape paper size, mm. */

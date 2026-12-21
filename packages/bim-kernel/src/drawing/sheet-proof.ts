@@ -7,8 +7,9 @@
  * where the paper says something the model does not:
  *
  * - `collision`: two printed labels (tags, marks, space labels, dimension
- *   text, notes) land on top of each other (#718): their boxes cross by at
- *   least 1 mm both ways, or one is at least half covered. `tight`: they
+ *   text, notes) land on top of each other (#718), or a sheet note covers
+ *   text in a schedule. Their boxes cross by at least 1 mm both ways,
+ *   or one is at least half covered. `tight`: they
  *   cross by 0.3 to 1 mm, touching rather than illegible. Text boxes are
  *   estimated from the kernel's glyph widths, not measured from a font, so a
  *   near miss can read as a hit and the other way round. A view where so
@@ -105,7 +106,7 @@ export interface SheetProofResult {
 export interface SheetProofOptions extends Partial<Pick<SheetDrawOptions, "projectName" | "projectNumber" | "firmName" | "backgrounds">> {
   /** Boxes must overlap by more than this to count at all, paper mm (default 0.3). */
   readonly overlapToleranceMm?: number;
-  /** Only the label checks (collision, tight): skips schedules, values, hosts and units. */
+  /** Only the label checks (collision, tight): skips schedule value checks, hosts and units. */
   readonly labelsOnly?: boolean;
 }
 
@@ -327,8 +328,10 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   const findings: SheetProofFinding[] = [];
   const labels: PrintedText[] = [];
   const allTexts: PrintedText[] = [];
+  const scheduleCells: PrintedText[] = [];
   const viewTextKeys = new Set<string>();
   const index = documentIndex(model);
+  const hasSheetNotes = index.itemsByOwner.get(sheet.id)?.some((item) => item.shape === "text");
 
   // Grid labels are the same for every view on the sheet: read them once, on the first view that needs them.
   let grids: ReadonlyMap<string, string> | undefined;
@@ -346,9 +349,14 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     for (const t of texts) viewTextKeys.add(key(t.text, t.at));
 
     if (view.viewType === "schedule") {
-      if (opts.labelsOnly) continue;
-      const rows = scheduleProof(model, view, frame, texts, findings);
-      texts.forEach((t, i) => allTexts.push({ ...printed(t, null, "view", view.id, vp), ...(rows[i] ? { rowIds: rows[i]! } : {}) }));
+      // Lint needs only printed ink, and only where a sheet note could cover it.
+      if (opts.labelsOnly && !hasSheetNotes) continue;
+      const rows = opts.labelsOnly ? [] : scheduleProof(model, view, frame, texts, findings);
+      texts.forEach((t, i) => {
+        const cell = { ...printed(t, null, "view", view.id, vp), ...(rows[i] ? { rowIds: rows[i]! } : {}) };
+        if (hasSheetNotes && t.text.trim()) scheduleCells.push(cell);
+        if (!opts.labelsOnly) allTexts.push(cell);
+      });
       continue;
     }
 
@@ -398,7 +406,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     if (!opts.labelsOnly) allTexts.push(...blockLines(model, b, inView?.viewId ?? null, inView?.vp ?? -1));
   }
 
-  const crowded = overlaps(labels, tol, findings);
+  const crowded = overlaps(labels, scheduleCells, tol, findings);
   const views: SheetProofView[] = [];
   viewIds.forEach((viewId, vp) => {
     if (!viewId) return;
@@ -546,7 +554,7 @@ function safeMarks(model: ModelState, view: ViewElement, frame: ViewFrame) {
 }
 
 /** Text boxes that cross by more than the tolerance, as collisions or tight pairs; returns the labels in a collision. A label's own lines and a note's own text never count. */
-function overlaps(labels: readonly PrintedText[], tol: number, findings: SheetProofFinding[]): Set<PrintedText> {
+function overlaps(labels: readonly PrintedText[], scheduleCells: PrintedText[], tol: number, findings: SheetProofFinding[]): Set<PrintedText> {
   const crowded = new Set<PrintedText>();
   const sorted = [...labels].sort((a, b) => a.box.minX - b.box.minX);
   for (let i = 0; i < sorted.length; i++) {
@@ -554,29 +562,53 @@ function overlaps(labels: readonly PrintedText[], tol: number, findings: SheetPr
     for (let j = i + 1; j < sorted.length; j++) {
       const b = sorted[j]!;
       if (b.box.minX > a.box.maxX - tol) break;
-      if (b.box.minY > a.box.maxY - tol || a.box.minY > b.box.maxY - tol) continue;
-      if (a.owner !== null && a.owner === b.owner) continue;
-      // The same words printed twice in place (a mask pass under the ink) are one label, unless two different owners print them.
-      if (a.text === b.text && (a.owner === null || b.owner === null) && Math.hypot(a.center.x - b.center.x, a.center.y - b.center.y) < 0.05) continue;
-      const depth = penetration(a.poly, b.poly);
-      if (depth <= tol) continue;
-      const covered = convexIntersectionArea(a.poly, b.poly) / Math.max(1e-9, Math.min(Math.abs(signedPolygonArea(a.poly)), Math.abs(signedPolygonArea(b.poly))));
-      const collides = depth >= COLLISION_DEPTH_MM || covered >= COLLISION_COVERED_SHARE;
-      if (collides) {
-        crowded.add(a);
-        crowded.add(b);
+      compare(a, b);
+    }
+  }
+  // A note can use blank table space. Sweep down the paper, comparing
+  // each printed cell only with nearby sheet notes, never with other cells.
+  if (scheduleCells.length) {
+    const byTop = (a: PrintedText, b: PrintedText) => a.box.minY - b.box.minY;
+    const notes = labels.filter((l) => l.vp === -1 && l.ownerKind === "note").sort(byTop);
+    const active = new Set<PrintedText>();
+    let next = 0;
+    for (const cell of scheduleCells.sort(byTop)) {
+      while (next < notes.length) {
+        const note = notes[next];
+        if (!note || note.box.minY > cell.box.maxY - tol) break;
+        active.add(note);
+        next++;
       }
-      const ids = [...new Set([a.owner ?? a.viewId ?? "sheet", b.owner ?? b.viewId ?? "sheet"])];
-      findings.push({
-        kind: collides ? "collision" : "tight",
-        ids,
-        at: round({ x: (a.center.x + b.center.x) / 2, y: (a.center.y + b.center.y) / 2 }),
-        message: `estimated boxes of ${describe(a)} and ${describe(b)} ${collides ? "collide" : "touch"}: ${Math.round(covered * 100)} % covered`,
-        ...(a.vp === b.vp && a.viewId ? { viewId: a.viewId } : {}),
-      });
+      for (const note of active) {
+        if (note.box.maxY < cell.box.minY + tol) active.delete(note);
+        else if (note.box.minX <= cell.box.maxX - tol && cell.box.minX <= note.box.maxX - tol) compare(note, cell);
+      }
     }
   }
   return crowded;
+
+  function compare(a: PrintedText, b: PrintedText): void {
+    if (b.box.minY > a.box.maxY - tol || a.box.minY > b.box.maxY - tol) return;
+    if (a.owner !== null && a.owner === b.owner) return;
+    // The same words printed twice in place (a mask pass under the ink) are one label, unless two different owners print them.
+    if (a.text === b.text && (a.owner === null || b.owner === null) && Math.hypot(a.center.x - b.center.x, a.center.y - b.center.y) < 0.05) return;
+    const depth = penetration(a.poly, b.poly);
+    if (depth <= tol) return;
+    const covered = convexIntersectionArea(a.poly, b.poly) / Math.max(1e-9, Math.min(Math.abs(signedPolygonArea(a.poly)), Math.abs(signedPolygonArea(b.poly))));
+    const collides = depth >= COLLISION_DEPTH_MM || covered >= COLLISION_COVERED_SHARE;
+    if (collides) {
+      crowded.add(a);
+      crowded.add(b);
+    }
+    const ids = [...new Set([a.owner ?? a.viewId ?? "sheet", b.owner ?? b.viewId ?? "sheet"])];
+    findings.push({
+      kind: collides ? "collision" : "tight",
+      ids,
+      at: round({ x: (a.center.x + b.center.x) / 2, y: (a.center.y + b.center.y) / 2 }),
+      message: `estimated boxes of ${describe(a)} and ${describe(b)} ${collides ? "collide" : "touch"}: ${Math.round(covered * 100)} % covered`,
+      ...(a.vp === b.vp && a.viewId ? { viewId: a.viewId } : {}),
+    });
+  }
 }
 
 /**

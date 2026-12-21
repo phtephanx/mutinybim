@@ -13,6 +13,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, runScript, searchReference, sliceModel, units, type ClashReport, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import { serverProtocol } from "@permitzip/bim-sync";
+import rollExample from "../examples/beam-roll";
 import precastExample from "../examples/precast-bearing-check";
 
 installFirstPartyAddOns();
@@ -103,6 +104,11 @@ describe("#1226 structure against structure: the precast bay example", () => {
 });
 
 describe("#1226 struct.member_clash", () => {
+  it("clears a purlin rolled flush with a sloped beam and still catches penetration", async () => {
+    const { output } = await exec(empty(), rollExample);
+    expect(report(output, "Member clashes")).toEqual({ flat: 1, lowered: 1, seated: 0 });
+  });
+
   it("a beam through a column mid-span is a hard clash: the reviewer's own call now finds it (it found 0 before)", async () => {
     const result = await check((ctx, l) => {
       col(ctx, l, "C-1", 0, 0); col(ctx, l, "C-3", 40, 0); col(ctx, l, "C-2", 20, 0, l.l3);

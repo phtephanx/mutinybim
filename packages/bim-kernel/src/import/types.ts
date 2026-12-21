@@ -1,7 +1,7 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, IfcKeptSet, ParamValue, RunSize, Vec2 } from "../types";
 import type { PartExportClass } from "../parts";
-import type { VerticalJustification } from "../placement/geometric";
+import type { LateralJustification, VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
 
 /**
@@ -335,6 +335,8 @@ export interface ImportProduct {
    * exporter wrote says it for a beam). Absent: the file doesn't say.
    */
   readonly lineFace?: VerticalJustification;
+  /** Authored rotation about the line of a rectangle. Null means an invalid declaration. Verify against the body. */
+  readonly lineRoll?: { readonly degrees: number; readonly lateral: LateralJustification } | null;
   /** The sender used a nominal profile. Verify the actual corners before restoring a catalogue member. */
   readonly catalogueProfile?: boolean;
   /** A verified reference line, with no solid and at most one stated section dimension. Null if claimed but unverified. */

@@ -391,6 +391,54 @@ describe('ThermalLoadsPanel UI', () => {
     expect(screen.getByTestId('thermal-action-status')).toHaveTextContent('Applied design-day loads to 1 space.')
   })
 
+  it('keeps failed calculations preview-only and clears a successful run when the source changes', async () => {
+    const space = makeRectangularSpace('sp-101', '101', 'CONFERENCE', 0, 0, 6096, 6096)
+    const model = modelWith(LEVEL_1, RICHMOND_SITE, space, ...makePerimeterWalls('w1', 0, 0, 6096, 6096))
+    const onCommand = jest.fn()
+    const panel = (source: ModelState) => <ThermalLoadsPanel model={source} canEdit onCommand={onCommand} onClose={jest.fn()} />
+    const previous = globalThis.fetch
+    const solver = jest.fn()
+    globalThis.fetch = solver as typeof fetch
+    try {
+      const { rerender } = render(panel(model))
+      const run = screen.getByTestId('thermal-run-loads-btn')
+      const apply = screen.getByTestId('thermal-apply-loads-btn')
+      for (const response of [
+        { ok: false, status: 502 },
+        { ok: true, json: async () => ({ ok: false, mode: 'ashrae_design_day_reference', result: { status: 'failed', spaces: [] } }) },
+        { ok: true, json: async () => ({}) },
+        null,
+      ]) {
+        if (response) solver.mockResolvedValueOnce(response)
+        else solver.mockRejectedValueOnce(new Error('Disconnected'))
+        fireEvent.click(run)
+        await waitFor(() => expect(run).toBeEnabled())
+        expect(screen.getByTestId('thermal-run-error')).toHaveTextContent('Local ASHRAE preview only')
+        expect(screen.getByTestId('thermal-total-cooling')).toHaveTextContent('Btu/h')
+        expect(screen.queryByTestId('thermal-action-status')).toBeNull()
+        expect(apply).toBeDisabled()
+        fireEvent.click(apply)
+        expect(onCommand).not.toHaveBeenCalled()
+      }
+      solver.mockResolvedValueOnce({ ok: true, json: async () => ({
+        ok: true, mode: 'http_worker', result: { status: 'succeeded', spaces: [{
+          spaceId: 'sp-101', loadBasis: 'coil_with_ventilation', coolingSensibleW: 20_000, coolingLatentW: 8_000,
+          coolingTotalW: 28_000, heatingTotalW: 5_000, supplyAirflowM3PerS: 0.5, outdoorAirM3PerS: 0.05,
+        }] },
+      }) })
+      fireEvent.click(run)
+      await waitFor(() => expect(apply).toBeEnabled())
+      expect(screen.queryByTestId('thermal-run-error')).toBeNull()
+      expect(screen.getByTestId('thermal-total-cooling')).toHaveTextContent('95,540 Btu/h')
+      rerender(panel({ ...model, revision: asRevision(2) }))
+      expect(apply).toBeDisabled()
+      expect(screen.queryByTestId('thermal-action-status')).toBeNull()
+      expect(screen.queryByTestId('thermal-total-cooling')).toBeNull()
+    } finally {
+      globalThis.fetch = previous
+    }
+  })
+
   it('keeps the design-day preview for a room-only solver result and adopts a coil-side one', async () => {
     const space = makeRectangularSpace('sp-101', '101', 'CONFERENCE', 0, 0, 6096, 6096)
     const model = modelWith(LEVEL_1, RICHMOND_SITE, space, ...makePerimeterWalls('w1', 0, 0, 6096, 6096))

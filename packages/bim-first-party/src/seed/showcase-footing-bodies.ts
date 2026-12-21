@@ -54,6 +54,8 @@ import { FOOTING_BUTTS_KEY, FOOTING_JOINED_KEY, FOOTING_OUTLINE_KEY, FOOTING_STE
 
 const FT = 304.8;
 const IN = 25.4;
+/** Horizontal placement of the plan and bottom row in paper millimetres. */
+const S505_CENTRE_X = 408;
 const X0 = 330_000;
 const Y0 = 380_000;
 const at = (x: number, y: number) => ({ x: X0 + x * FT, y: Y0 + y * FT });
@@ -224,16 +226,23 @@ export function showcaseFootingBodiesSheet(model: ModelState): readonly Command[
     { type: "create_view", viewId: FOOTING_BODIES_SCHEDULE_VIEW, name: "Footing Concrete Takeoff", viewType: "schedule", props: { discipline: "structure", scheduleV2: FOOTING_CONCRETE_SCHEDULE } },
     { type: "create_view", viewId: FOOTING_BODIES_PEDESTAL_SCHEDULE_VIEW, name: "Foundation Pedestal Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: PEDESTAL_SCHEDULE_DEFINITION } },
     { type: "create_sheet", sheetId: FOOTING_BODIES_SHEET, number: "S-505", name: "FOOTING BODIES AND CONCRETE TAKEOFF", discipline: "structure", group: "Structural", sortOrder: 361 },
-    { type: "place_viewport", viewportId: "vp-s505-plan", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_PLAN_VIEW, center: { x: 305, y: 300 } },
-    { type: "place_viewport", viewportId: "vp-s505-section", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_SECTION_VIEW, center: { x: 305, y: 120 } },
-    { type: "place_viewport", viewportId: "vp-s505-cross-section", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_CROSS_SECTION_VIEW, center: { x: 679, y: 120 } },
-    { type: "place_viewport", viewportId: "vp-s505-schedule", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_SCHEDULE_VIEW, center: { x: 679, y: 300 } },
-    { type: "place_viewport", viewportId: "vp-s505-pedestals", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_PEDESTAL_SCHEDULE_VIEW, center: { x: 150, y: 470 } },
+    // Three rows inside the 36x24 drawing area (paper mm, y down), every view at its own scale: the plan alone,
+    // the section alone, then the cross-section, the two schedules and the basis note. At 1/8" = 1'-0" the 164 ft
+    // plan and 162 ft section are each about 20 1/2" wide, so each gets its own row, centred on the drawing area.
+    // The section's crop starts 2 ft east of the plan's and ends where the plan's does, so its centre sits
+    // 1 ft / 96 = 3.175 mm right of the plan's: each footing's section lies under its plan.
+    { type: "place_viewport", viewportId: "vp-s505-plan", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_PLAN_VIEW, center: { x: S505_CENTRE_X, y: 106.5 } },
+    { type: "place_viewport", viewportId: "vp-s505-section", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_SECTION_VIEW, center: { x: S505_CENTRE_X + FT / 96, y: 241.1 } },
+    // The third row, tops at y = 390, is 753 mm wide (31.5 to 784.5), centred like the rows above: the cross-section
+    // (101.6 mm), the footing takeoff (154.2), the pedestal schedule (168.2) and the note (250), 26.3 mm apart.
+    { type: "place_viewport", viewportId: "vp-s505-cross-section", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_CROSS_SECTION_VIEW, center: { x: 82.3, y: 415.4 } },
+    { type: "place_viewport", viewportId: "vp-s505-schedule", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_SCHEDULE_VIEW, center: { x: 236.5, y: 420.8 } },
+    { type: "place_viewport", viewportId: "vp-s505-pedestals", sheetId: FOOTING_BODIES_SHEET, viewId: FOOTING_BODIES_PEDESTAL_SCHEDULE_VIEW, center: { x: 424.05, y: 405.85 } },
     {
       type: "create_text_note",
       itemId: "note-s505-basis",
       ownerId: FOOTING_BODIES_SHEET,
-      at: { x: 450, y: 440 },
+      at: { x: 534.5, y: 390 },
       width: 250,
       textSize: 2.3,
       paragraphs: [

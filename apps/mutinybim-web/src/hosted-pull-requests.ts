@@ -12,6 +12,7 @@ const revision = z.number().int().nonnegative().safe();
 const branch = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const reviewerIds = z.array(id).max(50).refine(ids => new Set(ids).size === ids.length);
 const rule = z.object({
+  allowOwnerMerge: z.boolean().optional(), mergeAdminIds: reviewerIds.optional(),
   reviewerIds, minimumApprovals: z.number().int().min(0).max(50),
   requireChecks: z.boolean(), requireResolved: z.boolean(), blockDirectEdits: z.boolean(),
 }).strict();

@@ -1,0 +1,28 @@
+{
+  "name": "@permitzip/bim-site-context",
+  "version": "0.2.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-site-context"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "description": "The server half of the editor's site context: POST /api/site-context for every MutinyBIM host (buildings, terrain and aerial imagery around a site, simulated offline or fetched live), and the DemSource interface a host uses to choose where elevations come from. Node only. Must not import any host app's code.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "LICENSE"
+  ],
+  "scripts": {
+    "type-check": "tsc -p ../tsconfig.bim.json"
+  },
+  "peerDependencies": {
+    "@permitzip/bim-kernel": "*"
+  }
+}

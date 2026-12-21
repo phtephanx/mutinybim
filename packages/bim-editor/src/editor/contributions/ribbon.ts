@@ -1,4 +1,5 @@
-import { CircleSlash, RotateCw } from 'lucide-react'
+import CircleSlash from 'lucide-react/icons/circle-slash'
+import RotateCw from 'lucide-react/icons/rotate-cw'
 import { Spinner } from '../../ui/spinner'
 import type { BuildingModelRibbonContext } from '../building-model-ribbon'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from '../ribbon/types'

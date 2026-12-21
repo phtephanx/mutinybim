@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Guard: no new full-model scans through the element record's proxy in hot
  * paths. `Object.values / entries / keys(x.elements)` and `for (… in

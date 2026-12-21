@@ -1,6 +1,8 @@
 'use client'
 
-import { ChevronDown, ChevronUp, TriangleAlert } from 'lucide-react'
+import ChevronDown from 'lucide-react/icons/chevron-down'
+import ChevronUp from 'lucide-react/icons/chevron-up'
+import TriangleAlert from 'lucide-react/icons/triangle-exclamation-point'
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Button } from '../ui/button'
 import { cn } from '../ui/cn'

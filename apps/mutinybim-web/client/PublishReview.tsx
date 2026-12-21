@@ -110,7 +110,7 @@ export function usePublicationReview({ access, fallback, onComparison }: Props) 
         }
         if (!previous) setState(next)
         previous = snapshot
-        if ('choice' in next || ('choices' in next && next.choices.length)) timer = setTimeout(refresh, 15_000)
+        if ('choice' in next || ('choices' in next && next.choices.length)) timer = setTimeout(() => void refresh(), 15_000)
       } catch {
         if (!controller.signal.aborted && !submitting.current) setState({ error: denied })
       } finally {

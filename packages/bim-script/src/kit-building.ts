@@ -2,7 +2,7 @@ import { sprinkleredDecision, type SprinkleredSpec } from "@permitzip/bim-pack-a
 import { readSprinklered } from "./sprinklered";
 export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
-import { componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
+import { componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop, withMovedLineEnd } from "@permitzip/bim-kernel";
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { buttFooting as buttFootingImpl, unbuttFooting as unbuttFootingImpl, type ButtFootingResult, type ButtFootingSpec, type UnbuttFootingResult, type UnbuttFootingSpec } from "./kit-footing-butt";
 import { joinFootings as joinFootingsImpl, type JoinFootingsResult, type JoinFootingsSpec } from "./kit-footing-join";
@@ -33,6 +33,7 @@ import {
   asElementId,
   assemblyMissingLayerWords,
   assemblyThermalSummary,
+  readMaterialLayerSet,
   bagFromTotals,
   builtinPartType,
   canonicalJson,
@@ -118,7 +119,7 @@ import {
   type LockableCategory,
   type ModelState,
   type PhaseStatus,
-  type MaterialLayer,
+  type MaterialLayerSet,
   type NativeSubsystemReceipt,
   type NativeSubsystemRecipe,
   type ParsedThermalValue,
@@ -141,7 +142,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import {
-  DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
+  DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, newCasedOpeningValues, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
 import { N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
@@ -841,6 +842,8 @@ export interface DoorSpec extends OpeningSpec {
   readonly handing?: DoorHanding;
   /** Optional fire-protection rating (e.g. `"20 min"`, `"45 min"`, `"90 min"`), stored as `arch.fire_rating`; a door schedule shows it as the `fire_rating` column. */
   readonly fireRating?: string;
+  /** A pocket door: the leaf slides into the wall (`architecture.door_pocket`). Slides left unless `operation` or `hinge: "right"` says otherwise; only sliding operations take it. */
+  readonly pocket?: boolean;
 }
 
 /** A generic sectional overhead door type and its fixed planning clearances. */
@@ -932,7 +935,7 @@ function glazedDoor(ctx: ScriptContext, doorId: string) {
 
 function resolveDoorSpecValues(ctx: ScriptContext, spec: DoorSpec): { readonly values: Values; readonly side: 1 | -1 } {
   const extra: Record<string, string | number | boolean> = {};
-  let op = spec.operation ? normalizeDoorOperation(spec.operation) : undefined;
+  let op = spec.operation ? normalizeDoorOperation(spec.operation) : spec.pocket ? "SLIDING_TO_LEFT" : undefined;
   if (spec.hinge) {
     if (!op) op = spec.hinge === "right" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT";
     else if (spec.hinge === "right" && op.endsWith("_LEFT") && HANDED_DOOR_FLIP[op]) op = HANDED_DOOR_FLIP[op];
@@ -943,6 +946,10 @@ function resolveDoorSpecValues(ctx: ScriptContext, spec: DoorSpec): { readonly v
     extra["architecture.door_handing"] = handing;
     if (!op) op = handing === "RH" || handing === "RHR" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT";
   }
+  if (spec.pocket) {
+    if (!op || !POCKET_OPERATIONS.includes(op)) throw new Error(`A pocket door slides into its wall; ${op} doesn't slide. Use operation "sliding_left", "sliding_right" or "sliding_double", or leave it out.`);
+  }
+  if (spec.pocket !== undefined) extra[DOOR_POCKET_KEY] = spec.pocket;
   if (op) extra[DOOR_OPERATION_KEY] = op;
   if (spec.glazedLeaf !== undefined && op && op !== "SINGLE_SWING_LEFT" && op !== "SINGLE_SWING_RIGHT") {
     throw new Error("Use glazedLeaf on a left or right single swing door, or omit it for other operations.");
@@ -1062,6 +1069,8 @@ export type SpaceRegionLayoutReport =
     readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
 
 export interface SpaceEditSpec {
+  /** With a complete read, recover the boundary of an unsplit room using its saved seed. */
+  readonly retrace?: true;
   readonly number?: string;
   readonly name?: string;
   readonly level?: string;
@@ -1281,6 +1290,11 @@ const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
   flightRisers: true, flight1Risers: true, form: true, turn: true,
   landingDepth: true, wellGap: true, material: true, id: true,
 });
+/** Rough cut dimensions include the jambs and head. */
+export interface CasedOpeningSpec extends OpeningSpec {
+  readonly width: Measure;
+  readonly height: Measure;
+}
 /** A section's corners, the first one repeated last not counted again (a sweep's section is closed either way). */
 function sweepSectionCorners(section: readonly { readonly x: number; readonly y: number }[]): number {
   const first = section[0];
@@ -1297,9 +1311,10 @@ const OPENING_KEYS = {
   wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true, values: true, id: true,
 } as const satisfies Record<keyof OpeningSpec, true>;
+const CASED_OPENING_OPTIONS = knownOptionKeys<CasedOpeningSpec>(OPENING_KEYS);
 const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
   ...OPENING_KEYS, operation: true, hinge: true, swing: true,
-  handing: true, fireRating: true, glazedLeaf: true, glazingDividers: true,
+  handing: true, fireRating: true, pocket: true, glazedLeaf: true, glazingDividers: true,
 });
 const SECTIONAL_DOOR_OPTIONS = knownOptionKeys<SectionalDoorSpec>({
   ...OPENING_KEYS, newTypeId: true, trackRadiusIn: true, liftType: true, highLift: true,
@@ -1408,7 +1423,26 @@ function phaseIdIn(model: ModelState, ref: string): string {
 }
 
 type ScriptAssemblyLayer = { readonly materialId: string; readonly thickness: Measure };
-type AssemblyThermalOptions = { readonly includeAirFilms?: boolean };
+type AssemblyThermalOptions = {
+  readonly includeAirFilms?: boolean;
+  /** Stop the script when the assembly has a layer without thermal data, or no layer thicker than 0 mm, instead of returning null R and U. */
+  readonly requireComplete?: boolean;
+};
+
+/** Refuses an assembly `building.assemblyThermal` can't rate, naming every layer at fault. */
+function refuseIncompleteAssembly(summary: AssemblyThermalSummary, readsProject: boolean): void {
+  if (summary.totalThicknessMm === 0) {
+    throw new ScriptRunError("building.assemblyThermal: the assembly has no layer thicker than 0 mm, so it has no R-value of its own. Supply at least one.");
+  }
+  if (summary.missingLayers.length === 0) return;
+  const needsCtx = !readsProject && summary.missingLayers.some((m) => m.missing === "material" && m.materialId.startsWith("project."));
+  throw new ScriptRunError(
+    `building.assemblyThermal: incomplete assembly, no R-value or U-value: ${summary.missingLayers.map(assemblyMissingLayerWords).join("; ")}. ` +
+      (needsCtx
+        ? "To read the model's own project.… materials, pass ctx first: building.assemblyThermal(ctx, layers, opts)."
+        : "building.materials(ctx) lists each material's thermalConductivityWPerMK."),
+  );
+}
 
 /** `building.assemblyThermal`: layers alone (add-on materials), or the script's ctx first with layers or a layer set id. */
 interface AssemblyThermalFn {
@@ -1427,18 +1461,27 @@ function assemblyThermal(
   const opts = (withCtx ? third : second) as AssemblyThermalOptions | undefined;
   const elements = ctx ? onWorkingIfAny(ctx, (model) => model.elements) : undefined;
   const thermalOpts = { ...(opts?.includeAirFilms !== undefined ? { includeAirFilms: opts.includeAirFilms } : {}), ...(elements ? { elements } : {}) };
+  let assembly: MaterialLayerSet;
   if (typeof subject === "string") {
     const set = ctx ? (onWorkingIfAny(ctx, (model) => layerSetIn(model.elements, subject)) ?? layerSetIn(undefined, subject)) : layerSetIn(undefined, subject);
     if (!set) {
       throw new ScriptRunError(`building.assemblyThermal: unknown layer set "${subject}". List them with rendering.layerSets(ctx); save one with rendering.defineLayerSet(ctx, …).`);
     }
-    return assemblyThermalSummary(set, thermalOpts);
-  }
-  if (!Array.isArray(subject)) {
+    assembly = set;
+  } else if (Array.isArray(subject)) {
+    const layers = (subject as readonly ScriptAssemblyLayer[]).map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
+    assembly = { id: "script-assembly", layers };
+  } else {
     throw new ScriptRunError("building.assemblyThermal takes layers ([{ materialId, thickness }]), or ctx then layers or a layer set id.");
   }
-  const parsed: MaterialLayer[] = (subject as readonly ScriptAssemblyLayer[]).map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
-  return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, thermalOpts);
+  // A negative thickness would otherwise disappear from the thermal sum.
+  if (opts?.requireComplete && assembly.layers.length > 0) {
+    const checked = readMaterialLayerSet(assembly);
+    if (!checked.ok) throw new ScriptRunError(`building.assemblyThermal: ${checked.reason}.`);
+  }
+  const summary = assemblyThermalSummary(assembly, thermalOpts);
+  if (opts?.requireComplete) refuseIncompleteAssembly(summary, elements !== undefined);
+  return summary;
 }
 
 /** What a steel beam prints on a framing plan, as `building.annotateBeam` takes it. */
@@ -3006,6 +3049,27 @@ export const building = {
   ): void {
     ctx.edit({ type: "set_wall_end_attachment", wallId, end, target });
   },
+  /**
+   * Stretch or shorten one end of a straight beam to `to` in plan. The other end, the section, material, roll and both end heights
+   * (offsets) stay as they are, so a sloped beam keeps its slope's offsets. This is what dragging a beam's end grip in the plan
+   * does. Snapping to a column or another beam is a choice of `to`; it records no connection. Refused in words: an id that is
+   * not a beam, a curved beam, and an end moved onto the other end (no length).
+   */
+  moveBeamEnd(ctx: ScriptContext, beamId: string, end: "start" | "end", to: PlanPoint): void {
+    const target = planMm(to, "Beam end");
+    const line = onWorking(ctx, "building.moveBeamEnd", (model) => {
+      const el = model.elements[beamId];
+      if (!el) throw new ScriptRunError(`"${beamId}" isn't in the script's model. Check the id, and include "beam" in reads.kinds.`);
+      if (el.kind !== "beam") throw new ScriptRunError(`"${beamId}" is ${/^[aeiou]/.test(el.kind) ? "an" : "a"} ${el.kind.replace(/[._]/g, " ")}, not a beam; building.moveBeamEnd changes beams only.`);
+      const view = elementPlacementOf(model.elements, el);
+      if (!view || view.placement.kind !== "line") throw new ScriptRunError(`"${beamId}" is not a straight beam; building.moveBeamEnd changes straight beams only.`);
+      if (!view.levelKnown) throw new ScriptRunError(`"${beamId}" has no level the script can read. Bring levels into the script (reads.levels).`);
+      return view.placement;
+    });
+    const placement = withMovedLineEnd(line, end, target);
+    if (typeof placement === "string") throw new ScriptRunError(`building.moveBeamEnd: ${placement}`);
+    ctx.edit({ type: "set_element_placement", elementId: beamId, placement });
+  },
   /** Stretch or move one end of a wall (or any joinable line) to `to`, carrying joined ends unless `disjoin: true`. */
   moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
     ctx.edit({ type: "move_line_end", elementId: wallId, end, to: planMm(to, "Wall end"), ...(opts?.disjoin ? { disjoin: true } : {}) });
@@ -3045,6 +3109,8 @@ export const building = {
    *
    * `building.assemblyThermal(layers, opts)` reads the add-ons' materials. `building.assemblyThermal(ctx, layers, opts)` also reads
    * the model's own (`project.…`), and `building.assemblyThermal(ctx, "project.stucco_cmu_ci")` reads a saved layer set by id.
+   *
+   * A layer without a conductivity gives null R and U and is named in `missingLayers`. `{ requireComplete: true }` stops the script instead.
    */
   assemblyThermal: assemblyThermal as AssemblyThermalFn,
   /**
@@ -3104,7 +3170,7 @@ export const building = {
           ? (pickVal("thicknessMm", "thickness_mm", "architecture.thickness_mm", "wall.thickness", "slab.thickness", "roof.thickness").value as number)
           : undefined);
 
-      const isGlazedOpening = el.kind === "opening" && el.openingType !== "door" && el.openingType !== "opening";
+      const isGlazedOpening = el.kind === "opening" && el.openingType !== "door" && el.openingType !== "opening" && el.openingType !== "cased_opening";
       const incompleteFields: string[] = [];
       if (uValue.needsUpgrade) incompleteFields.push("uValue (legacy text — upgrade to numeric SI)");
       if (rValue.needsUpgrade) incompleteFields.push("rValue (legacy text — upgrade to numeric SI)");
@@ -3477,6 +3543,18 @@ export const building = {
     }
     ctx.edit({ type: "set_element_values", elementIds: [doorId], values: patch });
   },
+  /** A passage with two jambs and a head, without a leaf or hardware. It reaches the floor unless `sill` or its type says otherwise. */
+  opening(ctx: ScriptContext, spec: CasedOpeningSpec): string {
+    assertKnownOptions(spec, CASED_OPENING_OPTIONS, "opening");
+    if (!spec.width || !spec.height || mm(spec.width, "Width") <= 100 || mm(spec.height, "Height") <= 100)
+      throw new Error("Give a cased opening a rough width and height over 100 mm to fit its trim.");
+    if (spec.frameDepth && mm(spec.frameDepth, "Frame depth") <= 0) throw new Error("Frame depth must be positive.");
+    if (Object.keys(spec.values ?? {}).some(key => key.startsWith("architecture.door_") || key === "architecture.glazed_leaf"))
+      throw new Error("A cased opening has no door leaf. Use building.door for door properties.");
+    const defaults = spec.sill !== undefined || spec.values?.[OPENING_SILL_KEY] !== undefined ? undefined
+      : onWorking(ctx, "building.opening", ({ elements }) => newCasedOpeningValues(elements, spec.typeId));
+    return opening(ctx, "cased_opening", spec, defaults);
+  },
   /**
    * A plain opening in a wall that nothing fills: a sleeve or framed hole a pipe or duct is meant to pass through.
    * A straight run whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a penetration, not a clash,
@@ -3669,6 +3747,7 @@ export const building = {
     const command: EditSpace = {
       type: "edit_space",
       spaceId,
+      ...(changes.retrace ? { retrace: true } : {}),
       ...(changes.number !== undefined ? { number: changes.number } : {}),
       ...(changes.name !== undefined ? { name: changes.name } : {}),
       ...(changes.level !== undefined ? { levelId: levelOf(ctx, changes.level) } : {}),

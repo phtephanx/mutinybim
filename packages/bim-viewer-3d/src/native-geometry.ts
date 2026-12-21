@@ -14,6 +14,7 @@ import {
   componentBaseMm,
   componentHeightMm,
   rectangularBeamPrism,
+  rolledBeamMesh,
   colourNumber,
   columnVerticalSpan,
   slabTop,
@@ -1029,6 +1030,19 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const ownMesh = beamSectionMesh(el, floor);
       const ownSolid = ownMesh && kindShapeSolids(el, { form: "mesh", ...ownMesh, category: "structure", role: "architecture" }, "structure")[0];
       if (ownSolid) return [{ ...ownSolid, planFootprint: { halfLength: (planLen / 2) * MM, halfWidth: (width / 2) * MM, yaw } }];
+      const rolled = rolledBeamMesh(el, { elements: model?.elements ?? {}, floorMm: floor });
+      if (rolled) {
+        const solid = kindMeshSolid(el, { form: "mesh", ...rolled, category: "structure", role: "architecture" }, "structure");
+        if (!solid) return [];
+        // Pick around the mesh centre. A sloping axis can move the corners
+        // beyond the nominal ends as well as beyond the original width.
+        const ring = rolled.convex[0].r0;
+        const span = (x: number, y: number) => {
+          const offsets = ring.map(q => ((q.x - el.start.x) * x + (q.y - el.start.y) * y) / planLen);
+          return Math.max(...offsets) - Math.min(...offsets);
+        };
+        return [{ ...solid, planFootprint: { halfLength: (planLen + span(dx, dy)) * MM / 2, halfWidth: span(-dy, dx) * MM / 2, yaw } }];
+      }
       if (p && Math.abs(p.endOffsetMm - p.startOffsetMm) > 1e-6) {
         // Pitching a box would rotate the end faces and change the vertical depth.
         const block = rectangularBeamPrism(el, { elements: model?.elements ?? {}, floorMm: floor });

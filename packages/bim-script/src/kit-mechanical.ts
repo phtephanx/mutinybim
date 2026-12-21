@@ -42,6 +42,7 @@ import { levelOf } from "./levels";
 import { airLinkMembers } from "./link-members";
 import { onWorking, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
+import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
 
 /**
@@ -1635,6 +1636,24 @@ export const mechanical = {
         },
       }),
     );
+  },
+
+  /**
+   * What a duct path takes off a sound per octave band, and with a manufacturer's
+   * sound power and a room, the level left there with its NC and dBA. Needs
+   * `mech.duct_acoustics` in reads.calc.
+   */
+  ductAcoustics(ctx: ScriptContext, spec: DuctAcousticsSpec): DuctAcousticsResult {
+    return ductAcoustics(ctx, spec);
+  },
+
+  /**
+   * How much sound passes from one room to another by return openings and the
+   * ceiling plenum: a level difference per octave band, never an STC. Needs
+   * `mech.room_crosstalk` in reads.calc.
+   */
+  roomCrosstalk(ctx: ScriptContext, spec: RoomCrosstalkSpec): RoomCrosstalkResult {
+    return roomCrosstalk(ctx, spec);
   },
 
   /**

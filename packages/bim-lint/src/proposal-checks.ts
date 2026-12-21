@@ -57,7 +57,35 @@ export interface MergeCheckSummary extends MergeCheckCounts {
   readonly note?: string;
 }
 
+/** The proposal compares two revisions, but checks see only the source model.
+ * A reparented branch can have a base on a different revision line. Never
+ * infer that the target is included from an ordering of revision numbers. */
+export interface MergeCheckScope {
+  readonly model: "source";
+  readonly baseRevision: number;
+  readonly targetRevision: number;
+}
+
+export function mergeCheckScopeWords(revision: number, scope?: MergeCheckScope): string {
+  const source = `Source branch r${revision} only.`;
+  if (!scope) return `${source} Rebase and refresh to include target changes.`;
+  const comparison = `Base r${scope.baseRevision}, target r${scope.targetRevision}.`;
+  return `${source} ${comparison}` + (scope.baseRevision === scope.targetRevision ? "" : " Rebase and refresh to include target changes.");
+}
+
+export function mergeCheckRemovalWords(removed: number): string {
+  return `${plural(removed, "removed element")} ${removed === 1 ? "was" : "were"} not checked. Inspect the comparison before approving.`;
+}
+
+/** There are no surviving changes to report per-check results for. Older
+ * hosts may omit the counts, so require an explicit zero. */
+export function onlyMergeRemovals(checks: { readonly removed?: number; readonly checked?: number; readonly complete: boolean; readonly total: number }): boolean {
+  return !!checks.removed && checks.checked === 0 && checks.complete && checks.total === 0;
+}
+
 export interface MergeProposalChecks {
+  /** Absent on older proposals or when no comparison was available. */
+  readonly scope?: MergeCheckScope;
   readonly version: typeof MERGE_CHECKS_VERSION;
   /** The branch revision checked. */
   readonly revision: number;
@@ -81,6 +109,8 @@ export interface MergeProposalChecks {
 }
 
 export interface MergeProposalCheckOptions {
+  /** Revision pins from the preview. The check input remains the source model. */
+  readonly comparison?: { readonly baseRevision: number; readonly mainHead: number };
   /** How many findings `top` lists (default 10, at most 50). */
   readonly top?: number;
   /** Optional total limit on sheets read. Skipped sheets keep the check incomplete. */
@@ -242,6 +272,9 @@ export async function mergeProposalChecksAsync(model: ModelState, changedIds: re
 const PROOF_BATCH = 8;
 
 function* proposalBatches(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions): Generator<void, MergeProposalChecks> {
+  const scope: MergeCheckScope | undefined = options.comparison && {
+    model: "source", baseRevision: options.comparison.baseRevision, targetRevision: options.comparison.mainHead,
+  };
   if (changedIds === null) {
     const note = "The server couldn't identify the branch changes.";
     const counts = { error: 0, warning: 0, info: 0 };
@@ -249,7 +282,7 @@ function* proposalBatches(model: ModelState, changedIds: readonly string[] | nul
     return {
       version: MERGE_CHECKS_VERSION, revision: model.revision, checked: 0, removed: 0, sheets: [], counts, total: 0,
       complete: false, checks: { clash: skipped, validation: skipped, sheet: skipped }, top: [],
-      blocking: false, words: `Checks didn't run. ${note}`,
+      ...(scope && { scope }), blocking: false, words: `Checks didn't run. ${note}`,
     };
   }
   const unique = [...new Set(changedIds)].filter(id => id !== MODEL_SETTINGS_MERGE_ID).sort();
@@ -308,7 +341,7 @@ function* proposalBatches(model: ModelState, changedIds: readonly string[] | nul
   const removed = unique.length - present.length;
   let words = wordsFor(counts, summary, present.length, numbers.length);
   if (removed > 0) {
-    const note = `${plural(removed, "removed element")} ${removed === 1 ? "was" : "were"} not checked. Inspect the comparison before approving.`;
+    const note = mergeCheckRemovalWords(removed);
     words = present.length ? `${words} ${note}` : note;
   }
   return {
@@ -323,6 +356,7 @@ function* proposalBatches(model: ModelState, changedIds: readonly string[] | nul
     checks: summary,
     top,
     blocking: false,
-    words,
+    ...(scope && { scope }),
+    words: scope ? `${mergeCheckScopeWords(model.revision, scope)} ${words}` : words,
   };
 }

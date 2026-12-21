@@ -4,6 +4,24 @@ import { Input, Label, NativeSelect } from '@permitzip/bim-ui'
 import type { PullRequestPort, PullRequestResult, PullRule } from '@permitzip/bim-sync'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
+import { personChoices } from './presentation'
+
+function People({ candidates, selected, onChange, merge = false }: {
+  candidates: PullRequestResult['candidates']
+  selected: readonly string[]
+  onChange: (ids: string[]) => void
+  merge?: boolean
+}) {
+  const ids = new Set(selected)
+  const people = personChoices(candidates, selected)
+  if (!people.length) return <p className="text-muted-foreground">No other editors available.</p>
+  return <div className="grid gap-3 sm:grid-cols-2">{people.map(({ id, name }) =>
+    <Label className="flex items-center gap-2" key={id}>
+      <Checkbox checked={ids.has(id)} aria-label={merge ? 'Allow ' + name + ' to merge' : name}
+        onCheckedChange={checked => onChange(checked === true ? [...selected, id] : selected.filter(key => key !== id))} />
+      <bdi className="min-w-0 break-words">{name}</bdi>
+    </Label>)}</div>
+}
 
 /** Edit a single target at a time. Carry the version of the entire rule set
  * seen when editing started, so a simultaneous save cannot be overwritten. */
@@ -82,17 +100,23 @@ export function PullRequestRules({ port, result, onChange, branches }: {
         </Label>
         <div className="space-y-2 border-t pt-4">
           <h4 className="font-semibold">Required reviewers</h4>
-          <p className="text-muted-foreground">Each selected person must approve. Eligible reviewers also count toward the minimum. The model owner still reviews the merge.</p>
-          {[...result.candidates, ...rule.reviewerIds.filter(id => !result.candidates.some(c => c.id === id))
-            .map(id => ({ id, name: 'Former editor (remove to save)' }))].map(person =>
-            <Label className="flex items-center gap-2" key={person.id}>
-              <Checkbox checked={rule.reviewerIds.includes(person.id)} onCheckedChange={checked => change({
-                reviewerIds: checked === true ? [...rule.reviewerIds, person.id] : rule.reviewerIds.filter(id => id !== person.id),
-              })} />{person.name}
-            </Label>)}
+          <p className="text-muted-foreground">Each selected reviewer must approve. The model owner must also approve.</p>
+          <People candidates={result.candidates} selected={rule.reviewerIds} onChange={reviewerIds => change({ reviewerIds })} />
         </div>
         {rule.minimumApprovals >= result.candidates.length && rule.minimumApprovals > 0 &&
           <p role="alert">There may be too few independent editors to meet this minimum. Add reviewers or lower the number before merging.</p>}
+        <div className="space-y-2 border-t pt-4">
+          <h4 className="font-semibold">Who can merge</h4>
+          <p className="text-muted-foreground">The author can merge by default. Everyone needs edit access to both branches. All required checks and approvals still apply.</p>
+          <Label className="flex items-center gap-2">
+            <Checkbox checked={rule.allowOwnerMerge ?? false} onCheckedChange={value => change({ allowOwnerMerge: value === true })} />
+            Allow the model owner to merge
+          </Label>
+          <h5 className="pt-2 font-medium">Additional merge admins</h5>
+          <p className="text-muted-foreground">This role adds no permission to approve changes or edit branch rules.</p>
+          <People candidates={result.candidates.filter(person => person.id !== result.viewerId)}
+            selected={rule.mergeAdminIds ?? []} onChange={mergeAdminIds => change({ mergeAdminIds })} merge />
+        </div>
         {error && <p role="alert">{error}</p>}
         {stale && <p role="alert">These rules changed while you were editing. Discard your edits to see the new rules.</p>}
         {notice && <p role="status">{notice}</p>}

@@ -5,8 +5,8 @@
  *
  * Insulation is written the way IFC 4.3 documents a duct or pipe wrap: an `IfcCovering` `INSULATION` tied to the run by
  * `IfcRelCoversBldgElements`, with a body (a hollow section along the run: outside the metal for a wrap, inside it for
- * a liner), its thickness in `Qto_CoveringBaseQuantities.Width` and its material. A fitting's insulation is written
- * too, with no body yet, and the report says so.
+ * a liner), its thickness in `Qto_CoveringBaseQuantities.Width` and its material. A smooth elbow follows its kernel rings.
+ * Unsupported fittings carry the layer with an explicit missing-shape warning.
  *
  * What a pipe carries is written in the unit its system counts it in: a flow in gallons per minute as the volumetric
  * flow rate of the pipe's ports (`Pset_DistributionPortTypePipe`, as a duct's airflow already was), fixture units in
@@ -201,6 +201,58 @@ describe("what a pipe carries is in the file (#258 item 7)", () => {
 
 it("counts the coverings among the file's elements", () => {
   expect(out.report.byEntity.IfcCovering).toBe(4);
+});
+
+it.each(["liner", "wrap"] as const)("writes a hollow %s on a radius elbow, trimmed to its straight neighbour", (kind) => {
+  const template = records.find((e): e is RunFitting => e.kind === "run_fitting");
+  if (!template) throw new Error("missing elbow");
+  const insulation = { kind, thicknessMm: 25 };
+  const elbow: RunFitting = { ...template, family: "duct.elbow.radius", params: { r_over_w: 1 }, insulation };
+  const leg = segment("leg", "sys-supply", "duct", { shape: "rect", width: 400, height: 300 }, 0, {
+    insulation, links: { end: { elementId: elbow.id, port: "a" } },
+  });
+  const exported = exportIfc({
+    model: syntheticModel([system("sys-supply", "supply_air", "duct"), leg, elbow]),
+    project: { id: PROJECT_ID, name: "Elbow layers" }, timeStamp: TIME_STAMP,
+  });
+  const step = readStep(exported.text);
+  const at = (n: number) => {
+    const e = step.entities.get(n);
+    if (!e) throw new Error(`missing #${n}`);
+    return e;
+  };
+  const body = (sid: string) => {
+    const rel = ofType(step, "IFCRELCOVERSBLDGELEMENTS").find((r) => text(at(ref(r, 4)), 0) === exported.report.globalIds[sid]);
+    if (!rel) throw new Error(`missing insulation on ${sid}`);
+    const covering = at(refs(rel, 5)[0] ?? -1);
+    const rep = at(refs(at(ref(covering, 6)), 2)[0] ?? -1);
+    return at(refs(rep, 3)[0] ?? -1);
+  };
+  // 400 mm radius to the turn in a 4000 mm run. No double-counted material.
+  expect(body("leg").args[3]).toEqual({ kind: "number", value: 3600 });
+  const set = body(elbow.id);
+  expect(set.type).toBe("IFCTRIANGULATEDFACESET");
+  expect(set.args[2]).toEqual({ kind: "enum", value: "T" });
+  const coords = at(ref(set, 0)).args[0];
+  const faces = set.args[3];
+  if (coords?.kind !== "list" || faces?.kind !== "list") throw new Error("missing face set");
+  const points = coords.items.map((p) => p.kind === "list" ? p.items.map((n) => n.kind === "number" ? n.value : NaN) : []);
+  // Both ends lie at the actual faces in the fitting's local placement.
+  expect(points.filter(([x]) => x === -400)).toHaveLength(8);
+  expect(points.filter(([, y]) => y === 400)).toHaveLength(8);
+  const z = [...new Set(points.map((p) => p[2]))];
+  expect(z.sort()).toEqual((kind === "liner" ? [-150, -125, 125, 150] : [-175, -150, 150, 175]).sort());
+  // Every edge has its opposite. Closing a port with a solid cap would
+  // destroy the through-hole, so the mesh must also have Euler number 0.
+  const edges = new Set<string>();
+  for (const f of faces.items) {
+    if (f.kind !== "list") throw new Error("missing triangle");
+    const v = f.items.map((n) => n.kind === "number" ? n.value : NaN);
+    v.forEach((a, i) => edges.add(`${a},${v[(i + 1) % 3]}`));
+  }
+  expect(edges.size).toBe(3 * faces.items.length);
+  expect([...edges].every((e) => edges.has(e.split(",").reverse().join(",")))).toBe(true);
+  expect(points.length - edges.size / 2 + faces.items.length).toBe(0);
 });
 
 describe("a flex duct's insulation follows its curve", () => {

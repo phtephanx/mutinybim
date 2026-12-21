@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  */
 // SPDX-License-Identifier: Apache-2.0
 //

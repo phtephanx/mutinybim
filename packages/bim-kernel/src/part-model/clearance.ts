@@ -250,6 +250,12 @@ interface PartBox {
   readonly max: V3;
 }
 
+/** Width across a clearance face in the part's local axes, before rotation. */
+export function clearanceFaceWidth(face: ClearanceFace, box: PartBox): number {
+  const axis = face === "left" || face === "right" ? 0 : 1;
+  return box.max[axis] - box.min[axis];
+}
+
 /** Whether an override describes a whole zone (so it can add one the type doesn't have). */
 function isWholeZone(o: ClearanceOverride): o is ClearanceOverride & { name: string; purpose: ClearancePurposeId; face: ClearanceFace; depth: number } {
   return o.name !== undefined && o.purpose !== undefined && o.face !== undefined && o.depth !== undefined;
@@ -541,7 +547,7 @@ export function partPositionIssues(positions: readonly PartPosition[] | undefine
 function zoneBox(z: { face: ClearanceFace; depth: number; width: number | undefined; height: number | undefined; offset: number }, b: PartBox): { min: V3; max: V3 } | null {
   if (!(z.depth > 0)) return null;
   const sx = b.max[0] - b.min[0];
-  const sy = b.max[1] - b.min[1];
+  const width = z.width ?? clearanceFaceWidth(z.face, b);
   const sz = b.max[2] - b.min[2];
   const cx = (b.min[0] + b.max[0]) / 2;
   const cy = (b.min[1] + b.max[1]) / 2;
@@ -549,14 +555,14 @@ function zoneBox(z: { face: ClearanceFace; depth: number; width: number | undefi
   switch (z.face) {
     case "front":
     case "back": {
-      const [y0, y1] = span(cy + z.offset, z.width ?? sy);
+      const [y0, y1] = span(cy + z.offset, width);
       const h = z.height ?? sz;
       const x0 = z.face === "front" ? b.max[0] : b.min[0] - z.depth;
       return { min: [x0, y0, b.min[2]], max: [x0 + z.depth, y1, b.min[2] + h] };
     }
     case "left":
     case "right": {
-      const [x0, x1] = span(cx + z.offset, z.width ?? sx);
+      const [x0, x1] = span(cx + z.offset, width);
       const h = z.height ?? sz;
       const y0 = z.face === "left" ? b.max[1] : b.min[1] - z.depth;
       return { min: [x0, y0, b.min[2]], max: [x1, y0 + z.depth, b.min[2] + h] };
@@ -564,7 +570,7 @@ function zoneBox(z: { face: ClearanceFace; depth: number; width: number | undefi
     case "top":
     case "bottom": {
       const [x0, x1] = span(cx + z.offset, z.height ?? sx);
-      const [y0, y1] = span(cy, z.width ?? sy);
+      const [y0, y1] = span(cy, width);
       const z0 = z.face === "top" ? b.max[2] : b.min[2] - z.depth;
       return { min: [x0, y0, z0], max: [x1, y1, z0 + z.depth] };
     }

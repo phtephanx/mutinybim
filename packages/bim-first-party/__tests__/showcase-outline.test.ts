@@ -10,7 +10,7 @@ import path from "node:path";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { copyOfShowcase } from "../src/seed/showcase-copy";
 import { SHOWCASE_OUTLINE } from "../src/seed/showcase-outline";
-import { showcaseOutlineSource, starterOutlineOf } from "../src/seed/starter-outline";
+import { orderOutlineSheets, showcaseOutlineSource, starterOutlineOf } from "../src/seed/starter-outline";
 
 const STALE = "The Showcase starter outline no longer matches createShowcaseDemoModel(). Run `npm run showcase:outline` and commit the result.";
 
@@ -45,6 +45,22 @@ describe("the declared Showcase starter outline", () => {
 });
 
 describe("starterOutlineOf", () => {
+  it("keeps generated rows stable while cards use discipline and numeric order", () => {
+    const sheets = [
+      { number: "A-1", title: "Plan" },
+      { number: "G-10", title: "Notes" },
+      { number: "G-2", title: "B" },
+      { number: "G-2", title: "A" },
+    ];
+    const visible = orderOutlineSheets(sheets);
+    expect(visible).toEqual([sheets[3], sheets[2], sheets[1], sheets[0]]);
+    const source = showcaseOutlineSource({ levels: [], pins: [], sheets: visible });
+    expect(source).toEqual(showcaseOutlineSource({ levels: [], pins: [], sheets }));
+    expect(source.indexOf('"A-1"')).toBeLessThan(source.indexOf('"G-10"'));
+    expect(source.indexOf('"G-10"')).toBeLessThan(source.indexOf('"G-2"'));
+    expect(visible[0]).toEqual({ number: "G-2", title: "A" });
+  });
+
   it("orders levels by elevation, keeps sheets in number order and leaves deleted sheets out", () => {
     const sheet = (id: string, number: string, title: string, deleted?: true) => ({ id, kind: "sheet", number, title, ...(deleted ? { deleted } : {}) });
     const model = {

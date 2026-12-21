@@ -1,3 +1,4 @@
+import { SLAB_TAG_FIELD_RESOLVER } from "./slab-types";
 import {
   BLOCK_DEPENDENCY_POINT,
   CALC_POINT,
@@ -39,6 +40,7 @@ import { ANCHOR_ASSEMBLY_MEASURE_RULE, ANCHOR_FIELD_PROVIDER, ANCHOR_SCHEDULE_TE
 import { anchorGeometryRule, anchorReviewRule } from "./anchorage-lint";
 import { STRUCTURAL_BODIES, pileLengthMm } from "./bodies";
 import { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_SYMBOLS } from "./detail-components";
+import { STRUCTURAL_PLAN_SYMBOLS, STRUCTURAL_PLAN_SYMBOL_FORMS } from "./plan-symbols";
 import { SIMPLE_BEAM_CALC } from "./calc";
 import { readFootingOutline, readFootingSteps } from "./footing-outline";
 import { readFootingButts } from "./footing-butt";
@@ -218,7 +220,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(CATALOG_ENTRY_POINT, STRUCTURAL_CATALOG_ENTRY_ROWS),
   contribute(PACK_READ_POINT, [STRUCTURAL_LOAD_CRITERIA_READ]),
   contribute(FIELD_PROVIDER_POINT, [{ id: "struct.members", provider: STRUCTURAL_FIELD_PROVIDER, rank: 10 }, { id: "struct.anchorage", provider: ANCHOR_FIELD_PROVIDER, rank: 20 }]),
-  contribute(FIELD_RESOLVER_POINT, [STRUCTURAL_TAG_FIELD_RESOLVER]),
+  contribute(FIELD_RESOLVER_POINT, [STRUCTURAL_TAG_FIELD_RESOLVER, SLAB_TAG_FIELD_RESOLVER]),
   contribute(VIEW_GRAPHICS_POINT, [STRUCTURAL_ANNOTATION_VIEW_GRAPHICS]),
   contribute(TAG_STYLE_PRESET_POINT, STRUCTURAL_TAG_PRESETS),
   contribute(PARAMETER_SET_POINT, [STRUCT_PARAMETER_SET]),
@@ -245,6 +247,6 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(MATERIAL_POINT, STRUCTURAL_MATERIALS),
   contribute(MEASURE_RULE_POINT, [...STRUCTURAL_MEASURE_RULES, ANCHOR_ASSEMBLY_MEASURE_RULE]),
   // Structural and precast detail components (`structural.*`): default forms as symbols, options as parametric forms.
-  contribute(SYMBOL_POINT, STRUCTURAL_DETAIL_SYMBOLS),
-  contribute(COMPONENT_FORM_POINT, STRUCTURAL_COMPONENT_FORMS),
+  contribute(SYMBOL_POINT, [...STRUCTURAL_DETAIL_SYMBOLS, ...STRUCTURAL_PLAN_SYMBOLS]),
+  contribute(COMPONENT_FORM_POINT, [...STRUCTURAL_COMPONENT_FORMS, ...STRUCTURAL_PLAN_SYMBOL_FORMS]),
 ]);

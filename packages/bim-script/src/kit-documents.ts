@@ -3,6 +3,7 @@ import { projectTemplates } from "./kit-project-template";
 import { explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
 import {
+  FULL_PDF_PAGE, pdfAspect, sheetPdfSchema,
   reviewTitleBlockFields,
   reviewedDraftTitleFields,
   type ReviewedTitleProfile,
@@ -14,6 +15,7 @@ import {
   assessExternalPlot,
   type ExternalPlotEvidence,
   type ExternalPlotExpectation,
+  sheetAlignmentGuides, type AlignmentGrid,
   DETAIL_LINE_STYLES,
   HATCH_PATTERNS,
   KEYNOTE_FIELD,
@@ -61,6 +63,8 @@ import {
   elementsAabb,
   elementsLinkedToDetail,
   elementsOfKind,
+  compareSheetNumbers,
+  compareSheetReportOrder,
   enlargedPlanCommands,
   formatSchedulePaperCell,
   formScheduleKinds,
@@ -273,8 +277,9 @@ export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffRe
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
-import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay } from "@permitzip/bim-kernel";
-import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, sheetProof as kernelSheetProof, sheetTitleBlock, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
+import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -1114,6 +1119,7 @@ export interface TitleBlockGraphicSlotSpec {
 export type TitleBlockSlotSpec = Exclude<TitleBlockSlot, { readonly kind: "graphic" }> | TitleBlockGraphicSlotSpec;
 
 export interface TitleBlockDefinitionSpec {
+  readonly alignmentGuides?: TitleBlockDefinition["alignmentGuides"];
   readonly paperName?: string;
   readonly paper?: { readonly width: TitleBlockLength; readonly height: TitleBlockLength };
   readonly paperMm?: { readonly x: number; readonly y: number };
@@ -1339,6 +1345,7 @@ function buildTitleBlockDefinition(spec: TitleBlockDefinitionSpec): TitleBlockDe
   };
   return titleBlockDefinitionSchema.parse({
     schema: 1,
+    ...(spec.alignmentGuides ? { alignmentGuides: spec.alignmentGuides } : {}),
     paperName: spec.paperName ?? "ARCH D",
     paperMm,
     marginsMm,
@@ -1374,6 +1381,7 @@ function normalizeSheetTitleBlockRow(input: TitleBlockRow | TitleBlockDefinition
 
 /** A change to a sheet. Omit a field to leave it. `null` clears titleBlockRow, discipline, browser group, or sort order. */
 export interface SetSheetSpec {
+  readonly showAlignmentGuides?: boolean;
   readonly number?: string;
   readonly name?: string;
   readonly titleBlock?: SheetSpec["titleBlock"];
@@ -1400,6 +1408,7 @@ export interface SetSheetSpec {
 }
 
 export interface SheetSpec {
+  readonly showAlignmentGuides?: boolean;
   /** The sheet number people read ("M-101"). */
   readonly number: string;
   readonly name: string;
@@ -1442,10 +1451,32 @@ export interface ProofSheetSpec {
   readonly maxFindings?: number;
 }
 
+/** One checked page: its sheet and the hash of what it printed. A `proofSheet` report is one. */
+export interface PageProof {
+  readonly sheetNumber: string;
+  readonly sheetId: string;
+  readonly printHash: string;
+}
+/** A page register after a reviewed batch. `unchanged`: the same print hash; `notReviewed`: carried forward, not compared. */
+export interface PageRevisionSet {
+  readonly latest: readonly PageProof[];
+  readonly added: readonly string[];
+  readonly changed: readonly string[];
+  readonly unchanged: readonly string[];
+  readonly notReviewed: readonly string[];
+}
 /** `sheetProof`'s result with the findings capped at `maxFindings`; `totalFindings` is the full count. */
 export interface ProofSheetReport extends Omit<SheetProofResult, "findings"> {
   readonly findings: readonly SheetProofFinding[];
   readonly totalFindings: number;
+  /**
+   * `sha384:` of what the sheet prints from this model: paper size, linework, crops, text, notes, fonts, which
+   * pictures and where, and black-only printing. The model's revision number is not part of it, so a sheet whose
+   * print did not change keeps its hash when the model moves on. Pass the same `projectName` to compare two proofs.
+   * Not covered, because a script does not hold them: linked model backgrounds, the bytes of pictures the
+   * host stores, and review markups. Check those, and the finished PDF, separately.
+   */
+  readonly printHash: string;
 }
 
 export interface PlanViewSpec {
@@ -1585,6 +1616,73 @@ export interface ViewChanges {
    * text placed in the picture stays where it was put.
    */
   readonly locked?: boolean;
+  /**
+   * How linked models draw in this view, per link (`linkedPlacementId ?? linkedModelId` from
+   * `ctx.model.linkedElements()`): `{ visible, halftone, transparencyPct?, underlay?, categories?, cutPen?,
+   * beyondPen?, hiddenElements? }`, e.g. `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: false } } } }`.
+   * Each link named replaces that link's display; `null` puts it back to the default; links left out keep theirs.
+   * To hide single elements by GlobalId use `documents.hideLinkedElements`, which merges.
+   */
+  readonly references?: Readonly<Record<string, ReferenceDisplay | null>>;
+}
+
+const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
+  viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
+  viewBottom: true, viewDepth: true, showFloorUnderlay: true, siteImagery: true, detailLevel: true, visualStyle: true, showLineCodes: true,
+  offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
+  hideElements: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  diagramHints: true, locked: true, references: true,
+});
+
+/** Only consult placements attached to the authorized slice. Stored keys remain usable without a linked index. */
+function linkedDisplayTarget(ctx: ScriptContext, helper: string, link: unknown) {
+  const requested = typeof link === "string" ? link.trim() : "";
+  if (!requested) throw new ScriptRunError(`${helper}: name the linked model in \`link\` using linkedPlacementId or linkedModelId from ctx.model.linkedElements().`);
+  const sources = sliceOf(ctx)?.linkedSources ?? [];
+  const exact = sources.find(s => (s.linkId ?? s.modelId) === requested);
+  const matches = exact ? [exact] : sources.filter(s => s.modelId === requested);
+  if (matches.length > 1) throw new ScriptRunError(`${helper}: "${requested}" has multiple placements. Use linkedPlacementId from ctx.model.linkedElements().`);
+  const source = matches[0];
+  const linkId = source?.linkId ?? requested;
+  return { linkId, source };
+}
+
+/** `documents.setView`'s `references`, checked and merged into what the view already stores per link. */
+function viewReferencesPatch(ctx: ScriptContext, viewId: string, changes: NonNullable<ViewChanges["references"]>) {
+  if (typeof changes !== "object" || changes === null || Array.isArray(changes)) {
+    throw new ScriptRunError("documents.setView: `references` maps each linked model (linkedPlacementId ?? linkedModelId) to its display, e.g. { arch: { visible: true, halftone: true } }.");
+  }
+  const view = onWorking(ctx, "documents.setView", (m) => viewIn(m, viewId, "view"));
+  if (!LINKED_DISPLAY_VIEW_TYPES.has(view.viewType)) throw new ScriptRunError(`documents.setView: "${view.name}" is a ${view.viewType.replace(/_/g, " ")} view; linked models draw only in plans, sections, elevations and 3D views.`);
+  const previous = view.props?.references ?? {};
+  const next = new Map(Object.entries(previous));
+  const seen = new Set<string>();
+  for (const [link, display] of Object.entries(changes)) {
+    if (display === undefined) continue;
+    const { linkId, source } = linkedDisplayTarget(ctx, "documents.setView", link);
+    if (seen.has(linkId)) throw new ScriptRunError(`documents.setView: references names placement "${linkId}" more than once.`);
+    seen.add(linkId);
+    if (display === null) {
+      next.delete(linkId);
+      continue;
+    }
+    const parsed = referenceDisplaySchema.safeParse(display);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const where = issue?.path.length ? ` at ${issue.path.join(".")}` : "";
+      // A bad category key carries its own words ("Use an IFC category such as IFCWALL.") one level down.
+      const inner = issue && "issues" in issue && Array.isArray(issue.issues) ? (issue.issues[0] as { message?: string } | undefined)?.message : undefined;
+      const words = (inner ?? issue?.message ?? "invalid").replace(/\.$/, "");
+      throw new ScriptRunError(`documents.setView: references.${link} isn't a linked model display${where}: ${words}. Give { visible, halftone } and optionally transparencyPct, underlay, categories, cutPen, beyondPen, hiddenElements.`);
+    }
+    // Match hide/show's sorted, unique IDs. Older peers cannot even store an empty hiddenElements field.
+    const value = parsed.data as ReferenceDisplay;
+    next.set(linkId, value.hiddenElements ? withHiddenLinkedElements(value, [], true, {
+      surface: referenceSurfaceOf(view), discipline: source?.discipline ?? "architecture",
+    }) : value);
+  }
+  const references = Object.fromEntries(next);
+  return { viewId: view.id, references: canonicalJson(previous) === canonicalJson(references) ? undefined : references };
 }
 
 /** Normalized sheet metadata returned by `documents.inspectSheet` and `documents.sheets`. */
@@ -1764,6 +1862,18 @@ export interface CropBoxSpec {
   readonly headExt?: Measure;
   readonly tailExt?: Measure;
   readonly splitGap?: boolean;
+}
+
+export interface SheetPdfSpec {
+  /** Original PDF as a base64 data URI, one-based page and full displayed page width divided by height. */
+  readonly uri: string;
+  readonly page: number;
+  readonly aspect: number;
+  readonly crop?: { left: number; top: number; right: number; bottom: number };
+  readonly at: SheetPoint;
+  readonly width: Measure;
+  readonly name?: string;
+  readonly id?: string;
 }
 
 /** A picture placed on a sheet with `documents.placeImage`. */
@@ -1990,14 +2100,7 @@ function verticalView(ctx: ScriptContext, viewType: "section" | "elevation", spe
 const LINKED_DISPLAY_VIEW_TYPES: ReadonlySet<string> = new Set(["floor_plan", "ceiling_plan", "section", "elevation", "three_d"]);
 
 function setLinkedElementsHidden(ctx: ScriptContext, helper: string, viewRef: string, link: unknown, globalIds: unknown, hide: boolean): readonly string[] {
-  const requested = typeof link === "string" ? link.trim() : "";
-  if (!requested) throw new ScriptRunError(`${helper}: name the linked model in \`link\` using linkedPlacementId or linkedModelId from ctx.model.linkedElements().`);
-  const sources = sliceOf(ctx)?.linkedSources ?? [];
-  const exact = sources.find(s => (s.linkId ?? s.modelId) === requested);
-  const matches = exact ? [exact] : sources.filter(s => s.modelId === requested);
-  if (matches.length > 1) throw new ScriptRunError(`${helper}: "${requested}" has multiple placements. Use linkedPlacementId from ctx.model.linkedElements().`);
-  const source = matches[0];
-  const linkId = source?.linkId ?? requested;
+  const { linkId, source } = linkedDisplayTarget(ctx, helper, link);
   let ids: readonly string[] | "all";
   if (!hide && globalIds === undefined) ids = "all";
   else {
@@ -2825,6 +2928,7 @@ export const documents = {
    * `documents.inspectSheetLayout`'s `outOfBounds`) and `viewport_overlap` (two viewports whose printed frames
    * overlap, a schedule's frame taking in its group and grand totals and footer notes). `note_overhang` flags sheet
    * notes printing across the border or into the title strip. `labelsOnly` skips these layout checks.
+   * `printHash` names the sheet's native drawing as it prints now (not the model revision, nor linked backgrounds).
    * Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
    */
   proofSheet(ctx: ScriptContext, sheet: string, spec: ProofSheetSpec = {}): ProofSheetReport {
@@ -2836,8 +2940,39 @@ export const documents = {
       const max = Math.max(1, Math.min(500, Math.round(spec.maxFindings ?? 50)));
       const kinds = spec.kinds && new Set(spec.kinds);
       const details = kinds ? r.findings.filter((f) => kinds.has(f.kind)) : r.findings;
-      return { ...r, findings: details.slice(0, max), totalFindings: r.findings.length };
+      return { ...r, findings: details.slice(0, max), totalFindings: r.findings.length, printHash: sheetPrintHash(model, r.sheetId, spec.projectName) };
     });
+  },
+
+  /** Merge one reviewed batch into the preceding page register. Unreviewed pages carry forward. */
+  pageRevisionSet(previous: readonly PageProof[], reviewed: readonly PageProof[]): PageRevisionSet {
+    const index = (pages: readonly PageProof[]) => {
+      if (!Array.isArray(pages)) throw new ScriptRunError("Supply an array of proofs for each batch.");
+      const byNumber = new Map<string, PageProof>();
+      for (const page of pages) {
+        const { sheetNumber: number, sheetId, printHash } = page ?? {};
+        const sheetNumber = typeof number === "string" ? number.trim() : "";
+        if (!sheetNumber || typeof sheetId !== "string" || !sheetId.trim() || typeof printHash !== "string" || !parseContentDigest(printHash)) {
+          throw new ScriptRunError("Supply the sheet number, id and complete content digest for each proof.");
+        }
+        const key = sheetNumber.toLowerCase();
+        if (byNumber.has(key)) throw new ScriptRunError("Two proofs in one batch have sheet number " + sheetNumber + ".");
+        byNumber.set(key, { sheetNumber, sheetId, printHash });
+      }
+      return byNumber;
+    };
+    const register = index(previous);
+    const batch = index(reviewed);
+    const added: string[] = [], changed: string[] = [], unchanged: string[] = [], notReviewed: string[] = [];
+    for (const [k, old] of register) if (!batch.has(k)) notReviewed.push(old.sheetNumber);
+    for (const [k, page] of batch) {
+      const old = register.get(k);
+      if (!old) added.push(page.sheetNumber);
+      else if (old.printHash === page.printHash) unchanged.push(page.sheetNumber);
+      else changed.push(page.sheetNumber);
+      register.set(k, page);
+    }
+    return { latest: [...register.values()], added, changed, unchanged, notReviewed };
   },
 
   /** Review declared mount witnesses and copy/link alias conflicts without reading or changing source files. */
@@ -2912,6 +3047,10 @@ export const documents = {
   titleBlockDefinition(spec: TitleBlockDefinitionSpec): TitleBlockDefinition {
     return buildTitleBlockDefinition(spec);
   },
+  /** Visible title block guides in paper mm. Hidden sheets have no snap targets. */
+  alignmentGuides(ctx: ScriptContext, sheet: string): AlignmentGrid | null {
+    return onWorking(ctx, "documents.alignmentGuides", model => sheetAlignmentGuides(sheetIn(model, sheet)));
+  },
   /** A new sheet; returns its id. */
   sheet(ctx: ScriptContext, spec: SheetSpec): string {
     nameFits("Sheet name", spec.name, SHEET_NAME_MAX_CHARS);
@@ -2923,6 +3062,7 @@ export const documents = {
       sheetId,
       number: spec.number,
       name: spec.name,
+      ...(spec.showAlignmentGuides !== undefined ? { showAlignmentGuides: spec.showAlignmentGuides } : {}),
       ...(spec.titleBlock ? { titleBlock: spec.titleBlock } : {}),
       ...(titleBlockRow ? { titleBlockRow } : {}),
       ...(spec.fields ? { fields: spec.fields } : {}),
@@ -2945,6 +3085,7 @@ export const documents = {
       sheetId,
       ...(changes.number !== undefined ? { number: changes.number } : {}),
       ...(changes.name !== undefined ? { name: changes.name } : {}),
+      ...(changes.showAlignmentGuides !== undefined ? { showAlignmentGuides: changes.showAlignmentGuides } : {}),
       ...(changes.titleBlock !== undefined ? { titleBlock: changes.titleBlock } : {}),
       ...(titleBlockRow !== undefined ? { titleBlockRow } : {}),
       ...(changes.fields !== undefined ? { fields: changes.fields } : {}),
@@ -2960,13 +3101,13 @@ export const documents = {
   inspectSheet(ctx: ScriptContext, sheetRef: string): SheetSummary {
     return onWorking(ctx, "documents.inspectSheet", (model) => sheetSummaryOf(model, sheetIn(model, sheetRef)));
   },
-  /** Normalized metadata for every live sheet in the model, sorted by `sortOrder` then numeric sheet number. */
-  sheets(ctx: ScriptContext): readonly SheetSummary[] {
+  /** Report order honors explicit ranks first. Choose number order to match the sheet browser and printed set. */
+  sheets(ctx: ScriptContext, options?: { readonly order: "report" | "number" }): readonly SheetSummary[] {
     return onWorking(ctx, "documents.sheets", (model) =>
       elementsOfKind(model.elements, "sheet")
         .filter((s) => !s.deleted)
         .map((s) => sheetSummaryOf(model, s))
-        .sort((a, b) => (a.sortOrder ?? 9999) - (b.sortOrder ?? 9999) || a.number.localeCompare(b.number, undefined, { numeric: true })),
+        .sort(options?.order === "number" ? compareSheetNumbers : compareSheetReportOrder),
     );
   },
   /**
@@ -3347,6 +3488,9 @@ export const documents = {
   },
   /** Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides; `locked: true` locks a saved 3D view so it can take notes, tags and dimensions. */
   setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void {
+    if (typeof changes !== "object" || changes === null || Array.isArray(changes)) throw new ScriptRunError("documents.setView: give the changes as an object, e.g. { scale: 48 }.");
+    assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
+    const linked = changes.references === undefined ? undefined : viewReferencesPatch(ctx, viewId, changes.references);
     const cropPolygon =
       changes.cropPolygon === undefined ? undefined : changes.cropPolygon === null ? null : planPolyMm(changes.cropPolygon, "Crop polygon");
     const resolvedTemplateId =
@@ -3355,10 +3499,7 @@ export const documents = {
         : changes.viewTemplate === null
           ? null
           : onWorking(ctx, "documents.setView", (m) => viewTemplateIn(m, changes.viewTemplate!).id);
-    ctx.edit({
-      type: "set_view_properties",
-      viewId,
-      props: {
+    const props = {
         ...(resolvedTemplateId !== undefined ? { viewTemplateId: resolvedTemplateId } : {}),
         ...(changes.discipline !== undefined ? { discipline: changes.discipline } : {}),
         ...(changes.scale !== undefined ? { scale: changes.scale } : {}),
@@ -3388,8 +3529,11 @@ export const documents = {
         ...(cropPolygon !== undefined ? { cropPolygon } : {}),
         ...(changes.diagramHints !== undefined ? { diagramHints: changes.diagramHints } : {}),
         ...(changes.locked !== undefined ? { locked: changes.locked } : {}),
-      },
-    });
+        ...(linked?.references !== undefined ? { references: linked.references } : {}),
+    };
+    // Nothing named a change: no step, rather than an edit that changes nothing.
+    if (Object.keys(props).length === 0) return;
+    ctx.edit({ type: "set_view_properties", viewId: linked?.viewId ?? viewId, props });
   },
   /**
    * Hides linked elements in one view, one by one, by IFC GlobalId: an old
@@ -3646,6 +3790,21 @@ export const documents = {
       ...(opts?.title !== undefined ? { title: opts.title } : {}),
     });
     return viewportId;
+  },
+  placePdf(ctx: ScriptContext, sheet: string, spec: SheetPdfSpec): string {
+    const ownerId = onWorking(ctx, "documents.placePdf", model => sheetIdIn(model, sheet));
+    const pdf = sheetPdfSchema.parse({
+      name: spec.name ?? "PDF", uri: spec.uri, page: spec.page, aspect: spec.aspect, crop: spec.crop ?? FULL_PDF_PAGE,
+    });
+    const at = { x: mm(spec.at.x, "PDF x"), y: mm(spec.at.y, "PDF y") };
+    const width = mm(spec.width, "PDF width");
+    if (width <= 0) throw new ScriptRunError("Choose a positive PDF width.");
+    const itemId = spec.id ?? ctx.id("pdf");
+    ctx.edit({
+      type: "add_drawing_item", itemId, ownerId, shape: "figure",
+      points: [at, { x: at.x + width, y: at.y + width / pdfAspect(pdf) }], figure: { kind: "pdf", pdf },
+    });
+    return itemId;
   },
   /**
    * Places a picture (a logo, a stamp graphic, a photo) on a sheet, kept in the model so it prints

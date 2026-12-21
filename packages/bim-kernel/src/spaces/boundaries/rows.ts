@@ -1,3 +1,4 @@
+import { wallSpan } from "../../placement/wall-span";
 import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import type { PackSet } from "../../packs/set";
@@ -213,6 +214,9 @@ function typeOf(el: BimElement, elements: Elements): BimElement | undefined {
 export function boundsRooms(el: BimElement, elements: Elements): boolean {
   const row = boundingElementRow(el.kind);
   if (!row) return false;
+  // A wall ending at or below its level has no face in the room above.
+  // Keep the rated lens independent of room-bounding eligibility.
+  if (el.kind === "wall" && wallSpan(el).top <= 0) return false;
   const instance = valueOf(el, ROOM_BOUNDING_INSTANCE_KEY);
   if (typeof instance === "boolean") return instance;
   const fromRow = row.readTypeValue?.(el, elements);

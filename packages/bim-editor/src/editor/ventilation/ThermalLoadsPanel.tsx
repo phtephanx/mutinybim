@@ -1104,12 +1104,17 @@ export function ThermalLoadsPanel({
   onRunSolver,
 }: ThermalLoadsPanelProps) {
   const [selectedConditionId, setSelectedConditionId] = useState<string | undefined>(undefined)
-  const [hasPreview, setHasPreview] = useState(false)
-  const [solverResult, setSolverOverride] = useState<{
-    readonly source: ThermalPanelSnapshot | null
-    readonly native: boolean
-    readonly engineLabel: string
-    readonly bySpaceId: ReadonlyMap<string, SpaceThermalLoads>
+  // Preview visibility, solver provenance and permission to apply belong to
+  // the same snapshot. A failed run may show local estimates, never save them.
+  const [lastRun, setLastRun] = useState<{
+    readonly source: ThermalPanelSnapshot
+    readonly failure?: string
+    readonly status?: string
+    readonly result?: {
+      readonly native: boolean
+      readonly engineLabel: string
+      readonly bySpaceId: ReadonlyMap<string, SpaceThermalLoads>
+    }
   } | null>(null)
   const [running, setRunning] = useState(false)
   const [applying, setApplying] = useState(false)
@@ -1140,7 +1145,8 @@ export function ThermalLoadsPanel({
     [model],
   )
 
-  const solverOverride = solverResult?.source === baseSnapshot ? solverResult : null
+  const currentRun = lastRun?.source === baseSnapshot ? lastRun : null
+  const solverOverride = currentRun?.result ?? null
   const snapshot = useMemo<ThermalPanelSnapshot | null>(() => {
     if (!baseSnapshot || !solverOverride || solverOverride.bySpaceId.size === 0) return baseSnapshot
     const mergedSpaces = baseSnapshot.spaces.map((row) => {
@@ -1233,25 +1239,30 @@ export function ThermalLoadsPanel({
   }
 
   const handleRunLoads = async () => {
-    if (!model) return
+    if (!model || !baseSnapshot) return
     setActionError(null)
     setActionStatus(null)
     setRunning(true)
-    setSolverOverride(null)
+    setLastRun(null)
     try {
       if (onRunSolver) {
         await onRunSolver(model)
+        setLastRun({ source: baseSnapshot })
       } else if (typeof fetch === 'function') {
         try {
           const qs = new URLSearchParams({ model: model.modelId })
           if (projectId) qs.set('projectId', projectId)
           const resp = await fetch(`/api/thermal/run?${qs.toString()}`, { method: 'POST' })
-          if (resp.ok) {
+          if (!resp.ok) {
+            setLastRun({ source: baseSnapshot, failure: `Load calculation failed (HTTP ${resp.status}).` })
+          } else {
             const payload = (await resp.json()) as {
+              ok?: boolean
               mode?: string
               engineVersion?: string
               counts?: { zones?: number; surfaces?: number; fenestrations?: number; designDays?: number }
               result?: {
+                status?: string
                 engine?: string
                 engineVersion?: string
                 durationMs?: number
@@ -1269,6 +1280,11 @@ export function ThermalLoadsPanel({
               }
             }
             const native = payload.mode === 'energyplus_native' || payload.mode === 'http_worker'
+            if (payload.ok === false || (payload.result?.status !== undefined && payload.result.status !== 'succeeded') ||
+                (!native && payload.mode !== 'ashrae_design_day_reference') || !Array.isArray(payload.result?.spaces)) {
+              setLastRun({ source: baseSnapshot, failure: 'The solver did not return a successful load calculation.' })
+              return
+            }
             const eng = native
               ? `EnergyPlus ${payload.engineVersion ?? payload.result?.engineVersion ?? '26.x'}`
               : 'ASHRAE Design-Day Reference (epJSON 26.1 validated)'
@@ -1303,7 +1319,6 @@ export function ThermalLoadsPanel({
               }
             }
             const notAdopted = baseSnapshot?.spaces.filter((row) => !bySpaceId.has(row.spaceId)).length ?? 0
-            setSolverOverride({ source: baseSnapshot, engineLabel: eng, native, bySpaceId })
             const c = payload.counts
             const dur = typeof payload.result?.durationMs === 'number' ? ` in ${Math.round(payload.result.durationMs)} ms` : ''
             const geo = c ? ` · ${c.zones ?? 0} zones, ${c.surfaces ?? 0} surfaces, ${c.designDays ?? 0} design days` : ''
@@ -1311,22 +1326,29 @@ export function ThermalLoadsPanel({
               notAdopted > 0
                 ? ` ${notAdopted} space${notAdopted === 1 ? '' : 's'} lacked complete coil loads or outdoor air data. The ASHRAE preview for these spaces will stay out of the model update.`
                 : ''
-            setActionStatus(`Solved via ${eng}${dur}${geo}.${kept}`)
+            setLastRun({
+              source: baseSnapshot,
+              result: { engineLabel: eng, native, bySpaceId },
+              status: `Solved via ${eng}${dur}${geo}.${kept}`,
+            })
           }
         } catch {
-          // Offline / standalone host without /api/thermal/run — instant local ASHRAE preview still renders.
+          setLastRun({ source: baseSnapshot, failure: 'Could not read the load calculation from the server.' })
         }
+      } else {
+        setLastRun({ source: baseSnapshot, failure: 'The load solver is unavailable here.' })
       }
-      setHasPreview(true)
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
+      setLastRun({ source: baseSnapshot, failure: err instanceof Error && err.message ? err.message : 'Load calculation failed.' })
     } finally {
       setRunning(false)
     }
   }
 
+  const canApply = !!currentRun && !currentRun.failure && !running && !applying &&
+    !!snapshot?.spaces.some(row => !solverOverride || solverOverride.bySpaceId.has(row.spaceId))
   const handleApplyToModel = async () => {
-    if (!model || !snapshot || !canEdit || !onCommand || snapshot.spaces.length === 0) return
+    if (!model || !snapshot || !canEdit || !onCommand || !canApply) return
     setActionError(null)
     setActionStatus(null)
     setApplying(true)
@@ -1410,7 +1432,8 @@ export function ThermalLoadsPanel({
     )
   }
 
-  const showPreview = hasPreview
+  const showPreview = !!currentRun
+  const status = actionStatus ?? currentRun?.status
   const hasPersisted = snapshot.persistedLoadPointCount > 0
   const activeTotals = showPreview ? snapshot.previewTotals : hasPersisted ? snapshot.persistedTotals : null
   const psychro = snapshot.site.selectedPsychrometrics
@@ -1432,9 +1455,9 @@ export function ThermalLoadsPanel({
         </Alert>
       ) : null}
 
-      {actionStatus ? (
+      {status && !actionError ? (
         <p className="text-xs text-success-700" role="status" data-testid="thermal-action-status">
-          {actionStatus}
+          {status}
         </p>
       ) : null}
 
@@ -1555,7 +1578,7 @@ export function ThermalLoadsPanel({
                     size="xs"
                     variant="outline"
                     disabled={applying}
-                    onClick={handleSetDefaultConditions}
+                    onClick={() => void handleSetDefaultConditions()}
                     data-testid="thermal-set-default-conditions"
                   >
                     Set default design days
@@ -1788,8 +1811,8 @@ export function ThermalLoadsPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
-                  onClick={handleRunLoads}
-                  disabled={running}
+                  onClick={() => void handleRunLoads()}
+                  disabled={running || applying}
                   data-testid="thermal-run-loads-btn"
                 >
                   <Play className="size-3.5" aria-hidden="true" />
@@ -1799,8 +1822,8 @@ export function ThermalLoadsPanel({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={applying || running || !showPreview || (solverOverride !== null && !snapshot.spaces.some((row) => solverOverride.bySpaceId.has(row.spaceId)))}
-                    onClick={handleApplyToModel}
+                    disabled={!canApply}
+                    onClick={() => void handleApplyToModel()}
                     data-testid="thermal-apply-loads-btn"
                   >
                     <Save className="size-3.5" aria-hidden="true" />
@@ -1819,6 +1842,12 @@ export function ThermalLoadsPanel({
                   </Button>
                 ) : null}
               </div>
+
+              {currentRun?.failure && (
+                <p role="alert" data-testid="thermal-run-error" className="text-xs text-destructive">
+                  {currentRun.failure} Local ASHRAE preview only. Run again successfully before applying loads.
+                </p>
+              )}
 
               {/* Totals & Coil Check */}
               {activeTotals ? (

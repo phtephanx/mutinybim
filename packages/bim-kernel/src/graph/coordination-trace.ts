@@ -1,3 +1,4 @@
+import { compareSheetNumbers } from "../drawing/set-order";
 import type { Question } from "../questions/types";
 import { disciplineCovers } from "../disciplines/registry";
 import { elementsOfKind, elementValues } from "../store";
@@ -293,7 +294,8 @@ export function sheetsShowingElements(model: ModelState, elementIds: readonly st
   // Prefer specific plan/detail sheets first, then sort naturally by sheet number
   const priority = (r: readonly SheetMatchReason[]) =>
     r.includes("direct_anchor") ? 0 : r.includes("linked_detail") ? 1 : r.includes("viewport_plan") ? 2 : r.includes("viewport_section") ? 3 : 4;
-  return matches.sort((a, b) => priority(a.reasons) - priority(b.reasons) || a.sheetNumber.localeCompare(b.sheetNumber));
+  return matches.sort((a, b) => priority(a.reasons) - priority(b.reasons) ||
+    compareSheetNumbers({ number: a.sheetNumber, id: a.sheetId }, { number: b.sheetNumber, id: b.sheetId }));
 }
 
 function questionElementIds(q: Question): string[] {

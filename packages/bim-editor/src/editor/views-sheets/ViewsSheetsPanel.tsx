@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from 'react'
 import { ArrowUpDown, Box, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Compass, FileText, Folder, FolderOpen, Layers, MoreHorizontal, Network, PenLine, Plus, Printer, Scissors, Search, Sparkles, SquareDashed, Stamp, TableProperties, type LucideIcon } from 'lucide-react'
-import { canonicalViewLevel, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
+import { canonicalViewLevel, compareSheetNumbers, disciplineLabel, documentIndex, formScheduleSupport, linkedDetailStaleness, listDisciplines, resolveViewProps, sheetsByNumber, type ModelState, type Sheet, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
@@ -281,22 +281,23 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
   }, [model, viewSortBy, effectivePropsOf])
   const customViewGroups = useMemo(() => {
     if (!model || viewGroupBy === 'type') return null
-    const buckets = new Map<string, { readonly label: string; minSort: number; readonly items: ViewElement[] }>()
+    const buckets = new Map<string, { readonly label: string; readonly number: string; minSort: number; readonly items: ViewElement[] }>()
     for (const v of visibleViews) {
       const ep = effectivePropsOf(v)
       let label: string
+      let number = ''
       if (viewGroupBy === 'discipline') {
         label = ep.browserGroup?.trim() || disciplineDisplayLabel(ep.discipline)
       } else if (viewGroupBy === 'level') {
         label = viewLevelLabel(model, v) ?? 'Unassociated (Diagrams / Schedules)'
       } else {
-        const sh = sheetNumberOf.get(v.id)
-        label = sh ? `Sheet ${sh}` : 'Unplaced views'
+        number = sheetNumberOf.get(v.id) ?? ''
+        label = number ? `Sheet ${number}` : 'Unplaced views'
       }
       const sort = ep.sortOrder ?? Number.MAX_SAFE_INTEGER
       let b = buckets.get(label)
       if (!b) {
-        b = { label, minSort: sort, items: [] }
+        b = { label, number, minSort: sort, items: [] }
         buckets.set(label, b)
       }
       b.minSort = Math.min(b.minSort, sort)
@@ -305,6 +306,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
     for (const b of buckets.values()) b.items.sort(sortViews)
     return [...buckets.values()]
       .sort((a, b) => {
+        if (viewGroupBy === 'sheet') return compareSheetNumbers(a, b)
         if (viewGroupBy === 'discipline') {
           const da = DISCIPLINE_ORDER[a.label] ?? 80
           const db = DISCIPLINE_ORDER[b.label] ?? 80
@@ -327,34 +329,26 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
         return { ...b, subgroups: ordered.length > 1 ? ordered : null }
       })
   }, [model, visibleViews, viewGroupBy, sheetNumberOf, sortViews, effectivePropsOf])
-  const sheets = useMemo(
-    () =>
-      [...(index?.sheets ?? [])].sort(
-        (a, b) =>
-          (a.props?.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.props?.sortOrder ?? Number.MAX_SAFE_INTEGER) ||
-          a.number.localeCompare(b.number, undefined, { numeric: true }),
-      ),
-    [index],
-  )
+  // Natural sheet-number order, the same everywhere sheets are listed. A sheet's stored `sortOrder` does not reorder this list.
+  const sheets = useMemo(() => sheetsByNumber(index?.sheets ?? []), [index])
   const sheetGroups = useMemo(() => {
     const labelOf = (s: Sheet): string => sheetGroupLabel(s.props?.group, s.props?.discipline, s.number)
     const hasGrouping = sheets.some(
       (s) => Boolean(s.props?.group?.trim() || s.props?.discipline?.trim() || suggestSheetDiscipline(s.number)),
     )
     if (!hasGrouping) return null
-    const buckets = new Map<string, { readonly label: string; minSort: number; readonly items: Sheet[] }>()
+    const buckets = new Map<string, { readonly label: string; readonly items: Sheet[] }>()
     for (const s of sheets) {
       const label = labelOf(s)
-      const sort = s.props?.sortOrder ?? Number.MAX_SAFE_INTEGER
       let b = buckets.get(label)
       if (!b) {
-        b = { label, minSort: sort, items: [] }
+        b = { label, items: [] }
         buckets.set(label, b)
       }
-      b.minSort = Math.min(b.minSort, sort)
       b.items.push(s)
     }
-    return [...buckets.values()].sort((a, b) => a.minSort - b.minSort || a.label.localeCompare(b.label))
+    // Groups follow their first sheet in number order; the sheets inside are already in it.
+    return [...buckets.values()]
   }, [sheets])
 
   // On large projects, mount just the group headings and the active branch.

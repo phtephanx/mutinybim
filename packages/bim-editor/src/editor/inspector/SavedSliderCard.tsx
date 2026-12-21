@@ -124,7 +124,7 @@ export function SavedSliderCard({ model, part, onPark }: Props) {
           <div className="space-y-2">
             {fresh?.answer ? <SavedSliderProof answer={fresh.answer} name={name} /> :
               <p role="status" className="text-xs">{fresh ? 'Not proven. The geometry check could not complete.' : 'Not checked for this revision.'}</p>}
-            <Button type="button" variant="outline" size="sm" onClick={check}>Check travel</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => void check()}>Check travel</Button>
             <p className="text-xs text-muted-foreground">Read-only check of the named path. Does not change the parked pose.</p>
           </div>
         ) : null}

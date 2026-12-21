@@ -14,6 +14,7 @@ import type {
   EditorViewPrefsPort,
 } from '@permitzip/bim-editor-host'
 import type { FileLibraryProvider, LibraryQuery } from '@permitzip/bim-library'
+import type { CodeCheckView, SignoffEntriesResponse, SigningKeysResponse } from '../contracts/bim/signing/api'
 
 /**
  * The standalone app's server requests: what one computer can answer by
@@ -630,19 +631,20 @@ function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
 /** Local standalone signing ledger: answers cleanly so Responsibilities & Sign-off screens never show host-unavailable errors. */
 function memorySigning(): EditorSigningPort {
   const localMsg = 'Local standalone preview — hardware/PQC passkey enrolment is available when connected to a signing host.'
+  const noCodes = { ok: false, reason: localMsg, locked: false } satisfies CodeCheckView
   return {
-    keys: async () => jsonAnswer({ keys: [], totpEnrolled: false }),
+    keys: async () => jsonAnswer({ keys: [], rpId: 'localhost', totp: { state: 'none', addedAt: null, lastUsedAt: null, lockedUntil: null }, attachWindowMinutes: 0 } satisfies SigningKeysResponse),
     beginPasskey: async () => refusal(localMsg),
     addPasskey: async () => refusal(localMsg),
     renamePasskey: async () => refusal(localMsg),
     removePasskey: async () => refusal(localMsg),
-    entries: async () => jsonAnswer({ entries: [] }),
+    entries: async () => jsonAnswer({ entries: [], attachWindowMinutes: 0, keyLogs: [] } satisfies SignoffEntriesResponse),
     attachSignature: async () => refusal(localMsg),
     attachVerification: async () => refusal(localMsg),
     beginTotp: async () => refusal(localMsg),
-    confirmTotp: async () => jsonAnswer({ ok: false, error: localMsg }),
-    removeTotp: async () => jsonAnswer({ ok: false, error: localMsg }),
-    checkTotp: async () => jsonAnswer({ ok: false, error: localMsg }),
+    confirmTotp: async () => jsonAnswer(noCodes),
+    removeTotp: async () => jsonAnswer(noCodes),
+    checkTotp: async () => jsonAnswer(noCodes),
   }
 }
 

@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  branchModelId, canonicalJson, projectModelForAudience, type PullRules, pullRuleFor, evaluateBranchProtection,
+  branchModelId, canonicalJson, projectModelForAudience, type PullRule, type PullRules, pullRuleFor, hasPullMergeRole, evaluateBranchProtection,
   MODEL_SETTINGS_MERGE_ID, summarizeMergeConflicts, type MergeConflictSummary,
 } from "@permitzip/bim-kernel";
 import { mergeProposalChecksAsync } from "@permitzip/bim-lint";
@@ -70,6 +70,8 @@ interface Receipt {
   readonly reviewedHeads?: { readonly branchHead: number; readonly mainHead: number };
   readonly proposalId: string;
   readonly proposedBy: string;
+  /** For older receipts the proposer was always the person who merged. */
+  readonly mergedBy?: string;
   readonly branchHead: number;
   readonly decisions: readonly MergeApprovalRowForView[];
   readonly allLanded: boolean;
@@ -425,7 +427,7 @@ export class HostedMerges {
       responsibilities: [], approvals: [], rules: {}, leads: [{ ref: owner, label: "Model owner" }],
     });
     const head = await this.sourceHead(preview);
-    const checks = await mergeProposalChecksAsync(projectModelForAudience(head), preview.parts.flatMap(p => p.elementIds));
+    const checks = await mergeProposalChecksAsync(projectModelForAudience(head), preview.parts.flatMap(p => p.elementIds), { comparison: preview });
     // The checker can yield. Never attach checks to a superseded branch head.
     await this.sourceHead(preview);
     return { preview, checks };
@@ -453,6 +455,15 @@ export class HostedMerges {
       if (member && await this.scope(branchId, id, false, scopes)) eligible.push(id);
     }
     return eligible;
+  }
+
+  /** Only the pinned editor confirmation may delegate. Never trust a role
+   * supplied by the client or reuse an earlier check after waiting for a lock. */
+  private async mayLand(r: Review, userId: string, owner: string, targetId: string | null, scopes: Scopes, pinned: boolean) {
+    if (userId === r.proposedBy) return true;
+    const rule = pullRuleFor(this.read().protection, targetId);
+    return pinned && hasPullMergeRole(rule, userId, r.proposedBy, owner) &&
+      await this.stillEditable(r.preview.branchId, r.proposedBy, scopes);
   }
 
   /** Always recompute reviewer eligibility, including after the submit has
@@ -519,14 +530,19 @@ export class HostedMerges {
       if (request.rules.version !== (stored.protection?.version ?? 0)) throw changed();
       // Each save sends every visible rule. Let owners replace a revoked reviewer
       // one destination at a time. At merge, protection() still checks every required reviewer.
-      if (canonicalJson(request.rules.defaults.reviewerIds) !== canonicalJson(allRules.defaults.reviewerIds)) {
-        await validateReviewers(request.rules.defaults.reviewerIds);
-      }
+      const validateRule = async (rule: PullRule, prior?: PullRule) => {
+        if (!prior || !same(rule.reviewerIds, prior.reviewerIds)) await validateReviewers(rule.reviewerIds);
+        if (same(rule.mergeAdminIds ?? [], prior?.mergeAdminIds ?? [])) return;
+        for (const id of rule.mergeAdminIds ?? []) {
+          if (id === owner || !candidates.has(id) || (await this.db.accessTo(id, this.modelId))?.access !== "edit") {
+            throw new MergeRefusal(400, "Choose merge admins from the other model editors.");
+          }
+        }
+      };
+      await validateRule(request.rules.defaults, allRules.defaults);
       for (const [id, rule] of Object.entries(request.rules.branches)) {
         if (!visibleRule(id)) throw unavailable();
-        if (!Object.hasOwn(allRules.branches, id) || canonicalJson(rule.reviewerIds) !== canonicalJson(allRules.branches[id]!.reviewerIds)) {
-          await validateReviewers(rule.reviewerIds);
-        }
+        await validateRule(rule, Object.hasOwn(allRules.branches, id) ? allRules.branches[id] : undefined);
       }
       await ensureCurrent();
       result.rules = { ...request.rules, version: request.rules.version + 1 };
@@ -595,7 +611,9 @@ export class HostedMerges {
         events: detail ? pull.events : [], blockers, canManage, canReview,
         ...(detail && active ? await this.conflictsOf(p, !!fresh, owner) : {}),
         ...(active && !fresh ? { outdated: true } : {}),
-        canMerge: !by.agent && authored && scope.editable && status === "open" && !blockers.length,
+        mergePolicy: { allowOwnerMerge: rule.allowOwnerMerge === true, hasMergeAdmins: !!rule.mergeAdminIds?.length },
+        canMerge: !by.agent && hasPullMergeRole(rule, viewerId, r.proposedBy, owner) &&
+          scope.editable && status === "open" && !blockers.length,
         // The user's capability allows an agent to prepare a comment. Posting
         // it also requires the explicit, action-specific grant in forAgent.
         canComment: active,
@@ -841,10 +859,12 @@ export class HostedMerges {
   /** Use the same source session, lock order, policy checks and durable receipt as the socket.
    * The open editor may be on Main or a sibling. Never derive the landing target from that tab. */
   private async landReview(login: MergeLogin, expected: Reviewed) {
-    const { person } = await this.access(login);
+    const { person, owner } = await this.access(login);
     const review = this.read().reviews.find(r => r.id === expected.proposalId);
-    if (!review || review.proposedBy !== person.id || review.preview.branchId !== expected.branchId ||
-        !await this.stillEditable(review.preview.branchId, person.id)) throw unavailable();
+    if (!review || review.preview.branchId !== expected.branchId) throw unavailable();
+    const scopes = await this.models.mergeScopes(this.modelId);
+    const scope = await this.scope(expected.branchId, person.id, false, scopes);
+    if (!scope?.editable || !await this.mayLand(review, person.id, owner, scope.targetId, scopes, true)) throw unavailable();
     const id = branchModelId(this.modelId, review.preview.branchId);
     await (await this.models.host(this.modelId)).open(id);
     const session = this.sessions.get(id);
@@ -881,7 +901,7 @@ export class HostedMerges {
           const r = msg.type === "merge_apply" ? this.read().reviews.find(row => row.id === msg.proposalId) : undefined;
           // Compare the confirmation with the stored review again under both locks.
           // proposalFor below then verifies the live heads and approval policy.
-          if (expected && (!r || r.proposedBy !== person.id || (r.pull?.id ?? r.id) !== expected.id ||
+          if (expected && (!r || (r.pull?.id ?? r.id) !== expected.id ||
               (r.pull?.version ?? 1) !== expected.version || branch.branchId !== expected.branchId ||
               scope.targetId !== expected.targetId || r.preview.branchHead !== expected.branchHead ||
               r.preview.mainHead !== expected.mainHead)) return refuse(stale().message);
@@ -896,16 +916,24 @@ export class HostedMerges {
               if (!r || r.preview.branchId !== branch.branchId) return null;
               if (r.pull && r.pull.state !== "open") return { error: MERGE_WORDS.proposalClosed };
               if (targetMoved(r, scope)) return { error: stale().message };
-              const policy = await this.protection(r, owner, scope.targetId, await this.models.mergeScopes(this.modelId));
+              const scopes = await this.models.mergeScopes(this.modelId);
+              if (!await this.mayLand(r, person.id, owner, scope.targetId, scopes, !!expected)) return { error: MERGE_WORDS.notProposer };
+              const policy = await this.protection(r, owner, scope.targetId, scopes);
               if (!policy.allowed) return { error: policy.blockers.join(" ") };
-              if (r.pull && r.preview.conflicts.length) return { error: conflictBlocker(r.preview.conflicts) };
+              if ((r.pull || expected) && r.preview.conflicts.length) return { error: conflictBlocker(r.preview.conflicts) };
               if (r.preview.branchHead !== branchHead.revision || r.preview.mainHead !== expectedHead ||
                   r.preview.baseRevision !== branch.baseRevision) return { error: stale().message };
-              return { ...snapshot, proposal: { id: r.id, baseModelId: this.modelId, branchId: branch.branchId,
+              return { ...snapshot, ...(person.id !== r.proposedBy ? { authorizedMergerId: person.id } : {}),
+                proposal: { id: r.id, baseModelId: this.modelId, branchId: branch.branchId,
                 proposedBy: r.proposedBy, status: statusOf(r) } };
             },
           };
           const host = await this.models.host(this.modelId);
+          // Older proposals are presented as pull requests. Keep the same author
+          // and number when a different person lands one from that review.
+          const legacy = expected && r && !r.pull && r.proposedBy !== person.id
+            ? legacyPull(r, { id: r.proposedBy, name: (await this.db.userById(r.proposedBy))?.display_name ?? "Former editor" },
+              this.read().reviews.indexOf(r) + 1) : undefined;
           const landed: LandedPart[] = [];
           let group: Parameters<MainLander["land"]>[0]["parts"];
           const lander = sequencerLander({
@@ -924,11 +952,11 @@ export class HostedMerges {
                   const preview = { ...r.preview, mainHead: expectedHead, parts: r.preview.parts.filter(p => !done.has(p.deltaDigest)) };
                   const receipt: Receipt = {
                     reviewedHeads: { branchHead: r.preview.branchHead, mainHead: r.preview.mainHead },
-                    proposalId: r.id, proposedBy: r.proposedBy, branchHead: r.preview.branchHead,
+                    proposalId: r.id, proposedBy: r.proposedBy, mergedBy: person.id, branchHead: r.preview.branchHead,
                     decisions: r.decisions.filter(d => done.has(d.delta_digest)),
                     landed: [...landed], allLanded: preview.parts.length === 0,
                   };
-                  const pull = this.read().reviews.find(row => row.id === r.id)?.pull;
+                  const pull = this.read().reviews.find(row => row.id === r.id)?.pull ?? legacy;
                   const event = pull ? changedPull(pull, { author: { id: person.id, name: person.display_name } }, preview,
                     receipt.allLanded ? "merged" : "landed", `Landed revision ${change.revision} on ${scope.targetName}.`) : undefined;
                   this.stage(this.updated({ ...r, preview, receipts: [...r.receipts, receipt], ...(event ? { pull: event } : {}) }));
@@ -945,6 +973,7 @@ export class HostedMerges {
                         if (current.owner !== owner || !destination?.editable || !await this.scope(branch.branchId, owner, false, scopes)) return MERGE_WORDS.noEdit;
                         if (destination.targetId !== scope.targetId) return MERGE_WORDS.mainMoved;
                         if (!r) return MERGE_WORDS.wrongProposal;
+                        if (!await this.mayLand(r, person.id, owner, destination.targetId, scopes, !!expected)) return MERGE_WORDS.noEdit;
                         const policy = await this.protection(r, owner, scope.targetId, scopes);
                         if (!policy.allowed) return policy.blockers.join(" ");
                         return (await parent.head()).revision === expectedHead ? null : MERGE_WORDS.mainMoved;

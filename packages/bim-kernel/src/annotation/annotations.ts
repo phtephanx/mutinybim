@@ -3,8 +3,8 @@ import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
-import { paperTextWidth } from "./text-layout";
-export { paperTextWidth } from "./text-layout";
+import { paperTextWidth, readableAngleDeg } from "./text-layout";
+export { paperTextWidth, readableAngleDeg } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
@@ -1516,14 +1516,6 @@ export function tagShape(model: Pick<ModelState, "elements">, spec: TagSpec): Ta
   if (el.kind === "ceiling") return "none";
   const t = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
   return t !== "duct_size" && t !== "duct_size_insulation" && t !== "pipe_size" && t !== "pipe_size_insulation" && t !== "gas_pipe" && t !== "name_number" ? "box" : "none";
-}
-
-/** An angle on paper (degrees, clockwise) turned so words never read upside down or downward: within [-90, 90). */
-export function readableAngleDeg(deg: number): number {
-  let a = ((deg % 360) + 360) % 360;
-  if (a >= 270) a -= 360;
-  if (a >= 90) a -= 180;
-  return Math.round(a * 100) / 100;
 }
 
 /** How far a tag's words turn on paper (degrees, clockwise): 0, or along its element's run when its style says so. */

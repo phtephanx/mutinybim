@@ -16,6 +16,32 @@ function seg(m: Model, ids: readonly string[]): string {
 }
 
 describe("mergeProposalChecks", () => {
+  it("names the source-only snapshot when the target introduces a clash", async () => {
+    const m = new Model();
+    const baseRevision = m.head.revision;
+    const changed = m.duct("return", RETURN, [[30, 0], [30, 30]], 9);
+    const source = m.head;
+    // A supply run added independently on the target only meets this branch after integration.
+    m.duct("supply", SUPPLY, [[10, 10], [50, 10]], 9);
+    const mainHead = baseRevision + 1;
+    const checks = await mergeProposalChecksAsync(source, changed, { comparison: { baseRevision, mainHead } });
+    expect(checks).toMatchObject({ revision: source.revision, complete: true, total: 0, blocking: false,
+      scope: { model: "source", baseRevision, targetRevision: mainHead } });
+    expect(checks.words).toContain("Source branch r" + source.revision + " only");
+    expect(checks.words).toContain("Rebase");
+    expect(mergeProposalChecks(m.head, changed).checks.clash.error).toBe(1);
+  });
+
+  it("never infers integration from equal revision numbers or a reparented branch", () => {
+    const m = new Model();
+    for (const mainHead of [5, 3]) {
+      const checks = mergeProposalChecks(m.head, [], { comparison: { baseRevision: 5, mainHead } });
+      expect(checks.words).toContain("Source branch");
+      expect(checks.words).toContain("target r" + mainHead);
+      expect(checks.words).not.toMatch(/ahead|behind|merged result checked/);
+    }
+  });
+
   it("reports the clash a changed duct makes and leaves out an old clash it didn't touch", () => {
     const m = new Model();
     // An old clash far away, on Main already.

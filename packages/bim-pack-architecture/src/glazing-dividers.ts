@@ -1,3 +1,4 @@
+import { FRAME_FACE_MM } from "./opening-dimensions";
 import { lengthText, type UnitSystem } from "@permitzip/bim-kernel";
 
 /** Centres within the clear glazing, measured up from the bottom and along the wall from its start. */
@@ -6,7 +7,7 @@ export interface GlazingDividers {
   readonly vertical?: readonly number[];
 }
 
-export const FRAME_FACE_MM = 50;
+
 export const STILE_MM = 60;
 export const BOTTOM_RAIL_MM = 120;
 export const DIVIDER_MM = 30;

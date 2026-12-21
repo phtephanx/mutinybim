@@ -3,7 +3,8 @@
 // made up; 37 mm matches no code.
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { commandSchema, executeCommand, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { completeLintEdit } from "./helpers/lint-edit";
 import { OCCUPANT_LOAD_KEY, RULE_IDS, exitRow } from "../src";
 import { TEST_EXIT_TABLE, saveExitTable, withDeduction } from "./fixtures/exit-table";
 import { apply, door, emptyModel, level, openingsSet, refusal, saveSet, setValues, wall, withElement } from "./helpers/model";
@@ -177,7 +178,7 @@ describe("per edit", () => {
         const res = executeCommand(before, commandSchema.parse({ type: "save_catalog_entry", entry: withDeduction(), replaces: TEST_EXIT_TABLE.id }));
         if (!res.ok) throw new Error(res.error.message);
         const after = { ...res.model, revision: (before.revision + 1) as Revision };
-        return lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
+        return completeLintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
       }),
     );
     expect(block.status).toBe("ok");

@@ -24,15 +24,19 @@ export function showcaseIntakeBriefs(): readonly Command[] {
         codeHint: "SECTION",
         opened: "complete",
       },
+      { pin: { ...plan, id: "unsigned-plan" }, name: "Unsigned revision", project: "Synthetic workspace", group: "signed-original", codeHint: "PLAN", opened: "complete" },
+      { pin: { ...plan, id: "round-02" }, name: "Supplement round 02", project: "Synthetic workspace", group: "supplement", opened: "complete" },
+      { pin: { ...plan, id: "round-03", revision: "03" }, name: "Supplement round 03", project: "Synthetic workspace", group: "supplement", opened: "truncated" },
+      { pin: { ...plan, id: "unknown-source" }, name: "Unclassified source", project: "Synthetic workspace", group: "undefined", opened: "not-read" },
     ],
     confirmations: [{ requirementId: "plan", pin: plan, reviewedBy: "Synthetic reviewer" }],
     requirements: [
-      { id: "plan", label: "Approved plan", discipline: "structure", expectedKind: "signed-original", candidateCode: "PLAN" },
-      { id: "section", label: "Section drawing", discipline: "structure", expectedKind: "editable", candidateCode: "SECTION" },
+      { id: "plan", label: "Approved plan", discipline: "structure", expectedKind: "signed-original", candidateCode: "PLAN", owner: "Synthetic designer" },
+      { id: "section", label: "Section drawing", discipline: "structure", expectedKind: "editable", candidateCode: "SECTION", owner: "Synthetic designer" },
       { id: "loads", label: "Supplier reactions", discipline: "structure", expectedKind: "supplement", candidateCode: "LOADS" },
     ],
   };
-  const board = projectIntakeBoard(intake);
+  const board = projectIntakeBoard(intake, "v2");
   const brief = prepareDisciplineBrief({
     intake,
     discipline: "structure",
@@ -79,7 +83,12 @@ export function showcaseIntakeBriefs(): readonly Command[] {
         { runs: [{ text: "PROJECT INTAKE  ·  DISCIPLINE BRIEF REVIEW COPY", bold: true }] },
         { runs: [{ text: "" }] },
         { runs: [{ text: "INTAKE REQUIREMENTS STATUS", bold: true }] },
-        ...board.requirements.map((requirement) => ({ runs: [{ text: `• ${requirement.label}: ${requirement.status}.` }] })),
+        ...board.requirements.map((requirement) => ({ runs: [{ text: `• ${requirement.label}: ${requirement.status} · ${requirement.owner ?? "no owner assigned"}.` }] })),
+        { runs: [{ text: `Claimed signed originals: evidence supplied ${board.counts.documents["signed-with-evidence"]}, absent ${board.counts.documents["signed-without-evidence"]}.` }] },
+        { runs: [{ text: `Supplements ${board.counts.documents.supplement}, unknown ${board.counts.documents.undefined}, missing slots ${board.counts.requirements.missing}, candidates ${board.counts.requirements.candidate}, no owner ${board.counts.requirementsWithoutOwner}.` }] },
+        { runs: [{ text: `Supplement revisions: ${board.counts.supplementRevisions.map(({ revision, count }) => revision + " (" + count + ")").join(", ")}.` }] },
+        { runs: [{ text: "Supplied metadata only. Not a signature verification or authorization." }] },
+        { runs: [{ text: "Intake receipt " + board.sha256 }] },
         { runs: [{ text: "" }] },
         { runs: [{ text: "DISCIPLINE BRIEF SUMMARY", bold: true }] },
         { runs: [{ text: `Brief: ${brief.discipline} · ${brief.readiness}. Scope: ${brief.scope[0]}.` }] },
@@ -91,7 +100,7 @@ export function showcaseIntakeBriefs(): readonly Command[] {
       type: "create_text_note",
       itemId: "note-q005-blocking-input",
       ownerId: sheetId,
-      at: { x: 28, y: 118 },
+      at: { x: 28, y: 144 },
       width: 290,
       textSize: 3.9,
       paragraphs: [

@@ -1,6 +1,6 @@
 import type { ViewCategory } from "../documents";
 import { statedBeamDimensions } from "../elements/read";
-import { rectangularBeamPrism } from "../elements/beam-prism";
+import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { kindRowOf } from "../kinds/rows";
 import type { KindSolidShape } from "../registry/kind-row-faces";
@@ -342,10 +342,11 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
     }
     case "beam": {
       // A beam with its own section (an imported I, L or angle) is that outline swept along its line.
-      const swept = beamSectionMesh(el, floorMm);
+      const own = beamSectionMesh(el, floorMm);
+      if (!own && purpose === "check" && !statedBeamDimensions(model.elements, el)) return null;
+      const swept = own ?? rolledBeamMesh(el, { elements: model.elements, floorMm });
       const sweptSolid = swept && solidOfShape(el.id, { form: "mesh", ...swept, category: "structure", role: BUILDING_ROLE });
       if (sweptSolid) return sweptSolid;
-      if (purpose === "check" && !statedBeamDimensions(model.elements, el)) return null;
       const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
       if (!block) return null;
       const piece = prism(block.outline, block.z0, block.z1, block.tilt0, block.tilt1);

@@ -1,5 +1,5 @@
 import { asCeiling } from "../ceilings/read";
-import { rectangularBeamPrism } from "../elements/beam-prism";
+import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
 import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { BUILDING_ROLE } from "../drawing/solids";
 import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
@@ -969,7 +969,7 @@ function appendElementGeometry(
     }
     case "beam": {
       // A beam with its own section is that outline swept along its line.
-      const own = beamSectionMesh(el, floorMm);
+      const own = beamSectionMesh(el, floorMm) ?? rolledBeamMesh(el, { elements: model.elements, floorMm });
       if (own) {
         appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
         return "handled";

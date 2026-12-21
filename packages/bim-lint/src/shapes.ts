@@ -2,6 +2,7 @@ import {
   activeClassRegistry,
   beamDimensions,
   beamSectionPieces,
+  rolledBeamLoft,
   columnSectionPieces,
   classSolidsOf,
   clipPolygonToConvex,
@@ -858,6 +859,11 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         if (pieces.length > 0) {
           return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
         }
+      }
+      const rolled = rolledBeamLoft(el, { elements, floorMm: floor });
+      if (rolled) {
+        const piece = loftConvex(rolled.r0, rolled.r1);
+        return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(piece.points), pieces: () => [piece] };
       }
       const { widthMm, depthMm: depth } = beamDimensions(elements, el);
       const halfW = widthMm / 2;

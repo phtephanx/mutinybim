@@ -75,3 +75,17 @@ it("checks plumbing fixtures but excludes test data", () => {
   expect(lint(root + "/fixtures/tap.ts", "let x: any;")).toEqual([["@typescript-eslint/no-explicit-any", 2]]);
   expect(lint(root + "/__fixtures__/tap.ts", "let x: any;")).toEqual([]);
 });
+
+it("checks side-effect imports and resolves the viewer's stylesheets by name", () => {
+  const project = ts.getParsedCommandLineOfConfigFile("packages/tsconfig.bim.json", {}, {
+    ...ts.sys, onUnRecoverableConfigFileDiagnostic: (diagnostic) => { throw Error(String(diagnostic.messageText)); },
+  });
+  if (!project) throw Error("Missing packages project");
+  expect(project.options.noUncheckedSideEffectImports).toBe(true);
+  expect(project.options.allowArbitraryExtensions).toBe(true);
+  const viewer = "packages/bim-viewer/src/schedules-demo.ts";
+  const resolve = (name: string) => ts.resolveModuleName(name, viewer, project.options, ts.sys).resolvedModule;
+  expect(resolve("@permitzip/bim-grid/grid.css")).toBeDefined();
+  expect(resolve("@permitzip/bim-schedules-ui/schedules.css")).toBeDefined();
+  expect(resolve("@permitzip/bim-grid/gird.css")).toBeUndefined();
+});

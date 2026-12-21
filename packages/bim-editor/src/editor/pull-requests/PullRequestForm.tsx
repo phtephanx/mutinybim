@@ -12,7 +12,7 @@ import { MODEL_SETTINGS_DISCIPLINE } from '@permitzip/bim-kernel'
 import { useProposalComparison } from '../merge/useProposalComparison'
 import { MergeItems } from '../merge/MergeItems'
 import type { DeskProps } from './PullRequestDesk'
-import type { Pull, Save } from './presentation'
+import { personChoices, type Pull, type Save } from './presentation'
 
 export function PullRequestForm({ desk, result, pull, save, busy, cancel, preselected }: {
   desk: DeskProps
@@ -63,7 +63,7 @@ export function PullRequestForm({ desk, result, pull, save, busy, cancel, presel
     return () => { live = false }
   }, [matched, source, attempt, pull, requestMergePreview])
 
-  const candidates = result.candidates.filter(c => c.id !== (pull?.author.id ?? result.viewerId))
+  const candidates = personChoices(result.candidates.filter(c => c.id !== (pull?.author.id ?? result.viewerId)))
   const canSubmit = !busy && !!title.trim() && (pull || (desk.canEdit && ready))
   return <form className="flex flex-col gap-5" onSubmit={e => {
     e.preventDefault()
@@ -132,7 +132,7 @@ export function PullRequestForm({ desk, result, pull, save, busy, cancel, presel
           {candidates.map(c => <Label key={c.id} className="flex items-center gap-2">
             <Checkbox aria-label={c.name} data-testid={'pr-reviewer-' + c.id} checked={reviewers.includes(c.id)}
               onCheckedChange={v => setReviewers(ids => v ? [...ids, c.id] : ids.filter(id => id !== c.id))} />
-            <bdi>{c.name}</bdi>
+            <bdi className="min-w-0 break-words">{c.name}</bdi>
           </Label>)}
         </div>
         <p className="mt-2 text-xs text-muted-foreground">Branch rules may require additional approvals.</p>

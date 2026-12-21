@@ -88,6 +88,8 @@ export interface RuleContext {
 }
 
 export interface AvailabilityContext {
+  /** A before/after comparison with explicit pair subjects, rather than a catalog or full scan. */
+  readonly scopedEdit?: boolean;
   readonly model: ModelState;
   /** Linked inputs in scope for this run. Empty when include_linked is false. */
   readonly linked: readonly LinkedModelIndex[];

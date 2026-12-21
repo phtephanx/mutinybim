@@ -825,7 +825,7 @@ export function sessionBranchActions(store?: ActiveBranchStore, proposals: Merge
             (preview && (preview.branchId !== current.branchId || preview.branchHead !== revision))) {
           return { status: "refused", message: "The branch changed while preparing the proposal. Preview it again." };
         }
-        const checks = await mergeProposalChecksAsync(head, changed);
+        const checks = await mergeProposalChecksAsync(head, changed, preview ? { comparison: preview } : {});
         // A branch can advance while the checker yields between sheet batches.
         const after = session.branch();
         if (!after || after.modelId !== current.modelId || !branchAcceptsEdits(after.state) || session.revision() !== revision) {

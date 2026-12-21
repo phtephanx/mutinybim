@@ -1,4 +1,4 @@
-import { elementsOfKind, type ElementId, type ModelState } from '@permitzip/bim-kernel'
+import { compareSheetNumbers, elementsOfKind, type ElementId, type ModelState, type Sheet } from '@permitzip/bim-kernel'
 import { questionAt, type Question, type QuestionCommand, type QuestionDocumentRef } from '../../contracts/bim/questions/kernel'
 
 /**
@@ -25,14 +25,17 @@ export interface DrawingChoice {
 
 /** Sheets by number, then views by name; removed ones are left out. */
 export function drawingChoices(model: Pick<ModelState, 'elements'>): DrawingChoice[] {
-  const sheets: DrawingChoice[] = []
+  const sheets: Sheet[] = []
   const views: DrawingChoice[] = []
   for (const el of elementsOfKind(model.elements, 'sheet', 'view')) {
-    if (el.kind === 'sheet' && !el.deleted) sheets.push({ id: el.id, kind: 'sheet', label: [el.number, el.title].filter((w) => w && w.trim()).join(' ') || el.id })
+    if (el.kind === 'sheet' && !el.deleted) sheets.push(el)
     else if (el.kind === 'view' && !el.deleted && el.viewType !== 'schedule') views.push({ id: el.id, kind: 'view', label: el.name.trim() || el.id })
   }
   const byLabel = (a: DrawingChoice, b: DrawingChoice) => a.label.localeCompare(b.label, undefined, { numeric: true })
-  return [...sheets.sort(byLabel), ...views.sort(byLabel)]
+  const sheetChoices = sheets.sort(compareSheetNumbers).map((sheet): DrawingChoice => ({
+    id: sheet.id, kind: 'sheet', label: [sheet.number, sheet.title].filter((w) => w && w.trim()).join(' ') || sheet.id,
+  }))
+  return [...sheetChoices, ...views.sort(byLabel)]
 }
 
 /** The drawings a reference of this kind may name: a sheet names a sheet, a view a view, a detail either. */

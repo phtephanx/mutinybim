@@ -173,12 +173,29 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     expect(timber.map((e) => e.id).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
     const example = originals.filter((beam) => beam.id.startsWith("s509-"));
     expect(example.map((beam) => beam.id).sort()).toEqual(["s509-g1", "s509-g2", "s509-g3", "s509-g4"]);
-    expect(originals.length - example.length).toBe(84);
+    // S-522's two joists are now 20 ft long and meet a 24 ft girder. A count
+    // alone cannot detect an old endpoint or a section changed on import.
+    const stretched = originals.filter((beam) => beam.id.startsWith("s522-"));
+    expect(stretched.map((beam) => beam.id).sort()).toEqual(["s522-girder", "s522-joist-long", "s522-joist-short"]);
+    expect(originals.length - example.length - stretched.length).toBe(84);
     const { back, after, of } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 78, linked: [] });
     expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
     for (const before of originals) {
       const got = of(before.id);
+      if (stretched.includes(before)) {
+        const want = line3d(showcase, before);
+        const actual = line3d(after, got);
+        const girder = before.id === "s522-girder";
+        expect([got.widthMm, got.depthMm]).toEqual(girder ? [305, 610] : [152, 305]);
+        expect(Math.hypot(got.end.x - got.start.x, got.end.y - got.start.y)).toBeCloseTo((girder ? 24 : 20) * 304.8, 1);
+        expect(actual.vertical).toBe(want.vertical);
+        for (const end of ["start", "end"] as const) {
+          expect(actual[end].x).toBeCloseTo(want[end].x, 1);
+          expect(actual[end].y).toBeCloseTo(want[end].y, 1);
+          expect(actual[end].z).toBeCloseTo(want[end].z, 1);
+        }
+      }
       if (bay.includes(before)) {
         expect(got.widthMm).toBe(before.widthMm);
         expect(got.depthMm).toBe(before.depthMm);

@@ -57,7 +57,7 @@ import { parseReviewPublicationRequest, parseReviewPublicationResponse } from ".
 import { parseReviewAlternativeRequest, parseReviewAlternativeResponse, parseReviewProposal } from "./model-reviews";
 import { comparisonContextAvailable } from "./review-comparison";
 import { parseReviewList, parseReviewListRequest, parseModelReviews, parseReviewDetail, parseReviewDetailRequest, parseReviewContext, parseReviewSelection, ReviewAccessDenied, ReviewContextChanged, type ModelReview, type ModelReviewProvider, type ReviewContext } from "./model-reviews";
-import { createSiteContextHandler } from "./site-context-handler";
+import { createSiteContextHandler } from "@permitzip/bim-site-context";
 import type { StoredObject } from "@permitzip/bim-object-store";
 import type { ObjectStoreError } from "@permitzip/bim-object-store/errors";
 import type { Result } from "@permitzip/bim-object-store/result";

@@ -813,6 +813,7 @@ export interface SheetProps {
    * built-in `titleBlock`, drawn exactly as before.
    */
   readonly titleBlockRow?: TitleBlockRow;
+  readonly showAlignmentGuides?: boolean;
   readonly fields?: Readonly<Record<string, string>>;
   /** The revision table, oldest first. Prints in the title block above the sheet number. */
   readonly revisions?: readonly SheetRevision[];
@@ -820,7 +821,7 @@ export interface SheetProps {
   readonly discipline?: string;
   /** Optional custom folder/group label for browser grouping (e.g. `"General"`, `"Life Safety"`). */
   readonly group?: string;
-  /** Optional explicit sort order within its group or sheet list (lower sorts first; falls back to sheet number). */
+  /** Optional explicit order for reports and scripts. The browser and printed set always use sheet numbers. */
   readonly sortOrder?: number;
 }
 
