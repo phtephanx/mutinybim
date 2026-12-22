@@ -1558,6 +1558,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["timber", "wood frame", "timber frame", "post and beam", "post on beam", "post standing on a beam", "column on beam", "transfer beam", "what a post stands on", "no footing below", "unsupported column", "upper floor post", "two-storey", "construction stages", "4D", "schedule.addStage", "load path", "struct.column_on_beam", "struct.footing_unsupported", "struct.bearing_length", "structure", "S-508"],
   },
   {
+    name: "steel-connectivity-check",
+    title: "Steel analytical connectivity",
+    builds: "Builds a conceptual steel bay (material steel, no catalogue section) whose beams stop short of their supports for their connections, with a filler beam 9 in. short of its girder and a cantilever said to be free. The structure check reports only struct.steel_connectivity on the short end, never a precast bearing length; the script runs the filler to the girder and checks again.",
+    topics: ["structural", "steel", "steel connectivity", "analytical centerline", "analytical model", "beam to column", "beam to girder", "shear tab", "setback", "connection", "unsupported beam end", "cantilever", "seated connection", "bearing length", "building separation", "struct.steel_connectivity", "struct.bearing_length", "struct.beam_end_unsupported"],
+  },
+  {
     name: "beam-pocket-check",
     title: "Girder through a beam pocket in a CMU wall",
     builds: "Builds an IT42/24 girder on two columns crossing an 8 in. CMU wall at mid-length and checks structure against structure: with no pocket the girder through the wall is a struct.member_clash; a 30 in. pocket (building.wallOpening) still clashes and says it is too small for the 36 in. ledge; a 36 in. full-height pocket with a PC24X36 column standing in it under the girder clears both, so the check reports nothing.",

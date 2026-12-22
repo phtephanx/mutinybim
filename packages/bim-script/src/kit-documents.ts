@@ -359,6 +359,8 @@ export interface ScheduleSpec {
   readonly title?: string;
   /** False: combine matching rows into grouped rows with a count column (default true). */
   readonly itemize?: boolean;
+  /** False omits the automatic Count on combined rows. Explicit count fields are always kept. */
+  readonly showAutoCount?: boolean;
   /** Optional shared sheet table graphics overrides (border, dividers, headerFill, zebraStripe, titleAlign, textSizeMm, maxWidthMm, cellPaddingMm). */
   readonly graphics?: SheetTableGraphics;
   /** Optional footer notes printed below the schedule table / grand totals. */
@@ -399,6 +401,8 @@ export interface ClassScheduleSpec {
    * rule); any other column shows the members' shared value, or `<varies>` when they differ.
    */
   readonly itemize?: boolean;
+  /** False omits the automatic Count on combined rows. Explicit count fields are always kept. */
+  readonly showAutoCount?: boolean;
   /** Include subclasses of each class (default yes). */
   readonly includeSubclasses?: boolean;
   /** Optional shared sheet table graphics overrides (border, dividers, headerFill, zebraStripe, titleAlign, textSizeMm, maxWidthMm, cellPaddingMm). */
@@ -2302,6 +2306,7 @@ function classDefinition(spec: ClassScheduleSpec, title: string): ScheduleDefini
     groups: [...(spec.groups ?? [])],
     grandTotals: spec.totals ?? false,
     itemize: spec.itemize ?? true,
+    ...(spec.showAutoCount === false ? { showAutoCount: false } : {}),
     presentation: { kind: "list" as const },
     display: { textSizeMm: 2.38, emptyText: "NONE", ...(spec.graphics ? { graphics: spec.graphics } : {}) },
     ...(spec.footerNotes && spec.footerNotes.length > 0 ? { footerNotes: [...spec.footerNotes] } : {}),
@@ -4058,6 +4063,7 @@ export const documents = {
             });
             return {
               ...v1,
+              ...(spec.showAutoCount === false ? { showAutoCount: false } : {}),
               ...(spec.graphics ? { display: { ...v1.display, graphics: spec.graphics } } : {}),
               ...(spec.footerNotes && spec.footerNotes.length > 0 ? { footerNotes: [...spec.footerNotes] } : {}),
             };

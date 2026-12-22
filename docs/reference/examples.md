@@ -6096,6 +6096,8 @@ export default defineScript({
       // One row per stack, however many pieces it is drawn in.
       groups: [{ path: "stack.number", header: false, footer: false }],
       itemize: false,
+      // Count would list pipe pieces, not stacks. Keep each stack's total instead.
+      showAutoCount: false,
       totals: true,
     };
     const picked = documents.schedule(ctx, {
@@ -20622,11 +20624,11 @@ export default defineScript({
     ctx.report("Before: structure against structure", structure());
 
     // Compare a trial steel tube on C-6 with the tee above. The 1 in. overlap
-    // remains an error for connection review. Filter by subject, independent
+    // still needs a connection review. Filter by subject, independent
     // of the message wording or units. Keep the trial out of the final bay.
     const trial = building.beam(ctx, { level: l2, from: at(50, 16 / 12), to: at(50, 12),
       width: inch(5), depth: inch(8), baseOffset: inch(8), material: "steel", label: "HSS8x5", mark: "HSS-1" });
-    ctx.report("Steel connection review", checks.clashes(ctx, { ids: [trial], onlyRules: ["struct.bearing_length"] })
+    ctx.report("Steel connection review", checks.clashes(ctx, { ids: [trial], onlyRules: ["struct.bearing_length", "struct.steel_connectivity"] })
       .filter((f) => f.subject?.startsWith("steel_connection:"))
       .map((f) => [f.subject, f.message, f.fix?.hint]));
     ctx.edit({ type: "delete_elements", ids: [trial], policy: "disconnect" });
@@ -20740,6 +20742,76 @@ export default defineScript({
     const seats = checks.clashes(ctx, { onlyRules: ["struct.bearing_length"] }).filter((f) => f.elementIds.some((id) => frame.has(id)));
     ctx.report("Beam seats, by a precast concrete rule (not timber)", { findings: seats.length, messages: seats.map((f) => f.message) });
     ctx.label("Build a staged timber frame and list what its upper posts stand on");
+  },
+});
+```
+
+## Steel analytical connectivity
+
+Builds a conceptual steel bay (material steel, no catalogue section) whose beams stop short of their supports for their connections, with a filler beam 9 in. short of its girder and a cantilever said to be free. The structure check reports only struct.steel_connectivity on the short end, never a precast bearing length; the script runs the filler to the girder and checks again.
+
+Run it: `npm run example -- steel-connectivity-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/steel-connectivity-check.ts`](../../packages/bim-script/examples/steel-connectivity-check.ts).
+
+```ts
+/**
+ * Conceptual steel on its analytical centerlines. A small bay: four steel
+ * columns, two girders between their faces and a filler beam between the
+ * girders, each stopping short for its connection. Nothing states a catalogue
+ * section: `material.id: "steel"` is enough.
+ *
+ * The filler beam first stops 9 in. short of one girder. The structure check
+ * reports it under `struct.steel_connectivity`, not as a short precast seat.
+ * The script runs it to the girder and checks again.
+ *
+ * Statements a model can make when geometry isn't enough, as beam values:
+ * - `struct.end_condition_start` / `_end`: "seated" (measure the seat with
+ *   `struct.bearing_length`) or "free" (a cantilever or open end);
+ * - `struct.start_support` / `struct.end_support`: the id of the support, when two are
+ *   plausible. The configured tolerance still applies to named supports.
+ * - `struct.separation_group`: members of different names never connect.
+ *
+ * A connected end says nothing about moment restraint, capacity or the
+ * connection's design.
+ *
+ * Run locally with `npm run example -- steel-connectivity-check`.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type"] },
+  parameters: {},
+  notes: { publicNote: "Check a conceptual steel bay's connectivity, then run the short filler beam to its girder." },
+  run(ctx) {
+    // Far from anything else, so it also runs on a model that already has a building (the Showcase).
+    const X = 700, Y = 0;
+    const at = (x: number, y: number) => ({ x: ft(X + x), y: ft(Y + y) });
+    const l1 = building.level(ctx, { name: "ST Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "ST Level 2", elevation: ft(12) });
+
+    const column = (mark: string, x: number, y: number) =>
+      building.column(ctx, { level: l1, topLevel: l2, at: at(x, y), width: inch(10), depth: inch(10), columnMaterial: "steel", mark });
+    const steel = (mark: string, from: readonly [number, number], to: readonly [number, number], values: Record<string, string> = {}) =>
+      building.beam(ctx, { level: l2, from: at(from[0], from[1]), to: at(to[0], to[1]), width: inch(6), depth: inch(16), values: { "material.id": "steel", ...values }, mark });
+
+    const members = [
+      column("SC-1", 0, 0), column("SC-2", 20, 0), column("SC-3", 0, 12), column("SC-4", 20, 12),
+      steel("SG-1", [0.5, 0], [19.5, 0]),
+      steel("SG-2", [0.5, 12], [19.5, 12]),
+      // A cantilever past SC-4, said to be free at its tip.
+      steel("SB-2", [20.5, 12], [24, 12], { "struct.end_condition_end": "free" }),
+    ];
+    let filler = steel("SB-1", [7, 4 / 12], [7, 11]);
+
+    const structure = () => checks.clashReport(ctx, { ids: [...members, filler], types: ["structure"], detail: "full" });
+    ctx.report("Before: structure against structure", structure());
+
+    ctx.edit({ type: "delete_elements", ids: [filler], policy: "disconnect" });
+    filler = steel("SB-1A", [7, 4 / 12], [7, 12 - 4 / 12]);
+    ctx.report("After: structure against structure", structure());
+    ctx.label("Check steel connectivity");
   },
 });
 ```

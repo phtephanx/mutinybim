@@ -42,6 +42,7 @@ import { compileScheduleFilter, filterValueProblem, type CellPredicate } from ".
 import { planFieldEdit, type CellEditPlan, type ScheduleCellEdit, type TypeEditDraft } from "./edit";
 import { V1_SCHEDULE_PROFILE_ID } from "./v1";
 import { FieldReaders, resolveStep, type Elements, type FieldType, type PathReader } from "./fields";
+import { cellAt, rebuildColumn, toColumnValues } from "./column-values";
 import { isStaticScheduleDefinition, openStaticSchedule, validateStaticScheduleDefinition } from "./static-rows";
 import { ScheduleDefinitionError, type CellValue, type ColumnId, type ColumnValues, type RowGroup, type RowHighlight, type RowKey, type RowPatch, type RowSet, type RowSetColumn, type RowUpsert, type ScheduleChange, type ScheduleProblem } from "./types";
 
@@ -87,7 +88,7 @@ const NETWORK_KINDS: ReadonlySet<ElementKind> = new Set<ElementKind>(["run_segme
 
 const COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
-type StorageType = "quantity" | "text" | "boolean";
+type StorageType = ColumnValues["type"];
 
 interface Highlighter {
   readonly formula: CompiledFormula;
@@ -113,6 +114,7 @@ interface ColumnPlan {
   readonly sharedBy?: (el: BimElement, elements: Elements) => string | null;
 }
 
+const EMPTY_CHILDREN: ReadonlyMap<ColumnId, RowSet> = new Map();
 const EMPTY_VARYING: ReadonlySet<ColumnId> = new Set();
 
 interface Row {
@@ -124,7 +126,7 @@ interface Row {
   readonly cells: CellValue[];
   readonly varying: ReadonlySet<ColumnId>;
   readonly reads: readonly string[];
-  readonly children: Map<ColumnId, RowSet>;
+  readonly children: ReadonlyMap<ColumnId, RowSet>;
   readonly highlights: Map<ColumnId, RowHighlight>;
   readonly sortKeys: readonly (number | string | null)[];
   readonly groupKeys: readonly string[];
@@ -584,26 +586,6 @@ function formulaCell(v: FormulaValue): CellValue {
   return v.value;
 }
 
-function toColumnValues(storage: StorageType, kind: Kind | undefined, cells: readonly CellValue[]): ColumnValues {
-  if (storage === "quantity") {
-    const values = new Float64Array(cells.length);
-    for (let i = 0; i < cells.length; i++) {
-      const c = cells[i];
-      values[i] = typeof c === "number" ? c : Number.NaN;
-    }
-    return { type: "quantity", kind: kind ?? "dimensionless", values };
-  }
-  if (storage === "boolean") {
-    const values = new Int8Array(cells.length);
-    for (let i = 0; i < cells.length; i++) {
-      const c = cells[i];
-      values[i] = c === true ? 1 : c === false ? 0 : -1;
-    }
-    return { type: "boolean", values };
-  }
-  return { type: "text", values: cells.map((c) => (c === null || c === undefined ? null : String(c))) };
-}
-
 function compareKeys(a: readonly (number | string | null)[], b: readonly (number | string | null)[], desc: readonly boolean[]): number {
   for (let i = 0; i < a.length; i++) {
     const x = a[i] ?? null;
@@ -704,6 +686,7 @@ class Session implements ScheduleSession {
 
   private readonly rowsByKey = new Map<RowKey, Row>();
   private order: Row[] = [];
+  // apply() already revisits each changed ID. Only index reads of other elements.
   private readonly readersOf = new Map<string, Set<RowKey>>();
   private out: readonly OutRow[] = [];
   private outByKey: ReadonlyMap<RowKey, OutRow> = new Map();
@@ -766,7 +749,7 @@ class Session implements ScheduleSession {
       if (p) plans.push(p);
     }
     let countColumn = plans.findIndex((p) => p.path === "count");
-    if (!definition.itemize && countColumn < 0) {
+    if (!definition.itemize && definition.showAutoCount !== false && countColumn < 0) {
       const usedIds = new Set(plans.map((p) => p.def.id));
       let countId = "count";
       if (usedIds.has(countId)) {
@@ -972,13 +955,14 @@ class Session implements ScheduleSession {
     const at = { el, classId };
     if (!this.passes(at, reads)) return null;
     const cells: CellValue[] = new Array<CellValue>(this.plans.length).fill(null);
-    const children = new Map<ColumnId, RowSet>();
+    let children: Map<ColumnId, RowSet> | undefined;
     for (let i = 0; i < this.plans.length; i++) {
       const plan = this.plans[i];
       if (!plan) continue;
       if (plan.path) {
         cells[i] = this.readCell(at, plan.path, reads, plan.def.kind === "parameter");
       } else if (plan.expand) {
+        children ??= new Map();
         children.set(plan.def.id, this.childRows(el, classId, plan, reads));
       }
     }
@@ -992,7 +976,7 @@ class Session implements ScheduleSession {
       return cellText(v, r.type.kind, this.profile);
     });
     const slot = elementOrder(this.elements).get(el.id) ?? Number.MAX_SAFE_INTEGER;
-    return { key: el.id, el, elementId: el.id, elementIds: [el.id], classId, cells, varying: EMPTY_VARYING, reads: [...new Set(reads)], children, highlights: new Map(), sortKeys, groupKeys, slot };
+    return { key: el.id, el, elementId: el.id, elementIds: [el.id], classId, cells, varying: EMPTY_VARYING, reads: [...new Set(reads)], children: children ?? EMPTY_CHILDREN, highlights: new Map(), sortKeys, groupKeys, slot };
   }
 
   private childRows(el: BimElement, classId: string | null, plan: ColumnPlan, reads: string[]): RowSet {
@@ -1010,6 +994,34 @@ class Session implements ScheduleSession {
       values.set(col.id, toColumnValues(col.valueType === "quantity" ? "quantity" : col.valueType === "boolean" ? "boolean" : "text", col.quantityKind, cells));
     });
     return { viewId: this.viewId, revision: this.revision, columns: expand.columns, rowCount: targets.length, rowKeys: targets.map((t) => t.id), elementIds: targets.map((t) => t.id), values, children: new Map() };
+  }
+
+  /**
+   * Sub-lists are sets of related elements. Merge each relationship separately,
+   * in displayed parent order and then child order. Use the existing child cells
+   * so each parent's dependency tracking and field resolution remain intact.
+   */
+  private combinedChildren(first: Row, rows: readonly Row[]): ReadonlyMap<ColumnId, RowSet> {
+    if (rows.length === 1 || !first.children.size) return first.children;
+    const children = new Map<ColumnId, RowSet>();
+    for (const [columnId, template] of first.children) {
+      const targets = new Map<string, { set: RowSet; index: number }>();
+      for (const row of rows) {
+        const set = row.children.get(columnId);
+        if (!set) continue;
+        set.elementIds.forEach((id, index) => {
+          if (!targets.has(id)) targets.set(id, { set, index });
+        });
+      }
+      const ids = [...targets.keys()];
+      const sources = [...targets.values()];
+      const values = new Map<ColumnId, ColumnValues>();
+      for (const [id, column] of template.values) {
+        values.set(id, rebuildColumn(column, sources.map(({ set, index }) => cellAt(set.values.get(id), index))));
+      }
+      children.set(columnId, { ...template, revision: this.revision, rowCount: ids.length, elementIds: ids, rowKeys: ids, values });
+    }
+    return children;
   }
 
   /** Formula columns and highlights for these rows: columnar on a full build, per row on a patch. */
@@ -1052,6 +1064,7 @@ class Session implements ScheduleSession {
   private index(row: Row): void {
     this.rowsByKey.set(row.key, row);
     for (const id of row.reads) {
+      if (id === row.key) continue;
       let set = this.readersOf.get(id);
       if (!set) this.readersOf.set(id, (set = new Set()));
       set.add(row.key);
@@ -1061,6 +1074,7 @@ class Session implements ScheduleSession {
   private unindex(row: Row): void {
     this.rowsByKey.delete(row.key);
     for (const id of row.reads) {
+      if (id === row.key) continue;
       const set = this.readersOf.get(id);
       if (!set) continue;
       set.delete(row.key);
@@ -1146,7 +1160,7 @@ class Session implements ScheduleSession {
           elementIds: g.ids,
           cells,
           varying: varying.size > 0 ? varying : EMPTY_VARYING,
-          children: g.first.children,
+          children: this.combinedChildren(g.first, g.rows),
           highlights,
           groupKeys: g.first.groupKeys,
         };
@@ -1171,7 +1185,7 @@ class Session implements ScheduleSession {
           });
         }
         if (this.countColumn >= 0) cells[this.countColumn] = g.ids.length;
-        return { key: `combined:${g.ids[0]}`, elementId: g.first.el.id, elementIds: g.ids, cells, varying: EMPTY_VARYING, children: g.first.children, highlights: g.first.highlights, groupKeys: g.first.groupKeys };
+        return { key: `combined:${g.ids[0]}`, elementId: g.first.el.id, elementIds: g.ids, cells, varying: EMPTY_VARYING, children: this.combinedChildren(g.first, g.rows), highlights: g.first.highlights, groupKeys: g.first.groupKeys };
       });
       this.outByKey = new Map(this.out.map((r) => [r.key, r]));
     }

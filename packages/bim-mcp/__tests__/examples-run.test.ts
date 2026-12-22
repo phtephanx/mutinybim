@@ -2174,6 +2174,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(others).toContain("2");
     expect(others.filter((n) => n === "1" || n === "3" || !n)).toEqual([]);
     const saved = r.model.elements["sched-picked-stacks"];
+    expect(saved?.kind === "view" && saved.props?.scheduleV2?.showAutoCount).toBe(false);
     expect(saved?.kind === "view" ? saved.props?.scheduleV2?.filters : null).toEqual([{ path: "stack.number", op: "in", value: ["1", "3"] }]);
   }, 120_000);
 

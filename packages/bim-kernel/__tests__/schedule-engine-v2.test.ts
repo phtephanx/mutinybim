@@ -168,6 +168,47 @@ describe("schedule engine v2", () => {
     expect(rows.totals?.get("mbh")).toEqual({ kind: "flow_gas_energy", value: toSI(299, "MBH") });
   });
 
+  it.each([false, true])("keeps each distinct served fixture in combined rows (grouped=%s), on paper and after edits", grouped => {
+    const def: ScheduleDefinitionV2 = {
+      ...HEATERS_AND_PUMPS,
+      source: { kind: "classes", classes: ["mep.water_heater"], includeSubclasses: true },
+      columns: [
+        { id: "zone", kind: "field", path: "zone" },
+        { id: "serves", kind: "expand", relationship: "serves", columns: ["mark", "load.wsfu"], paper: "nested" },
+      ],
+      groups: grouped ? [{ path: "zone", header: false, footer: false, totals: false }] : [],
+      itemize: false, showAutoCount: false, grandTotals: false,
+    };
+    const elements = commit(sample(), [
+      part("wh-1", "t-wh", "WH-1", { zone: "West", serves_ids: "f-1,f-2" }),
+      part("wh-2", "t-wh", "WH-2", { zone: "West", serves_ids: "f-2,f-3" }),
+      part("f-3", "t-fix", "S-1", { wsfu: 2.5 }),
+    ], []);
+    const session = openSchedule({ elements, connections: [] }, def, ctx(1, registry));
+    const rows = session.rows();
+    expect(rows.rowElementIds).toEqual([["wh-1", "wh-2"]]);
+    const sublist = (set: RowSet) => {
+      const sub = set.children.get("serves")?.get(set.rowKeys[0] ?? "");
+      if (!sub) throw new Error("missing combined fixture list");
+      return sub;
+    };
+    expect(sublist(rows).elementIds).toEqual(["f-1", "f-2", "f-3"]);
+    expect(cells(sublist(rows), "mark")).toEqual(["L-1", "S-1", "S-1"]);
+    expect(cells(sublist(rows), "load.wsfu")).toEqual([1, 1.5, 2.5]);
+    expect(evaluateScheduleV2(rows, def).elementIds).toEqual([["wh-1", "wh-2"], ["f-1"], ["f-2"], ["f-3"]]);
+    const summary: ScheduleDefinitionV2 = {
+      ...def, showAutoCount: true,
+      columns: def.columns.map(c => c.kind === "expand" ? { ...c, paper: "summary" } : c),
+    };
+    const counted = buildRowSet({ elements, connections: [] }, summary, ctx(1, registry));
+    expect(evaluateScheduleV2(counted, summary).rows).toEqual([["West", "3", "2 ea"]]);
+
+    const next = commit(elements, [part("f-3", "t-fix", "WC-2", { wsfu: 3 })], []);
+    const updated = applyRowPatch(rows, session.apply({ model: { elements: next, connections: [] }, revision: 2, changedIds: ["f-3"] }));
+    expect(cells(sublist(updated), "mark")).toEqual(["L-1", "S-1", "WC-2"]);
+    expect(cells(sublist(updated), "load.wsfu")).toEqual([1, 1.5, 3]);
+  });
+
   it("a Serves sub-list yields the served fixtures as child rows, and its aggregate sums them", () => {
     const rows = buildRowSet({ elements: sample(), connections: [] }, HEATERS_AND_PUMPS, ctx(1, registry));
     const wh1 = rows.children.get("serves")?.get("wh-1");

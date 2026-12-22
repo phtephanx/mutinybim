@@ -22,6 +22,7 @@ export type ScheduleColumnStep =
   | { readonly op: "rename_column"; readonly columnId: string; readonly heading: string | null }
   | { readonly op: "filter"; readonly filters: readonly ScheduleFilter[] }
   | { readonly op: "sort"; readonly sort: readonly ScheduleSort[] }
+  | { readonly op: "auto_count"; readonly show: boolean }
   | { readonly op: "group"; readonly groups: readonly ScheduleGroup[] }
   /** A column's total; without `columnId`, the grand totals row. */
   | { readonly op: "totals"; readonly columnId?: string; readonly show: boolean }
@@ -167,6 +168,12 @@ function applyStep(def: ScheduleDefinitionV2, step: ScheduleStep): ScheduleDefin
       return { ...def, filters: step.filters };
     case "sort":
       return { ...def, sort: step.sort };
+    case "auto_count": {
+      if (def.itemize) return "Combine identical rows before changing the automatic Count column.";
+      if (!step.show) return { ...def, showAutoCount: false };
+      const { showAutoCount: _auto, ...rest } = def;
+      return rest;
+    }
     case "group":
       return { ...def, groups: step.groups };
     case "totals": {
@@ -305,8 +312,8 @@ function sameExcept(a: ScheduleColumnDef, b: ScheduleColumnDef, keys: readonly (
  * sends these, so it and the column menu make the same edit.
  */
 export function scheduleStepsBetween(before: ScheduleDefinitionV2, after: ScheduleDefinitionV2): readonly ScheduleColumnStep[] | null {
-  const { columns: bc, filters: bf, sort: bs, groups: bg, grandTotals: bt, ...bRest } = before;
-  const { columns: ac, filters: af, sort: as, groups: ag, grandTotals: at, ...aRest } = after;
+  const { columns: bc, filters: bf, sort: bs, groups: bg, grandTotals: bt, showAutoCount: bcShow, ...bRest } = before;
+  const { columns: ac, filters: af, sort: as, groups: ag, grandTotals: at, showAutoCount: acShow, ...aRest } = after;
   if (!same(bRest, aRest)) return null;
   const steps: ScheduleColumnStep[] = [];
   const afterIds = new Set(ac.map((c) => c.id));
@@ -350,6 +357,7 @@ export function scheduleStepsBetween(before: ScheduleDefinitionV2, after: Schedu
   if (!same(bf, af)) steps.push({ op: "filter", filters: af });
   if (!same(bs, as)) steps.push({ op: "sort", sort: as });
   if (!same(bg, ag)) steps.push({ op: "group", groups: ag });
+  if ((bcShow ?? true) !== (acShow ?? true)) steps.push({ op: "auto_count", show: acShow ?? true });
   if (bt !== at) steps.push({ op: "totals", show: at });
   return steps;
 }

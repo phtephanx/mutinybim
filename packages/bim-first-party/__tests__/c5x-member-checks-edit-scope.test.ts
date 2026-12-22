@@ -101,15 +101,16 @@ describe("c5x structural member checks edit scope (pairsOnly + obstacle wake-up)
     const after = moveColumn(before, "C1A", -10 * FT);
     const engine = new LintEngine();
     engine.build(before);
-    const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.bearing_length", "struct.beam_end_unsupported"] };
-    const gap = engine.check(options).find((f) => f.rule === "struct.bearing_length" && f.elementIds.includes("B1"));
+    // The frame is steel, so its gap is struct.steel_connectivity's.
+    const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.steel_connectivity", "struct.beam_end_unsupported"] };
+    const gap = engine.check(options).find((f) => f.rule === "struct.steel_connectivity" && f.elementIds.includes("B1"));
     if (!gap) throw new Error("Expected a load-path gap at B1");
     expect(engine.check({ ...options, ids: ["C1A", "C1A"] }).map((f) => f.id)).toEqual([gap.id]);
     const lost = lintEdit(engine, { budgetMs, before, after, changedIds: ["C1A"], options });
     expect(lost.resolved).toContain(gap.id);
     expect(lost.new).toContainEqual(expect.objectContaining({ rule: "struct.beam_end_unsupported", ids: ["B1"] }));
     const restored = lintEdit(engine, { budgetMs, before: after, after: { ...before, revision: asRevision(after.revision + 1) }, changedIds: ["C1A"], options });
-    expect(restored.new).toContainEqual(expect.objectContaining({ rule: "struct.bearing_length", ids: expect.arrayContaining(["B1", "C1A"]) }));
+    expect(restored.new).toContainEqual(expect.objectContaining({ rule: "struct.steel_connectivity", ids: expect.arrayContaining(["B1", "C1A"]) }));
   });
 
   it("moving a beam into an existing MEP duct still reports clash-hard in lintEdit", () => {

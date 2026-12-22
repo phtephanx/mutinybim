@@ -318,6 +318,9 @@
   "packages/bim-script/__tests__/stair-arrival-binding.test.ts": [
     "architecture.stair_arrival"
   ],
+  "packages/bim-script/__tests__/steel-connectivity.test.ts": [
+    "struct.steel_connectivity"
+  ],
   "packages/bim-script/__tests__/structural-member-checks-1226.test.ts": [
     "struct.bearing_length"
   ]

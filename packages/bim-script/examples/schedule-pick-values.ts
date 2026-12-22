@@ -32,6 +32,8 @@ export default defineScript({
       // One row per stack, however many pieces it is drawn in.
       groups: [{ path: "stack.number", header: false, footer: false }],
       itemize: false,
+      // Count would list pipe pieces, not stacks. Keep each stack's total instead.
+      showAutoCount: false,
       totals: true,
     };
     const picked = documents.schedule(ctx, {

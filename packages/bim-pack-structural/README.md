@@ -117,6 +117,73 @@ their columns and footings, then reports the transferred point reactions.
 This calc is a read of the existing Structural load path; it does not apply
 load combinations or perform a design check.
 
+## Precast seats and steel connections
+
+A precast member sits on a seat. A steel beam is connected: its physical end
+stops at the support for a shear tab, end plate or angles, while its analytical
+line runs on to the support's centerline. Three rules read this, one finding per
+beam end.
+
+| Rule | Applies to | Reports |
+| --- | --- | --- |
+| `struct.bearing_length` | precast beams; beams that state no material; steel ends said to be seated | error: a seat shorter than max(3 in., clear span/180), or (non-steel) a gap to the column under it |
+| `struct.steel_connectivity` | other steel ends | error: the end misses a support it was meant for, including a column the load path counts under it however far short it stops; warning: rival supports, conflicting material, or a top overlap that stops short of the support axis |
+| `struct.beam_end_unsupported` | all beams | warning: nothing at this end at all |
+
+**Material** is read from the class (`struct.beam_steel`, `struct.beam_precast`),
+the section designation (catalogue, or HSS, pipe, C, Z, angle and tapered
+designations as written) and `material.id` (instance, then type; the word
+`steel` is enough). Timber and cast-in-place beams are never held to the precast
+minimum. A beam that states nothing, or only "concrete", is still held to it,
+as before; set `unstated_material: "skip"` to stop that. Statements that name two materials (a precast section with a steel finish) are a
+`struct.steel_connectivity` warning, and the beam is held to the precast minimum
+until they agree. A short seat still gets flagged, but the designer must resolve the conflict before changing the beam.
+
+**Connectivity** is inferred from centerlines and solids, never from a plan
+crossing alone:
+
+- To a column: the beam's line passes through the column in plan, the end is no
+  further than the tolerance from its face, and their heights meet.
+- To a girder: the line meets the girder's line at any station, the end is no
+  further than the tolerance from the girder's face, and their depths meet (a
+  beam bearing on top of a girder counts). Review the connection detail when a beam rests on a support but stops short of its axis. The measured overlap alone establishes no capacity.
+- To a wall, or to the next collinear piece of a split girder.
+- Two beam ends meeting at a corner hold nothing. A beam's end carries another
+  only if the beam continues past it, or that end is said to be free.
+
+Physical against analytical, with 10 in. columns 20 ft apart:
+
+| Beam drawn | Result |
+| --- | --- |
+| centre to centre | connected |
+| 6 in. short of each centre (1 in. off each face) | connected |
+| 12 in. short of one centre (7 in. off the face) | `steel_connectivity` error |
+| on the line, 18 in. above the column tops | `steel_connectivity` error |
+| parallel, 30 in. to one side | `beam_end_unsupported` warning |
+
+**Settings** (`checks.configureRules`): `connection_tolerance_in` on
+`struct.steel_connectivity` (default 2 in., a modeling default that wants a
+structural engineer's review); `check_steel: true` on `struct.bearing_length`
+measures every steel end as a seat.
+
+**Statements on a beam** (instance or type values):
+`struct.end_condition_start` / `_end` (`seated` or `free`),
+`struct.start_support` / `struct.end_support` (a support's id, the same value the gravity load path reads, subject to the same geometric tolerance as an inferred connection),
+`struct.separation_group` (different names never connect), and
+`struct.boundary_condition: "Cantilever"` (one free end is expected when the other end is supported).
+
+**Limits.** The model has no analytical nodes, rigid links or connection offset
+vectors. Naming a support resolves ambiguity. An offset outside the configured tolerance still gets flagged for review. A connected
+node is not moment restraint, capacity or a designed connection. Whether the
+support is itself carried is not checked here. A separation joint narrower than
+the tolerance is crossed unless `struct.separation_group` says otherwise.
+Lines within 10 degrees of parallel connect only as one split line. The gravity load
+path sends a beam end into a girder only where `struct.start_support` or
+`struct.end_support` names that girder, and this rule reads the same value; a
+plan crossing alone is neither a support there nor a connection here. Steel is
+recognised by what the model states; a steel beam that states nothing is held to
+the precast rule.
+
 ## Steel shapes catalogue
 
 Typed section properties for every shape family of the AISC Shapes Database
