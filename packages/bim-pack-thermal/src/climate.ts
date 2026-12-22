@@ -143,3 +143,33 @@ export function resolveSiteWeatherStation(model: ModelState) {
   }
   return { climate, selection: null };
 }
+
+/** Use the same starter EPW and explanation in an annual export and a native
+ * worker request. A worker can resolve a weatherId outside the catalog. */
+export function resolveAnnualStarterWeather(
+  model: ModelState,
+  requested?: { readonly key: "annual.weatherRef" | "weatherId"; readonly ref: string },
+) {
+  const site = requested ? undefined : resolveSiteWeatherStation(model);
+  const selection = requested ? resolveBuiltInWeatherStation(requested.ref) : site?.selection;
+  if (!selection) return null;
+  const { station } = selection;
+  const source = site?.selection?.source;
+  const key = requested?.key ?? "The site climate setting";
+  let reason: string;
+  if (!selection.exact) {
+    reason = `${key} "${requested?.ref ?? site?.selection?.ref}" matches no built-in station exactly. The climate zone number was used to substitute a starter station.`;
+  } else if (source === "assumed_default") {
+    reason = "The default is assumed. Set annual.weatherRef to select a station.";
+  } else if (source === "nearest_reference_station") {
+    reason = `Estimated from the nearest reference station (${site?.climate.distanceKm} km away). Confirm the site's climate zone separately.`;
+  } else {
+    reason = `Selected by ${requested?.key ?? "the site climate settings"}.`;
+  }
+  if (site?.selection?.unresolvedAsset) reason += " The site weather asset could not be matched to a built-in station.";
+  if (site && site.climate.climateZone !== station.climateZone) {
+    reason += ` The station zone differs from the site's ${site.climate.source === "assumed_default" ? "assumed" : "configured"} zone (${site.climate.climateZone}).`;
+  }
+  const warning = `Annual export sets Site:Location to ${station.city}, ${station.region} (station zone ${station.climateZone}) and uses synthesized starter weather. ${reason}`;
+  return { station, warning };
+}

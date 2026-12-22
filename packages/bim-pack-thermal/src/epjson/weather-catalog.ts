@@ -323,14 +323,13 @@ export function resolveBuiltInWeatherStation(
     if (normalizeLookupKey(s.city) === norm) return { station: s, exact: true };
     if (normalizeLookupKey(`${s.city}_${s.region}`) === norm) return { station: s, exact: true };
   }
-  // Climate-zone family fallback (e.g. "4B" -> "4A", "5B" -> "5A", "3A" -> "3B", "7" -> "6A").
+  // An unknown WMO number or filename such as 2024-berlin.epw is not a climate zone.
+  // A bare zone number can name a family. Marine (C) applies to zones 3–5.
+  if (!/^(?:[1-8][AB]?|[3-5]C)$/.test(strippedZone)) return null;
   const zoneDigit = strippedZone.charAt(0);
-  if (zoneDigit >= "1" && zoneDigit <= "8") {
-    const targetDigit = zoneDigit === "7" || zoneDigit === "8" ? "6" : zoneDigit;
-    const match = BUILT_IN_WEATHER_STATIONS.find((s) => s.climateZone.startsWith(targetDigit));
-    if (match) return { station: match, exact: false };
-  }
-  return null;
+  const targetDigit = zoneDigit === "7" || zoneDigit === "8" ? "6" : zoneDigit;
+  const match = BUILT_IN_WEATHER_STATIONS.find((s) => s.climateZone.startsWith(targetDigit));
+  return match ? { station: match, exact: false } : null;
 }
 
 /** Finds a built-in starter station by exact ref, WMO id, climate zone code, or city name. */

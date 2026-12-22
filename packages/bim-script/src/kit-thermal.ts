@@ -29,8 +29,7 @@ import {
   buildApplyScenarioCommands,
   compareScenarios,
   compileModelToEpJson,
-  resolveBuiltInWeatherStation,
-  resolveSiteWeatherStation,
+  resolveAnnualStarterWeather,
   iecc2021EnvelopeLimits,
   ashrae901LimitSet,
   ashrae901LimitsForClimateZone,
@@ -457,33 +456,14 @@ function resolveAnnualCompileOptions(model: ModelState, annual: CompileEpJsonSpe
   if (!annual) return undefined;
   const spec: CompileEpJsonAnnualSpec = annual === true ? {} : annual;
   const explicit = spec.weatherRef !== undefined;
-  const site = explicit ? undefined : resolveSiteWeatherStation(model);
-  const selection = spec.weatherRef !== undefined ? resolveBuiltInWeatherStation(spec.weatherRef) : site?.selection;
+  const selection = resolveAnnualStarterWeather(model, spec.weatherRef !== undefined ? { key: "annual.weatherRef", ref: spec.weatherRef } : undefined);
   if (!selection) {
     throw new ScriptRunError(explicit
       ? `thermal.compileEpJson: unknown built-in weather station or climate zone "${spec.weatherRef}". Call thermal.listWeatherStations() for available starter stations.`
       : "thermal.compileEpJson: failed to resolve a built-in starter weather station.");
   }
-  const { station } = selection;
+  const { station, warning } = selection;
   const chosenBy = explicit ? "weatherRef" : "site";
-  const source = site?.selection?.source;
-  const key = explicit ? "annual.weatherRef" : "The site climate setting";
-  let reason: string;
-  if (!selection.exact) {
-    reason = `${key} "${spec.weatherRef ?? site?.selection?.ref}" matches no built-in station exactly. The leading digit was used to substitute a starter station.`;
-  } else if (source === "assumed_default") {
-    reason = "The default is assumed. Set annual.weatherRef to select a station.";
-  } else if (source === "nearest_reference_station") {
-    reason = `Estimated from the nearest reference station (${site?.climate.distanceKm} km away). Confirm the site's climate zone separately.`;
-  } else {
-    reason = `Selected by ${explicit ? "annual.weatherRef" : "the site climate settings"}.`;
-  }
-  if (site?.selection?.unresolvedAsset) reason += " The site weather asset could not be matched to a built-in station.";
-  if (site && site.climate.climateZone !== station.climateZone) {
-    reason += ` The station zone differs from the site's ${site.climate.source === "assumed_default" ? "assumed" : "configured"} zone (${site.climate.climateZone}).`;
-  }
-  const warning = `Annual export sets Site:Location to ${station.city}, ${station.region} (station zone ${station.climateZone}) and uses synthesized starter weather. ${reason}`;
-
   const weather = synthesizeClimateZoneEpw(station);
   const beginMonth = validateOptionalMonthDay(spec.beginMonth, "beginMonth", 1, 12);
   const beginDay = validateOptionalMonthDay(spec.beginDay, "beginDay", 1, 31);
