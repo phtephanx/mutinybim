@@ -73,7 +73,8 @@ export type TaggedPoint = ResolvedControlPoint & { readonly host: PartInstance }
 
 /** The points the schematic draws: tagged, with a device, in id order. */
 export function taggedPoints(elements: Elements): readonly TaggedPoint[] {
-  return controlsIndexOf(elements).points.filter((r): r is TaggedPoint => r.host !== null && r.point.onSchematic);
+  const { points, older } = controlsIndexOf(elements);
+  return [...points, ...older].filter((r): r is TaggedPoint => r.host !== null && r.point.onSchematic);
 }
 
 /** Columns kept in order and at least their widths apart, each as near its section as the others let it. */
@@ -132,7 +133,7 @@ function leaderX(composed: ComposedPartSchematic, min: number, max: number): num
   return mid;
 }
 
-const tagWidth = (r: ResolvedControlPoint): number => Math.max(TAG_MIN_WIDTH, r2(r.point.tag.length * TAG_CHAR_MM + 2.5));
+const tagWidth = (r: ResolvedControlPoint): number => Math.max(TAG_MIN_WIDTH, r2(r.point.tag.length * TAG_CHAR_MM + 4));
 
 function railOf(elements: Elements, index: ControlsIndex, nodeId: string, points: readonly ResolvedControlPoint[], netIds: ReadonlySet<string>, composed: ComposedPartSchematic): TagRail | null {
   const own = netIds.has(nodeId);
@@ -140,9 +141,13 @@ function railOf(elements: Elements, index: ControlsIndex, nodeId: string, points
   const boxes = [...composed.sectionBoxes].sort((a, b) => a.center.x - b.center.x);
   const controls = boxes.find((b) => b.role === "controls");
   const centre = (composed.bounds.min.x + composed.bounds.max.x) / 2;
+  // A reading no section takes stands where its air is, as on the unit's flow sheet.
+  const inStream = boxes.filter((b) => b.role !== "controls" && b.role !== "sensor");
+  const standsAt = (purpose: string) =>
+    purpose.startsWith("supply.") ? inStream.at(-1) : purpose.startsWith("outdoor.") ? inStream.find((b) => b.role === "intake") : undefined;
   const groups = new Map<string, { order: number; anchor: number; controllerId: string | null; tags: ResolvedControlPoint[] }>();
   for (const r of points) {
-    const box = boxes.find((b) => b.sectionId === r.section?.id) ?? controls;
+    const box = boxes.find((b) => b.sectionId === r.section?.id) ?? (r.point.sectionId ? undefined : standsAt(r.point.purpose)) ?? controls;
     const controllerId = r.controller && netIds.has(r.controller.id) ? r.controller.id : null;
     const key = `${box?.sectionId ?? ""}\n${controllerId ?? ""}`;
     const group = groups.get(key) ?? { order: box ? boxes.indexOf(box) : 0, anchor: box ? leaderX(composed, box.min.x, box.max.x) : leaderX(composed, composed.bounds.min.x, composed.bounds.max.x), controllerId, tags: [] };
@@ -303,7 +308,7 @@ export function drawControlTags(elements: Elements, at: TagPlacement): { readonl
       for (const r of col.tags) {
         if (y !== tagTop) line(`piece:point:${r.point.id}`, [pt(x, y + TAG_GAP_Y), pt(x, y)], false);
         tag(items, r, x, y, col.widthMm);
-        pieces[`piece:point:${r.point.id}`] = { elementId: r.point.id, elementIds: [r.point.id, ...(r.host ? [r.host.id] : [])], name: `Control point ${r.point.tag} ${r.point.name}` };
+        pieces[`piece:point:${r.point.id}`] = { elementId: r.olderRecordId ?? r.point.id, elementIds: [r.olderRecordId ?? r.point.id, ...(r.host ? [r.host.id] : [])], name: `Control point ${r.point.tag} ${r.point.name}` };
         y = r2(y - TAG_HEIGHT - TAG_GAP_Y);
       }
       if (!isOwn && col.controllerId) line(netPiece(col.controllerId), [pt(x, y + TAG_GAP_Y), pt(x, lineY(col.controllerId))], true);

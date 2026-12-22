@@ -11,7 +11,7 @@ import PartEditorWindow from '../src/editor/part-editor/PartEditorWindow'
 import { blankDraft, draftDefinition, draftFromDefinition, setTypeValue } from '../src/editor/part-editor/draft'
 import { ModelSession } from '../src/editor/model-session'
 import { PartUpdateReview, type PartUpdateCommand } from '../src/editor/part-editor/PartUpdateReview'
-import { publishPartTypeFrom } from '../src/editor/part-editor/part-type-library'
+import { libraryErrorText, publishPartTypeFrom } from '../src/editor/part-editor/part-type-library'
 import { useFirmPartLibraryFrom } from '../src/editor/part-editor/use-firm-part-library'
 import { TooltipProvider } from '../src/ui/tooltip'
 
@@ -408,4 +408,17 @@ it('places RTU-10 in another project and changes its copy only after Update is a
   await act(async () => { fireEvent.click(screen.getByTestId('part-update-apply')) })
   expect(onApply).toHaveBeenCalledTimes(1)
   expect(project.elements[size.typeId]).toMatchObject({ definition: { typeName: 'RTU-10', description: revised.description } })
+})
+
+test('library errors use the server message or fall back to HTTP status', async () => {
+  await expect(libraryErrorText(jsonAnswer({ error: 'Review required' }, 403))).resolves.toBe('Review required')
+  await expect(libraryErrorText(jsonAnswer({ error: 123 }, 409))).resolves.toBe('HTTP 409')
+  const unreadable = { ...jsonAnswer(null, 502), json: async () => { throw new SyntaxError('Invalid JSON') } }
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await expect(libraryErrorText(unreadable)).resolves.toBe('HTTP 502')
+    expect(log).toHaveBeenCalled()
+  } finally {
+    log.mockRestore()
+  }
 })

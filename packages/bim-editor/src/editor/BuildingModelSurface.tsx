@@ -18,7 +18,7 @@ import TableProperties from 'lucide-react/icons/table-properties'
 import Wind from 'lucide-react/icons/wind'
 import X from 'lucide-react/icons/x'
 import ArrowLeft from 'lucide-react/icons/arrow-left'
-import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
+import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, disciplineLabel, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
 import { siteContextImportCommand } from './lighting/site-context-import-command'
 import type { AtmosphereControlsValue } from './lighting/AtmosphereControlsPopover'
 import { atmosphereControlsFromView, viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
@@ -95,6 +95,7 @@ const DrawingCanvas = dynamic(() => import('./views-sheets/DrawingCanvas').then(
 const PublishedModelReviewPanel = dynamic(() => import('./proposals/PublishedModelReview').then((m) => m.PublishedModelReviewPanel), { ssr: false })
 const RedlineReview3D = dynamic(() => import('./views-sheets/RedlineReview3D').then((m) => m.RedlineReview3D), { ssr: false })
 import type { PinnedBranchComparison } from './branches/VisualBranchDiff'
+import { mergeResultWords } from '../contracts/bim/merge/model'
 import { recordLandedFrom } from '../contracts/bim/responsibilities/client'
 const VisualBranchDiff = dynamic(() => import('./branches/VisualBranchDiff').then((m) => m.VisualBranchDiff), { ssr: false })
 const AgentProposalQueueDrawer = dynamic(() => import('./proposals/AgentProposalQueue').then((m) => m.AgentProposalQueueDrawer), { ssr: false })
@@ -4362,6 +4363,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           props: {
             levelId: spacesLevelId,
             levelName: spacesLevelName,
+            selectedIds,
             onSelectSpace: selectSpace,
             onOpenSpaces: () => setSpacesOpen(true),
             onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),
@@ -5450,9 +5452,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                           throw new Error('The target changed. Reopen it to confirm the saved merge before trying again.')
                         }
                       }
-                      if (!result.allLanded) throw new Error(result.landed.length
-                        ? 'Some changes merged. Review the remaining changes before merging again.'
-                        : 'No changes merged. Refresh the review and check the remaining requirements.')
+                      if (!result.allLanded) throw new Error(mergeResultWords({
+                        landed: result.landed.map(p => disciplineLabel(p.discipline)),
+                        waiting: result.waiting.map(p => ({ part: p.discipline && disciplineLabel(p.discipline), words: p.words })),
+                      }))
                     }}
                     onCompareBranch={(branchId) => {
                       setPinnedComparison(null)

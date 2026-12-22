@@ -92,7 +92,7 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(all.summary).toContain('Room + outdoor air')
     expect(Number(all.stats.spaceCount)).toBe(7)
     expect(Number(all.stats.nonConvexSpaces)).toBeGreaterThanOrEqual(1)
-    // The seven rooms' own peaks: 810.34 + 2,689.49 + 6,421.87 + 590.15 + 7,069.33 + 623.69 + 3,430.86 = 21,635.73 W.
+    // The seven rooms' own peaks: 810.34 + 2,665.97 + 6,421.87 + 590.15 + 7,069.33 + 623.69 + 3,430.86 = 21,612.21 W.
     expect(Number(all.stats.totalTons)).toBeCloseTo(6.15, 2)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeGreaterThanOrEqual(10)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeLessThanOrEqual(60)

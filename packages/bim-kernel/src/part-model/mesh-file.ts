@@ -405,7 +405,7 @@ export function meshFileInfoOf(el: BimElement | undefined): MeshFileInfo | null 
   if (!el || String(el.kind) !== MESH_FILE_KIND) return null;
   const mesh: unknown = Reflect.get(el, "mesh");
   if (typeof mesh !== "object" || mesh === null) return null;
-  const digest = Reflect.get(mesh, "digest");
+  const digest: unknown = Reflect.get(mesh, "digest");
   return typeof digest === "string" && parseContentDigest(digest) ? (mesh as MeshFileInfo) : null;
 }
 

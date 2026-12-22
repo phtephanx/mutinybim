@@ -67,11 +67,11 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
     expect(sink[0]!.message).toMatch(/Door P109-2: ".*P109-C2" is in its leaf swing and landing below the head/);
   });
 
-  // What the check finds in the rest of the Showcase on its first run: real items in door landings (a transformer, two
+  // What the check finds in the rest of the Showcase on its first run: real items in door landings (two
   // disconnects hung in a doorway, a server rack, a table, vanity corners, a bollard). A ratchet: this list may only shrink
   // as the Showcase is fixed. A new entry is a new obstruction (or a regression in the rule).
   const KNOWN: readonly (readonly [string, string])[] = [
-    ["d-101", "t-1"], ["d-102", "sd-1e"], ["d-102", "sd-2d"], ["d-103", "vanity-l1"], ["d-106", "tbl-studio-4"],
+    ["d-102", "sd-1e"], ["d-102", "sd-2d"], ["d-103", "vanity-l1"], ["d-106", "tbl-studio-4"],
     ["d-203", "vanity-l2"], ["d-dh-103", "site-bol-4"], ["d-dh-106", "dc-rack-dh2-F1"],
   ];
   it("reports nothing else on the Showcase beyond the known obstructions", () => {

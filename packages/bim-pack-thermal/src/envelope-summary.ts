@@ -60,6 +60,7 @@ import {
   type IeccWallClass,
 } from "./code-limits";
 import { glazedWallFenestration } from "./epjson/glazed-wall";
+import { roomGainHours, roomGainSchedules, type RoomGainHours } from "./gain-schedules";
 
 /**
  * ASHRAE 90.1 / 183 / 62.1 Building Envelope & HVAC Load Basis extractor,
@@ -309,6 +310,8 @@ export interface SpaceLoadAssumptionRow {
   readonly oaSource: LoadAssumptionSource;
   readonly coolingSetpointF: number;
   readonly heatingSetpointF: number;
+  /** When its people, lights and equipment run, and whether the room, its unit or nothing says so. */
+  readonly gainHours: RoomGainHours;
 }
 
 export interface SolverProvenanceSummary {
@@ -1088,6 +1091,9 @@ export function extractThermalEnvelopeAndAssumptions(
 
   const surfaceDetails: EnvelopeSurfaceDetailRow[] = [];
   const spaceAssumptions: SpaceLoadAssumptionRow[] = [];
+  const roomGains = roomGainSchedules(model);
+  const summer = compiled.designConditions.find((day) => day.season === "summer");
+  const coolingDay = { month: summer?.month ?? 7, day: summer?.day ?? 21 };
   const nonConvexSpaceNames: string[] = [];
 
   for (const sp of filteredSpaces) {
@@ -1290,6 +1296,7 @@ export function extractThermalEnvelopeAndAssumptions(
         oaSource: loads.sources.outdoorAir,
         coolingSetpointF: reportValue(cToF(loads.coolingSetpointC ?? defaultCoolingSetpointC), 1),
         heatingSetpointF: reportValue(cToF(loads.heatingSetpointC ?? defaultHeatingSetpointC), 1),
+        gainHours: roomGainHours(roomGains, sp.spaceId, coolingDay),
       });
     }
   }

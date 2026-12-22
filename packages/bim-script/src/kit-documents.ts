@@ -1,6 +1,6 @@
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
-import { explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
+import { isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
 import {
   FULL_PDF_PAGE, pdfAspect, sheetPdfSchema,
@@ -2364,7 +2364,7 @@ function rowsOut(
   });
   const totalsEntries: [string, number | null][] = [];
   const displayTotalsEntries: [string, string][] = [];
-  for (const [id, m] of set.totals ?? new Map()) {
+  for (const [id, m] of set.totals ?? []) {
     const col = set.columns.find((c) => c.id === id);
     const colDef = defById.get(id);
     if (!m) {
@@ -2986,7 +2986,7 @@ export const documents = {
   /** Merge one reviewed batch into the preceding page register. Unreviewed pages carry forward. */
   pageRevisionSet(previous: readonly PageProof[], reviewed: readonly PageProof[]): PageRevisionSet {
     const index = (pages: readonly PageProof[]) => {
-      if (!Array.isArray(pages)) throw new ScriptRunError("Supply an array of proofs for each batch.");
+      if (!isReadonlyArray(pages)) throw new ScriptRunError("Supply an array of proofs for each batch.");
       const byNumber = new Map<string, PageProof>();
       for (const page of pages) {
         const { sheetNumber: number, sheetId, printHash } = page ?? {};
@@ -3989,7 +3989,7 @@ export const documents = {
     });
     ctx.edit({ type: "remove_viewport", viewportId });
   },
-  /** Edits a schedule view, one undo step per call: add / move / remove columns, filter, sort, group, totals. */
+  /** Edits a schedule view, one undo step per call: add / move / remove columns, filter, sort, group, totals, footer notes. */
   editSchedule(ctx: ScriptContext, viewId: string, steps: EditSchedule["steps"]): void {
     ctx.edit({ type: "edit_schedule", viewId, steps });
   },
@@ -4706,7 +4706,7 @@ export const documents = {
   diagramKinds(ctx: ScriptContext): readonly { readonly kind: StoredDiagramKind; readonly label: string }[] {
     return onWorking(ctx, "documents.diagramKinds", () => diagramKinds());
   },
-  /** A live diagram view derived from the model by any active pack (`documents.diagramKinds(ctx)` lists available kinds). Returns the view's id. */
+  /** A live diagram view from an active pack. See `documents.diagramKinds(ctx)`. Routed air schematics follow the model units for size and airflow. Returns the view id. */
   diagram(ctx: ScriptContext, spec: LiveDiagramSpec): string {
     const viewId = spec.id ?? ctx.id("view");
     const hints = mergeDiagramHints(spec);
@@ -4790,7 +4790,7 @@ export const documents = {
     });
     ctx.edit({ type: "set_view_properties", viewId, props: { diagram: nextDiagram } });
   },
-  /** Create a diagram view for `documents.place`. A one-line draws the lead below a fused disconnect only when it shows downstream equipment. */
+  /** Create a diagram view for `documents.place`. Use "tap_box" for a wireway without a bus. Set `diagram.demolition` to dot the entire static distribution. A one-line draws the lead below a fused disconnect only when it shows downstream equipment. */
   oneLine(ctx: ScriptContext, spec: OneLineDiagramSpec): string {
     const viewId = spec.id ?? ctx.id("view");
     if ("live" in spec) {
@@ -6378,7 +6378,7 @@ export const documents = {
         defaultLabel = `${v.name} (${target.toUpperCase()})`;
       } else if ("sheets" in rawScope) {
         if (target !== "pdf") throw new ScriptRunError("A sheet set requires PDF format.");
-        if (!Array.isArray(rawScope.sheets) || !rawScope.sheets.length || rawScope.sheets.length > MAX_SCRIPT_PDF_SHEETS) {
+        if (!isReadonlyArray(rawScope.sheets) || !rawScope.sheets.length || rawScope.sheets.length > MAX_SCRIPT_PDF_SHEETS) {
           throw new ScriptRunError(`Choose 1 to ${MAX_SCRIPT_PDF_SHEETS} sheets for a PDF set.`);
         }
         const sheetIds = rawScope.sheets.map(ref =>
@@ -6391,7 +6391,7 @@ export const documents = {
         scope = { kind: "sheet", sheetId };
         defaultLabel = `Sheet ${s && s.kind === "sheet" ? s.number : rawScope.sheet} (${target.toUpperCase()})`;
       } else {
-        if (!Array.isArray(rawScope.elements) || rawScope.elements.length === 0) {
+        if (!isReadonlyArray(rawScope.elements) || rawScope.elements.length === 0) {
           throw new ScriptRunError("documents.exportModel elements scope requires at least one element id, part type id, or part mark.");
         }
         const resolvedIds: string[] = [];

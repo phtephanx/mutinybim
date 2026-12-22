@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isMesh } from "./scene-objects";
 
 /**
  * Trade-agnostic planar reflection extraction, mirrored virtual-camera math,
@@ -448,7 +449,7 @@ export function extractReflectiveSurfacesFromScene(
   root.traverse((obj) => {
     if (!obj.visible) return;
     if (obj.userData?.isPlanarReflectorOverlay === true) return;
-    if (!(obj instanceof THREE.Mesh)) return;
+    if (!isMesh(obj)) return;
 
     const flagged = hasPlanarReflectionFlag(obj);
     const material = findReflectiveMaterial(obj);

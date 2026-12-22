@@ -17,7 +17,7 @@ import {
   type HvacReportSystem,
   type HvacStateName,
 } from "../epjson/hvac-report";
-import { readEsoSeries, type EsoSeries } from "./eso-series";
+import { runSeries, type EsoSeries, type RunSeries } from "./eso-series";
 
 /**
  * A packaged unit's coil-side results from a design-day run: the coil load
@@ -349,9 +349,9 @@ function readSystem(system: HvacReportSystem, eso: EsoSeries): HvacSystemResult 
 }
 
 /** Coil-side results for every reported unit. With no usable output file, each unit says so and holds no numbers. */
-export function readHvacSystemResults(systems: readonly HvacReportSystem[], esoText: string | undefined): readonly HvacSystemResult[] {
+export function readHvacSystemResults(systems: readonly HvacReportSystem[], run: RunSeries): readonly HvacSystemResult[] {
   if (systems.length === 0) return [];
-  const eso = esoText && esoText.trim() ? readEsoSeries(esoText) : { problem: "The EnergyPlus worker returned no time series (eplusout.eso). Update the thermal worker, or raise its time-series size limit." };
+  const eso = runSeries(run);
   if ("problem" in eso) {
     return systems.map((s) => ({
       equipmentId: s.equipmentId,

@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { PARTS_SAVED_SLIDER_FEATURE, savedSliderProblem, sliderOwners, storedSliderParentRef } from "../straight-slider";
 import { refuse, registerEditHook } from "../command-core";
 import { stepAllowed, type SchemaStep } from "../schema-version/registry";
@@ -82,7 +83,7 @@ function servicesOf(el: BimElement | undefined, out: Map<string, View>): void {
       const e: object = el.entry;
       const type = "type" in e ? e.type : undefined;
       if (type === "pipe_type" && "systemKinds" in e) for (const k of stringsOf(e.systemKinds)) out.set(k, "system");
-      if (type === "plumbing_settings" && "pipeInsulation" in e && Array.isArray(e.pipeInsulation)) {
+      if (type === "plumbing_settings" && "pipeInsulation" in e && isReadonlyArray(e.pipeInsulation)) {
         for (const row of e.pipeInsulation) if (typeof row === "object" && row !== null && "systemKinds" in row) for (const k of stringsOf(row.systemKinds)) out.set(k, "system");
       }
       return;

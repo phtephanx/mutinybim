@@ -23,6 +23,11 @@ async function bodyOf(res: EditorDataAnswer, what: string): Promise<unknown> {
   })
 }
 
+export async function libraryErrorText(res: EditorDataAnswer): Promise<string> {
+  const body = await bodyOf(res, 'read library error')
+  return isRecord(body) && typeof body.error === 'string' ? body.error : `HTTP ${res.status}`
+}
+
 function isEntry(v: unknown): v is LibraryPartTypeEntry {
   return isRecord(v) && typeof v.id === 'string' && typeof v.key === 'string' && typeof v.revision === 'number' && Array.isArray(v.revisions) && partTypeDefinitionSchema.safeParse(v.definition).success
 }

@@ -40,6 +40,15 @@ export function esoTimestepLabel(fields: readonly string[]): string {
   return `${pad2(month)}/${pad2(day)} ${pad2(Math.floor(minutes / 60))}:${pad2(minutes % 60)}`;
 }
 
+/** A run's output: its ESO text, or the series already read from it. */
+export type RunSeries = string | undefined | EsoSeries | { readonly problem: string };
+
+/** A run's series, read once for every reader; with no file, the reason. */
+export function runSeries(run: RunSeries): EsoSeries | { readonly problem: string } {
+  if (typeof run === "object") return run;
+  return run?.trim() ? readEsoSeries(run) : { problem: "The EnergyPlus worker returned no time series (eplusout.eso). Update the thermal worker, or raise its time-series size limit." };
+}
+
 /** Read an ESO file's timestep series, or say why the file can't be used. */
 export function readEsoSeries(text: string): EsoSeries | { readonly problem: string } {
   const lines = text.split(/\r?\n/);

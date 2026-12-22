@@ -8,7 +8,7 @@
  *
  * Fails on the old code: `create_element` had no `sectionHole`, and every section was solid.
  */
-import { beamSectionMesh, beamSectionPieces, columnSectionHolePlan, columnSectionPieces, columnSectionPlan, memberSectionAreaMm2, uprightSectionMesh } from "../src/elements/member-section";
+import { beamSectionMesh, beamSectionPieces, columnSectionHolePlan, columnSectionPieces, columnSectionPlan, hollowRectangleSection, memberSectionAreaMm2, uprightSectionMesh } from "../src/elements/member-section";
 import type { Beam, Column, SectionPoint } from "../src/types";
 import { elementSolid } from "../src/drawing/solids";
 import { measureElement } from "../src/qto/measure";
@@ -53,6 +53,18 @@ describe("a member section with a void", () => {
     expect(column(m).sectionHole).toHaveLength(4);
     expect(column(m).size).toEqual({ x: 200, y: 100 });
     expect(beam(m, "solid").sectionHole).toBeUndefined();
+  });
+
+  it("keeps a 5¼-inch bore when the converted faces land half a grid step from zero", () => {
+    const m = twoLevels("half-step-bore");
+    const tube = hollowRectangleSection({ widthMm: 6 * 25.4, depthMm: 6 * 25.4, wallMm: 0.375 * 25.4 })!;
+    m.ok({ type: "create_element", elementId: "c", levelId: "L1", kind: "column", placement: { kind: "point", position: { x: 0, y: 0 } }, size: { heightMm: HEIGHT }, sectionOutline: tube.outline, sectionHole: tube.sectionHole });
+    const hole = column(m).sectionHole!;
+    for (const axis of ["x", "y"] as const) {
+      const coordinates = hole.map((p) => p[axis]);
+      expect(Math.max(...coordinates) - Math.min(...coordinates)).toBeCloseTo(5.25 * 25.4, 8);
+    }
+    expect(memberSectionAreaMm2(column(m))).toBeCloseTo(tube.areaMm2, 8);
   });
 
   it("measures the net area, not the outline's", () => {

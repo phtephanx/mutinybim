@@ -5,6 +5,7 @@
  * discipline visibility and picking.
  */
 import * as THREE from "three";
+import { isInstancedMesh, isLineSegments, isMesh } from "./scene-objects";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import type { HighlightLook } from "./adaptive-ink";
@@ -5055,20 +5056,6 @@ function placeSolid(object: THREE.Object3D, s: Solid) {
   if (s.tint !== undefined) object.userData.tint = s.tint;
   const [rx, ry, rz] = solidRotation(s);
   object.rotation.set(rx, ry, rz, "YXZ");
-}
-
-// Three generic constructors narrow to untyped materials and buffers with a
-// bare instanceof check. Keep the library's default types at traversal boundaries.
-function isMesh(object: THREE.Object3D): object is THREE.Mesh {
-  return object instanceof THREE.Mesh;
-}
-
-function isInstancedMesh(object: THREE.Object3D): object is THREE.InstancedMesh {
-  return object instanceof THREE.InstancedMesh;
-}
-
-function isLineSegments(object: THREE.Object3D): object is THREE.LineSegments {
-  return object instanceof THREE.LineSegments;
 }
 
 function disposeObject(object: THREE.Object3D, disposed?: Set<THREE.BufferGeometry>) {

@@ -233,3 +233,18 @@ test('live review from Main opens nested revisions inline and keeps the selected
   expect(await screen.findByRole('alert')).toHaveTextContent('revisions changed')
   expect(screen.queryByTestId('sheet-diff-viewer')).toBeNull()
 })
+
+test('pinned comparisons keep element IDs that match inherited object keys', async () => {
+  const { pullRequest, branchChannel } = fixture()
+  const ids = ['__proto__', 'constructor', 'toString']
+  const elements = Object.fromEntries(ids.map(id => [id, null]))
+  branchChannel.request.mockReset()
+    .mockResolvedValueOnce({ type: 'changed_between_result', ids, truncated: false })
+    .mockResolvedValueOnce({ type: 'state_at_result', revision: 4, elements })
+    .mockResolvedValueOnce({ type: 'state_at_result', revision: 2, elements })
+  const result = await readPinnedComparison(branchChannel, pullRequest)
+  for (const side of [result.beforeElements, result.afterElements]) {
+    expect(Object.getPrototypeOf(side)).toBeNull()
+    expect(Object.keys(side)).toEqual(ids)
+  }
+})

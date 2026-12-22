@@ -1,3 +1,4 @@
+import type { LinePattern } from "../annotation/detailing";
 import { emForCapHeight, layoutNote, textWidth } from "../annotation/text-layout";
 import type { ViewCommand } from "../commands/views";
 import type { Pen } from "../drawing/sheet";
@@ -42,6 +43,8 @@ export interface OneLineNode {
 
 /** A stored radial one-line description. */
 export interface OneLineSpec {
+  /** All equipment and feeds in this description are to be removed. */
+  readonly demolition?: boolean;
   readonly title?: string;
   readonly roots: readonly OneLineNode[];
   readonly notes?: readonly string[];
@@ -58,13 +61,15 @@ export interface OneLineTextLine {
 export type OneLineTextRole = "equipment" | "device" | "conductor" | "note";
 
 export type OneLineItem =
-  | { readonly shape: "component"; readonly symbolId: string; readonly at: Vec2; readonly widthMm: number; readonly heightMm: number; readonly nodeId: string; readonly rotationDeg?: number }
+  | { readonly shape: "component"; readonly symbolId: string; readonly at: Vec2; readonly widthMm: number; readonly heightMm: number; readonly nodeId: string; readonly rotationDeg?: number; readonly dashed?: boolean }
   | { readonly shape: "line"; readonly points: readonly [Vec2, Vec2]; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean }
   | { readonly shape: "polyline"; readonly points: readonly Vec2[]; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean; readonly closed?: boolean; readonly endDot?: boolean; readonly fill?: "solid" | "mask" }
   | { readonly shape: "circle"; readonly center: Vec2; readonly radiusMm: number; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean; readonly fill?: "solid" | "mask" }
   | { readonly shape: "arc"; readonly center: Vec2; readonly radiusMm: number; readonly startDeg: number; readonly sweepDeg: number; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean }
   | {
       readonly shape: "text";
+      /** Printed cap height. Omit to preserve the standard one-line lettering. */
+      readonly textSizeMm?: number;
       readonly at: Vec2;
       readonly widthMm: number;
       readonly lines: readonly OneLineTextLine[];
@@ -77,7 +82,7 @@ export type OneLineItem =
       readonly mask?: boolean;
     }
   /** A type mark in an oval on a line (it stays upright in every orientation). */
-  | { readonly shape: "oval"; readonly center: Vec2; readonly text: string; readonly widthMm: number; readonly heightMm: number; readonly nodeId: string; readonly mask?: boolean };
+  | { readonly shape: "oval"; readonly center: Vec2; readonly text: string; readonly widthMm: number; readonly heightMm: number; readonly nodeId: string; readonly mask?: boolean; readonly dashed?: boolean };
 
 export const ONE_LINE_ORIENTATIONS = ["vertical", "horizontal"] as const;
 /** vertical: power flows down the sheet. horizontal: power flows left to right. */
@@ -100,6 +105,7 @@ export interface OneLineLayoutOptions {
 }
 
 export interface OneLineLayout {
+  readonly pattern?: LinePattern;
   readonly items: readonly OneLineItem[];
   /** Bounds of everything drawn (labels included), drawing mm. */
   readonly extent: { readonly min: Vec2; readonly max: Vec2 };
@@ -132,7 +138,8 @@ export function measureOneLineText(lines: readonly OneLineTextLine[], width: num
 }
 
 /** Printed height of a note of these lines at this width, wrapping included. */
-export function oneLineTextHeight(lines: readonly OneLineTextLine[], width = LABEL_WIDTH): number {
+export function oneLineTextHeight(lines: readonly OneLineTextLine[], width = LABEL_WIDTH, size?: number): number {
+  if (size !== undefined && lines.length) return layoutNote(lines.map(l => ({ runs: [l] })), { width, height: null, size }).height;
   if (lines.length === 0) return 0;
   const perLine = Math.max(1, Math.floor(width / CHAR_MM));
   const rows = lines.reduce((s, l) => s + Math.max(l.minRows ?? 1, Math.ceil(l.text.length / perLine)), 0);
@@ -141,7 +148,8 @@ export function oneLineTextHeight(lines: readonly OneLineTextLine[], width = LAB
 const textHeight = oneLineTextHeight;
 
 /** Printed width of a note of these lines, at most `width`. */
-export function oneLineTextWidth(lines: readonly OneLineTextLine[], width = LABEL_WIDTH): number {
+export function oneLineTextWidth(lines: readonly OneLineTextLine[], width = LABEL_WIDTH, size?: number): number {
+  if (size !== undefined && lines.length) return Math.min(width, Math.max(...lines.map(l => textWidth(l.bold ? "bold" : "regular", l.text, emForCapHeight(size)))));
   if (lines.length === 0) return 0;
   return Math.min(width, Math.max(...lines.map((l) => l.text.length)) * CHAR_MM);
 }
@@ -185,7 +193,7 @@ export function oneLineItemsExtent(items: readonly OneLineItem[]): { min: Vec2; 
         break;
       case "text":
         grow(item.at);
-        grow({ x: item.at.x + item.widthMm, y: item.at.y - textHeight(item.lines, item.widthMm) });
+        grow({ x: item.at.x + item.widthMm, y: item.at.y - textHeight(item.lines, item.widthMm, item.textSizeMm) });
         break;
     }
   }
@@ -281,6 +289,12 @@ function round2(r: { min: Vec2; max: Vec2 }): { min: Vec2; max: Vec2 } {
   return { min: round(r.min), max: round(r.max) };
 }
 
+/** Shared by live drawing items and editable drafting commands. Preserve dashed future work. */
+export function diagramStroke(item: OneLineItem, pattern?: LinePattern): { pattern?: LinePattern } {
+  if ("dashed" in item && item.dashed) return { pattern: "dashed" };
+  return pattern ? { pattern } : {};
+}
+
 /**
  * The layout as views/sheets commands on one drafting view: one
  * add_drawing_item per symbol and line, one note per label, each in a detail
@@ -291,21 +305,21 @@ export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix
   return layout.items.flatMap((item, i): ViewCommand[] => {
     const itemId = derivedId(`${idPrefix}-${i}`);
     const detailGroup = derivedId(`one-line ${item.nodeId}`, DETAIL_GROUP_MAX_LENGTH);
-    const pattern = "dashed" in item && item.dashed ? { pattern: "dashed" as const } : {};
+    const stroke = diagramStroke(item, layout.pattern);
     switch (item.shape) {
       case "component":
-        return [{ type: "add_drawing_item", itemId, ownerId, shape: "component", points: [item.at], component: { symbolId: item.symbolId, widthMm: item.widthMm, heightMm: item.heightMm, ...(item.rotationDeg ? { rotationDeg: item.rotationDeg } : {}) }, detailGroup }];
+        return [{ type: "add_drawing_item", itemId, ownerId, shape: "component", points: [item.at], ...(stroke.pattern ? { lineStyle: stroke } : {}), component: { symbolId: item.symbolId, widthMm: item.widthMm, heightMm: item.heightMm, ...(item.rotationDeg ? { rotationDeg: item.rotationDeg } : {}) }, detailGroup }];
       case "line":
-        return [{ type: "add_drawing_item", itemId, ownerId, shape: "line", points: [...item.points], lineStyle: { weight: item.weight, ...pattern }, detailGroup }];
+        return [{ type: "add_drawing_item", itemId, ownerId, shape: "line", points: [...item.points], lineStyle: { weight: item.weight, ...stroke }, detailGroup }];
       case "polyline":
-        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: [...item.points], lineStyle: { weight: item.weight, ...pattern }, ...(item.closed ? { closed: true } : {}), detailGroup }];
+        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: [...item.points], lineStyle: { weight: item.weight, ...stroke }, ...(item.closed ? { closed: true } : {}), detailGroup }];
       case "circle":
-        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: oneLineCirclePoints(item.center, item.radiusMm), closed: true, lineStyle: { weight: item.weight, ...pattern }, detailGroup }];
+        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: oneLineCirclePoints(item.center, item.radiusMm), closed: true, lineStyle: { weight: item.weight, ...stroke }, detailGroup }];
       case "arc":
-        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: oneLineArcPoints(item.center, item.radiusMm, item.startDeg, item.sweepDeg), lineStyle: { weight: item.weight, ...pattern }, detailGroup }];
+        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: oneLineArcPoints(item.center, item.radiusMm, item.startDeg, item.sweepDeg), lineStyle: { weight: item.weight, ...stroke }, detailGroup }];
       case "oval":
         return [
-          { type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: ovalOutline(item.center, item.widthMm, item.heightMm), closed: true, lineStyle: { weight: "thin" }, detailGroup },
+          { type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: ovalOutline(item.center, item.widthMm, item.heightMm), closed: true, lineStyle: { weight: "thin", ...stroke }, detailGroup },
           { type: "create_text_note", itemId: derivedId(`${itemId}-t`), ownerId, at: { x: item.center.x - item.widthMm / 2, y: item.center.y + textSizeMm * 0.75 }, width: item.widthMm, textSize: textSizeMm * 0.85, paragraphs: [{ runs: [{ text: item.text }], align: "center" }] },
         ];
       case "text":
@@ -316,7 +330,7 @@ export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix
             ownerId,
             at: item.at,
             width: item.widthMm,
-            textSize: textSizeMm,
+            textSize: item.textSizeMm ?? textSizeMm,
             paragraphs: item.lines.map((l) => ({ runs: [{ text: l.text, ...(l.bold ? { bold: true } : {}) }], ...(item.align === "center" ? { align: "center" as const } : {}) })),
           },
         ];

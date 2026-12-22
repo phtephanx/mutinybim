@@ -36,7 +36,6 @@ const round = (inches: number) => ({ shape: "round" as const, diameter: inches *
 export function showcaseRiserDatumRuns(model: ModelState): readonly Command[] {
   const top = levelElevationOf(model.elements, "L2") + 4 * FT;
   const at = pt(X0, Y0);
-  const tapMm = levelElevationOf(model.elements, RISER_DATUM_LEVEL) + RISER_DATUM_TAP_ABOVE_MM;
   return [
     {
       type: "route_run", idPrefix: RISER_DATUM_PREFIX, levelId: "L1", domain: "duct", size: round(12), system: SA, elevationMm: 7 * FT, riseStyle: "vertical",
@@ -44,6 +43,7 @@ export function showcaseRiserDatumRuns(model: ModelState): readonly Command[] {
       insulation: null,
       points: [pt(X0 - 10 * FT, Y0), at, { ...at, elevationMm: top }, pt(X0 + 10 * FT, Y0)],
     },
+    // The open end belongs to the ceiling datum. The riser through it belongs to Level 1.
     // The branch passes through a low barrier based at the ceiling datum
     // and above a short wall on Level 1. Both intersect its plan line.
     ...[
@@ -56,8 +56,12 @@ export function showcaseRiserDatumRuns(model: ModelState): readonly Command[] {
     })),
     // The riser's first plumb piece runs from 7 ft up to Level 2, through the datum.
     {
-      type: "route_run", idPrefix: RISER_DATUM_BRANCH, levelId: "L1", domain: "duct", size: round(8), system: SA, elevationMm: tapMm, insulation: null,
-      from: { kind: "run_branch", segmentId: `${RISER_DATUM_PREFIX}-s2` }, points: [at, pt(X0, Y0 + 8 * FT)],
+      type: "route_run", idPrefix: RISER_DATUM_BRANCH, levelId: RISER_DATUM_LEVEL, domain: "duct", size: round(8), system: SA, elevationMm: RISER_DATUM_TAP_ABOVE_MM, insulation: null,
+      points: [pt(X0, Y0 + 4 * FT), pt(X0, Y0 + 8 * FT)],
+    },
+    {
+      type: "connect_into", idPrefix: "m204-tap", into: `${RISER_DATUM_PREFIX}-s2`,
+      from: [{ elementId: `${RISER_DATUM_BRANCH}-s1`, port: "start" }],
     },
   ];
 }

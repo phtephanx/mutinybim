@@ -3,6 +3,7 @@
 import { canonicalBytes, payloadDigest, siteOf, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import type { EpJsonCompileOptions } from "../epjson/compiler";
 import type { HvacSystemResult } from "./hvac-readback";
+import type { UnitAirStatesResult } from "./unit-air-states";
 import type { NativeDesignDayReceipt } from "./native-design-day";
 
 /**
@@ -199,6 +200,8 @@ export interface ThermalSolveResult {
   readonly totals: ThermalSolveTotals;
   /** Coil-side results per packaged unit, for a design-day run with real HVAC. */
   readonly hvacSystems?: readonly HvacSystemResult[];
+  /** The air leaving each section of each packaged unit, by mode, with the EnergyPlus object behind each section. */
+  readonly unitAirStates?: readonly UnitAirStatesResult[];
   /** Strict native zone sensible evidence, separate from legacy loads/writeback values. */
   readonly nativeDesignDayReceipt?: NativeDesignDayReceipt;
   readonly warnings: readonly string[];

@@ -225,7 +225,7 @@ export function sweptBounds(states: readonly SweepState[], largestTurnDeg: numbe
     firstCarrierSlot.set(j.child, k);
   }
   let prev: SweepState | null = null;
-  const steps: number[] = new Array(firstState.joints.length).fill(0);
+  const steps = new Array<number>(firstState.joints.length).fill(0);
   for (let si = 0; si < states.length; si++) {
     const state = states[si]!;
     if (prev) {

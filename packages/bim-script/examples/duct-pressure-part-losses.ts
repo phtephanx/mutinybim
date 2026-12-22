@@ -44,7 +44,7 @@ export default defineScript({
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
     // 1. The unit and the diffuser the trunk ends on.
-    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@2", at: at(0, 0), height: ft(12), mark: "RTU-1" });
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@3", at: at(0, 0), height: ft(12), mark: "RTU-1" });
     const diffuser = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(40, 0), height: ft(8), mark: "S-101", values: { airflow: SUPPLY_CFM } });
 
     // 2. The supply trunk, 18x12 at 10 ft 6 in., from the unit to the diffuser's neck.

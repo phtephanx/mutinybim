@@ -196,7 +196,7 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
           <Button size="sm" data-testid="pr-new" disabled={busy} onClick={() => navigate('create')}><Plus />New pull request</Button>
         </>}
       </header>
-      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      {error && <Alert variant="destructive"><AlertDescription className="whitespace-pre-line">{error}</AlertDescription></Alert>}
       {busy && !result && <p role="status" className="flex items-center gap-2"><Spinner />Loading pull requests…</p>}
       {result && <>
         {page === 'list' && <PullRequestList viewerId={result.viewerId} pulls={result.pulls} filters={filters} onFilter={setFilters} open={open} />}

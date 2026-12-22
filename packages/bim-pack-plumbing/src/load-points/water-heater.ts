@@ -1,15 +1,12 @@
 import {
   componentBeyond,
   connectionTypeOf,
-  connectorRoleOf,
   fixtureKeyOf,
   loadPointLoad,
   loadPointTotals,
   loadTypicalOf,
   paramValue,
-  partConnectionTypeLoad,
   partConnectionTypeName,
-  resolveConnectors,
   typicalFactor,
   type BimElement,
   type CouplingCarry,
@@ -17,6 +14,7 @@ import {
   type NetworkCouplingDef,
   type PartInstance,
 } from "@permitzip/bim-kernel";
+import { fixtureLoad } from "./fixture-load";
 
 type Elements = Readonly<Record<string, BimElement>>;
 /** A run graph node: a run element id, a load point id, or `part#connector`. */
@@ -94,43 +92,21 @@ export function isHeaterInlet(elements: Elements, part: PartInstance, connectorI
 export { isHeaterOutlet as isHotWaterCouplingOutlet, isHeaterInlet as isHotWaterCouplingInlet };
 
 /** Hot-water WSFU drawn by one modeled part connector (without needing a separate load_point). */
-export function partHotWaterWsfu(elements: Elements, part: PartInstance, connectorId: string): number {
-  if (connectorRoleOf(elements, part, connectorId) !== "load" || isHotWaterCoupler(elements, part)) return 0;
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return 0;
-  const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connectorId);
-  if (c?.flow !== undefined) return c.flow;
-  for (const k of ["wsfu_hot", "wsfu", "water_fixture_units"]) {
-    const ownVal = part.values[k];
-    if (typeof ownVal === "number" && Number.isFinite(ownVal)) return ownVal;
-  }
-  const fromType = partConnectionTypeLoad(elements, part, c?.systemKind ?? "domestic_hot_water");
-  if (fromType !== null) return fromType;
-  for (const k of ["wsfu_hot", "wsfu", "water_fixture_units"]) {
-    const v = paramValue(type.definition, part.values, k);
-    if (typeof v === "number" && Number.isFinite(v)) return v;
-  }
-  return 0;
+export function partHotWaterWsfu(elements: Elements, part: PartInstance, connectorId: string, trackRead?: (id: string) => void): number {
+  if (isHotWaterCoupler(elements, part)) return 0;
+  return fixtureLoad(elements, part, connectorId, "water", "domestic_hot_water", undefined, trackRead).value;
 }
 
-function partWaterTotals(elements: Elements, part: PartInstance, coldConnectorId: string): { wsfu_total: number; wsfu_cold: number } {
+function partWaterTotals(elements: Elements, part: PartInstance, coldConnectorId: string, trackRead: (id: string) => void): { wsfu_total: number; wsfu_cold: number } {
   const type = elements[part.typeId];
   if (type?.kind !== "part_type") return { wsfu_total: 0, wsfu_cold: 0 };
   const name = partConnectionTypeName(elements, part);
   const ct = name ? connectionTypeOf(elements, name) : null;
-  const c = resolveConnectors(type.definition, part.values).find((x) => x.id === coldConnectorId);
-  const totalParam = paramValue(type.definition, part.values, "wsfu_total");
-  const coldParam = paramValue(type.definition, part.values, "wsfu_cold");
-  const wsfu_total = typeof totalParam === "number" ? totalParam : typeof ct?.quantities?.wsfu_total === "number" ? ct.quantities.wsfu_total : 0;
-  const wsfu_cold =
-    c?.flow !== undefined
-      ? c.flow
-      : typeof coldParam === "number"
-        ? coldParam
-        : typeof ct?.quantities?.wsfu_cold === "number"
-          ? ct.quantities.wsfu_cold
-          : 0;
-  return { wsfu_total, wsfu_cold };
+  const total = ct?.quantities?.wsfu_total ?? paramValue(type.definition, part.values, "wsfu_total");
+  // Deduct the same cold load the branch counted. A type's fallback may
+  // differ from the project's catalogue (e.g. 1 WSFU vs 1.5 for a basin).
+  const cold = fixtureLoad(elements, part, coldConnectorId, "water", "domestic_cold_water", undefined, trackRead);
+  return { wsfu_total: typeof total === "number" ? total : 0, wsfu_cold: cold.value };
 }
 
 /**
@@ -204,7 +180,7 @@ function carryThroughHeaters({ elements, tree, systemKind, neighbours, own, also
       if (p?.kind !== "part") continue;
       trackRead(p.id);
       trackRead(p.typeId);
-      const h = partHotWaterWsfu(elements, p, m.slice(hash + 1));
+      const h = partHotWaterWsfu(elements, p, m.slice(hash + 1), trackRead);
       if (h <= 0) continue;
       hotTotal += h * typicalFactor(loadTypicalOf(elements, p, []).typical, part.groupId);
       const key = `part:${p.id}`;
@@ -236,7 +212,7 @@ function carryThroughHeaters({ elements, tree, systemKind, neighbours, own, also
       if (adjustedKeys.has(key)) continue;
       const h = hot.get(key);
       if (h === undefined) continue;
-      const t = partWaterTotals(elements, cp, cc);
+      const t = partWaterTotals(elements, cp, cc, trackRead);
       if (t.wsfu_total <= 0) continue;
       const adj = t.wsfu_total - t.wsfu_cold - h;
       adjustedKeys.add(key);

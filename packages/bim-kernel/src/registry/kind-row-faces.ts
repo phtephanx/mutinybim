@@ -199,12 +199,30 @@ export interface SurfaceSlope {
   readonly magnitude: number;
 }
 
+/**
+ * A stretch of a straight plan line over which a surface's height runs straight
+ * from one end to the other. Distances are from the start of the line, in mm.
+ */
+export interface SurfaceProfilePiece {
+  readonly fromMm: number;
+  readonly toMm: number;
+  readonly fromElevationMm: number;
+  readonly toElevationMm: number;
+  /** Faces of the same surface disagree here. Heights follow point-query order for display only. */
+  readonly conflicting?: true;
+}
+
 /** Elevation and slope evaluator returned by a kind row's `surfaceQuery` face for one record. */
 export interface SurfaceEvaluator {
   /** Model elevation at plan point `(x, y)` in mm, or null when outside the surface. */
   elevationAt(x: number, y: number): number | null;
   /** Optional local surface slope at `(x, y)`, or null when outside or unavailable. */
   slopeAt?(x: number, y: number): SurfaceSlope | null;
+  /**
+   * Optional: the whole surface along the straight plan line from `a` to `b`, in any order. Where two pieces
+   * overlap the first is used, as `elevationAt` would, and a stretch no piece covers has no surface.
+   */
+  profileAlong?(a: Vec2, b: Vec2): readonly SurfaceProfilePiece[];
   /** Plan bounding box in model mm, for fast spatial rejection. */
   boundsMm(): SurfaceBoundsMm;
 }

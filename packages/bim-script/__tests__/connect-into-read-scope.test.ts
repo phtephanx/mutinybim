@@ -20,7 +20,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, gatedRecordFeatures, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES, inspectNetwork, queryElements } from "@permitzip/bim-sync";
-import { defineScript, equipment, routes, runScript, scriptRefusalOf, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
+import { defineScript, equipment, routes, runScript, scriptRefusalOf, searchReference, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import plumbingRiser from "../examples/plumbing-riser";
 
 installFirstPartyAddOns();
@@ -179,4 +179,8 @@ describe("a run's facts name its own level (MutinyBench RJ-03)", () => {
     expect(row?.facts.level).toBe("Level 1");
     expect(row?.facts.level_note).toBeUndefined();
   });
+});
+
+test("a level to level search finds the named riser connection", () => {
+  expect(searchReference("level to level").map(hit => hit.name)).toContain("routes.connectInto");
 });

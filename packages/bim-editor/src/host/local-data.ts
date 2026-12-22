@@ -225,7 +225,7 @@ function memoryViewPrefs(): EditorViewPrefsPort {
   const displays = new Map<string, Map<string, 'model' | 'drawing'>>()
   const of = <V>(byProject: Map<string, Map<string, V>>, projectId: string): Map<string, V> => {
     let m = byProject.get(projectId)
-    if (!m) byProject.set(projectId, (m = new Map()))
+    if (!m) byProject.set(projectId, (m = new Map<string, V>()))
     return m
   }
   return {

@@ -6,7 +6,8 @@
 export const ADDON_UI = {
   addon: "mechanical",
   name: "Mechanical",
-  tabs: [{ id: "mechanical", label: "Mechanical", placement: "ribbon", plan: "mechanical", scheduleStart: "mechanical_equipment" }],
+  tabs: [{ id: "mechanical", label: "Mechanical", placement: "ribbon", plan: "mechanical", scheduleStart: "mechanical_equipment" },
+    { id: "mechanical.automation", label: "Building Automation", placement: "ribbon", inheritAnalyze: false }],
   // New schedule… names these while the add-on is off (schedules/templates.ts; keys and names kept in step by m15-air-device-schedule).
   scheduleTemplates: [
     { key: "air_device_schedule", name: "Air device schedule" },
@@ -17,6 +18,7 @@ export const ADDON_UI = {
   ],
   commands: [
     { id: "sheet-ventilation-table", order: 10, label: "Ventilation table", icon: "TableProperties", testId: "ribbon-sheet-ventilation-table", target: "sheet-live-table" },
+    { id: "model-automation", order: 17, label: "HVAC controls", icon: "CircuitBoard", testId: "ribbon-model-automation", target: "trade-analyze" },
     // Mechanical › Analyze (round 15): the trade's own tab, not the Model tab. Ids and test ids stay as they were.
     { id: "model-ventilation", order: 10, label: "Ventilation", icon: "Fan", testId: "ribbon-model-ventilation", target: "trade-analyze" },
     { id: "sheet-pressurization-table", order: 20, label: "Pressurization table", icon: "Wind", testId: "ribbon-sheet-pressurization-table", target: "sheet-live-table" },
@@ -25,6 +27,14 @@ export const ADDON_UI = {
   ],
   slots: [
     { slot: "rail", id: "ventilation-panel", label: "Ventilation" },
+    { slot: "rail", id: "automation-system", label: "Building Automation" },
+    { slot: "rail", id: "automation-points", label: "Points and I/O" },
+    { slot: "rail", id: "automation-sequence", label: "Sequence of operation" },
+    { slot: "rail", id: "automation-bacnet", label: "BACnet mapping" },
+    { slot: "rail", id: "automation-alarms", label: "RTU alarms" },
+    { slot: "rail", id: "automation-trends", label: "RTU trends" },
+    { slot: "rail", id: "automation-commissioning", label: "Commissioning" },
+    { slot: "rail", id: "automation-proof", label: "Fan proof" },
     // A routed run's Properties, in order among the host's own sections (insulation 30, hydraulics 50).
     { slot: "run-section", id: "run-transition-shape", label: "Transition shape", order: 10 },
     { slot: "run-section", id: "run-design", label: "Duct design", order: 20 },

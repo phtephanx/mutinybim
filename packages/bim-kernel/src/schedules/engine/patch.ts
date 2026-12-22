@@ -116,7 +116,7 @@ function patchInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
     for (const u of patch.upserts) {
       for (const [col, h] of Object.entries(u.highlights ?? {})) {
         let m = next.get(col);
-        if (!m) next.set(col, (m = new Map()));
+        if (!m) next.set(col, (m = new Map<RowKey, RowHighlight>()));
         if (h && !m.has(u.rowKey)) return null;
         if (h) m.set(u.rowKey, h);
         else m.delete(u.rowKey);
@@ -198,7 +198,7 @@ function applyInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
     for (const [col, h] of Object.entries(u.highlights ?? {})) {
       highlights ??= new Map();
       let m = highlights.get(col);
-      if (!m) highlights.set(col, (m = new Map()));
+      if (!m) highlights.set(col, (m = new Map<RowKey, RowHighlight>()));
       if (h) m.set(u.rowKey, h);
       else m.delete(u.rowKey);
     }

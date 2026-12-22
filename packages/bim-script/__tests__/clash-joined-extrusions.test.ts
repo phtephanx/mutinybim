@@ -8,6 +8,37 @@ import { building, checks, checkScriptOutput, defineScript, equipment, evaluateC
 
 installFirstPartyAddOns();
 
+it("measures the move needed to clear a wall even for thin air terminals", async () => {
+  const model: ModelState = { modelId: "wall", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const { mm } = units;
+  const script = defineScript({
+    kind: "layout", reads: { all: true }, parameters: {},
+    run(ctx) {
+      const level = building.level(ctx, { name: "Sample", elevation: mm(0) });
+      building.wall(ctx, { level, from: { x: mm(0), y: mm(50) }, to: { x: mm(5000), y: mm(50) }, thickness: mm(100), height: mm(3000) });
+      const plate = parts.part("Grille", { type: "Thin", category: "air_terminal" });
+      plate.box({ length: mm(400), width: mm(400), height: mm(6) });
+      plate.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "supply_air", shape: "round", diameter: mm(100), flowDirection: "in" });
+      ctx.edit({ type: "save_part_types", label: "Grille", types: [{ typeId: "sample.grille", definition: plate.build() }] });
+      for (const [id, x, y] of [["deep", 600, 260], ["shallow", 1800, 295], ["near", 3000, 320], ["clear", 4200, 380]] as const) {
+        equipment.place(ctx, { level, type: "sample.grille", id, mark: id, at: { x: mm(x), y: mm(y) }, height: mm(2200) });
+      }
+      const results = checks.clashes(ctx, { onlyRules: ["clash-hard", "clash-soft"] });
+      for (const id of ["deep", "shallow", "near", "clear"]) {
+        ctx.report(id, results.filter(r => r.elementIds.includes(id)).map(r => r.rule));
+      }
+    },
+  });
+  const slice = sliceModel(model, script.manifest.reads, [], serverProtocol().features);
+  const output = await runScript(script, { slice, values: {}, scriptHash: "sha256:plate" });
+  expect(output.report).toEqual([
+    { label: "deep", value: ["clash-hard"] },
+    { label: "shallow", value: ["clash-soft"] },
+    { label: "near", value: ["clash-soft"] },
+    { label: "clear", value: [] },
+  ]);
+});
+
 it.each(["absent", "open", "plugged"] as const)("measures the same stepped profile with and without a mesh provider (joined ring: %s)", async (ring) => {
   const model: ModelState = { modelId: "profile", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const { mm } = units;

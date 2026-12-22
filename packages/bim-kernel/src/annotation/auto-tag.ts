@@ -289,7 +289,7 @@ class PlacedSizes {
 
   add({ label, seg }: SizeKey): void {
     let cells = this.labels.get(label);
-    if (!cells) this.labels.set(label, (cells = new Map()));
+    if (!cells) this.labels.set(label, (cells = new Map<string, RunSegmentOnPaper[]>()));
     for (const k of this.keys(seg, 0)) {
       const entries = cells.get(k);
       if (entries) entries.push(seg);

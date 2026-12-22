@@ -36,6 +36,7 @@ import { isFaceConnection } from "../routing/topology";
 import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
+import { levelOf } from "../fields/providers/level-room";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
 import { UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
@@ -192,16 +193,6 @@ function levelElevation(model: ModelState, levelId: string | undefined): number 
   if (!levelId) return 0;
   const level = model.elements[levelId];
   return level?.kind === "level" ? level.elevationMm : 0;
-}
-
-function elementLevelId(model: ModelState, el: BimElement): string | null {
-  if ("levelId" in el && typeof el.levelId === "string") return el.levelId;
-  const levelName = el.partition?.level;
-  if (!levelName) return null;
-  for (const cand of elementValues(model.elements)) {
-    if (cand.kind === "level" && cand.name === levelName) return cand.id;
-  }
-  return null;
 }
 
 function elementDisplayName(model: ModelState, el: BimElement): string {
@@ -874,13 +865,9 @@ function appendElementGeometry(
   creaseAngleDeg: number,
   warn: (msg: string) => void,
 ): AppendOutcome {
-  const recordLevelId = "levelId" in el && typeof el.levelId === "string" ? el.levelId : undefined;
-  // Authored walls and beams carry their floor on the line placement, not a
-  // flat levelId. Their body profiles and beam end offsets are floor-relative.
-  const lineLevelId = (el.kind === "wall" || el.kind === "beam") && el.placement?.kind === "line" ? el.placement.levelId : undefined;
-  // A component (furniture on Level 2) stands on its point placement's level.
-  const pointLevelId = el.kind === "component" && el.placement?.kind === "point" ? el.placement.levelId : undefined;
-  const floorMm = levelElevation(model, recordLevelId ?? lineLevelId ?? pointLevelId);
+  // Scope selection and geometry use the same placement, including the wall
+  // of a hosted door or window. Cached partition labels can be stale.
+  const floorMm = levelOf(model.elements, el)?.elevationMm ?? 0;
 
   if (el.kind === "part_type") {
     appendPartTypeDefinition(builder, el, detail, radialSegments, creaseAngleDeg, warn);
@@ -1121,7 +1108,7 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
       return [];
     }
     return elementValues(model.elements)
-      .filter((el) => !("deleted" in el && el.deleted) && el.kind !== "part_type" && elementLevelId(model, el) === scope.levelId)
+      .filter((el) => !("deleted" in el && el.deleted) && el.kind !== "part_type" && levelOf(model.elements, el)?.id === scope.levelId)
       .sort((a, b) => a.id.localeCompare(b.id));
   }
   return elementValues(model.elements)

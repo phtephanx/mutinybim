@@ -81,7 +81,7 @@ import {
   reservedToolInputProblem,
   withPackSet,
 } from "@permitzip/bim-kernel/packs";
-import { CALC_POINT, CODE_EDITION_POINT, PREVIEW_CALC_POINT, SOURCE_SUPPLY_POINT, calcOwner, codeFamilyOwner } from "@permitzip/bim-calc";
+import { CALC_POINT, CODE_EDITION_POINT, PREVIEW_CALC_POINT, PROVISION_SET_POINT, SOURCE_SUPPLY_POINT, calcOwner, codeFamilyOwner, provisionSetRowProblems } from "@permitzip/bim-calc";
 import { SPACE_USE_POINT, SPACE_USE_RATE_POINT, SPACE_USE_RATE_VALUE_POINT, spaceUseRateTarget, spaceUseRowSchema } from "@permitzip/bim-library";
 import { isCurrencyCode, unitAllowed, unitCandidates } from "@permitzip/bim-units";
 import { isKnownRulePack, LINT_RULE_POINT } from "@permitzip/bim-lint";
@@ -300,6 +300,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
     (items) => items.flatMap((calc) => (isFunction(calc.execute) && typeof calc.info?.version === "string" ? [] : [`preview calc ${calc.info?.id ?? "(no id)"} needs info and execute (build it with defineCalc)`])),
     null,
   ),
+  known(PROVISION_SET_POINT, (items, set) => provisionSetRowProblems(items, set.items(PROVISION_SET_POINT)), null),
   known(SOURCE_SUPPLY_POINT, (items) => items.flatMap((r) => (isFunction(r.read) ? [] : [`source supply ${r.id} has no read`])), null),
   known(
     PART_TYPE_POINT,

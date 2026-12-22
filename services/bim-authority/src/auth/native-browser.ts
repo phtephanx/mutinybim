@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRemoteJWKSet, errors, jwtVerify } from "jose";
 import { z } from "zod";
 import { NativeSessionStoreError, PgNativeSessionStore, type ClaimedSignIn, type SignInProvider } from "../native-session-store";
+import { requestChunk } from "../request-chunk";
 import type { Sql } from "../pg-store";
 
 const callback = "/auth/native/callback";
@@ -78,8 +79,10 @@ async function exchange(claim: ClaimedSignIn, code: string, endpoints: Awaited<R
 async function readBody(req: IncomingMessage): Promise<unknown> {
   let length = 0;
   const chunks: Buffer[] = [];
-  for await (const bytes of req) {
-    const chunk = Buffer.from(bytes);
+  const bodyStream: AsyncIterable<unknown> = req;
+  for await (const bytes of bodyStream) {
+    const chunk = requestChunk(bytes);
+    if (!chunk) throw new Error("Invalid sign-in reply");
     length += chunk.length;
     if (length > 8192) throw new Error("Sign-in reply is too large");
     chunks.push(chunk);

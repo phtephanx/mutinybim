@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { registerRevisionCarry, TYPE_INSTANCE_REACH_LIMIT, type ModelState, type TypeInstanceReach } from "@permitzip/bim-kernel";
-import { ALL_RULES, DUPLICATE_PIPE_RULE, LintEngine, readLintConfig, type Finding } from "@permitzip/bim-lint";
+import { activeLintRules, DUPLICATE_PIPE_RULE, LintEngine, readLintConfig, type Finding } from "@permitzip/bim-lint";
 
 type Elements = ModelState["elements"];
 interface Pending {
@@ -8,6 +8,7 @@ interface Pending {
   readonly previous?: Pending;
 }
 interface Warm {
+  readonly rules: ReturnType<typeof activeLintRules>;
   readonly engine: LintEngine;
   readonly base: Elements;
   readonly edits?: Pending;
@@ -20,23 +21,25 @@ const indexes = new WeakMap<Elements, Warm>();
 registerRevisionCarry("script.duplicate-preview", (from, to, ids) => {
   const held = indexes.get(from);
   if (held && held.engine.model?.elements === held.base) {
-    indexes.set(to, { engine: held.engine, base: held.base, edits: { ids, previous: held.edits } });
+    indexes.set(to, { ...held, edits: { ids, previous: held.edits } });
   }
 });
 
 function indexAt(head: ModelState): LintEngine {
+  const rules = activeLintRules();
   const held = indexes.get(head.elements);
   let engine: LintEngine;
-  if (held && held.engine.model?.elements === held.base) {
+  if (held && held.rules === rules && held.engine.model?.elements === held.base) {
     engine = held.engine;
     const changed = new Set<string>();
     for (let edit = held.edits; edit; edit = edit.previous) for (const id of edit.ids) changed.add(id);
     if (engine.model !== head) engine.advance(head, changed);
   } else {
-    engine = new LintEngine([...ALL_RULES.filter(rule => rule.id === "duplicate-footprint"), DUPLICATE_PIPE_RULE]);
+    engine = new LintEngine([...rules.filter(rule => rule.id === "duplicate-footprint" ||
+      (rule.previewOnPlacement && rule.scope === "element" && rule.kinds?.includes("part"))), DUPLICATE_PIPE_RULE]);
     engine.build(head);
   }
-  indexes.set(head.elements, { engine, base: head.elements });
+  indexes.set(head.elements, { engine, base: head.elements, rules });
   return engine;
 }
 
@@ -45,7 +48,7 @@ function subject(el: Elements[string] | undefined): boolean {
 }
 
 /** Synchronous preview. Advance and restore the index before another caller can observe the draft. */
-export function previewDuplicateFindings(before: ModelState, after: ModelState, touched: readonly string[]): {
+export function previewPlacementFindings(before: ModelState, after: ModelState, touched: readonly string[]): {
   readonly findings: readonly Finding[];
   readonly reach: TypeInstanceReach;
 } | undefined {

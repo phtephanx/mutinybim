@@ -49,6 +49,8 @@ export interface RibbonTabContribution extends ContributionBase {
   readonly plan?: string
   /** What New schedule… starts on from this tab. */
   readonly scheduleStart?: string
+  /** A secondary tab can offer its own analysis commands. */
+  readonly inheritAnalyze?: boolean
 }
 
 /** Existing ribbon groups an add-on can add a command to. */
@@ -162,6 +164,8 @@ export interface RailSectionProps {
   /** The level the open plan shows; null: the whole model. */
   readonly levelId: ElementId | null
   readonly levelName: string | null
+  /** What is selected in the model, so a section can open on it. */
+  readonly selectedIds?: readonly string[]
   readonly onSelectSpace: (spaceId: ElementId) => void
   readonly onOpenSpaces: () => void
   /** Opens a schedule or model view directly in the center pane (e.g. an editable spreadsheet schedule). */
@@ -327,6 +331,8 @@ export interface AddonUiManifest {
     readonly plan?: string
     /** What New schedule… starts on from this tab. */
     readonly scheduleStart?: string
+    /** A secondary tab can offer its own analysis commands. */
+    readonly inheritAnalyze?: boolean
   }[]
   readonly commands: readonly {
     readonly id: string

@@ -64,6 +64,7 @@ import { CLASS_POINT } from "@permitzip/bim-pack/runtime";
 import { ELECTRICAL_KEYNOTE_TABLES } from "./keynotes";
 import { LIBRARY_ROWS_POINT, PARAMETER_SET_POINT, type PackParameterSet } from "@permitzip/bim-kernel";
 import { ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, PHOTOMETRIC_GRID_ROW } from "./photometrics";
+import { STANDBY_ROLE_PARAMETERS } from "./connections/standby-role";
 import { ELECTRICAL_CONTROL_ZONE_PARAMETER_SET } from "./controls/values";
 
 const DISCONNECT_PARAM_CLASSES = [
@@ -193,7 +194,7 @@ const ELECTRICAL_DIAGRAM_UI = {
 const ONE_LINE: DiagramGraphDef = {
   kind: "one_line",
   ui: ELECTRICAL_DIAGRAM_UI,
-  build: (elements, hints) => electricalDiagramGraph(elements, hints),
+  build: (elements, hints, context) => electricalDiagramGraph(elements, hints, "dotted", context.units),
   roots(elements, graph, hints) {
     if (hints.utility === false) return graph.roots;
     // A root drawn only because its feeders loop is not a service either.
@@ -202,7 +203,7 @@ const ONE_LINE: DiagramGraphDef = {
   },
 };
 
-const RISER: DiagramGraphDef = { kind: "electrical_riser", ui: ELECTRICAL_DIAGRAM_UI, build: (elements, hints) => electricalDiagramGraph(elements, hints) };
+const RISER: DiagramGraphDef = { kind: "electrical_riser", ui: ELECTRICAL_DIAGRAM_UI, build: (elements, hints, context) => electricalDiagramGraph(elements, hints, "dashed", context.units) };
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -333,7 +334,7 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
 export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DISCIPLINE_POINT, ELECTRICAL_DISCIPLINES),
   contribute(CLASS_POINT, ELECTRICAL_CLASSES),
-  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET]),
+  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, STANDBY_ROLE_PARAMETERS]),
   contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND, WALL_FACE_DEVICE_COPY_COMMAND]),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(DERIVED_ZONE_RULE_POINT, [DEDICATED_SPACE]),

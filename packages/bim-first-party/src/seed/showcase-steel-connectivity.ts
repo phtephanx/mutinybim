@@ -88,7 +88,7 @@ export function showcaseSteelConnectivity(): readonly Command[] {
         { runs: [{ text: "1. THE BEAMS IN THIS BAY STOP 1 IN. FROM THE SUPPORT FACES. THE EXAMPLE ALLOWS A 2 IN. MODELING TOLERANCE." }] },
         { runs: [{ text: "2. SB-1 FRAMES INTO BOTH GIRDERS. THE DESIGNER MARKED THE OUTER TIP OF CANTILEVER SB-2 AS FREE." }] },
         { runs: [{ text: "3. VERIFY EACH CONNECTION DETAIL, RESTRAINT AND CAPACITY SEPARATELY." }] },
-        { runs: [{ text: "4. RUN steel-connectivity-check TO SEE A 9 IN. GAP AT SB-1 AND ITS CORRECTION." }] },
+        { runs: [{ text: "4. RUN steel-connectivity-check TO REVIEW A 9 IN. GAP AT SB-1. A POST BENEATH IT DOES NOT PROVE A CONNECTION." }] },
       ],
     },
   ];

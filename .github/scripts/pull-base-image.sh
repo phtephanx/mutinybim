@@ -12,7 +12,7 @@
 # to use a copy from Docker Hub.
 set -euo pipefail
 
-busy='429 Too Many Requests|toomanyrequests|rate exceeded|pull rate limit|: 5[0-9][0-9]\b|timeout|timed out|deadline exceeded|connection (reset|refused)|\bEOF\b|no such host|temporary failure in name resolution|network is unreachable|incorrect username or password'
+busy='429 Too Many Requests|toomanyrequests|rate exceeded|pull rate limit|registry: data limit exceeded[[:space:]]*$|: 5[0-9][0-9]\b|timeout|timed out|deadline exceeded|connection (reset|refused)|\bEOF\b|no such host|temporary failure in name resolution|network is unreachable|incorrect username or password'
 
 pull() {
   local ecr=$1 hub=docker.io/library/${1#public.ecr.aws/docker/library/} wait from status answer

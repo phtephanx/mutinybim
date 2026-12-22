@@ -145,10 +145,10 @@ describe("civil pack contract", () => {
     expect(classesIn("electrical").sort()).toEqual([
       "electrical.lighting_control", "electrical.receptacle", "electrical.transformer",
     ]);
-    expect(classesIn("mechanical")).toEqual(["mechanical.control_point"]);
+    expect(classesIn("mechanical")).toEqual(expect.arrayContaining(["mechanical.control_point", "mechanical.sequence_step", "mechanical.sequence_test"]));
     expect(set.contributors(CLASS_POINT)).toEqual([
       { packId: "electrical", packName: "Electrical", version: "1.0.0", count: 3 },
-      { packId: "mechanical", packName: "Mechanical", version: "1.0.0", count: 1 },
+      { packId: "mechanical", packName: "Mechanical", version: "1.0.0", count: classesIn("mechanical").length },
       { packId: "architecture", packName: "Architecture", version: "1.0.0", count: classesIn("arch").length },
       { packId: "struct", packName: "Structural", version: "0.1.0", count: classesIn("struct").length },
       { packId: "civil", packName: "Civil", version: "0.1.0", count: 48 },

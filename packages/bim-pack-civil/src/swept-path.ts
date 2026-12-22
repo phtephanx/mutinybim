@@ -744,10 +744,13 @@ export function sweptPathPrimitives(
 
 const TERRAIN_CRITERIA: Citation = {
   source: "design_criteria", code: "Project vehicle limits", edition: null, clause: "civil.swept_path terrain",
-  text: "Sampled axle chords, wheel tracks and overhang lines against user-specified limits. Needs licensed civil review.",
+  text: "At each solved pose, Civil grading checks coverage through both bumpers and breakover between axles. Wheel supports, overhang angles and other surface kinds are sampled. Project limits need licensed civil review.",
 };
 
 function terrainMessage(c: SweptPathTerrainConflict, units: UnitSystem): string {
+  if (c.kind === "ambiguous_surface") {
+    return `Overlapping ground faces disagree at ${civilStationText(c.stationMm, units)} (${c.body}). Check the elevations on ${c.surfaceId}.`;
+  }
   const margin = c.marginMm === null ? "not evaluated" : `margin ${fineLengthText(c.marginMm, units)}`;
   return `${c.kind} at ${civilStationText(c.stationMm, units)} (${c.body}), ${margin} on ${c.surfaceId}.`;
 }
@@ -781,7 +784,7 @@ export const sweptPathInput = z
 
 export const SWEPT_PATH_CALC = defineCalc({
   id: "civil.swept_path",
-  version: "1.2.0",
+  version: "1.2.1",
   domain: "civil",
   title: "Vehicle swept-path turning envelope & obstacle clearance (AASHTO / NFPA 1901)",
   summary:
@@ -979,7 +982,7 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
   },
   {
     id: "civil.swept_path_terrain",
-    version: 1,
+    version: 2,
     pack: CIVIL_PACK_ID,
     severity: "error",
     title: "Vehicle exceeds a terrain limit or lacks ground coverage",

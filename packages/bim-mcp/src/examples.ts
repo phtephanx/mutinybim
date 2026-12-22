@@ -4,7 +4,7 @@ import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, elementValues, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, elementValues, isReadonlyArray, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import type { ScriptReport } from "@permitzip/bim-script";
 import { hostDecidedApproval } from "./approvals";
@@ -70,15 +70,33 @@ export class ExampleRunError extends Error {
 
 type Body = Record<string, unknown>;
 
+const textBlock = z.looseObject({ type: z.literal("text"), text: z.string() });
 const body = z.record(z.string(), z.unknown());
 
 const CORE_TIMEOUT_MS = 180_000;
+const UNCONFIRMED_SAVE = "The save could not be confirmed. Check the model and approvals before trying again.";
 
 export async function callCore(client: Client, name: string, args: Body, timeout = CORE_TIMEOUT_MS): Promise<Body> {
   const result = await client.callTool({ name, arguments: args }, undefined, { timeout });
-  const first = Array.isArray(result.content) ? result.content[0] : null;
-  if (result.isError || first?.type !== "text") return { status: "refused", message: `${name} refused. Check your model, options and access.` };
-  return first.text.trimStart().startsWith("{") ? body.parse(JSON.parse(first.text)) : { status: "refused", message: first.text };
+  const first = textBlock.safeParse(isReadonlyArray(result.content) ? result.content[0] : undefined);
+  const refused = { status: "refused", message: `${name} refused. Check your model, options and access.` };
+  if (result.isError) return refused;
+  // A malformed receipt cannot establish whether a write landed. Stop here
+  // without retrying the mutation or claiming the server rejected it.
+  const saving = name === "bim_apply_output" || name === "bim_save_part_type";
+  const unreadable = (): Body => saving
+    ? { status: "pending", message: UNCONFIRMED_SAVE }
+    : { status: "refused", message: `${name} returned an unreadable reply.` };
+  if (!first.success) return saving ? unreadable() : refused;
+  const { text } = first.data;
+  if (!text.trimStart().startsWith("{")) return { status: "refused", message: text };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return unreadable();
+  }
+  return body.safeParse(parsed).data ?? unreadable();
 }
 
 /** A pending apply is still running on this connection. Follow only its exact receipt, within one RPC budget. */
@@ -87,7 +105,7 @@ async function applyAndWait(client: Client, args: Body): Promise<Body> {
   let id: string | undefined;
   const unconfirmed = (): Body => ({
     status: "pending", ...(id ? { apply_id: id } : {}),
-    message: "The save could not be confirmed. Check the model and approvals before trying again.",
+    message: UNCONFIRMED_SAVE,
   });
   for (;;) {
     // Limit the request rate even if a host immediately returns pending.

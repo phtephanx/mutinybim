@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isReadonlyArray } from "./is-readonly-array";
 import { clipPolygon3, side } from "./polygon-clip3";
 import type { Aabb3, KeepPlane, Point3 } from "./view3d";
 
@@ -20,7 +21,7 @@ function twiceArea(a: Point3, b: Point3, c: Point3): number {
 
 /** An individual measured face must have a finite non-zero area. */
 export function isReferenceTriangle(tri: readonly Point3[]): boolean {
-  return Array.isArray(tri) && tri.length === 3 && valid(tri[0]!) && valid(tri[1]!) && valid(tri[2]!) &&
+  return isReadonlyArray(tri) && tri.length === 3 && valid(tri[0]!) && valid(tri[1]!) && valid(tri[2]!) &&
     twiceArea(tri[0]!, tri[1]!, tri[2]!) > 0;
 }
 
@@ -31,7 +32,7 @@ export function referenceSurfaceContacts(
   if (!valid(min) || !valid(max) || AXES.some(axis => min[axis] >= max[axis])) {
     throw new Error("Give a 3D box with min below max on all axes and coordinates within ±2 km.");
   }
-  if (!Array.isArray(triangles) || !triangles.length || triangles.length > MAX_REFERENCE_TRIANGLES) {
+  if (!isReadonlyArray(triangles) || !triangles.length || triangles.length > MAX_REFERENCE_TRIANGLES) {
     throw new Error(`Give 1 to ${MAX_REFERENCE_TRIANGLES} triangles at a time.`);
   }
   // Use the bounds directly so even the faces of narrow boxes keep their input coordinates.

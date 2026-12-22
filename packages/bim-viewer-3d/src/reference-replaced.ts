@@ -36,7 +36,7 @@ export function replacedGlobalIds(model: ModelState, hasBody: (el: BimElement) =
     const tie = importSourceOf(el);
     if (!tie || !hasBody(el)) continue;
     let refs = out.get(tie.source);
-    if (!refs) out.set(tie.source, (refs = new Map()));
+    if (!refs) out.set(tie.source, (refs = new Map<string | null, Set<string>>()));
     let ids = refs.get(tie.referenceId);
     if (!ids) refs.set(tie.referenceId, (ids = new Set()));
     ids.add(tie.globalId);

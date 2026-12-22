@@ -8,9 +8,8 @@
  * its edge directions, which is everything both tests use:
  *
  * - `penetration` is the separating-axis test. For two convex polyhedra the
- *   smallest overlap over the face normals of both and the cross products of
- *   their edge directions is the exact penetration depth; a positive gap on
- *   any axis means they don't touch.
+ *   face normals of both and the cross products of their edge directions
+ *   give the axes to test. A positive gap on any axis means they don't touch.
  * - `distance` is GJK on the same points, the exact gap between two
  *   separated pieces (the separating-axis gap is only a lower bound at
  *   corners).
@@ -303,25 +302,27 @@ export function sharedCentre(a: Aabb, b: Aabb): P3 {
   return p3(mid(a.min.x, a.max.x, b.min.x, b.max.x), mid(a.min.y, a.max.y, b.min.y, b.max.y), mid(a.min.z, a.max.z, b.min.z, b.max.z));
 }
 
+type DepthMode = "intersection" | "separation";
+
 /**
- * Separating-axis test. Positive: the pieces overlap by that much along the
- * shallowest axis (the exact penetration depth). Zero or negative: they
+ * Separating-axis test. Positive: the least projected intersection width,
+ * or the shortest separating translation in separation mode. Zero or negative: they
  * don't overlap; the magnitude is a lower bound on the gap.
  */
-export function penetration(a: Convex, b: Convex): number {
+export function penetration(a: Convex, b: Convex, mode: DepthMode = "intersection"): number {
   // Same arithmetic as projecting with `dot` and normalising with `unit(cross(…))`, without allocating per axis.
   const ap = a.points;
   const bp = b.points;
   let least = Infinity;
   for (let i = 0; i < a.normals.length; i++) {
     const n = a.normals[i]!;
-    const overlap = axisOverlap(ap, bp, n.x, n.y, n.z);
+    const overlap = axisOverlap(ap, bp, n.x, n.y, n.z, mode);
     if (overlap < least) least = overlap;
     if (!(overlap > 0)) return least;
   }
   for (let i = 0; i < b.normals.length; i++) {
     const n = b.normals[i]!;
-    const overlap = axisOverlap(ap, bp, n.x, n.y, n.z);
+    const overlap = axisOverlap(ap, bp, n.x, n.y, n.z, mode);
     if (overlap < least) least = overlap;
     if (!(overlap > 0)) return least;
   }
@@ -347,7 +348,7 @@ export function penetration(a: Convex, b: Convex): number {
       }
       if (!(l > 2 * Number.EPSILON)) continue;
       const k = 1 / l;
-      const overlap = axisOverlap(ap, bp, cx * k, cy * k, cz * k);
+      const overlap = axisOverlap(ap, bp, cx * k, cy * k, cz * k, mode);
       if (overlap < least) least = overlap;
       if (!(overlap > 0)) return least;
     }
@@ -355,8 +356,8 @@ export function penetration(a: Convex, b: Convex): number {
   return least;
 }
 
-/** How far two point sets' projections on an axis overlap (negative: the gap between them). */
-function axisOverlap(ap: readonly P3[], bp: readonly P3[], x: number, y: number, z: number): number {
+/** Projected overlap on this axis (negative for a gap). */
+function axisOverlap(ap: readonly P3[], bp: readonly P3[], x: number, y: number, z: number, mode: DepthMode): number {
   let a0 = Infinity;
   let a1 = -Infinity;
   for (let i = 0; i < ap.length; i++) {
@@ -373,7 +374,9 @@ function axisOverlap(ap: readonly P3[], bp: readonly P3[], x: number, y: number,
     if (d < b0) b0 = d;
     if (d > b1) b1 = d;
   }
-  return Math.min(a1, b1) - Math.max(a0, b0);
+  // A projection wholly inside the other must travel to an outer face.
+  // The length of the intersection alone would only measure its own width.
+  return mode === "separation" ? Math.min(a1 - b0, b1 - a0) : Math.min(a1, b1) - Math.max(a0, b0);
 }
 
 // ---------------------------------------------------------------------------
@@ -505,12 +508,12 @@ export type PairMeasure = { readonly kind: "overlap"; readonly depthMm: number }
  * overlap of any two pieces, else the smallest gap. Gaps wider than
  * `farMm` are not measured exactly (only "farther than that").
  */
-export function measurePair(a: readonly Convex[], b: readonly Convex[], farMm: number): PairMeasure {
+export function measurePair(a: readonly Convex[], b: readonly Convex[], farMm: number, mode: DepthMode = "intersection"): PairMeasure {
   let deepest = 0;
   let nearest = Infinity;
   for (const pa of a) {
     for (const pb of b) {
-      const s = penetration(pa, pb);
+      const s = penetration(pa, pb, mode);
       if (s > 0) {
         if (s > deepest) deepest = s;
         continue;

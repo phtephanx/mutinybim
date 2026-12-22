@@ -1,4 +1,5 @@
 import { linkAdapterId, linkServing, linksFedFrom, paramValue, roomOf, serviceLinkName, type BimElement, type ElementId, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
+import { declaredStandbyRole, type DeclaredStandbyRole } from "./standby-role";
 import { readControlEmergencyMode } from "../controls/values";
 import { distributionOf, isGeneratorAccessory, electricalConnectorIds, electricalName } from "./systems";
 
@@ -25,6 +26,8 @@ export interface OutagePart {
   /** The room it stands in (number and name), or null when no room's outline holds it. */
   readonly room: string | null;
   readonly roomId: ElementId | null;
+  /** An equipment declaration alone cannot prove that downstream loads stay on during an outage. */
+  readonly declaredStandbyRole?: DeclaredStandbyRole;
   /** How the part keeps power, for the parts that do; why it is listed as lost, when that needs saying. */
   readonly note?: string;
 }
@@ -137,14 +140,17 @@ function walk(elements: Elements, first: readonly ServiceLink[], known: Readonly
   for (const l of first) down.add(l.id);
 
   const entry = (part: PartInstance, via: ServiceLink, note?: string): OutagePart => {
+    const category = categoryOf(elements, part);
+    const role = category === "electrical_equipment" ? declaredStandbyRole(part) : undefined;
     const room = roomOf(elements, part);
     return {
       id: part.id,
       name: electricalName(elements, part),
-      category: categoryOf(elements, part),
+      category,
       via: serviceLinkName(elements, via),
       room: room ? [room.number, room.name].filter((s) => s && s.trim()).join(" ") || room.id : null,
       roomId: room?.id ?? null,
+      ...(role ? { declaredStandbyRole: role } : {}),
       ...(note ? { note } : {}),
     };
   };

@@ -4,7 +4,7 @@ import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { PATH_OF_TRAVEL_PLAN, PATH_OF_TRAVEL_SHEET, showcasePathOfTravel, showcasePathsOfTravel } from "../src/seed/showcase-path-of-travel";
 
 /**
- * A-1099: each Level 1 room of the main building routed to D101 or D105 for a 36 in.
+ * A-1099: each Level 1 room of the main building routed to D101, D105 or the front door D107 for a 36 in.
  * body narrowing to 32 in. in a doorway, past everything the Showcase places there.
  */
 describe("Showcase A-1099 path of travel", () => {
@@ -14,8 +14,8 @@ describe("Showcase A-1099 path of travel", () => {
   it("routes the open rooms out, and finds the two that are shut in and the two doorways with something in them", () => {
     const by = Object.fromEntries(study.routes.map((r) => [r.origin.split(" ")[0], r]));
     expect(by["101"]).toMatchObject({ status: "reached", target: "D101" });
-    expect(by["103"]).toMatchObject({ status: "reached", target: "D105" });
-    expect(by["104"]).toMatchObject({ status: "reached", target: "D105", through: ["d-104", "d-105"] });
+    expect(by["103"]).toMatchObject({ status: "reached", target: "D107", through: ["d-107"] });
+    expect(by["104"]).toMatchObject({ status: "reached", target: "D107", through: ["d-104", "d-107"] });
     // The restroom's stalls and the studio's tables leave less than 36 in.
     expect(by["102"]?.status).toBe("not_found");
     expect(by["105"]?.status).toBe("not_found");

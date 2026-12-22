@@ -1,5 +1,4 @@
-import { organizationOf } from "../organization/model";
-import { partsOfTypical } from "../organization/typical-copies";
+import { isLiveElement } from "../store";
 import { withModelStatePacks } from "../packs/scope";
 import { mountPoint } from "../part-mount";
 import { placedIntakePrimitives } from "../part-placed";
@@ -9,9 +8,10 @@ import type { ModelState, PartInstance } from "../types";
 import type { PartSweep } from "./clearance";
 import { boundsOf, inFrame } from "./resolve-common";
 import { apply, boxCorners } from "./resolve-2";
-import { firstRigidContact, type RigidContactMotion } from "./rigid-contact";
+import { firstRigidContact, type RigidContactMotion, type RigidContactResult } from "./rigid-contact";
 import { isPartModel3 } from "./schema-3";
-import { travelObstacles } from "./travel-obstacles";
+import { enclosurePad, overlaps, travelCopies, type TravelQuery } from "./travel-instances";
+import { collectTravelObstacles } from "./travel-obstacles";
 import { nonpartTravelObstacles } from "./nonpart-travel-obstacles";
 
 export type PartTravelContact =
@@ -22,15 +22,8 @@ export type PartTravelContact =
 /** Check from the saved driver to the requested value against the current native solids. */
 export function partTravelContact(model: ModelState, part: PartInstance, sweep: PartSweep, target: number): PartTravelContact {
   const unknown = (reason: string) => ({ kind: "not-checked", reason } as const);
-  // Virtual instances have no element records in the obstacle inventory. A clear path
-  // for their originals cannot certify the translated, rotated or mirrored placements.
-  for (const group of organizationOf(model).groups) {
-    if (group.entry.typical?.copies.length && partsOfTypical(model.elements, group.id).length) {
-      return unknown("Travel cannot be verified while the model contains virtual copies of placed parts.");
-    }
-  }
   const type = model.elements[part.typeId];
-  if (type?.kind !== "part_type" || part.planned || model.elements[part.id] !== part) return unknown("The placed part is unavailable or has changed.");
+  if (!isLiveElement(type) || type.kind !== "part_type" || !isLiveElement(part) || part.planned !== undefined || model.elements[part.id] !== part) return unknown("The placed part is unavailable or has changed.");
   const def = type.definition;
   const mechanism = def.model;
   if (!mechanism || !isPartModel3(mechanism) || mechanism.joints.length !== 1 || mechanism.bodies.length !== 1 ||
@@ -78,12 +71,46 @@ export function partTravelContact(model: ModelState, part: PartInstance, sweep: 
     const motion: RigidContactMotion = joint.kind === "revolute"
       ? { kind: "hinge", origin: world(joint.axis.at), axis: direction, angleDeg: delta }
       : { kind: "slide", delta: [direction[0] * delta, direction[1] * delta, direction[2] * delta] };
-    const reach = boundsOf(boxCorners(path.bounds).map(world));
-    const result = firstRigidContact(prism.map(world), motion,
-      [...travelObstacles(model, part, reach), ...withModelStatePacks(model, () => nonpartTravelObstacles(model, reach))]);
+    const result = checkInstances(model, part, prism.map(world), motion, boxCorners(path.bounds).map(world));
     if (result.kind !== "contact-bracket") return result;
     return { kind: result.kind, clearValue: from + (target - from) * result.clearT, contactValue: from + (target - from) * result.contactT, obstacleId: result.obstacleId };
   } catch (error) {
     return unknown(error instanceof Error ? error.message : "Native geometry could not be checked.");
   }
+}
+
+interface MovingInstance extends TravelQuery {
+  readonly id: string;
+  readonly vertices: readonly Vec3[];
+  readonly motion: RigidContactMotion;
+}
+
+/** Saving an instance parameter on the original moves every repetition. Check
+ * the static inventory once, and each overlapping pair of movers once. */
+function checkInstances(model: ModelState, part: PartInstance, vertices: Vec3[], motion: RigidContactMotion, corners: Vec3[]): RigidContactResult {
+  const paths: MovingInstance[] = [{ id: part.id, vertices, motion, reach: boundsOf(corners), obstacles: [] }];
+  for (const copy of travelCopies(model, part)) {
+    const next: MovingInstance = {
+      id: copy.id, vertices: vertices.map(copy.point), motion: copy.motion(motion),
+      reach: boundsOf(corners.map(copy.point)), obstacles: [],
+    };
+    const pad = enclosurePad(next.reach);
+    for (const path of paths) {
+      if (overlaps(path.reach, next.reach, pad)) path.obstacles.push(next);
+    }
+    paths.push(next);
+  }
+  collectTravelObstacles(model, part, paths);
+  withModelStatePacks(model, () => nonpartTravelObstacles(model, paths));
+  let first: RigidContactResult = { kind: "clear" };
+  let safe = 1;
+  for (const path of paths) {
+    const result = firstRigidContact(path.vertices, path.motion, path.obstacles);
+    if (result.kind === "not-checked") return result;
+    if (result.kind === "clear") continue;
+    // A safe stop must precede contact in every repetition, including ties.
+    safe = Math.min(safe, result.clearT);
+    if (first.kind === "clear" || result.contactT < first.contactT) first = result;
+  }
+  return first.kind === "clear" ? first : { ...first, clearT: safe };
 }

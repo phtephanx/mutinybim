@@ -35,7 +35,7 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "status": "open",
       "author": "local-you",
       "createdAt": "2026-11-26T00:34:51.415Z",
-      "note": "This last stretch of the return main only carries the 700 CFM from RG-2. Downsize it from 16x12 to 12x10."
+      "note": "Balance the 16x8 return main at 940 CFM. Verify 310 CFM from Reception and 630 CFM from Level 2."
     }
   },
   {
@@ -67,7 +67,7 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "status": "open",
       "author": "local-you",
       "createdAt": "2026-11-26T00:34:52.496Z",
-      "note": "This last stretch of the return main only carries the 700 CFM from RG-2. Downsize it from 16x12 to 12x10."
+      "note": "Balance the 16x8 return main at 940 CFM. Verify 310 CFM from Reception and 630 CFM from Level 2."
     }
   },
   {

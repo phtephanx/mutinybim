@@ -79,6 +79,7 @@ describe("the three flow lists are views of one registry", () => {
       "plumbing_gas.rinse_agent", "plumbing_gas.diesel_supply", "plumbing_gas.diesel_return", "plumbing_gas.regulator_vent",
       "mechanical.flue",
       "mechanical.combustion_air",
+      "mechanical.transfer_air",
       "civil.storm",
       "civil.water",
       "civil.fire_water",
@@ -114,7 +115,7 @@ describe("the three flow lists are views of one registry", () => {
     expect(serviceWriteFeature("grease_waste", "system")).toBe(SERVICES_REGISTRY_FEATURE);
     expect(serviceById("grease_waste")?.asSystem).toBe(true);
     for (const row of firstPartyServiceRegistry().rows) if (!REGISTRY_SYSTEM_KIND_IDS.some((id) => id === row.id)) {
-      if (["electrical.controls", "electrical.battery_dc", "plumbing_gas.force_main", "plumbing_gas.sump_discharge", "plumbing_gas.detergent", "plumbing_gas.rinse_agent", "plumbing_gas.diesel_supply", "plumbing_gas.diesel_return", "plumbing_gas.regulator_vent", "mechanical.flue", "mechanical.combustion_air"].includes(row.id)) {
+      if (["electrical.controls", "electrical.battery_dc", "plumbing_gas.force_main", "plumbing_gas.sump_discharge", "plumbing_gas.detergent", "plumbing_gas.rinse_agent", "plumbing_gas.diesel_supply", "plumbing_gas.diesel_return", "plumbing_gas.regulator_vent", "mechanical.flue", "mechanical.combustion_air", "mechanical.transfer_air"].includes(row.id)) {
         expect(row.feature).toBe(SERVICES_REGISTRY_FEATURE);
         expect(serviceWriteFeature(row.id, "system")).toBe(SERVICES_REGISTRY_FEATURE);
         expect(row.asLoad).toBe(false);
@@ -204,7 +205,7 @@ describe("per-kind tables reproduce from the rows for every round-4 kind (equiva
       expect(role === "grease_interceptor" ? now.filter((k) => k !== "grease_waste") : now).toEqual(kinds);
     }
     expect(systemKindsServedBy("grease_interceptor")).toEqual(["sanitary", "grease_waste"]);
-    expect(systemKindsWithAdapter("mechanical")).toEqual(["supply_air", "return_air", "exhaust_air", "outside_air", "mechanical.flue", "mechanical.combustion_air"]);
+    expect(systemKindsWithAdapter("mechanical")).toEqual(["supply_air", "return_air", "exhaust_air", "outside_air", "mechanical.flue", "mechanical.combustion_air", "mechanical.transfer_air"]);
   });
 });
 
@@ -216,7 +217,7 @@ describe("the Route tool's choices come from the registry", () => {
     const oldServer = routeServiceChoices("pipe", (row) => row.feature === undefined).map((c) => c.kind);
     expect(oldServer).not.toContain("grease_waste");
     expect(oldServer).toContain("sanitary");
-    expect(routeServiceChoices("duct").map((c) => c.kind)).toEqual(["supply_air", "return_air", "exhaust_air", "outside_air", "mechanical.flue", "mechanical.combustion_air"]);
+    expect(routeServiceChoices("duct").map((c) => c.kind)).toEqual(["supply_air", "return_air", "exhaust_air", "outside_air", "mechanical.flue", "mechanical.combustion_air", "mechanical.transfer_air"]);
   });
 });
 

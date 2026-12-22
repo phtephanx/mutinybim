@@ -28,6 +28,7 @@ import { FIRST_PARTY_ADDONS } from '@permitzip/bim-first-party'
 import { buildingModelRibbon, type BuildingModelRibbonContext } from '../src/editor/building-model-ribbon'
 import { similarStartFor } from '../src/editor/create-similar'
 import { ModelSession } from '../src/editor/model-session'
+import { feetInches } from '../src/editor/placement'
 import { resolveRoutePoint } from '../src/editor/route-axis'
 import { routeChoicesForPartConnector, routeChoicesLike } from '../src/editor/route-like'
 import { DEFAULT_ROUTE } from '../src/editor/RoutePanel'
@@ -451,6 +452,70 @@ describe('2D & 3D ModelSession routing: always-visible previews, mid-segment tap
     session.clickRouteOnDrawing(nextPt, false, null, null)
     expect(session.finishRoute()).toBe('Routed.')
     expect(validateModel(getModel())).toEqual([])
+  })
+
+  it('turns at the actual vertical open end in both the drawing preview and the committed run', () => {
+    const size = { shape: 'pipe', nominalMm: 2 * IN, material: 'pvc' } as const
+    const system = { id: 'waste', kind: 'sanitary', name: 'Waste' } as const
+    const start = runCmd(modelWithLevel(), {
+      type: 'route_run', domain: 'pipe', idPrefix: 'drop', levelId: 'lvl-1', size, system, elevationMm: 800,
+      points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: 300 }],
+    })
+    const { session, getModel } = headlessSession(start)
+    session.armRoute({ domain: 'pipe', levelId: 'lvl-1', size, system, elevationMm: 300, slopeInPerFt: 0.25, flow: 'with_points', riseStyle: 'vertical' })
+    session.startRouteOn('drop-s1', 'end')
+    const pt = { x: 4 * FT, y: 0 }
+    const check = (m: ModelState) => {
+      const segments = Object.values(m.elements).filter((e): e is RunSegment => e.kind === 'run_segment')
+      expect(segments).toHaveLength(2)
+      const outlet = segments.find(s => s.id !== 'drop-s1')!
+      expect(outlet.start.z).toBe(300)
+      expect(outlet.end.z).toBeCloseTo(300 - IN)
+      const bend = m.elements[outlet.links.start!.elementId] as RunFitting
+      expect(bend.ports.map(p => p.link?.elementId)).toEqual(['drop-s1', outlet.id])
+      expect(outlet.links.end).toBeUndefined()
+      expect(validateModel(m)).toEqual([])
+      const continued = runCmd(m, {
+        type: 'route_run', domain: 'pipe', idPrefix: 'next', levelId: 'lvl-1', size, system,
+        slopeInPerFt: 0.25, flow: 'with_points', from: { kind: 'run_end', elementId: outlet.id, port: 'end' },
+        points: [{ x: 8 * FT, y: 0 }],
+      })
+      expect((continued.elements['next-s1'] as RunSegment).end.z).toBeCloseTo(300 - 2 * IN)
+      expect(validateModel(continued)).toEqual([])
+    }
+    session.previewRouteOnDrawing(pt, false, null, null)
+    check(session.routePreviewModel()!)
+    expect(getModel()).toBe(start)
+    session.clickRouteOnDrawing(pt, false, null, null)
+    expect(session.finishRoute()).toBe('Routed.')
+    check(getModel())
+  })
+
+  it('extends a short riser before turning when the elbow cannot fit on its existing end', () => {
+    const duct = { domain: 'duct', levelId: 'lvl-1', size: DUCT8R, system: SA } as const
+    const start = runCmd(modelWithLevel(), {
+      type: 'route_run', ...duct, idPrefix: 'up', elevationMm: 0,
+      points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: 170 }],
+    })
+    const { session, getModel } = headlessSession(start)
+    session.armRoute({ ...duct, elevationMm: 170, riseStyle: 'vertical' })
+    session.startRouteOn('up-s1', 'end')
+    const pt = { x: 4 * FT, y: 0 }
+    const check = (m: ModelState) => {
+      const segments = Object.values(m.elements).filter((e): e is RunSegment => e.kind === 'run_segment')
+      expect(segments).toHaveLength(3)
+      const across = segments.find(s => s.end.x > 0)!
+      expect(across.start.z).toBeGreaterThan(170)
+      expect(across.end.z).toEqual(across.start.z)
+      expect(validateModel(m)).toEqual([])
+      return across.end.z
+    }
+    const hint = session.previewRouteOnDrawing(pt, false, null, null)
+    const height = check(session.routePreviewModel()!)
+    expect(hint).toContain(feetInches(height))
+    session.clickRouteOnDrawing(pt, false, null, null)
+    expect(session.finishRoute()).toBe('Routed.')
+    check(getModel())
   })
 
   it('Create Similar and part-connector "+" support pipes, ducts, and conduit cleanly', () => {

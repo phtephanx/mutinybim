@@ -30,6 +30,27 @@ test('hosted landing pins the review and rejects an incomplete or wrong-account 
     .rejects.toThrow('incomplete')
 })
 
+test('a merge that left parts out says what landed, what did not and why', async () => {
+  const pin = { id: 'review', version: 3, proposalId: 'saved', branchId: 'east', targetId: null, branchHead: 4, mainHead: 11 }
+  const said = (body: object, ok = true) => hostedPullRequests('building', 'owner', async () => answer({ viewerId: 'owner', allLanded: false, ...body }, ok)).land!(pin)
+    .then(() => '', (error: Error) => error.message)
+  const needs = 'Circuit 1 needs run segment old. Clear or replace the assignment first.'
+  const waits = "Architecture waits: what it depends on couldn't land just now. Try Merge approved parts again."
+  expect(await said({ landed: [], waiting: [{ part: 'Electrical', words: needs }, { part: 'Architecture', words: waits }] }))
+    .toBe(`Nothing was merged.\nElectrical: ${needs}\n${waits}`)
+  expect(await said({ landed: ['Mechanical'], waiting: [{ part: 'Electrical', words: needs }, { part: 'Architecture', words: needs }] }))
+    .toBe(`Merged: Mechanical. Not merged: Electrical, Architecture.\nElectrical, Architecture: ${needs}`)
+  expect(await said({ landed: [], waiting: [{ part: '', words: 'Nothing can land yet.' }] })).toBe('Nothing was merged.\nNothing can land yet.')
+  // Lost, unreadable or someone else's: it may have landed, so never say it didn't.
+  const unsure = 'The merge may be incomplete. Reload the review before trying again.'
+  const waiting = [{ part: 'Electrical', words: needs }]
+  for (const body of [{}, { landed: [] }, { landed: [], waiting: [] }, { landed: [], waiting: [{}] }, { viewerId: 'other', landed: [], waiting }]) expect(await said(body)).toBe(unsure)
+  expect(await said({ viewerId: 'other', landed: [], waiting, error: 'Another user’s record' }, false)).toBe(unsure)
+  expect(await said({ error: 'Review changed.' }, false)).toBe('Review changed.')
+  expect(await said({ landed: [], waiting }, false)).toBe(unsure)
+  await expect(hostedPullRequests('building', 'owner', async () => ({ ok: true, json: async () => { throw new Error('cut off') } }) as unknown as Response).land!(pin)).rejects.toThrow(unsure)
+})
+
 test('a comparison is asked for as changes and read back as two whole models', async () => {
   const pin = { branchHead: 4, mainHead: 11 }
   const before = { modelId: 'building', revision: 11, elements: { a: { id: 'a' }, b: { id: 'b' }, c: { id: 'c' } }, connections: [], settings: {} }

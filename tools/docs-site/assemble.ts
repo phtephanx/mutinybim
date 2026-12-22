@@ -18,9 +18,12 @@ const CONTENT = join(SITE, "content");
 const REPO_URL = process.env.MUTINYBIM_DOCS_REPO_URL ?? "https://github.com/permitzip/mutinybim";
 const BRANCH = process.env.MUTINYBIM_DOCS_BRANCH ?? "main";
 
-/** Root files the site carries, and where. Everything under docs/ keeps its path with docs/ dropped. */
+/**
+ * Root files the site carries, and where. Everything under docs/ keeps its path with docs/ dropped,
+ * so docs/README.md is the home page. The root README is laid out in HTML for GitHub, which the site
+ * shows as text, so links to it go to GitHub.
+ */
 const ROOT_PAGES: Readonly<Record<string, string>> = {
-  "README.md": "index.md",
   "ROADMAP.md": "project/roadmap.md",
   "CONTRIBUTING.md": "project/contributing.md",
   "AGENTS.md": "project/agents.md",

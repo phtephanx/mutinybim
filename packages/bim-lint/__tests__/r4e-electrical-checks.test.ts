@@ -175,6 +175,11 @@ describe("aic-below-available (NEC 110.9, point to point)", () => {
     expect(hits[0]).toBe("H1: 14 kAIC is below the 14,941 A available (NEC 110.9): 22,000 A at MDP → 100 ft #3/0 Cu");
   });
 
+  it("keeps the one-amp difference that triggered a fault-current warning", () => {
+    const hits = rulesFired(service(21_999).head, []).get("aic-below-available") ?? [];
+    expect(hits).toContain("MDP: 21.999 kAIC is below the 22,000 A available (NEC 110.9): 22,000 A at MDP");
+  });
+
   it("lowering MDP's rating below the 22 kA available raises a finding with the trail", () => {
     const hits = rulesFired(service(18_000).head, []).get("aic-below-available") ?? [];
     expect(hits).toContain("MDP: 18 kAIC is below the 22,000 A available (NEC 110.9): 22,000 A at MDP");

@@ -53,6 +53,8 @@ export interface ControlPointSpec {
   readonly graphic?: boolean;
   /** What to verify on site ("Compare with a reference meter"). */
   readonly fieldCheck?: string;
+  /** What the point is for, whatever it is called ("supply_fan.proof"): the sequence of operation finds a unit's points by it. Starter points have it set. */
+  readonly purpose?: string;
   readonly furnished?: "Factory" | "Field" | "Not furnished";
   /** A name to filter a points list by ("core"). */
   readonly group?: string;
@@ -144,6 +146,7 @@ export interface ControlPointRow {
   readonly failPosition: string;
   readonly graphic: boolean;
   readonly fieldCheck: string;
+  readonly purpose: string;
   readonly furnished: string;
   readonly group: string;
   readonly onSchematic: boolean;
@@ -185,7 +188,7 @@ export interface PointsListViews {
 const KEY = (name: string): string => `mechanical.point_${name}`;
 const VALUE_KEYS = {
   name: "name", tag: "tag", type: "type", terminal: "terminal", network: "network", access: "access", signal: "signal", units: "units", setpoint: "setpoint",
-  range: "range", alarm: "alarm", alarmLimits: "alarm_limits", trend: "trend", trendInterval: "trend_interval", trendChange: "trend_change", failPosition: "fail_position", graphic: "graphic", fieldCheck: "field_check", furnished: "furnished", group: "group", onSchematic: "on_schematic", notes: "notes", sectionId: "section",
+  range: "range", alarm: "alarm", alarmLimits: "alarm_limits", trend: "trend", trendInterval: "trend_interval", trendChange: "trend_change", failPosition: "fail_position", graphic: "graphic", fieldCheck: "field_check", furnished: "furnished", group: "group", onSchematic: "on_schematic", notes: "notes", purpose: "purpose", sectionId: "section",
 } as const;
 /** "supply_fan" of "supply_fan.proof". */
 const sectionKey = (key: string): string => key.split(".", 1).join("");

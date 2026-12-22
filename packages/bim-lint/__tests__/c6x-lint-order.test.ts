@@ -14,8 +14,8 @@ const ADDED_AFTER_5C = ["connector-touching-not-joined", "connector-shape-size-m
 /** Add-on rules added in round 14: Mechanical's two route checks (run in its systems group, after its makeup air check) and Structural's footing checks (Structural became first-party, so it runs in every model, last). */
 const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct.stem_wall_support", "struct.footing_unsupported", "struct.column_head_contact", "struct.pile_length_required", "struct.footing_outline_invalid", "struct.footing_butt_inactive"];
 const BEAM_SECTION = "struct.beam_section_unresolved";
-/** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs). */
-const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs", "duct-tap-overhang"];
+/** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs), then its energy code option check. */
+const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs", "duct-tap-overhang", "energy-code-option-missing"];
 
 /** Structural's structure-against-structure checks (#1226), its steel connectivity and its column on a beam (#1513): unranked, so they run after its footing check, in the order the add-on gives them. */
 const ADDED_STRUCTURE_1226 = ["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.steel_connectivity", "struct.column_on_beam"];
@@ -146,7 +146,15 @@ const LOST_ANCHOR: Row = [
   "annotation-lost-anchor", "warning", "documents", 1, undefined,
   "A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true",
 ];
-const WITH_LOST_ANCHOR = BATCH_5C.flatMap((row) => row[0] === "edited-operator-view" ? [row, LOST_ANCHOR] : [row]);
+const PARALLEL_SUPPLY: Row = [
+  "parallel-supply-flow", "warning", "systems", 1, undefined,
+  "Stored pipe flow counts from one source on a shared supply header",
+];
+const WITH_LOST_ANCHOR = BATCH_5C.flatMap((row) => {
+  if (row[0] === "edited-operator-view") return [row, LOST_ANCHOR];
+  if (row[0] === "system-without-terminals") return [row, PARALLEL_SUPPLY];
+  return [row];
+});
 
 describe("c6x-lint-order", () => {
   it("preserves batch 5c order and metadata with the declared rule revisions", () => {
@@ -172,7 +180,8 @@ describe("c6x-lint-order", () => {
     // without changing the historical fixture or relaxing the other fields.
     const expected = WITH_LOST_ANCHOR.map((row): Row => {
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 3, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
-      if (row[0] === "outside-building") return [row[0], row[1], row[2], 5, ["wall", "room", "space"], row[5]];
+      if (row[0] === "outside-building") return [row[0], row[1], row[2], 6, ["wall", "room", "space"], row[5]];
+      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 4, ["space"], row[5]];
       if (row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
       if (row[0] === "empty-schedule-on-sheet") return [row[0], row[1], row[2], row[3], row[4], "A schedule placed on a sheet with no rows, or one that couldn't be checked"];
@@ -180,6 +189,7 @@ describe("c6x-lint-order", () => {
       return row;
     });
     const reads = ["part", "part_type", "service_link", "mechanical.control_point"];
+    const sequenceReads = [...reads, "mechanical.sequence_step"];
     const controls: readonly Row[] = [
       ["control-point-no-device", "error", "systems", 1, reads, "A control point whose device or equipment section is gone"],
       ["control-point-no-controller", "error", "systems", 1, reads, "A control point with no controller"],
@@ -187,8 +197,15 @@ describe("c6x-lint-order", () => {
       ["control-object-used-twice", "warning", "systems", 1, reads, "Two control points on one network object"],
       ["control-interlock-source-missing", "error", "systems", 1, reads, "A control point interlocked to a point that is gone"],
       ["control-device-no-point", "warning", "systems", 1, reads, "A sensor or controlled device with no control point"],
+      ["sequence-step-reference-gone", "error", "systems", 1, sequenceReads, "A sequence step whose unit, section, point or device is gone"],
+      ["sequence-step-no-value", "warning", "systems", 1, sequenceReads, "A sequence step with a live value that is missing"],
+      ["sequence-alarm-no-value", "warning", "systems", 1, sequenceReads, "An alarm with no limit or delay"],
+      ["sequence-energy-humidity", "warning", "systems", 1, sequenceReads, "Dehumidification setpoint that differs from the unit's EnergyPlus run"],
+      ["sequence-energy-economizer", "warning", "systems", 1, sequenceReads, "Economizer limit that differs from the unit's EnergyPlus run"],
+      ["sequence-exhaust-over-outdoor", "warning", "systems", 1, sequenceReads, "Exhaust above outdoor air in a unit's design balance"],
     ];
-    const ranked = [...expected.slice(0, firstLoad), ...conduit, ...expected.slice(firstLoad)];
+    const planSymbol: Row = ["lighting-control-plan-symbol", "warning", "placement", 1, undefined, "A lighting control with no plan symbol at any detail level"];
+    const ranked = [...expected.slice(0, firstLoad), planSymbol, ...conduit, ...expected.slice(firstLoad)];
     expect(now).toEqual(ranked.flatMap((row) => row[0] === "makeup-air-tempering-unknown" ? [row, ...controls] : [row]));
     expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650]);
   });

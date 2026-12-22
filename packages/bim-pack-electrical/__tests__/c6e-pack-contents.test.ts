@@ -100,7 +100,15 @@ describe("c6e: the Electrical add-on's contents", () => {
       "builtin:troffer-2x4-led@1",
     ]);
     const superseded = supersededBuiltinPartTypes().map((t) => t.id);
-    expect(superseded).toEqual([...supersededElectricalStarterTypes("v").map((t) => t.id), "builtin:rtu-5-ton@1", "builtin:vav-8@1"]);
+    expect(superseded).toEqual([
+      ...supersededElectricalStarterTypes("v").map((t) => t.id),
+      "builtin:rtu-5-ton@1",
+      "builtin:rtu-5-ton@2",
+      "builtin:vav-8@1",
+      "builtin:rtu-5-ton-carrier-48fcda06-5-ton-gas-heat@1",
+      "builtin:rtu-5-ton-carrier-50fc-a06-5-ton-cooling-only@1",
+    ]);
+    for (const id of superseded) expect(offered).not.toContain(id);
     for (const id of [...starters, ...superseded]) expect(builtinPartType(id)?.id).toBe(id);
   });
 });

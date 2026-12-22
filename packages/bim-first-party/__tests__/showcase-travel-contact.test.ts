@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { asElementId, isPartModel3, partTravelContact, type BimElement, type ModelState, type PartTypeElement } from "@permitzip/bim-kernel";
+import { asElementId, isPartModel3, partTravelContact, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type TypicalCopy } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 
 const model = createShowcaseDemoModel();
@@ -23,17 +23,61 @@ it("certifies the single Showcase leaf against the model and rechecks a relocate
   if (next.kind === "contact-bracket") expect(next.contactValue).toBeLessThan(hit.clearValue);
 });
 
-it("does not certify a path when a virtual copy can put the stop in the swing", () => {
-  const group = model.elements["bulk-review-target"];
-  if (group?.kind !== "organization" || group.entry.type !== "group") throw new Error("Missing review group");
-  const moved = { ...stop, groupId: group.id, position: { ...stop.position, x: stop.position.x + 10000 } };
-  const elements = { ...model.elements, [stop.id]: moved };
-  expect(partTravelContact({ ...model, elements }, door, sweep, 1).kind).toBe("clear");
-  const typical = { label: "Bay", mark: "001", basePoint: { x: 0, y: 0 },
-    copies: [{ id: "bay-2", mark: "002", offset: { x: -10000, y: 0 }, rotationDeg: 0 }] };
-  const copied = { ...group, entry: { ...group.entry, typical } };
-  const result = partTravelContact({ ...model, elements: { ...elements, [group.id]: copied } }, door, sweep, 1);
-  expect(result).toMatchObject({ kind: "not-checked", reason: expect.stringContaining("virtual copies") });
+const bay = model.elements["bulk-review-target"];
+if (bay?.kind !== "organization" || bay.entry.type !== "group") throw new Error("Missing review group");
+const bayEntry = bay.entry;
+const farStop = { ...stop, groupId: bay.id, position: { ...stop.position, x: stop.position.x + 10000 } };
+const near: TypicalCopy = { id: "bay-2", mark: "002", offset: { x: -10000, y: 0 }, rotationDeg: 0 };
+const repeated = (copies: readonly TypicalCopy[], mover: PartInstance = door, obstacle: PartInstance = farStop): ModelState => {
+  const typical = { label: "Bay", mark: "001", basePoint: door.position, copies };
+  return { ...model, elements: {
+    [bay.id]: { ...bay, entry: { ...bayEntry, typical } }, [door.id]: mover, [door.typeId]: type,
+    [stop.id]: obstacle, [stop.typeId]: model.elements[stop.typeId]!, [door.levelId]: model.elements[door.levelId]!,
+  } };
+};
+
+it("includes a nearby virtual stop even when the original and all other copies are remote", () => {
+  const remote = Array.from({ length: 498 }, (_, i) => ({
+    ...near, id: "bay-" + (3 + i), mark: String(3 + i), offset: { x: (i + 1) * 2000, y: 0 },
+  }));
+  expect(partTravelContact(repeated(remote), door, sweep, 1).kind).toBe("clear");
+  const copied = repeated([...remote, near]);
+  const before = JSON.stringify(copied.elements);
+  const hit = partTravelContact(copied, door, sweep, 1);
+  expect(hit).toEqual({ ...partTravelContact(model, door, sweep, 1), obstacleId: bay.id + "#002/" + stop.id });
+  if (hit.kind !== "contact-bracket") throw new Error(JSON.stringify(hit));
+  expect(partTravelContact(copied, door, sweep, hit.clearValue).kind).toBe("clear");
+  expect(JSON.stringify(copied.elements)).toBe(before);
+});
+
+it("reflects before turning, on both the stationary and moving side", () => {
+  // Relative to the hinge, reflection then a quarter-turn maps (x,y) to (-y,-x).
+  const copy: TypicalCopy = { ...near, rotationDeg: 90, mirror: { axis: "x" }, offset: { x: 1000, y: 11000 } };
+  const direct = { ...stop, rotationDeg: 90 };
+  const expected = partTravelContact({ ...model, elements: { ...model.elements, [stop.id]: direct } }, door, sweep, 1);
+  expect(expected.kind).toBe("contact-bracket");
+  expect(partTravelContact(repeated([copy]), door, sweep, 1))
+    .toEqual({ ...expected, obstacleId: bay.id + "#002/" + stop.id });
+  // The original door clears, but the copied door swings into the real stop.
+  const mover = { ...door, groupId: bay.id };
+  const external = { ...farStop, groupId: "other" };
+  const relocated = repeated([{ ...copy, offset: { x: 11000, y: 1000 } }], mover, external);
+  const observed = partTravelContact(relocated, mover, sweep, 1);
+  if (observed.kind !== "contact-bracket" || expected.kind !== "contact-bracket") throw new Error(JSON.stringify(observed));
+  expect(observed.obstacleId).toBe(stop.id);
+  expect(observed.contactValue).toBeCloseTo(expected.contactValue, 4);
+  expect(partTravelContact(relocated, mover, sweep, observed.clearValue).kind).toBe("clear");
+});
+
+it("rejects invalid placements and unsupported nearby shapes without treating enclosures as hits", () => {
+  for (const bad of [[{ ...near, rotationDeg: NaN }], [near, near], [{ ...near, offset: { x: Infinity, y: 0 } }]]) {
+    expect(partTravelContact(repeated(bad), door, sweep, 1).kind).toBe("not-checked");
+  }
+  const withCurb = { ...farStop, curbMm: 100, offsetMm: 100 };
+  expect(partTravelContact(repeated([near], door, withCurb), door, sweep, 1).kind).toBe("not-checked");
+  expect(partTravelContact(repeated([], door, withCurb), door, sweep, 1).kind).toBe("clear");
+  const deleted = { ...farStop, deleted: true };
+  expect(partTravelContact(repeated([near], door, deleted), door, sweep, 1).kind).toBe("clear");
 });
 
 it("maps a prismatic joint and its stationary obstacle through the placed query", () => {
@@ -50,6 +94,16 @@ it("maps a prismatic joint and its stationary obstacle through the placed query"
       }
     }
   };
+  // Two mirrored leaves 400 mm apart each travel 400 mm toward the other.
+  const mover = { ...door, groupId: bay.id };
+  const pair = repeated([{ ...near, mirror: { axis: "x" }, offset: { x: 2200, y: 0 } }], mover, { ...farStop, groupId: "other" });
+  const coupled = { ...pair, elements: { ...pair.elements, [door.typeId]: slideType } };
+  const meeting = partTravelContact(coupled, mover, sweep, 1);
+  if (meeting.kind !== "contact-bracket") throw new Error(JSON.stringify(meeting));
+  expect(meeting.obstacleId).toBe(bay.id + "#002/" + door.id);
+  expect(meeting.clearValue).toBeLessThan(0.5);
+  expect(meeting.contactValue).toBeGreaterThan(0.5);
+  expect(partTravelContact(coupled, mover, sweep, meeting.clearValue).kind).toBe("clear");
   const ahead = { ...stop, position: { x: door.position.x + 1410, y: door.position.y + 20 } };
   const placed: ModelState = {
     ...model, elements: {

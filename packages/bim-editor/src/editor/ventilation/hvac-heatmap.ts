@@ -1010,14 +1010,14 @@ function buildDuctCriticalPathHeatmap(model: ModelState, levelId: ElementId | nu
   const calculableReports: SystemPressureReport[] = []
   for (const sysId of visibleSystemIds) {
     const r = reportBySystemId.get(sysId)
-    if (r && r.calculable && r.requiredEspPa > 0) calculableReports.push(r)
+    if (r && r.calculable && r.totalPa > 0) calculableReports.push(r)
   }
   calculableReports.sort(
-    (a, b) => b.requiredEspPa - a.requiredEspPa || (a.systemName < b.systemName ? -1 : 1),
+    (a, b) => b.totalPa - a.totalPa || (a.systemName < b.systemName ? -1 : 1),
   )
 
   const governing = calculableReports[0] ?? null
-  const governingEspInWc = governing ? round3(governing.requiredEspInWc) : 0
+  const governingLossInWc = governing ? round3(governing.totalInWc) : 0
   const criticalTerminal =
     governing?.ends[0]?.label ??
     governing?.criticalPath[governing.criticalPath.length - 1]?.label ??
@@ -1027,7 +1027,7 @@ function buildDuctCriticalPathHeatmap(model: ModelState, levelId: ElementId | nu
     title: 'Duct Critical Path',
     unit: 'in. w.g.',
     min: 0,
-    max: governingEspInWc,
+    max: governingLossInWc,
     note: 'Highlighted runs lie on each duct system’s governing static-pressure critical path',
   }
 
@@ -1042,21 +1042,21 @@ function buildDuctCriticalPathHeatmap(model: ModelState, levelId: ElementId | nu
       title: 'Duct Critical Path',
       unit: 'in. w.g.',
       note: governing
-        ? `Governing: ${governing.rootLabel || governing.systemName} ${governing.systemName} (${governingEspInWc.toFixed(2)} in. w.g.)`
+        ? `Governing: ${governing.rootLabel || governing.systemName} ${governing.systemName} (${governingLossInWc.toFixed(2)} in. w.g.)`
         : 'Static-pressure critical path',
       swatches: [
-        { color: criticalPathColor(NON_CRITICAL_VALUE, true), label: 'Critical Path (Governing ESP)' },
+        { color: criticalPathColor(NON_CRITICAL_VALUE, true), label: governing?.hasFan ? 'Critical Path (Governing ESP)' : 'Critical Path (Estimated Loss)' },
         { color: criticalPathColor(CRITICAL_PATH_VALUE, false), label: 'Non-Critical Branch / Trunk' },
       ],
     },
   }
 
   const perSystemText = calculableReports
-    .map((r) => `${r.rootLabel || r.systemName} ${r.systemName} ${r.requiredEspInWc.toFixed(2)} in. w.g.`)
+    .map((r) => `${r.rootLabel || r.systemName} ${r.systemName} ${r.hasFan ? 'required ESP' : 'estimated loss'} ${r.totalInWc.toFixed(2)} in. w.g.`)
     .join(', ')
 
   const summary = governing
-    ? `Duct critical path: Required ESP ${governing.requiredEspInWc.toFixed(2)} in. w.g. ` +
+    ? `Duct critical path: ${governing.hasFan ? 'Required ESP' : 'Estimated loss'} ${governing.totalInWc.toFixed(2)} in. w.g. ` +
       `(${governing.rootLabel || governing.systemName} · ${governing.systemName} → ${criticalTerminal}) · ` +
       `${criticalSegmentCount}/${segments.length} segments on critical path` +
       `${calculableReports.length > 1 ? ` [${perSystemText}]` : ''}.`
@@ -1072,9 +1072,10 @@ function buildDuctCriticalPathHeatmap(model: ModelState, levelId: ElementId | nu
       criticalSegmentCount,
       systemCount: visibleSystemIds.size,
       calculableSystemCount: calculableReports.length,
-      governingEspInWc,
+      governingLossInWc,
+      ...(governing?.hasFan ? { governingEspInWc: governingLossInWc, governingUnit: governing.rootLabel } : {}),
       governingSystem: governing?.systemName ?? '',
-      governingUnit: governing?.rootLabel ?? '',
+      pressureDatum: governing?.rootLabel ?? '',
       criticalTerminal,
     },
   }

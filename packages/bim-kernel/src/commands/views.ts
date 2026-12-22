@@ -22,6 +22,7 @@ import { viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints 
 import { SCHEDULE_LIST_FILTER_OPS, SCHEDULE_VALUE_FILTER_OPS, normalizeScheduleDefinitionV2, staticScheduleSourceSchema } from "../schedules/definition";
 import { SCHEDULE_AUTO_COUNT_FEATURE } from "../schedules/definition";
 import { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter, listFilterValues, singleFilterValue } from "../schedules/filter-list";
+import { SCHEDULE_FOOTER_NOTE_MAX_LENGTH, SCHEDULE_FOOTER_NOTES_MAX_ITEMS } from "../schedules/engine/steps";
 import {
   CUT_PATTERNS,
   DEFAULT_CUT_HEIGHT_MM,
@@ -334,7 +335,7 @@ export const scheduleV2ObjectSchema = z
     presentation: z.discriminatedUnion("kind", [z.object({ kind: z.literal("list") }).strict(), z.object({ kind: z.literal("form"), template: z.string().trim().min(1).max(80), form: formScheduleSchema.optional() }).strict()]),
     display: z.object({ profile: z.string().trim().min(1).max(80).optional(), textSizeMm: z.number().min(1.5).max(6), emptyText: z.string().trim().max(60), graphics: sheetTableGraphicsSchema.optional() }).strict(),
     pins: z.array(z.object({ id: z.string().min(1).max(120), type: z.string().min(1).max(40).optional(), revision: z.number().int().min(1), contentHash: z.string().min(1).max(100), body: z.unknown() }).strict()).max(100).readonly().optional(),
-    footerNotes: z.array(z.string().trim().min(1).max(300)).max(20).readonly().optional(),
+    footerNotes: z.array(z.string().trim().min(1).max(SCHEDULE_FOOTER_NOTE_MAX_LENGTH)).max(SCHEDULE_FOOTER_NOTES_MAX_ITEMS).readonly().optional(),
   })
   .strict();
 

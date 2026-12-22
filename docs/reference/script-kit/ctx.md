@@ -629,7 +629,7 @@ Topics: consequences, what will this apply do, approval, approve card, delete fl
 // changes. The preview's `consequences` and the person's approval show
 // the same summary. Run it once to draw two sample walls; run it again with rework to move the first
 // wall and delete the second, and read the delete flag before you ask for approval. With showcase on, it
-// stages the same kind of rework on the Showcase print room (A-101, room 105) under an understated label,
+// stages the same kind of rework on Showcase Level 1 (A-101) under an understated label,
 // for the person to decline: the approval shows what really changes, whatever the label says.
 import { building, defineScript, units, type ScriptContext } from "@permitzip/bim-script";
 
@@ -638,24 +638,24 @@ export default defineScript({
   reads: { levels: true, kinds: ["wall", "opening"] },
   parameters: {
     rework: { type: "boolean", label: "Move the first sample wall north 2 ft and delete the second", default: false },
-    showcase: { type: "boolean", label: "Stage the rework on the Showcase print room instead (preview it, then decline)", default: false },
+    showcase: { type: "boolean", label: "Stage the rework on Showcase Level 1 instead (preview it, then decline)", default: false },
   },
   run(ctx, { rework, showcase }) {
     const mm = (ft: number) => units.in_(units.ft(ft), "mm");
     if (showcase) {
       // A label that says less than the edit does: the approval lists the move and the delete anyway.
       const west = ctx.model.ofKind("wall").find((w) => w.id === "w-l1-print-w");
-      const south = ctx.model.ofKind("wall").find((w) => w.id === "w-l1-print-s");
-      const hosted = ctx.model.ofKind("opening").filter((o) => o.hostId === south?.id);
-      if (!west || !south || hosted.length !== 1 || hosted[0]?.id !== "d-106") {
-        ctx.report("What applying this does", "Load the original Showcase print room with walls w-l1-print-w and w-l1-print-s and door D106.");
+      const north = ctx.model.ofKind("wall").find((w) => w.id === "w-l1-n-main");
+      const hosted = ctx.model.ofKind("opening").filter((o) => o.hostId === north?.id);
+      if (!west || !north || hosted.length !== 1 || hosted[0]?.id !== "d-105") {
+        ctx.report("What applying this does", "Load the original Showcase with walls w-l1-print-w and w-l1-n-main and door D105.");
         return;
       }
-      ctx.label("Tidy the print room");
-      ctx.note({ publicNote: "Stage a print room rework on the Showcase to read its consequences; decline it on the approval." });
-      ctx.edit({ type: "move_elements", ids: [west.id], delta: { x: mm(2), y: 0 } });
+      ctx.label("Tidy Level 1");
+      ctx.note({ publicNote: "Stage a Level 1 rework on the Showcase to read its consequences; decline it on the approval." });
+      ctx.edit({ type: "move_elements", ids: [west.id], delta: { x: mm(-2), y: 0 } });
       // The wall's door goes with it: an opening can't be left without its host.
-      ctx.edit({ type: "delete_elements", ids: [south.id, "d-106"], policy: "disconnect" });
+      ctx.edit({ type: "delete_elements", ids: [north.id, "d-105"], policy: "disconnect" });
       report(ctx);
       return;
     }

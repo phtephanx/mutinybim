@@ -1,4 +1,5 @@
 import {
+  areaRingsProblem,
   elementsOfKind,
   outlineAreaMm2,
   querySurfaceElevation,
@@ -133,6 +134,8 @@ export interface ExteriorSitePhotometricsResult {
   readonly overallMaxMinRatio: number;
   readonly overallAvgMinRatio: number;
   readonly gridPoints: readonly PhotometricGridPoint[];
+  /** A complete site check needs a sampled perimeter and samples in every calculation zone. */
+  readonly status: "pass" | "fail" | "not_checked";
   readonly passZones: boolean;
   readonly pass: boolean;
   readonly elapsedMs: number;
@@ -287,7 +290,7 @@ export function evaluateExteriorSitePhotometrics(
   model: ModelState,
   options: ExteriorSitePhotometricsOptions = {},
 ): ExteriorSitePhotometricsResult {
-  const canMemo = !options.zones && !options.propertyLine;
+  const canMemo = !options.zones && !options.zonesOnly && !options.propertyLine;
   const cacheKey = canMemo
     ? `${options.gridSpacingFt ?? 10}|${options.propertyLineSpacingFt ?? 10}|${options.maxPropertyLineFc ?? 0.5}|${options.targetAvgFc ?? 1.0}|${options.targetMinFc ?? 0.2}|${options.maxToMinRatio ?? 15}|${options.includeBuildingShadows ?? true}`
     : null;
@@ -404,11 +407,10 @@ export function evaluateExteriorSitePhotometrics(
       const cls = z.classId ?? String(z.purpose);
       if (!EXTERIOR_ZONE_CLASSES.has(cls)) continue;
       const out = zoneOutlineOf(z);
-      if (!out) continue;
       targetZones.push({
         id: z.id,
         name: z.name || z.id,
-        outline: out,
+        outline: out ?? [],
         targetAvgFc: defaultTargetAvgFc,
         targetMinFc: defaultTargetMinFc,
         maxUniformityRatio: defaultMaxToMin,
@@ -417,7 +419,6 @@ export function evaluateExteriorSitePhotometrics(
   }
   if (options.zones) {
     for (const cz of options.zones) {
-      if (cz.outline.length < 3) continue;
       targetZones.push({
         id: cz.id,
         name: cz.name,
@@ -430,8 +431,9 @@ export function evaluateExteriorSitePhotometrics(
   }
 
   // Resolve property line polygon (explicit or civil.parcel zone)
-  let propertyLine: readonly Vec2[] | null = options.propertyLine && options.propertyLine.length >= 3 ? options.propertyLine : null;
-  if (!propertyLine) {
+  // An explicit invalid boundary must never fall back to a different parcel.
+  let propertyLine: readonly Vec2[] | null = options.propertyLine ?? null;
+  if (options.propertyLine === undefined) {
     for (const z of elementsOfKind(model.elements, "zone") as Iterable<Zone>) {
       if (z.classId === "civil.parcel" || String(z.purpose) === "civil.parcel") {
         const out = zoneOutlineOf(z);
@@ -456,15 +458,17 @@ export function evaluateExteriorSitePhotometrics(
   let overallMaxFc = 0;
 
   for (const tz of targetZones) {
+    // Keep unsampleable areas visible to callers and on the schedule.
+    const valid = !areaRingsProblem(tz.outline);
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const p of tz.outline) {
+    for (const p of valid ? tz.outline : []) {
       if (p.x < minX) minX = p.x;
       if (p.x > maxX) maxX = p.x;
       if (p.y < minY) minY = p.y;
       if (p.y > maxY) maxY = p.y;
     }
     const cols = Math.max(1, Math.floor((maxX - minX) / spacingMm));
-    const rows = Math.max(1, Math.floor((maxY - minY) / spacingMm));
+    const rows = valid ? Math.max(1, Math.floor((maxY - minY) / spacingMm)) : 0;
     const startX = minX + ((maxX - minX) - (cols - 1) * spacingMm) * 0.5;
     const startY = minY + ((maxY - minY) - (rows - 1) * spacingMm) * 0.5;
 
@@ -504,7 +508,7 @@ export function evaluateExteriorSitePhotometrics(
       }
     }
 
-    const areaSqFt = roundNum(outlineAreaMm2(tz.outline) / SQMM_PER_SQFT, 1);
+    const areaSqFt = valid ? roundNum(outlineAreaMm2(tz.outline) / SQMM_PER_SQFT, 1) : 0;
     const avgFc = pts.length > 0 ? roundNum(sumFc / pts.length, 2) : 0;
     const safeMin = pts.length > 0 ? roundNum(minFc, 2) : 0;
     const safeMax = pts.length > 0 ? roundNum(maxFc, 2) : 0;
@@ -532,7 +536,7 @@ export function evaluateExteriorSitePhotometrics(
       targetAvgFc: tz.targetAvgFc,
       targetMinFc: tz.targetMinFc,
       maxToMinLimit: tz.maxUniformityRatio,
-      pass: failReasons.length === 0,
+      pass: pts.length > 0 && failReasons.length === 0,
       failReasons,
       gridPoints: pts,
     });
@@ -553,7 +557,7 @@ export function evaluateExteriorSitePhotometrics(
   let spillViolations = 0;
   const plStepMm = propertyLineSpacingFt * MM_PER_FT;
 
-  if (propertyLine && propertyLine.length >= 3) {
+  if (propertyLine && !areaRingsProblem(propertyLine)) {
     let stationMm = 0;
     for (let i = 0; i < propertyLine.length; i++) {
       const a = propertyLine[i]!;
@@ -593,8 +597,11 @@ export function evaluateExteriorSitePhotometrics(
   const overallMaxMinRatio = safeOverallMin > 0.01 ? roundNum(safeOverallMax / safeOverallMin, 1) : safeOverallMax > 0 ? 999 : 1;
   const overallAvgMinRatio = safeOverallMin > 0.01 ? roundNum(overallAvgFc / safeOverallMin, 1) : overallAvgFc > 0 ? 999 : 1;
   const avgSpillFc = propertyLinePoints.length > 0 ? roundNum(sumSpillFc / propertyLinePoints.length, 2) : 0;
-  const passSpillLight = spillViolations === 0;
-  const passZones = zoneSummaries.every((z) => z.pass);
+  const passSpillLight = propertyLinePoints.length > 0 && spillViolations === 0;
+  const passZones = zoneSummaries.length > 0 && zoneSummaries.every((z) => z.pass);
+  const pass = passZones && passSpillLight;
+  // Missing samples cannot clear a site or conceal an observed violation.
+  const failed = spillViolations > 0 || zoneSummaries.some((z) => z.failReasons.length > 0);
 
   const result: ExteriorSitePhotometricsResult = {
     gridSpacingFt,
@@ -617,7 +624,8 @@ export function evaluateExteriorSitePhotometrics(
     overallAvgMinRatio,
     gridPoints: allGridPoints,
     passZones,
-    pass: passZones && passSpillLight,
+    pass,
+    status: pass ? "pass" : failed ? "fail" : "not_checked",
     elapsedMs: Date.now() - t0,
   };
 

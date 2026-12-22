@@ -13,7 +13,9 @@ export function showcaseBeamInventory(originals: readonly Beam[]) {
   expect(annotationBay.map((b) => b.id).sort()).toEqual(["s509-g1", "s509-g2", "s509-g3", "s509-g4"]);
   const statedBay = level.filter((b) => b.groupId === "group-s533-own-sections");
   expect(statedBay.map((b) => b.id)).toEqual(["s533-beam-1"]);
-  const studyBeams = [...secondaryBay, ...annotationBay, ...statedBay];
+  const tubes = level.filter(b => b.groupId === "group-s510-hss-tubes");
+  expect(tubes.map(b => b.id).sort()).toEqual(["s510-bar", "s510-tube-beam"]);
+  const studyBeams = [...secondaryBay, ...annotationBay, ...statedBay, ...tubes];
   for (const beam of studyBeams) expect(beam.classId).toBe("struct.beam_steel");
   // S-602 uses material-tagged rectangular beams without catalogue sections.
   // They must keep their geometry without inflating the classified steel count.

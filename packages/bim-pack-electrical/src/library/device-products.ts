@@ -471,6 +471,9 @@ function wallPack(base: LibraryEntry): LibraryEntry {
 export function deviceProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
   return bases.flatMap(base => {
     if (!base.id.startsWith("builtin:") || !base.id.endsWith("@1")) return [];
+    // Manufacturer bodies replace the generic box and its mounting dimensions.
+    const typeParams = base.definition.typeParams.filter(p => !p.name.startsWith("wall_recess_"));
+    if (typeParams.length !== base.definition.typeParams.length) base = { ...base, definition: { ...base.definition, typeParams } };
     const slug = base.id.slice(8, -2);
     switch (slug) {
       case "duplex-receptacle":

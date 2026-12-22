@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "./is-readonly-array";
 import { sha256HexOf } from "./authorship/canonical";
 import { canonicalJson } from "./canonical";
 import type {
@@ -613,11 +614,11 @@ export function prepareSiteMassingImport(
   const idPrefix = opts?.source === "fetch" ? FETCHED_PREFIX + prefix : prefix;
 
   const rawFeatures: unknown[] = [];
-  if (Array.isArray(geojson)) {
+  if (isReadonlyArray(geojson)) {
     rawFeatures.push(...geojson);
   } else if (geojson && typeof geojson === "object") {
     const obj = geojson as Record<string, unknown>;
-    if (obj.type === "FeatureCollection" && Array.isArray(obj.features)) {
+    if (obj.type === "FeatureCollection" && isReadonlyArray(obj.features)) {
       rawFeatures.push(...obj.features);
     } else if (obj.type === "Feature") {
       rawFeatures.push(obj);

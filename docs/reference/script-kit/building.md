@@ -20,7 +20,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.readCampusDisciplineHandoff`](#buildingreadcampusdisciplinehandoff): Read named architecture, structure, equipment, zone and route plan anchors by native building footprint and level.
 - [`building.levelAreaCoverage`](#buildinglevelareacoverage): Review selected saved native levels, slabs and spaces.
 - [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
-- [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
+- [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) returns its id.
 - [`building.rafterInsulation`](#buildingrafterinsulation): Place insulation between two straight parallel beams, flush with their undersides.
 - [`building.setRafterInsulationThickness`](#buildingsetrafterinsulationthickness): Change the thickness of one rafter insulation field perpendicular to its roof plane.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings.
@@ -31,6 +31,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.trimProfile`](#buildingtrimprofile): A section for `building.sweep` / `building.sweepAlongWall`, as plan points (`x` out, `y` up): `"cornice"` (a cove and corona hanging below its line, 12 x 12 in.), `"band"` (a band course with a weathered top, 4 x 10 in.), `"sill"` (sloped, 3 x 3 in.) or `"half_round"` (a ridge cap or roll centred on its line, 5 in. radius). `projection` and `height` resize it.
 - [`building.grid`](#buildinggrid): A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id.
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC wide-flange or precast concrete `section` (`PC18X18`, `PC24X24`, `PC24X36`: sized and classed `struct.column_precast`), `grade`, and `mark`, or its own plan section `outline` (one outer ring with optional `sectionHole`, in its turned axes around `at`; sets its width and depth); returns its id.
+- [`building.hollowRectangle`](#buildinghollowrectangle): Builds the outer outline and sectionHole for a sharp-cornered tube.
 - [`building.columnHeadContact`](#buildingcolumnheadcontact): Save a geometry check across the full head of a vertical column or post under a named beam, roof (including a rafter modeled as a sloping roof) or flat slab.
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`.
 - [`building.annotateBeam`](#buildingannotatebeam): Enters what a steel beam's compact framing-plan key prints, as values on the beam: `reactionStart` / `reactionEnd` in kips (at the physical start and end of the beam; entered, never calculated), `studs` (a count, printed `24 ST`), `gradeNote` (typed, e.g. `65 KSI`), `startConnection` / `endConnection` (`"moment"` draws a filled triangle at that end only; `"shear"` none), `reactionSource` (kept, not printed) and `tosReference` (the id of a reference top of steel to measure from). `null` clears a value.
@@ -747,13 +748,13 @@ export default defineScript({
 
 ## building.roof
 
-A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id. Form, slope and base offset are read only when the roof is made: a later set_element_values on them is refused, so make the roof again to change them. Roof materials include `architecture.clay_barrel_tile` (half-round clay courses in 3D, running along plan y; set `material.uv_rotation_deg` 90 for a roof sloping east-west), `architecture.asphalt_shingle` and `architecture.standing_seam_metal`; a ridge cap is a `building.sweep` with a `"half_round"` section.
+A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) returns its id. Flat and shed roofs accept `holes`, one ring of plan points per opening. Read the net plan area with `building.planArea`. Recreate the roof to change form, slope or base offset. Roof materials include `architecture.clay_barrel_tile` (half-round clay courses in 3D, running along plan y; set `material.uv_rotation_deg` 90 for a roof sloping east-west), `architecture.asphalt_shingle` and `architecture.standing_seam_metal`; a ridge cap is a `building.sweep` with a `"half_round"` section.
 
 ```ts
-roof(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly form?: "flat" | "shed" | "gable" | "hip"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure }): string
+roof(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly form?: "flat" | "shed" | "gable" | "hip"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure }): string
 ```
 
-Topics: roof, gable, hip, shed, slope, metal roof, tile roof, barrel tile, clay tile, mission tile, spanish tile, architecture, material
+Topics: roof, roof openings, gable, hip, shed, slope, metal roof, tile roof, barrel tile, clay tile, mission tile, spanish tile, architecture, material
 
 <details><summary>Example script</summary>
 
@@ -1281,6 +1282,95 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.column(ctx, { level: "L1", at: { x: units.ft(16), y: units.ft(12) }, topLevel: "L2", topOffset: units.in(-8), section: "W8X31", grade: "A992", mark: "C1A" });
+  },
+});
+```
+
+</details>
+
+## building.hollowRectangle
+
+Builds the outer outline and sectionHole for a sharp-cornered tube. Spread both into building.beam or building.column. Beam sections start at the top and columns center on the placement point. Use outside width, depth and the modeled wall. Real corner radii and design thickness depend on the product. Sections cut and clash as rings, measure by net area, and export with the void. The wall must leave a void.
+
+```ts
+hollowRectangle(ctx: ScriptContext, spec: { readonly for: "beam" | "column"; readonly width: Measure; readonly depth: Measure; readonly wall: Measure }): { readonly outline: readonly PlanPoint[]; readonly sectionHole: readonly PlanPoint[] }
+```
+
+Topics: hollow, tube, HSS, hollow structural section, square tube, rectangular tube, box section, hole, void, wall thickness, section outline, steel tube, tube column, tube beam, net area, building.beam, building.column
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Square and rectangular steel tubes drawn as hollow members.
+ *
+ * A tube is a beam or a column whose section has a void: its outline, and a
+ * `sectionHole` wholly inside it. `building.hollowRectangle` gives both from the
+ * outside size and the wall. This script draws three members and reads their
+ * volume back from schedules:
+ *
+ * - T-B1: an 8 x 4 in. tube with a 1/4 in. wall (HSS8X4X1/4), 12 ft long.
+ *   Net section 32 - 7.5 x 3.5 = 5.75 in2, so 828 in3.
+ * - S-B1: a solid 8 x 4 in. bar the same length for comparison, 32 in2 and
+ *   4,608 in3. The tube is 18% of it.
+ * - T-C1: a 6 x 6 in. tube column with a 3/8 in. wall, 10 ft tall. Net
+ *   section 36 - 5.25 x 5.25 = 8.4375 in2, so 1,012.5 in3.
+ *
+ * Corners are square: a rolled tube's rounded corners are not drawn, so the
+ * drawn area is a little over a tabulated one. The wall drawn is the nominal
+ * wall. Design thickness and capacity depend on the product standard.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- hss-tube-members`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other examples.
+const X0 = 1900;
+const Y0 = 1700;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const M3_PER_IN3 = 1.6387064e-5;
+const BEAMS = "Tube Beam Volumes";
+const COLUMNS = "Tube Column Volumes";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "column", "view", "element_type", "opening", "room", "organization"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = named("Level 2") ?? building.level(ctx, { name: "Level 2", elevation: ft(11) });
+
+    const beamTube = building.hollowRectangle(ctx, { for: "beam", width: inch(4), depth: inch(8), wall: inch(0.25) });
+    const beam = building.beam(ctx, { classId: "struct.beam_steel", level: l2, from: at(0, 0), to: at(12, 0), ...beamTube, label: "HSS8X4X1/4", mark: "T-B1" });
+    const bar = building.beam(ctx, { classId: "struct.beam_steel", level: l2, from: at(0, 10), to: at(12, 10), outline: beamTube.outline, label: "8x4 bar", mark: "S-B1" });
+
+    const post = building.hollowRectangle(ctx, { for: "column", width: inch(6), depth: inch(6), wall: inch(0.375) });
+    const column = building.column(ctx, { classId: "struct.column_steel", columnMaterial: "steel", level: l1, at: at(20, 0), height: ft(10), ...post, mark: "T-C1" });
+
+    const groupId = ctx.id("hss-tube-members");
+    ctx.edit({ type: "create_group", groupId, name: "Example tubes and bar" });
+    ctx.edit({ type: "assign_elements_to_group", groupId, ids: [beam, bar, column] });
+    for (const [name, cls] of [[BEAMS, "struct.beam"], [COLUMNS, "struct.column"]] as const) {
+      documents.schedule(ctx, {
+        name,
+        classes: [cls],
+        columns: [
+          "mark",
+          { id: "qto.volume", kind: "field", path: "qto.volume", heading: "VOLUME", unit: "m3" },
+        ],
+        filters: [{ path: "group_id", op: "equals", value: groupId }],
+        sort: ["mark"],
+      });
+    }
+    const in3 = (m3: unknown) => (typeof m3 === "number" ? Math.round((m3 / M3_PER_IN3) * 100) / 100 : null);
+    const rows = (name: string) => documents.scheduleRows(ctx, name).rows.map((r) => ({ mark: r.cells["mark"], cubicInches: in3(r.cells["qto.volume"]) }));
+    ctx.report("Tube volumes", { beams: rows(BEAMS), columns: rows(COLUMNS) });
+    ctx.note({ publicNote: "Draw rectangular tubes as hollow beams and columns and read their net volume from schedules." });
+    ctx.label("Hollow tubes: a beam, a solid bar for comparison and a column");
   },
 });
 ```
@@ -4048,11 +4138,12 @@ export default defineScript({
     const host = plumb.find((id) => Math.min(heightOf(id, "start"), heightOf(id, "end")) < tapHeightMm && Math.max(heightOf(id, "start"), heightOf(id, "end")) > tapHeightMm);
     if (!host) throw new Error("No riser piece at the tap height");
 
-    // The branch: off the riser's side just above the beam datum, 8 ft north.
-    routes.branch(ctx, {
-      ...base, id: "demo-riser-datum-branch", trunk: host, size: routes.round(inch(8)), height: units.mm(tapHeightMm),
-      points: [at(10, 0), at(10, 8)],
+    // Draw on the beam datum, then name the riser piece on Level 1 that spans the open end.
+    const branch = routes.along(ctx, {
+      ...base, id: "demo-riser-datum-branch", level: beam, size: routes.round(inch(8)), height: v.tap_above_datum,
+      points: [at(10, 4), at(10, 8)],
     });
+    routes.connectInto(ctx, { from: [{ elementId: branch.segment(1), port: "start" }], into: host });
 
     ctx.report("Riser through the beam datum", {
       beamDatumIsStory: building.isBuildingStory(ctx, beam),
@@ -4147,11 +4238,12 @@ export default defineScript({
     const host = plumb.find((id) => Math.min(heightOf(id, "start"), heightOf(id, "end")) < tapHeightMm && Math.max(heightOf(id, "start"), heightOf(id, "end")) > tapHeightMm);
     if (!host) throw new Error("No riser piece at the tap height");
 
-    // The branch: off the riser's side just above the beam datum, 8 ft north.
-    routes.branch(ctx, {
-      ...base, id: "demo-riser-datum-branch", trunk: host, size: routes.round(inch(8)), height: units.mm(tapHeightMm),
-      points: [at(10, 0), at(10, 8)],
+    // Draw on the beam datum, then name the riser piece on Level 1 that spans the open end.
+    const branch = routes.along(ctx, {
+      ...base, id: "demo-riser-datum-branch", level: beam, size: routes.round(inch(8)), height: v.tap_above_datum,
+      points: [at(10, 4), at(10, 8)],
     });
+    routes.connectInto(ctx, { from: [{ elementId: branch.segment(1), port: "start" }], into: host });
 
     ctx.report("Riser through the beam datum", {
       beamDatumIsStory: building.isBuildingStory(ctx, beam),

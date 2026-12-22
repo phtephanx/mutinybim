@@ -15,6 +15,7 @@ const HUB = `docker.io/library/${NAME}`;
 const LIMITED = "Error response from daemon: toomanyrequests: Rate exceeded";
 const LIMITED_29 = "Error response from daemon: error from registry: failed to resolve reference: unexpected status from GET request to https://public.ecr.aws/v2/x: 429 Too Many Requests";
 const LIMITED_29_SHORT = "Error response from daemon: error from registry: Rate exceeded";
+const DATA_LIMIT = "Error response from daemon: error from registry: Data limit exceeded";
 const DOWN = 'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp 127.0.0.1:443: connect: connection refused';
 const MISSING = `Error response from daemon: manifest for ${HUB} not found: manifest unknown: manifest unknown`;
 
@@ -57,7 +58,7 @@ describe("downloading the base image", () => {
     expect(download(["ok"])).toMatchObject({ ok: true, calls: [ECR], waits: [], env: "BASE_IMAGE_ARGS=" });
   });
 
-  it.each([LIMITED, LIMITED_29, LIMITED_29_SHORT, "Error response from daemon: received unexpected HTTP status: 503 Service Unavailable", "Error response from daemon: dial tcp 1.2.3.4:443: connect: connection timed out", "hang"])("gets the same digest from Docker Hub when public.ecr.aws is busy: %s", (busy) => {
+  it.each([LIMITED, LIMITED_29, LIMITED_29_SHORT, DATA_LIMIT, "Error response from daemon: received unexpected HTTP status: 503 Service Unavailable", "Error response from daemon: dial tcp 1.2.3.4:443: connect: connection timed out", "hang"])("gets the same digest from Docker Hub when public.ecr.aws is busy: %s", (busy) => {
     expect(download([busy, "ok"])).toMatchObject({ ok: true, calls: [ECR, HUB], waits: [], env: `BASE_IMAGE_ARGS= --build-context ${ECR}=docker-image://${HUB}`, messages: [] });
   });
 
@@ -73,7 +74,15 @@ describe("downloading the base image", () => {
     expect(r.report).toMatchObject({ failures: [], stopped: [{ job: "Docker" }] });
   });
 
-  it.each([[[MISSING], 1], [[LIMITED, MISSING], 2], [["Error response from daemon: no space left on device"], 1]])("stops at once on any other error: %j", (answers, calls) => {
+  it.each([
+    [[MISSING], 1],
+    [[LIMITED, MISSING], 2],
+    [["Error response from daemon: unexpected commit digest"], 1],
+    [["Error response from daemon: no space left on device"], 1],
+    [["Error response from daemon: data limit exceeded"], 1],
+    [["Error response from daemon: error from registry: Metadata limit exceeded"], 1],
+    [[DATA_LIMIT + " while validating digest"], 1],
+  ])("stops at once on any other error: %j", (answers, calls) => {
     const r = download(answers);
     expect(r).toMatchObject({ ok: false, waits: [], env: null });
     expect(r.calls).toHaveLength(calls);

@@ -9,6 +9,7 @@ import {
   runNeighbours,
   sectionFlowSteps,
   siteOf,
+  siteBarometricPressurePa,
   type PartSection,
   type PartSectionLink,
   type ResolvedConnector,
@@ -24,6 +25,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { DEFAULT_SUPPLY_FAN, supplyFanHeatW, unitCoolingPeak, type AnalyticalSpaceLoadResult, type UnitCoolingPeak } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
+import { designAirState } from "./psychrometrics/design-state";
 import { mechanicalLogicalLinks } from "../connections/couplings";
 import { UNIT_OUTDOOR_AIR_PARAMS } from "./ventilation/engine";
 import { evaluateMultiZoneSystemFromModel, type MultiZoneVentilationResult } from "./ventilation/multi-zone";
@@ -94,7 +96,7 @@ function reliefFlow(steps: FlowSteps, sections: ReadonlyMap<string, PartSection>
   const id = target.connectorId;
   const port = ports.find(c => c.id === id);
   if (!port || port.flowDirection !== "out" || (port.systemKind !== "exhaust_air" && port.systemKind !== "relief_air") ||
-      !atmosphere(port) || unit.links?.[id] || closed(unit, id) || !port.flow || !Number.isFinite(port.flow) || port.flow < 0) return null;
+      !atmosphere(port) || unit.links?.[id] || closed(unit, id) || port.flow === undefined || !Number.isFinite(port.flow) || port.flow < 0) return null;
   return port.flow;
 }
 
@@ -104,20 +106,20 @@ function airPath(steps: FlowSteps, sections: ReadonlyMap<string, PartSection>, i
   outlet: ResolvedConnector, unit: PartInstance, ports: readonly ResolvedConnector[]) {
   const path: PartSection[] = [];
   const seen = new Set<string>();
-  let reliefCfm = 0;
+  let reliefCfm: number | null = null;
   let step = steps({ kind: "connector", connectorId: inlet.id });
   const stream = step[0]?.stream;
   while (step.length === 1) {
     const link = step[0];
     if (!link || link.kind === "bypass") return null;
     const to = link.to;
-    if (to.kind === "connector") return to.connectorId === outlet.id ? { stream, path, reliefCfm } : null;
+    if (to.kind === "connector") return to.connectorId === outlet.id ? { stream, path, reliefCfm: reliefCfm ?? 0 } : null;
     const section = sections.get(to.sectionId);
     if (!section || seen.has(section.id)) return null;
     seen.add(section.id);
     path.push(section);
     step = steps(to, stream);
-    if (step.length === 2 && inlet.systemKind === "return_air" && !reliefCfm && link.kind === "return" &&
+    if (step.length === 2 && inlet.systemKind === "return_air" && reliefCfm === null && link.kind === "return" &&
         path.every(s => s.role === "return")) {
       const branch = step.find(l => l.to.kind === "connector" ? l.to.connectorId !== outlet.id : sections.get(l.to.sectionId)?.role === "relief");
       if (!branch) return null;
@@ -371,10 +373,12 @@ export function evaluateUnitCoolingLoad(elements: Elements, input: UnitCoolingIn
   const air = checkAirPath(elements, input);
   if ("reason" in air) return { load: null, reason: air.reason, roomPeak };
   const { supplyCfm, outdoorAirCfm, recovery } = air;
-  const days = new Map(siteOf({ elements }).designConditions?.map((d) => [d.id, d]));
-  for (const h of hourlyRooms[0]?.coolingHours ?? []) {
-    const d = days.get(h.conditionId);
-    if (!d || d.season !== "summer" || ![d.wetBulbC, d.dewPointC, d.enthalpyKJPerKg, d.relativeHumidity].some(Number.isFinite)) {
+  const site = siteOf({ elements });
+  const barometricPressurePa = siteBarometricPressurePa(site);
+  const days = new Map(site.designConditions?.map((d) => [d.id, d]));
+  for (const id of new Set(hourlyRooms[0]?.coolingHours?.map(h => h.conditionId))) {
+    const d = days.get(id);
+    if (!d || d.season !== "summer" || !designAirState(d, barometricPressurePa)) {
       return { load: null, reason: "Specify outdoor temperature and humidity for every cooling design day.", roomPeak };
     }
   }

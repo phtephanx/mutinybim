@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   appendDiagramTitleAndNotes,
+  resolveField, type BimElement, type PartInstance,
   detailComponent,
   diagramContinuationText,
   diagramSheetCount,
@@ -46,6 +47,7 @@ export const ONE_LINE_KINDS = [
   "utility",
   "meter",
   "ct_cabinet",
+  "tap_box",
   "switchboard",
   "panelboard",
   "mcc",
@@ -54,12 +56,24 @@ export const ONE_LINE_KINDS = [
   "ats",
   "disconnect",
   "fused_disconnect",
+  "breaker_disconnect",
   "vfd",
   "ups",
   "motor",
   "equipment",
 ] as const;
 export type OneLineEquipmentKind = (typeof ONE_LINE_KINDS)[number];
+
+/** Keep symbol overrides consistent in live trees and diagrams built from names. */
+export function explicitOneLineKind(elements: Readonly<Record<string, BimElement>>, part: PartInstance, role?: string): OneLineEquipmentKind | undefined {
+  const explicit = resolveField(elements, part.id, "param.one_line_kind").value;
+  if (typeof explicit !== "string") return;
+  const k = explicit.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (k === "meter_stack" || k === "meter_center") return "switchboard";
+  // A generic equipment box cannot carry children. Keep the tap role so its leads stay connected.
+  if (k === "wireway" || (k === "equipment" && role === "tap_box")) return "tap_box";
+  return ONE_LINE_KINDS.find(x => x === k);
+}
 
 export const ONE_LINE_DEVICES = ["breaker", "drawout_breaker", "fuse", "fused_switch", "switch", "none"] as const;
 export type OneLineProtectiveDevice = (typeof ONE_LINE_DEVICES)[number];
@@ -72,6 +86,7 @@ const KIND_SYMBOL: Readonly<Record<OneLineEquipmentKind, string>> = {
   utility: "elec_utility_source",
   meter: "elec_meter",
   ct_cabinet: "elec_ct_cabinet",
+  tap_box: "elec_equipment",
   switchboard: "elec_bus",
   panelboard: "elec_bus",
   mcc: "elec_bus",
@@ -80,6 +95,7 @@ const KIND_SYMBOL: Readonly<Record<OneLineEquipmentKind, string>> = {
   ats: "elec_ats",
   disconnect: "elec_disconnect",
   fused_disconnect: "elec_disconnect_fused",
+  breaker_disconnect: "elec_breaker",
   vfd: "elec_vfd",
   ups: "elec_ups",
   motor: "elec_motor",
@@ -148,6 +164,7 @@ export const oneLineNodeSchema: z.ZodType<ElectricalOneLineNode> = z.lazy(() =>
 export const oneLineSpecSchema = z
   .object({
     title: text.optional(),
+    demolition: z.boolean().optional(),
     roots: z.array(oneLineNodeSchema).min(1).max(8),
     notes: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
   })
@@ -399,24 +416,29 @@ class Builder {
     this.maxY = Math.max(this.maxY, p.y);
   }
 
+  /** Future work keeps its own pattern even on a removal drawing. */
+  private stroke(nodeId: string) {
+    return this.dashed.has(nodeId) ? { dashed: true } : {};
+  }
+
   line(a: Vec2, b: Vec2, nodeId: string, weight: Pen = "medium"): void {
     const ra = round(a);
     const rb = round(b);
     if (Math.hypot(rb.x - ra.x, rb.y - ra.y) < MIN_LINE_MM) return;
-    this.items.push({ shape: "line", points: [ra, rb], weight, nodeId, ...(this.dashed.has(nodeId) ? { dashed: true } : {}) });
+    this.items.push({ shape: "line", points: [ra, rb], weight, nodeId, ...this.stroke(nodeId) });
     this.grow(a);
     this.grow(b);
   }
 
   polyline(points: Vec2[], nodeId: string, weight: Pen = "medium"): void {
-    this.items.push({ shape: "polyline", points: points.map(round), weight, nodeId, ...(this.dashed.has(nodeId) ? { dashed: true } : {}) });
+    this.items.push({ shape: "polyline", points: points.map(round), weight, nodeId, ...this.stroke(nodeId) });
     for (const p of points) this.grow(p);
   }
 
   oval(center: Vec2, mark: string, nodeId: string): void {
     const w = ovalWidth(mark);
     const c = round(center);
-    this.items.push({ shape: "oval", center: c, text: mark.toUpperCase(), widthMm: w, heightMm: OVAL_H, nodeId });
+    this.items.push({ shape: "oval", center: c, text: mark.toUpperCase(), widthMm: w, heightMm: OVAL_H, nodeId, ...this.stroke(nodeId) });
     this.grow({ x: c.x - w / 2, y: c.y - OVAL_H / 2 });
     this.grow({ x: c.x + w / 2, y: c.y + OVAL_H / 2 });
   }
@@ -426,7 +448,7 @@ class Builder {
     const s = sym(symbolId);
     const t = terminal === "top" ? ([0.5, 1] as const) : (s.terminals[terminal] ?? ([0.5, 1] as const));
     const origin = round({ x: at.x - t[0] * s.w, y: at.y - t[1] * s.h });
-    this.items.push({ shape: "component", symbolId, at: origin, widthMm: s.w, heightMm: s.h, nodeId });
+    this.items.push({ shape: "component", symbolId, at: origin, widthMm: s.w, heightMm: s.h, nodeId, ...this.stroke(nodeId) });
     this.grow(origin);
     this.grow({ x: origin.x + s.w, y: origin.y + s.h });
     const out: Record<string, Vec2> = {
@@ -522,7 +544,7 @@ function drawFeed(b: Builder, node: ElectricalOneLineNode, x: number, y: number,
 }
 
 /** Children under a point: from a bus (each through its own device) or a tap off an inline piece. */
-function drawChildren(b: Builder, kids: readonly Measured[], parent: Measured, left: number, from: Vec2, fromBus: boolean, depth: number): void {
+function drawChildren(b: Builder, kids: readonly Measured[], parent: Measured, left: number, from: Vec2, fromBus: boolean, depth: number, tapBottom?: Vec2): void {
   if (kids.length === 0) return;
   const metrics = b.metrics;
   const s = span(parent, left, metrics);
@@ -536,9 +558,22 @@ function drawChildren(b: Builder, kids: readonly Measured[], parent: Measured, l
       cxCursor += k.width;
       return cx;
     });
-    y = from.y - metrics.gap * 2;
-    b.line(from, { x: from.x, y }, parent.node.id);
-    b.line({ x: Math.min(...centers, from.x), y }, { x: Math.max(...centers, from.x), y }, parent.node.id, "wide");
+    if (tapBottom) {
+      // Each conductor leaves its own point on the enclosure. Bend the outer runs first.
+      const pitch = sym(KIND_SYMBOL.tap_box).w / (kids.length + 1);
+      const outlet = (i: number) => tapBottom.x + (i - (kids.length - 1) / 2) * pitch;
+      const split = centers.filter((cx, i) => cx < outlet(i)).length;
+      y = from.y - metrics.gap * Math.max(split, kids.length - split);
+      centers.forEach((cx, i) => {
+        const x = outlet(i);
+        const bend = from.y - metrics.gap * (i < split ? i : kids.length - 1 - i);
+        b.polyline([{ x, y: tapBottom.y }, { x, y: bend }, { x: cx, y: bend }, { x: cx, y }], parent.node.id, "thin");
+      });
+    } else {
+      y = from.y - metrics.gap * 2;
+      b.line(from, { x: from.x, y }, parent.node.id);
+      b.line({ x: Math.min(...centers, from.x), y }, { x: Math.max(...centers, from.x), y }, parent.node.id, "wide");
+    }
   }
   for (const k of kids) {
     place(b, k, cursor, { x: kids.length === 1 && !fromBus ? from.x : anchorX(k, cursor, metrics), y }, fromBus, depth, sibDevice);
@@ -649,8 +684,9 @@ function placeBody(b: Builder, m: Measured, left: number, entry: Vec2, parentIsB
   const exit = terms.load ?? terms.bottom;
   if (!exit) return;
   const bottom = y - body;
-  if (exit.y > bottom) b.line(exit, { x: exit.x, y: bottom }, node.id);
-  drawChildren(b, kids, m, left, { x: exit.x, y: bottom }, false, depth + 1);
+  const taps = node.kind === "tap_box" && kids.length > 1;
+  if (!taps && exit.y > bottom) b.line(exit, { x: exit.x, y: bottom }, node.id);
+  drawChildren(b, kids, m, left, { x: exit.x, y: bottom }, false, depth + 1, taps ? exit : undefined);
 }
 
 /** A source drawn from `topY` down: symbol, its own device and conductor. Returns the y its conductor ends at. */
@@ -864,6 +900,7 @@ export function splitOneLineSpec(spec: ElectricalOneLineSpec, opts: SplitOneLine
             ];
       const sheetSpec: ElectricalOneLineSpec = {
         ...(title ? { title } : {}),
+        ...(spec.demolition ? { demolition: true } : {}),
         roots: [...sheetRoots],
         ...(diagramSheetNotes(spec.notes, sheetIndex, count) ? { notes: spec.notes } : {}),
       };
@@ -896,6 +933,7 @@ export function splitOneLineSpec(spec: ElectricalOneLineSpec, opts: SplitOneLine
         sheetLabel,
         spec: {
           ...(title ? { title } : {}),
+          ...(spec.demolition ? { demolition: true } : {}),
           roots: slice,
           ...(diagramSheetNotes(spec.notes, sheetIndex, count) ? { notes: spec.notes } : {}),
         },
@@ -937,7 +975,7 @@ function runRadialLayout(spec: ElectricalOneLineSpec, metrics: LayoutMetrics): R
   const entries = turned ? Object.fromEntries(Object.entries(b.entries).map(([k, v]) => [k, turn(v)])) : b.entries;
   // The title and the numbered notes print where every diagram's do (the kernel's shared blocks).
   appendDiagramTitleAndNotes(items, { ...(spec.title ? { title: spec.title } : {}), ...(spec.notes ? { notes: spec.notes } : {}) });
-  return { items, extent: oneLineItemsExtent(items), nodes, ranges: b.ranges, entries };
+  return { items, ...(spec.demolition === true ? { pattern: "dotted" } : {}), extent: oneLineItemsExtent(items), nodes, ranges: b.ranges, entries };
 }
 
 /** Lay out the whole diagram; throws the plain reason when the description can't be drawn. */

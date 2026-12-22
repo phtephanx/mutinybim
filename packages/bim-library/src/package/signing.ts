@@ -73,7 +73,7 @@ export function assemblePackage(manifest: Omit<PackageManifestInput, "contents">
   const contents = manifest.contents.map((c) => {
     const bytes = files.get(c.path);
     if (!bytes) throw new PackageFormatError(`The manifest lists ${c.path}, which isn't in the package.`);
-    return { type: c.type, id: c.id, path: c.path, hash: fileHash(bytes) };
+    return { ...c, hash: fileHash(bytes) };
   });
   const full = { ...manifest, contents };
   const parsed = packageManifestSchema.safeParse(full);

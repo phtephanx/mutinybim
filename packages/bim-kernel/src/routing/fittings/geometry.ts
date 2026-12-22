@@ -1005,6 +1005,14 @@ function buildFittingBody(elements: Elements, f: RunFitting): FittingBody {
   }
 }
 
+/** Half-extents of a section before a saddle is projected onto its host.
+ * Rectangles and ovals stay in the box enclosing c ± a ± b. An ellipse
+ * reaches the hypotenuse of its two projected radius components. */
+export function ringBoxRadius(r: Ring): RunPoint {
+  const radius = (k: keyof RunPoint): number => r.shape === "round" ? Math.hypot(r.a[k], r.b[k]) : Math.abs(r.a[k]) + Math.abs(r.b[k]);
+  return { x: radius("x"), y: radius("y"), z: radius("z") };
+}
+
 /** Support radius along a unit axis. A flat oval is a disc swept along its longer axis. */
 function ringReach(r: Ring, axis: RunPoint): number {
   const a = Math.abs(dot3(r.a, axis));

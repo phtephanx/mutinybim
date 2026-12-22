@@ -238,7 +238,7 @@ export const PHOTOMETRIC_LINT_RULES: readonly RuleDef[] = [
       const litLevels = levelsWithLightingFixtures(ctx.model);
       if (litLevels.size === 0) return;
       const res = evaluateExteriorSitePhotometrics(ctx.model, { gridSpacingFt: 10, propertyLineSpacingFt: 10, maxPropertyLineFc: 0.5 });
-      if (res.totalExteriorLuminaires === 0 || res.passSpillLight) return;
+      if (res.totalExteriorLuminaires === 0 || res.spillViolations === 0) return;
       const worst = res.propertyLinePoints.reduce((acc, p) => (p.fc > acc.fc ? p : acc), res.propertyLinePoints[0]!);
       ctx.emit({
         rule: "electrical.site_spill_light",

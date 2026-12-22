@@ -75,6 +75,20 @@ describe("field-level threeWayMerge, resolveThreeWayMerge & rebaseCommands", () 
     expect(mergedVals.cfm).toBe(300);
   });
 
+  test("an omitted custom value cannot remove a record or clear a field", () => {
+    const id = asElementId("equip-1");
+    const at = (cfm: number) => (key: ElementId) => key === id ? makePart("equip-1", { cfm }) : null;
+    const args = [at(300), at(400), at(425), [id], [id]] as const;
+    const custom = { elementId: id, choose: "custom" } as const;
+    for (const choice of [custom, { ...custom, field: "values.cfm" }]) {
+      const result = resolveThreeWayMerge(...args, [choice]);
+      expect(result.writes).toHaveLength(0);
+      expect(result.conflicts).toHaveLength(1);
+    }
+    expect(resolveThreeWayMerge(...args, [{ ...custom, value: null }]).writes).toEqual([{ elementId: id, record: null }]);
+    expect(resolveThreeWayMerge(...args, [{ ...custom, field: "values.cfm", value: 0 }]).writes[0]?.record).toMatchObject({ values: { cfm: 0 } });
+  });
+
   test("reports structured per-field conflicts and lets an agent resolve them deterministically", () => {
     const id = asElementId("equip-1");
     const base = makePart("equip-1", { serves: "Zone A", cfm: 300 });
@@ -638,6 +652,10 @@ describe("OS bedrock: #849 upgradePolicy on rebaseCommands, #848 Tarjan SCC land
     ]);
     expect(resOurs.conflict).toBeNull();
     expect(resOurs.nextSettings).toBeNull();
+
+    expect(threeWayMergeSettings(base, mainTol, branchTol, [
+      { elementId: MODEL_SETTINGS_MERGE_ID, field: "minStraightMm", choose: "custom" },
+    ])).toEqual(rConflict);
 
     const resCustom = threeWayMergeSettings(base, mainTol, branchTol, [
       { elementId: MODEL_SETTINGS_MERGE_ID, field: "minStraightMm", choose: "custom", value: 125 },

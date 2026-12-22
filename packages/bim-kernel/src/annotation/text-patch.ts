@@ -53,7 +53,18 @@ function failPatch(message: string, elementIds: readonly ElementId[] = []): neve
   throw new KernelError("invalid_value", message, elementIds);
 }
 
-function findMatchOffsets(haystack: string, needle: string): number[] {
+function findMatchOffsets(
+  haystack: string,
+  needle: string,
+  label?: string,
+  elementIds: readonly ElementId[] = [],
+): number[] {
+  if (needle.length === 0) {
+    failPatch(
+      label ? `Text patch search text cannot be empty in ${label}.` : "Text patch search text cannot be empty.",
+      elementIds,
+    );
+  }
   const out: number[] = [];
   let pos = 0;
   while (pos <= haystack.length) {
@@ -79,7 +90,7 @@ export function applyTextReplaces(
 ): string {
   let current = text;
   for (const op of ops) {
-    const offsets = findMatchOffsets(current, op.old);
+    const offsets = findMatchOffsets(current, op.old, label, elementIds);
     if (offsets.length === 0) {
       failPatch(`Text patch could not find "${previewSnippet(op.old)}" in ${label}.`, elementIds);
     }
@@ -159,7 +170,7 @@ function applyOpToParagraphs(
   label: string,
   elementIds: readonly ElementId[],
 ): NoteParagraph[] {
-  const perParagraph = paragraphs.map((p) => findMatchOffsets(p.runs.map((r) => r.text).join(""), op.old));
+  const perParagraph = paragraphs.map((p) => findMatchOffsets(p.runs.map((r) => r.text).join(""), op.old, label, elementIds));
   const total = perParagraph.reduce((sum, list) => sum + list.length, 0);
   if (total === 0) {
     failPatch(`Text patch could not find "${previewSnippet(op.old)}" in ${label}.`, elementIds);

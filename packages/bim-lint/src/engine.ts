@@ -6,8 +6,18 @@ import { IndexState, pointInPolygon, surfaceHoldsUp, type BodyRecord, type Surfa
 import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
 import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
-import { elementName, elementShape, openingVoidBox } from "./shapes";
+import { elementName, elementShape, isSweptElbow, openingVoidBox } from "./shapes";
 import type { Finding, LintConfig, LinkedModelIndex, LinkedRef } from "./types";
+
+/** Keep the common no-demolition fast path shared by clash pairs and placement queries.
+ * A linked surface has no native phase history. */
+function coexist(model: ModelState, a: string, b: string | null): boolean {
+  if (b === null) return true;
+  const ea = model.elements[a];
+  const eb = model.elements[b];
+  if (!ea || !eb || (ea.phaseDemolished === undefined && eb.phaseDemolished === undefined)) return true;
+  return phasesCoexist(organizationOf(model), ea, eb);
+}
 
 const NO_PARAMS: RuleContext["params"] = Object.freeze({});
 
@@ -566,7 +576,7 @@ export class LintEngine {
     const cx = (body.box.min.x + body.box.max.x) / 2;
     const cy = (body.box.min.y + body.box.max.y) / 2;
     const bottom = body.box.min.z;
-    const { room, host } = this.roomAndHost(state, cx, cy, bottom, includeLinked);
+    const { room, host } = this.roomAndHost(model, primaryId, state, cx, cy, bottom, includeLinked);
     const changed = new Set(ids);
     // Every body within the radius, in grid order, with no record or name built yet.
     const slots: number[] = [];
@@ -608,11 +618,13 @@ export class LintEngine {
    * plan column only when nothing there can hold it. The window's surfaces are the column's, in
    * the column's order, so the answer is the same.
    */
-  private roomAndHost(state: IndexState, x: number, y: number, bottom: number, includeLinked: boolean): { room: Surface | null; host: Surface | null } {
+  private roomAndHost(model: ModelState, primaryId: string, state: IndexState, x: number, y: number, bottom: number, includeLinked: boolean): { room: Surface | null; host: Surface | null } {
     const pick = (surfaces: readonly Surface[]) => {
-      const room = surfaces.find((s) => (s.kind === "room" || s.kind === "space") && s.bottom <= bottom + 50 && s.top >= bottom) ?? null;
+      let room: Surface | null = null;
       let host: Surface | null = null;
       for (const s of surfaces) {
+        if (!coexist(model, primaryId, s.elementId)) continue;
+        if (!room && (s.kind === "room" || s.kind === "space") && s.bottom <= bottom + 50 && s.top >= bottom) room = s;
         const top = s.kind === "room" || s.kind === "space" ? s.bottom : s.top;
         if (surfaceHoldsUp(s, bottom, 13) && (!host || top > (host.kind === "room" || host.kind === "space" ? host.bottom : host.top))) host = s;
       }
@@ -700,6 +712,21 @@ export class LintEngine {
       }
       return set;
     };
+    // A swept elbow reaches into the straight leg it shares with the next
+    // fitting. The branch or offset at that fitting belongs to the same
+    // joint. Stop there: a farther leg can loop back and cross the bend.
+    const nextToBend = (bend: BimElement | undefined, run: BimElement | undefined): boolean => {
+      if (bend?.kind !== "run_fitting" || run?.kind !== "run_segment" || run.flex ||
+          run.systemId !== bend.systemId || !isSweptElbow(bend)) return false;
+      for (const leg of near(bend.id)) {
+        const shared = elements[leg];
+        if (shared?.kind !== "run_segment" || shared.flex) continue;
+        for (const fitting of near(run.id)) {
+          if (elements[fitting]?.kind === "run_fitting" && near(leg).has(fitting)) return true;
+        }
+      }
+      return false;
+    };
     // The index doesn't change during a run, so each body's record is built once per run.
     const records = new Map<number, BodyRecord | undefined>();
     const recordAt = (slot: number): BodyRecord | undefined => {
@@ -767,14 +794,9 @@ export class LintEngine {
             }
           }
         }
-        return false;
+        return nextToBend(elements[a], elements[b]) || nextToBend(elements[b], elements[a]);
       },
-      coexists: (a, b) => {
-        const ea = elements[a];
-        const eb = elements[b];
-        if (!ea || !eb || (ea.phaseDemolished === undefined && eb.phaseDemolished === undefined)) return true;
-        return phasesCoexist(organizationOf(model), ea, eb);
-      },
+      coexists: (a, b) => coexist(model, a, b),
       levelNameOf: (el) => this.levelNameOf(model, el),
       elevationOfLevel: (name) => state.elevationOfLevel(name),
       name: (id) => {

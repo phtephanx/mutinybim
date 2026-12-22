@@ -21,6 +21,7 @@ import {
   type Vec2,
 } from "@permitzip/bim-kernel";
 import { CIVIL_MANIFEST } from "@permitzip/bim-kernel/packs";
+import { surfaceProfileAlong } from "@permitzip/bim-pack/runtime";
 import {
   bindModelPacks,
   CALC_POINT,
@@ -450,6 +451,73 @@ describe("Constrained Delaunay TIN builder, compositing, and dirty-region rebuil
     expect(tin.faces.length).toBeGreaterThan(1000);
     const evalTin = gradingSurfaceQuery(gradingSurfaceRecord(asElementId(tin.id), tin))!;
     expect(evalTin.elevationAt(ftMm(115), ftMm(115))).toBeCloseTo(ftMm(100 + 11.5 * 0.4 + 11.5 * 0.2), 2);
+  });
+
+  it("cuts the whole surface along a line, matching the line's crossing with every mesh edge", () => {
+    let seed = 7;
+    const random = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    type Pt = readonly [number, number, number];
+    const evaluator = (points: readonly Pt[], faces: readonly (readonly [number, number, number])[]) => gradingSurfaceQuery(gradingSurfaceRecord(asElementId("gs-cut"), {
+      id: "gs-cut", name: "Cut", role: "proposed", linearUnit: "mm", sourceLinearUnit: "millimeter",
+      points: points.map(([x, y, z], i) => ({ id: `p${i}`, easting: qty("length", x, "mm"), northing: qty("length", y, "mm"), elevation: qty("length", z, "mm") })),
+      faces: faces.map(([a, b, c]) => ({ a, b, c })),
+    }))!;
+    const along = (ev: ReturnType<typeof evaluator>, a: Vec2, b: Vec2) => surfaceProfileAlong([ev], a, b)!;
+
+    // A 12 x 12 grid with moved corners. A height turns only where the line crosses an edge or ends, so those heights hold the least and the most.
+    // Seams give way by a millionth of a triangle, as they do for one point, so heights agree to 0.01 mm.
+    const n = 12;
+    const points: Pt[] = Array.from({ length: n * n }, (_, i) => [((i % n) + 0.7 * random()) * 1_000, (Math.floor(i / n) + 0.7 * random()) * 1_000, 3_000 * random()]);
+    const faces = Array.from({ length: (n - 1) * (n - 1) }, (_, k) => k + Math.floor(k / (n - 1)))
+      .flatMap((i) => [[i, i + 1, i + n + 1], [i, i + n + 1, i + n]] as [number, number, number][]);
+    const ev = evaluator(points, faces);
+    for (let k = 0; k < 60; k++) {
+      const a = { x: (1 + 9 * random()) * 1_000, y: (1 + 9 * random()) * 1_000 };
+      const b = k % 5 === 0 ? { x: a.x, y: 10_000 - a.y } : { x: (1 + 9 * random()) * 1_000, y: (1 + 9 * random()) * 1_000 };
+      const heights = [ev.elevationAt(a.x, a.y)!, ev.elevationAt(b.x, b.y)!];
+      for (const face of faces) {
+        for (const [i, j] of [[0, 1], [1, 2], [2, 0]] as const) {
+          const [px, py, pz] = points[face[i]]!, [qx, qy, qz] = points[face[j]]!;
+          const det = (b.x - a.x) * (qy - py) - (b.y - a.y) * (qx - px);
+          const s = ((px - a.x) * (qy - py) - (py - a.y) * (qx - px)) / det;
+          const t = ((px - a.x) * (b.y - a.y) - (py - a.y) * (b.x - a.x)) / det;
+          if (s > 0 && s < 1 && t >= 0 && t <= 1) heights.push(pz + t * (qz - pz));
+        }
+      }
+      const profile = along(ev, a, b);
+      // Neighbours agree at the edge they share, so sound ground never reads as conflicting.
+      expect(profile.some((p) => p.conflicting)).toBe(false);
+      const read = profile.flatMap((p) => [p.fromElevationMm, p.toElevationMm]);
+      expect(Math.min(...read)).toBeCloseTo(Math.min(...heights), 2);
+      expect(Math.max(...read)).toBeCloseTo(Math.max(...heights), 2);
+      expect(profile.reduce((sum, p) => sum + p.toMm - p.fromMm, 0)).toBeCloseTo(Math.hypot(b.x - a.x, b.y - a.y), 2);
+      for (const p of profile) {
+        const s = (p.fromMm + p.toMm) / 2 / Math.hypot(b.x - a.x, b.y - a.y);
+        expect((p.fromElevationMm + p.toElevationMm) / 2).toBeCloseTo(ev.elevationAt(a.x + s * (b.x - a.x), a.y + s * (b.y - a.y))!, 2);
+      }
+    }
+
+    // Along an edge two triangles share, along the outer edge, and past the end.
+    const roof = evaluator([[0, 0, 0], [4_000, 0, 0], [4_000, 2_000, 800], [0, 2_000, 800], [4_000, 4_000, 0], [0, 4_000, 0]], [[0, 1, 2], [0, 2, 3], [3, 2, 4], [3, 4, 5]]);
+    const heightsOf = (a: Vec2, b: Vec2) => along(roof, a, b).map((p) => [p.fromMm, p.toMm, p.fromElevationMm, p.toElevationMm]);
+    const ridge = heightsOf({ x: 0, y: 2_000 }, { x: 4_000, y: 2_000 });
+    expect([ridge[0]![0], ridge.at(-1)![1]]).toEqual([0, 4_000]);
+    expect(ridge.every(([, , from, to]) => from === 800 && to === 800)).toBe(true);
+    expect(along(roof, { x: 0, y: 2_000 }, { x: 4_000, y: 2_000 }).some((p) => p.conflicting)).toBe(false);
+    expect(heightsOf({ x: 4_000, y: 0 }, { x: 0, y: 0 })).toEqual([[0, 4_000, 0, 0]]);
+    const past = heightsOf({ x: 1_000, y: 1_000 }, { x: 1_000, y: 5_000 });
+    expect([past[0]![0], past[0]![2]]).toEqual([0, 400]);
+    expect(past.at(-1)![1]).toBeCloseTo(3_000, 2);
+    expect(past.at(-1)![3]).toBe(0);
+    expect(Math.max(...past.map((p) => p[3]!))).toBe(800);
+
+    // Along the foot of a 900 mm step there are two heights, whichever face comes first in the file. Across it there is one at a time.
+    const corners: Pt[] = [[0, 0, 0], [4_000, 0, 0], [2_000, 2_000, 0], [0, 0, -900], [4_000, 0, -900], [2_000, -2_000, -900]];
+    for (const order of [[[0, 1, 2], [3, 5, 4]], [[3, 5, 4], [0, 1, 2]]] as [number, number, number][][]) {
+      const step = evaluator(corners, order);
+      expect(along(step, { x: 0, y: 0 }, { x: 4_000, y: 0 }).every((p) => p.conflicting)).toBe(true);
+      expect(along(step, { x: 2_000, y: -1_000 }, { x: 2_000, y: 1_000 }).some((p) => p.conflicting)).toBe(false);
+    }
   });
 
   it("composites a proposed pad surface onto existing ground and incrementally rebuilds a dirty region", () => {

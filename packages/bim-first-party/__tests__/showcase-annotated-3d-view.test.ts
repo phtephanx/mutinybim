@@ -42,7 +42,7 @@ describe("Showcase M-219: notes, tags and dimensions on a saved 3D view", () => 
     expect(dimensionValues(m, view, item(ANNOTATED_3D_ITEMS.height))[0]).toBeCloseTo(box.az.z, 3);
     const [length] = dimensionLabels(m, view, item(ANNOTATED_3D_ITEMS.length));
     const [height] = dimensionLabels(m, view, item(ANNOTATED_3D_ITEMS.height));
-    expect([length, height]).toEqual([`6'-11 3/4"`, `4'-6 3/4"`]);
+    expect([length, height]).toEqual([`4'-5 1/4"`, `5'-5 3/8"`]);
     const scene = buildSheetSceneFor(m, ANNOTATED_3D_SHEET, { projectName: "Sample" });
     expect(texts(m)).toEqual(expect.arrayContaining([length, height, "RTU-1", "SD-RTU-1"]));
     expect((scene.textBlocks ?? []).map((b) => b.itemId)).toContain(ANNOTATED_3D_ITEMS.note);

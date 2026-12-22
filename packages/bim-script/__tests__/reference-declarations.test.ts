@@ -77,6 +77,14 @@ describe("kit reference declarations and examples", () => {
         const link: "service_link" = model.ofKind("service_link")[0].kind;
         const device: "vendor.device" = model.ofKind("vendor.device")[0].kind;
         const elevation: number = model.ofKind("level")[0].elevationMm;
+        const systems = new Set(["supply", "transfer"]);
+        model.ofKind("run_segment").filter(segment => systems.has(segment.systemId));
+        const fittingSystem: string = model.ofKind("run_fitting")[0].systemId;
+        const fittingLevel: string = model.ofKind("run_fitting")[0].levelId;
+        // @ts-expect-error a dynamic record need not belong to a routed system
+        systems.has(model.ofKind(dynamic)[0].systemId);
+        // @ts-expect-error a vendor record does not inherit the kernel's routing fields
+        systems.has(model.ofKind("vendor.device")[0].systemId);
         // @ts-expect-error a dynamic argument cannot promise any particular kind
         const fixed: "level" = model.ofKind(dynamic)[0].kind;
         // @ts-expect-error a literal kind does not establish an add-on field's type
@@ -106,6 +114,22 @@ describe("kit reference declarations and examples", () => {
     files.set("/ex/fire-rating-durations.ts", kit.KIT_EXAMPLE_SOURCES["fire-rating-durations"]!);
     // A trunk reads reducer ports and rectangular sizes from the editor's model declarations.
     files.set("/ex/flat-top-reducers.ts", kit.KIT_EXAMPLE_SOURCES["flat-top-reducers"]!);
+    files.set("/ex/unit-components-once.ts", kit.KIT_EXAMPLE_SOURCES["unit-components-once"]!);
+    files.set("/ex/unit-air-states.ts", `
+      import { thermal, parts, type ScriptContext } from "@permitzip/bim-script";
+      declare const ctx: ScriptContext;
+      const air = parts.unitAirPath({ fan: "blow_through", economizer: true, economizerHighLimitF: 70,
+        economizerHighLimitBtuLb: 28, coolingStages: 2, damperActuators: "linked",
+        connectors: { outdoor: "oa", relief: "relief" } });
+      const ids: string[] = air.sections.map(section => section.id);
+      const states = thermal.unitAirStates(ctx, "rtu-1");
+      const names: string[] = states.parts.map(part => part.objectName);
+      const readings: (number | null)[] = states.values.map(row => row.value);
+      // @ts-expect-error A missing simulation value cannot be treated as a number.
+      const assumed: number[] = states.values.map(row => row.value);
+      // @ts-expect-error Unknown motor arrangements are not authored choices.
+      parts.unitAirPath({ fan: "draw_through", economizer: true, damperActuators: "unspecified" });
+    `);
     // The stored script schema requires labeled options, unlike a part parameter.
     files.set("/ex/script-choice.ts", `
       import type { ParameterDecl } from "@permitzip/bim-script";

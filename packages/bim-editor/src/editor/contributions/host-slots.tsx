@@ -73,12 +73,17 @@ function readPath(root: unknown, path: readonly string[]): unknown {
   return at
 }
 
+// Arguments come from the matching workflow path. The host forwards them unchanged.
+function isWorkflowCommand(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function'
+}
+
 /** `value` with every function (in plain objects, any depth) replaced by one that calls the same path on `latest()` when called. */
 function withLatestFunctions(value: unknown, latest: () => unknown, path: readonly string[]): unknown {
   if (typeof value === 'function') {
     return (...args: unknown[]): unknown => {
       const fn = readPath(latest(), path)
-      if (typeof fn !== 'function') {
+      if (!isWorkflowCommand(fn)) {
         console.error('[building-model] an add-on command is gone since the ribbon was drawn', { path: path.join('.') })
         return undefined
       }

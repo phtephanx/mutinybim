@@ -24,6 +24,7 @@ import {
   type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
+import { hvacSystemSchematicGraph } from "../src/diagrams/hvac-system-schematic";
 import { airSchematicGraph, layoutAirSchematic } from "../src/diagrams/air-schematic";
 import { PA_PER_IN_WC, PressureEngine, partPressureEntry, systemPressure, type SystemPressureReport } from "../src";
 
@@ -99,6 +100,55 @@ const endPa = (r: SystemPressureReport, label: string): number => r.ends.find((e
 // Before any fixture is built: the describe bodies below build theirs as they are collected.
 installFirstPartyAddOns();
 
+describe("a supply trunk awaiting its unit", () => {
+  // The lateral's ids sort before the trunk. A run hint only finds the component.
+  function openTrunk(reverse: boolean, through = true): ModelState {
+    if (!SD) throw new Error("starter library");
+    let m: ModelState = { modelId: "loose-end", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    const route = { type: "route_run", levelId: "lvl-1", domain: "duct", elevationMm: 10 * FT, system: { id: "sys-sa", kind: "supply_air", name: "Supply" } } as const;
+    const origin = { x: 0, y: 0 };
+    const end = { kind: "part", partId: "sd-a", connectorId: "neck" } as const;
+    m = commit(m, { type: "place_part", partId: "sd-b", typeId: SD.id, partType: SD.definition, levelId: "lvl-1", position: { x: 12 * FT, y: 9 * FT }, offsetMm: 8 * FT, mark: "SD-B" });
+    if (through) m = commit(m, { type: "place_part", partId: "sd-a", typeId: SD.id, levelId: "lvl-1", position: { x: 25 * FT, y: 0 }, offsetMm: 8 * FT, mark: "SD-A" });
+    m = commit(m, { ...route, idPrefix: "trunk", size: { shape: "rect", width: 14 * IN, height: 10 * IN },
+      points: through ? [origin] : [origin, { x: 25 * FT, y: 0 }], ...(through ? reverse ? { from: end } : { to: end } : {}) });
+    return commit(m, { ...route, idPrefix: "branch", size: { shape: "round", diameter: 8 * IN },
+      points: [{ x: 12 * FT, y: 0 }, { x: 12 * FT, y: 9 * FT }], from: { kind: "run_branch", segmentId: reverse ? "trunk-s2" : "trunk-s1" }, to: { kind: "part", partId: "sd-b", connectorId: "neck" } });
+  }
+
+  it.each([false, true])("starts at the only open port, including when drawn backwards (%s)", (reverse) => {
+    const m = openTrunk(reverse);
+    const id = reverse ? "trunk-s2" : "trunk-s1";
+    const r = systemPressure(m, "sys-sa", { hint: "branch-s1" });
+    expect(r?.rootId).toBe(id);
+    expect(r?.hasFan).toBe(false);
+    expect(r?.requiredEspPa).toBeNull();
+    expect(r?.requiredEspInWc).toBeNull();
+    expect(r?.totalInWc).toBeCloseTo((r?.totalPa ?? 0) / PA_PER_IN_WC, 4);
+    expect(r?.criticalPath[0]?.elementId).toBe(id);
+    const main = r?.elements[id];
+    if (main?.kind !== "segment") throw new Error("missing trunk");
+    expect(main.stretches.map(s => s.flowCfm)).toEqual([300, 150]);
+    const first = main.stretches[0]!;
+    expect(first.toMm - first.fromMm).toBeCloseTo(12 * FT, 1);
+    // Independent Darcy–Weisbach check. At 300 cfm through 14 x 10 in,
+    // Dh = 0.2963 m, V = 1.568 m/s and Colebrook f = 0.02415 for this duct.
+    expect(first.lossPa).toBeCloseTo(0.441, 2);
+    const ran = builtinCalcRegistry().run({ calc: "mech.duct_system_pressure", inputs: { system_id: "sys-sa" }, model: m });
+    if (!ran.ok) throw new Error(ran.reason);
+    expect(ran.run.values.find(v => v.key === "required_esp_in_wc")).toBeUndefined();
+    expect(ran.run.detail).toMatchObject({ requiredEspPa: null, requiredEspInWc: null, totalPa: r?.totalPa });
+    expect(ran.run.values.find(v => v.key === "total_pa")?.value).toBe(r?.totalPa);
+  });
+
+  it("does not infer a single inlet if both ends of the main are open", () => {
+    const r = report(openTrunk(false, false));
+    expect(r.hasFan).toBe(false);
+    expect(r.warnings.join(" ")).toContain("no unique open");
+  });
+});
+
 describe("parts with nothing entered", () => {
   const m = system();
   const r = report(m);
@@ -153,7 +203,7 @@ describe("a worked example: a rated drop on the damper and on each diffuser", ()
   it("the critical path lists the parts as steps and its total is the fan's ESP", () => {
     const worst = endPa(after, "SD-1") >= endPa(after, "SD-2") ? "SD-1" : "SD-2";
     expect(after.requiredEspPa).toBeCloseTo(Math.max(endPa(after, "SD-1"), endPa(after, "SD-2")), 3);
-    expect(after.requiredEspInWc).toBeCloseTo(after.requiredEspPa / PA_PER_IN_WC, 4);
+    expect(after.requiredEspInWc).toBeCloseTo(after.totalPa / PA_PER_IN_WC, 4);
     const last = after.criticalPath[after.criticalPath.length - 1];
     expect(last?.label).toBe(worst === "SD-1" ? "SD-1 ceiling diffuser" : "SD-2 ceiling diffuser");
     expect(last?.lossPa).toBeCloseTo(diffuserPa, 3);
@@ -179,7 +229,30 @@ describe("a worked example: a rated drop on the damper and on each diffuser", ()
     expect(value("parts_without_pressure_drop")).toBe(0);
     expect(run.steps.map((s) => s.label)).toEqual(after.criticalPath.map((s) => s.label));
     const rtu = airSchematicGraph(m.elements).roots.find((root) => root.name === "RTU-1");
+    if (after.requiredEspInWc === null) throw new Error("Expected connected unit pressure");
     expect(rtu?.lines.map((l) => l.text).join(" ")).toContain(`REQ ESP ${after.requiredEspInWc.toFixed(2)} in.w.g.`);
+  });
+
+  it("prints the same rating and loss in both air diagrams, and compares before rounding", () => {
+    const fan = m.elements["rtu"];
+    if (fan?.kind !== "part") throw new Error("Expected a rooftop unit");
+    const rated = (static_pressure: number) => ({ ...m.elements, [fan.id]: { ...fan, values: { ...fan.values, static_pressure } } });
+    const elements = rated(0.5);
+    const graph = airSchematicGraph(elements, {}, { units: "metric" });
+    expect(graph.roots[0]?.lines.map(l => l.text)).toContain(`ESP ${after.totalPa.toFixed(1)} / 124.5 Pa OK`);
+    const equipment = hvacSystemSchematicGraph(elements, {}, { units: "metric" });
+    expect(equipment.roots.find(r => r.elementId === fan.id)?.lines.map(l => l.text).join(" ")).toContain("124.5 Pa");
+    const drawn = layoutAirSchematic(graph.roots, { elements, units: "metric", highlightCriticalPath: true });
+    const text = drawn.items.flatMap(i => i.shape === "text" ? i.lines.map(l => l.text) : []);
+    expect(text).toContain("ΔP 3.1 Pa");
+    expect(text).toContain(`CRIT · ΔP ${after.totalPa.toFixed(1)} Pa`);
+    // A small shortfall may be invisible at printed precision in either system.
+    const exact = after.totalPa / PA_PER_IN_WC;
+    for (const units of ["metric", "imperial"] as const) {
+      const label = (rating: number) => airSchematicGraph(rated(rating), {}, { units }).roots[0]?.lines.map(l => l.text).join(" ");
+      expect(label(exact)).toContain(" OK");
+      expect(label(exact - 0.00001)).toContain(" OVER");
+    }
   });
 
   it("the air schematic draws the inline damper once, with the pressure drop counted for it", () => {

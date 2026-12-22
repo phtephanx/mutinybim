@@ -20,9 +20,12 @@ describe("Showcase M-701 control points", () => {
   const index = controlsIndexOf(model.elements);
 
   it("every point has its device and controller, and every sensor a point", () => {
-    expect(index.points).toHaveLength(41);
-    expect(index.points.flatMap((r) => r.problems)).toEqual([]);
-    expect(index.bareDevices).toEqual([]);
+    // The Showcase's other units have points too; this sheet's equipment has these.
+    const own = new Set(CONTROL_POINTS_PART_IDS);
+    const points = index.points.filter((r) => own.has(r.point.hostId));
+    expect(points).toHaveLength(41);
+    expect(points.flatMap((r) => r.problems)).toEqual([]);
+    expect(index.bareDevices.filter((d) => own.has(d.part.id))).toEqual([]);
   });
 
   it("prints each wired point's mark on the schematic and in the list, with no layout finding", () => {

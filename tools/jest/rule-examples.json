@@ -39,6 +39,9 @@
     "connector-shape-size-mismatch",
     "connector-touching-not-joined"
   ],
+  "packages/bim-lint/__tests__/lighting-control-plan-symbol.test.ts": [
+    "lighting-control-plan-symbol"
+  ],
   "packages/bim-lint/__tests__/loads-requirements.test.ts": [
     "load-status-mismatch",
     "load-unserved",
@@ -49,6 +52,9 @@
   ],
   "packages/bim-lint/__tests__/open-run-ends.test.ts": [
     "orphaned-fitting"
+  ],
+  "packages/bim-lint/__tests__/parallel-supply.test.ts": [
+    "parallel-supply-flow"
   ],
   "packages/bim-lint/__tests__/part-sweep-clearance.test.ts": [
     "dedicated-space-intrusion"
@@ -198,6 +204,9 @@
     "control-point-no-device",
     "control-terminal-used-twice"
   ],
+  "packages/bim-pack-mechanical/__tests__/energy-code.test.ts": [
+    "energy-code-option-missing"
+  ],
   "packages/bim-pack-mechanical/__tests__/m1-balance-rules.test.ts": [
     "building-pressure-off-target",
     "makeup-air-tempering-unknown",
@@ -210,6 +219,14 @@
   ],
   "packages/bim-pack-mechanical/__tests__/opposed-takeoffs-lint.test.ts": [
     "duct-opposed-takeoffs"
+  ],
+  "packages/bim-pack-mechanical/__tests__/sequence-of-operation.test.ts": [
+    "sequence-alarm-no-value",
+    "sequence-energy-humidity",
+    "sequence-energy-economizer",
+    "sequence-exhaust-over-outdoor",
+    "sequence-step-no-value",
+    "sequence-step-reference-gone"
   ],
   "packages/bim-pack-mechanical/__tests__/tap-rim.test.ts": [
     "duct-tap-overhang"

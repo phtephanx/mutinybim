@@ -1,5 +1,5 @@
-import { roundVec } from "../geometry";
-import { areaHolesProblem } from "./area-holes";
+import { pointInOutline, roundVec } from "../geometry";
+import { areaHolesProblem, segmentsTouch } from "./area-holes";
 import { polygonAreaAndCentroid } from "./geometric-math";
 import type { BimElement, Vec2 } from "../types";
 
@@ -11,6 +11,19 @@ export interface PlanRings {
 
 const isPoint = (v: unknown): v is Vec2 =>
   typeof v === "object" && v !== null && Number.isFinite((v as Vec2).x) && Number.isFinite((v as Vec2).y);
+
+/** True only when the whole segment is strictly inside material. Starting
+ * inside is sufficient if no edge is crossed or touched, even for concave
+ * outlines and holes of either winding. One pass over the rings, no mesh. */
+export function segmentInsidePlanRings(rings: PlanRings, a: Vec2, b: Vec2): boolean {
+  if (!isPoint(a) || !isPoint(b)) return false;
+  const touches = (ring: readonly Vec2[]) => ring.some((p, i) => {
+    const next = ring[(i + 1) % ring.length];
+    return !next || segmentsTouch(a, b, p, next);
+  });
+  if (!pointInOutline(a, rings.outline) || touches(rings.outline)) return false;
+  return !rings.holes.some((hole) => pointInOutline(a, hole) || touches(hole));
+}
 
 /** An area placement can keep more precision than its mirrored outline. Never
  * combine a stale placement's openings or height with a different outline. */

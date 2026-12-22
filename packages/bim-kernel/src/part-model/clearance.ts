@@ -108,7 +108,7 @@ export function clearancePurposeRowProblems(items: readonly ClearancePurposeDef[
  * doesn't have"), so a screen that indexes it shows an add-on's purpose too.
  */
 export const CLEARANCE_PURPOSE_LABELS: Readonly<Record<ClearancePurpose, string>> & Readonly<Record<string, string | undefined>> = new Proxy(BUILT_IN_PURPOSE_LABELS, {
-  get: (target, key) => (typeof key !== "string" ? undefined : Object.hasOwn(target, key) ? Reflect.get(target, key) : clearancePurposeLabel(key)),
+  get: (target, key): unknown => (typeof key !== "string" ? undefined : Object.hasOwn(target, key) ? Reflect.get(target, key) : clearancePurposeLabel(key)),
 });
 
 const purposeIdSchema = z.string().refine(isRegistryIdShape, "a clearance purpose such as service_access or working_space, or an add-on's (<pack>.<name>)");

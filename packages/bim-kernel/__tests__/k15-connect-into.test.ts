@@ -9,7 +9,7 @@
  * Round 14 had no such command: contract 1.13.0 refused every request with
  * "Connect into isn't built yet".
  */
-import { CONNECT_INTO_NOT_BUILT, ROUTING_CONNECT_INTO_FEATURE, executeCommand, isConnectIntoRefusal, planConnectInto, validateModel, withUpgradePolicy, type ConnectIntoSourcePlan } from "../src";
+import { CONNECT_INTO_NOT_BUILT, ROUTING_CONNECT_INTO_FEATURE, executeCommand, isConnectIntoRefusal, isPumpedSegment, planConnectInto, validateModel, withUpgradePolicy, type ConnectIntoSourcePlan } from "../src";
 import { CW, DIFFUSER, FT, IN, K15Model, LAV, PVC, SA, SAN, WC } from "./k15-fixtures";
 
 /** A 4" sanitary branch 2 ft below Level 1, along x at y = 0, and three closets 3 ft north of it. */
@@ -101,6 +101,49 @@ describe("connect fixtures to the drain", () => {
 });
 
 describe("into a stack", () => {
+  function pumpedRiser() {
+    const m = new K15Model();
+    // A single riser authored before the upper story was added.
+    m.ok({ type: "route_run", idPrefix: "stack", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 2000, system: SAN, pumped: true, points: [{ x: 4000, y: 0, elevationMm: 7000 }] });
+    m.ok({ type: "create_level", levelId: "lvl-2", name: "Level 2", elevationMm: 4000 });
+    m.ok({ type: "route_run", idPrefix: "lift", levelId: "lvl-2", domain: "pipe", size: PVC(2), elevationMm: 700, system: SAN, pumped: true, points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }] });
+    return m;
+  }
+  const join = { type: "connect_into" as const, idPrefix: "ci", from: [{ elementId: "lift-s1", port: "end" }], into: "stack-s1" };
+
+  it("joins a pumped open end to a named riser at the same elevation as a branch drawn from the riser", () => {
+    const manual = pumpedRiser();
+    manual.ok({ type: "route_run", idPrefix: "branch", levelId: "lvl-1", domain: "pipe", size: PVC(2), system: SAN, pumped: true,
+      from: { kind: "run_branch", segmentId: join.into }, to: { kind: "run_end", elementId: "lift-s1", port: "end" }, points: [{ x: 4000, y: 0 }] });
+    const m = pumpedRiser();
+    expect(m.refused({ ...join, into: "nearest" })).toMatch(/No run of the same system/);
+    m.ok(join);
+    expect(m.takeoffsOn(join.into).map(f => f.host)).toEqual(manual.takeoffsOn(join.into).map(f => f.host));
+    expect(m.takeoffsOn(join.into)[0]?.host?.s).toBeCloseTo(2700);
+    expect(m.seg("lift-s1").links.end?.elementId).toBe("ci-1-s1");
+    expect(isPumpedSegment(m.seg("ci-1-s1"))).toBe(true);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("measures a rise from an upward-facing end from the riser's floor", () => {
+    const m = pumpedRiser();
+    m.ok({ type: "route_run", idPrefix: "up", levelId: "lvl-2", domain: "pipe", size: PVC(2), elevationMm: 200, system: SAN, pumped: true, points: [{ x: 4000, y: 3000, elevationMm: 1000 }] });
+    m.ok({ ...join, from: [{ elementId: "up-s1", port: "end" }] });
+    expect(m.takeoffsOn(join.into)[0]?.host?.s).toBeCloseTo(3000 + FT);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("refuses a horizontal main, a riser on a different system and a riser below the connection", () => {
+    const m = pumpedRiser();
+    m.ok({ type: "route_run", idPrefix: "main", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 4700, system: SAN, pumped: true, points: [{ x: 4000, y: -1000 }, { x: 4000, y: 1000 }] });
+    expect(m.refused({ ...join, into: "main-s1" })).toMatch(/another level/);
+    m.ok({ type: "route_run", idPrefix: "short", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 2000, system: SAN, pumped: true, points: [{ x: 3500, y: 0, elevationMm: 3500 }] });
+    expect(m.refused({ ...join, into: "short-s1" })).toMatch(/of the end of|fitting at the end/);
+    m.ok({ type: "route_run", idPrefix: "other", levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 2000, system: { ...SAN, id: "san2", name: "Sanitary 2" }, pumped: true, points: [{ x: 5000, y: 0, elevationMm: 6000 }] });
+    expect(m.refused({ ...join, into: "other-s2" })).toMatch(/different system/);
+    expect(m.seg("lift-s1").links.end).toBeUndefined();
+  });
+
   it("a lavatory's waste into a sanitary stack takes the system's sanitary tee", () => {
     const m = new K15Model();
     m.place("lav", LAV, 0, 0, 0, "LAV-1");

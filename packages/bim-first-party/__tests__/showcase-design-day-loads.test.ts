@@ -42,7 +42,7 @@ describe("Showcase M-301: design-day loads worked from the model", () => {
 
   it("uses the unit serving the seven loaded rooms and withholds a verdict at excess airflow", () => {
     const coil = block("blk-m301-psych");
-    expect(coil).toContain("RTU-1 Room sum / Scheduled | 2,246 / 2,000 | CFM");
+    expect(coil).toContain("RTU-1 Room sum / Scheduled | 2,244 / 2,000 | CFM");
     expect(coil).toContain("Vot / Scheduled OA | 306 / 400 | CFM");
     expect(coil).toContain("room airflow exceeds RTU-1 scheduled supply");
     expect(coil).toContain("HYPOTHETICAL COIL • RETURN + RAW OUTDOOR AIR • NO RECOVERY");

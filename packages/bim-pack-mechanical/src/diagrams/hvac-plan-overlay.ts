@@ -673,7 +673,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
     if (rep) {
       reportBySystemId.set(sys.id, rep);
       // Exclude uncalculated / zero-flow combustion vents (e.g. WH-2 intake/flue) from HVAC air overlays.
-      if (rep.calculable && rep.requiredEspPa > 0) activeSystemIds.add(sys.id);
+      if (rep.calculable && rep.totalPa > 0) activeSystemIds.add(sys.id);
     }
   }
   const segments = elementsOfKind(ctx.model.elements, "run_segment").filter((seg) => {
@@ -875,8 +875,8 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
 
     const reports = [...visibleSys]
       .map((id) => reportBySystemId.get(id))
-      .filter((r): r is SystemPressureReport => Boolean(r && r.calculable && r.requiredEspPa > 0))
-      .sort((a, b) => b.requiredEspPa - a.requiredEspPa);
+      .filter((r): r is SystemPressureReport => Boolean(r && r.calculable && r.totalPa > 0))
+      .sort((a, b) => b.totalPa - a.totalPa);
     const gov = reports[0] ?? null;
     // The size labels sitting on the ducts stay readable.
     liftTextOverColour(ctx.prims, colourFrom);
@@ -886,10 +886,10 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
         title: "Duct Critical Path",
         unit: "in. w.g.",
         note: gov
-          ? `Governing: ${gov.rootLabel || gov.systemName} ${gov.systemName} · REQ ESP ${gov.requiredEspInWc.toFixed(2)} in. w.g.`
+          ? `Governing: ${gov.rootLabel || gov.systemName} ${gov.systemName} · ${gov.hasFan ? "REQ ESP" : "EST. LOSS"} ${gov.totalInWc.toFixed(2)} in. w.g.`
           : "Static-pressure critical path",
         swatches: [
-          { color: "#fca5a5", label: "Critical Path (Governing ESP)" },
+          { color: "#fca5a5", label: gov?.hasFan ? "Critical Path (Governing ESP)" : "Critical Path (Estimated Loss)" },
           { color: "#bbf7d0", label: "Non-Critical Branch / Trunk" },
         ],
       });

@@ -1,3 +1,4 @@
+import { serverMember } from "../server-member";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { stringifyToolJson } from "../answers";
 
@@ -275,8 +276,7 @@ export function withLegacyToolNudge(server: McpServer): McpServer {
           return register(name, ...rest);
         };
       }
-      const value: unknown = Reflect.get(target, prop, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
+      return serverMember(target, prop, receiver);
     },
   });
 }

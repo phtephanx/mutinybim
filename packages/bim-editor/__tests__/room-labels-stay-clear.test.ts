@@ -3,7 +3,7 @@
  *
  * Room names on the Showcase plans stay readable: no fixture symbol or duct prints over them.
  */
-import { buildSheetSceneFor, sheetProof, buildViewScene, paperTextWidth, planAutoPartMarks, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, sheetProof, buildViewScene, executeCommand, withUpgradePolicy, paperTextWidth, planAutoPartMarks, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { showcaseCooling } from "./fixtures/showcase-cooling";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 
@@ -146,33 +146,58 @@ describe("room names on the Showcase plans", () => {
     ]);
   });
 
-  it("prints both the load density and the nearby flex size on M-302", () => {
-    const { primitives } = buildSheetSceneFor(model, "sheet-m302", { projectName: "Showcase" });
-    const labels = primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
-    const expected = showcaseCooling(model).map(({ density }) => `${density.toFixed(1)} Btu/h·ft²`);
-    expect(labels.filter((label) => /^\d+\.\d Btu\/h·ft²$/.test(label)).sort()).toEqual(expected.sort());
-    // 105 Print / Plotter by hand: 590.15 W × 3.412 = 2,014 Btu/h over 2.743 m × 2.286 m = 67.5 ft² is 29.8 Btu/h·ft².
-    // The 590.15 W is its combined design-day load: lights 7 W/m² × 6.27 m² = 44, plug 26.9 × 6.27 = 169,
-    // people 44, envelope and sun 166, infiltration 42, outdoor air 125.
-    expect(labels).toEqual(expect.arrayContaining(['12"Ø FLEX', "29.8 Btu/h·ft²"]));
-    expect(labels).toContain("Room + outdoor air. Verify delivery and treatment");
-    // The PDF and SVG knockout extends above the cap. A clean Print Proof
-    // alone did not catch that white margin cutting off room number 105.
+  // M-101 carries duct sizes. M-302 normally shows loads instead. Also print both on
+  // the same cooling plan to exercise the original knockout regression.
+  it.each(["M-101", "M-302", "M-302 with duct sizes"])("%s keeps room 105 clear of label masks", (plan) => {
+    const sheetId = plan === "M-101" ? "sheet-m101" : "sheet-m302";
+    let printed = model;
+    if (plan === "M-302 with duct sizes") {
+      const cooling = view("view-mech-l1-cooling");
+      const edit = withUpgradePolicy(() => true, () => executeCommand(model, {
+        type: "set_view_properties", viewId: cooling.id,
+        props: { categoryOverrides: { ...cooling.props?.categoryOverrides, run_labels: { visible: true } } },
+      }));
+      if (!edit.ok) throw new Error(edit.error.message);
+      printed = edit.model;
+    }
+    const { primitives } = buildSheetSceneFor(printed, sheetId, { projectName: "Showcase" });
     const text = primitives.filter((p): p is Of<"text"> => p.kind === "text");
+    const labels = text.map((p) => p.text);
+    if (sheetId === "sheet-m302") {
+      const expected = showcaseCooling(model).map(({ density }) => `${density.toFixed(1)} Btu/h·ft²`);
+      expect(labels.filter((label) => /^\d+\.\d Btu\/h·ft²$/.test(label)).sort()).toEqual(expected.sort());
+      // 105 Print / Plotter by hand: 590.15 W × 3.412 = 2,014 Btu/h over 2.743 m × 2.286 m = 67.5 ft² is 29.8 Btu/h·ft².
+      // The 590.15 W is its combined design-day load: lights 7 W/m² × 6.27 m² = 44, plug 26.9 × 6.27 = 169,
+      // people 44, envelope and sun 166, infiltration 42, outdoor air 125.
+      expect(labels).toContain("29.8 Btu/h·ft²");
+      expect(labels).toContain("Room + outdoor air. Verify delivery and treatment");
+    }
+    // Four supply diffusers use 8-inch flex. The branch to 105 is rigid.
+    const masks = text.filter((p) => p.mask && /Ø|"x\d|Btu\/h·ft²/.test(p.text));
+    expect(masks.filter((p) => p.text === '8"Ø FLEX')).toHaveLength(plan === "M-302" ? 0 : 4);
     const rooms = text.filter((p) => p.text === "105");
-    const masks = text.filter((p) => p.mask && p.text === '12"Ø FLEX');
-    expect(rooms.length).toBeGreaterThan(0);
-    expect(masks.length).toBeGreaterThan(0);
+    expect(rooms).toHaveLength(plan === "M-101" ? 1 : 3);
+    // The PDF and SVG white margin extends above the cap. Print Proof alone
+    // did not catch it cutting off the room number.
+    const below = [];
     for (const room of rooms) {
       for (const mask of masks) {
         const dx = Math.abs(mask.at.x - room.at.x);
         const halfWidth = (paperTextWidth(room.text, room.size) + paperTextWidth(mask.text, mask.size)) / 2;
-        if (dx >= halfWidth || mask.at.y <= room.at.y) continue;
-        expect(mask.at.y - mask.size - Math.max(0.32, mask.size * 0.16)).toBeGreaterThanOrEqual(room.at.y);
+        if (dx >= halfWidth + Math.max(0.45, mask.size * 0.22)) continue;
+        const pad = Math.max(0.32, mask.size * 0.16);
+        if (mask.at.y < room.at.y) {
+          expect(mask.at.y + mask.size * 0.24 + pad).toBeLessThanOrEqual(room.at.y - room.size);
+        } else {
+          expect(mask.at.y - mask.size - pad).toBeGreaterThanOrEqual(room.at.y);
+          below.push(mask.text);
+        }
       }
     }
-    const proof = sheetProof(model, "sheet-m302", { projectName: "Showcase" });
-    expect(proof.findings.filter((finding) => finding.kind === "collision")).toEqual([]);
+    // Ensure the clearance test actually exercised the labels below the room.
+    if (sheetId === "sheet-m302") expect(below).toContain("29.8 Btu/h·ft²");
+    if (plan !== "M-302") expect(below).toContain('6"Ø');
+    expect(sheetProof(printed, sheetId, { projectName: "Showcase" }).findings).toEqual([]);
   });
 
   it("keeps the duct outlines under insulation the plan does not draw", () => {

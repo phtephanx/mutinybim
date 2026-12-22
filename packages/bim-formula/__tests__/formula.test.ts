@@ -173,6 +173,16 @@ describe("formula language", () => {
     expect(formulaEngine.explain(f, rows[0] as RowValues).text).toBe('if("Motor" = "Motor", 10 A × 1.25, 10 A) = 12.5 A');
   });
 
+  it("whyEmpty names the empty fields a formula needed, and none that didn't matter", () => {
+    const why = (source: string, values: Parameters<typeof rowFromRecord>[0]) => formulaEngine.whyEmpty(compile(source), rowFromRecord(values)).fields;
+    const [length, load] = [qty("length", 5, "ft"), qty("current", 5, "A")];
+    expect(why("{length} > 10 ft or {load} > 10 A", {})).toEqual(["length", "load"]);
+    expect(why("{length} > 10 ft or {load} > 10 A", { length })).toEqual(["load"]);
+    expect(why("{length} > 1 ft or {load} > 10 A", { length })).toEqual([]);
+    expect(why('if({load_class} = "Motor", {load}, {capacity_a})', { load_class: "Motor" })).toEqual(["load"]);
+    expect(why('if({load_class} = "Motor", {load}, {capacity_a})', { load })).toEqual(["load_class"]);
+  });
+
   it("explain keeps grouping and prints empty cells", () => {
     const f = compile("({load} + 2 A) * 3 > 0.8 * {capacity_a}");
     const row = rowFromRecord({ load: qty("current", 10, "A"), capacity_a: null });

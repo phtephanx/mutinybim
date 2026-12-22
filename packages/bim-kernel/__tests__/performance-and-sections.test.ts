@@ -19,9 +19,11 @@ import {
   evaluatePerformanceCurve1D,
   evaluatePerformanceCurve2D,
   executeCommand,
+  hourlyScheduleMeans,
   isLockableCategory,
   nearestLockableCategory,
   operatingScheduleIssues,
+  operatingSchedulePeriods,
   operatingScheduleSchema,
   orderedPartSections,
   sectionFlowTracer,
@@ -326,6 +328,26 @@ describe("kernel PerformanceCurve primitives (#308)", () => {
 });
 
 describe("kernel OperatingSchedule primitives (#308)", () => {
+  it("integrates minute boundaries within an hour using the same seasonal rule as point sampling", () => {
+    const schedule: OperatingSchedule = {
+      id: "night", name: "Night", valueType: "fraction",
+      rules: [
+        { throughMonth: 5, throughDay: 31, dayTypes: ["all_days"], periods: [{ untilHour: 24, value: 1 }] },
+        { dayTypes: ["all_days"], periods: [{ untilHour: 24, value: 0 }] },
+        { dayTypes: ["summer_design_day"], periods: [
+          { untilHour: 22, untilMinute: 15, value: 0 },
+          { untilHour: 22, untilMinute: 45, value: 1 },
+          { untilHour: 24, value: 0 },
+        ] },
+      ],
+    };
+    const day = { month: 7, day: 21 };
+    const periods = operatingSchedulePeriods(schedule, "summer_design_day", day);
+    expect(hourlyScheduleMeans(periods).slice(21)).toEqual([0, 0.5, 0]);
+    expect(evaluateOperatingSchedule(schedule, "summer_design_day", 22.5, day)).toBe(1);
+    expect(hourlyScheduleMeans([])).toEqual([]);
+  });
+
   it("resolves 24-hour shorthand, evaluates seasonal/day-type rules, and catches validation issues", () => {
     const officeHourly = [
       0, 0, 0, 0, 0, 0, 0, 0,

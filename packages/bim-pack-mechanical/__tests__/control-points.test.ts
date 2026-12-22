@@ -249,7 +249,7 @@ describe("control points", () => {
     // Saved models and other add-ons read these: add to the list, never rename or remove.
     expect([...Object.values(POINT), ...Object.values(POINT_REF)].map((k) => k.replace("mechanical.point_", ""))).toEqual([
       "name", "tag", "type", "terminal", "network", "access", "signal", "units", "setpoint", "range", "alarm", "alarm_limits", "trend", "trend_interval", "trend_change",
-      "fail_position", "graphic", "field_check", "furnished", "group", "on_schematic", "notes", "host", "section", "link", "serves", "interlock", "interlock_logic",
+      "fail_position", "graphic", "field_check", "furnished", "group", "on_schematic", "notes", "purpose", "host", "section", "link", "serves", "interlock", "interlock_logic",
     ]);
   });
 

@@ -6,6 +6,8 @@
  * Fails on the old code: the export wrote the outline alone, so every hollow section came out solid.
  */
 import { exportIfc, readIfcSource } from "../src";
+import { landImport, planIfcImport, type ImportSource } from "@permitzip/bim-kernel";
+import { memberSectionAreaMm2 } from "@permitzip/bim-kernel/elements";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 
 const PROJECT = { id: "2b7e3c10-4f1a-4d8e-9b55-0c6f7a8e9d21", name: "Hollow member sections" };
@@ -53,4 +55,41 @@ describe("IFC export of a member section with a void", () => {
     const bar = source.products.find((p) => p.sourceId === out.report.globalIds["bar"])?.geometry.extrusions[0];
     expect(bar?.holes).toBeUndefined();
   });
+});
+
+function imported(source: ImportSource) {
+  const model = twoLevels("hollow-readback").head;
+  const plan = planIfcImport(source, { model, referenceId: "ref", sourceKey: "rt" });
+  return Object.values(landImport(model, plan.records).model.elements)
+    .filter(el => el.kind === "beam" || el.kind === "column");
+}
+
+it("lands both tube voids with net areas and leaves the adjacent bar solid", () => {
+  const members = imported(exported().source);
+  expect(members).toHaveLength(3);
+  expect(members.filter(m => m.sectionHole)).toHaveLength(2);
+  expect(members.map(m => {
+    const net = memberSectionAreaMm2(m);
+    const box = m.kind === "beam" ? (m.widthMm ?? 0) * (m.depthMm ?? 0) : m.size.x * m.size.y;
+    return m.kind + ":" + (net ?? box);
+  }).sort())
+    .toEqual(["beam:10400", "beam:20000", "column:10400"]);
+});
+
+it("never fills a second void or an inner boundary that crosses the outside edge", () => {
+  const { source } = exported();
+  for (const duplicate of [true, false]) {
+    const products = source.products.map(p => ({
+      ...p, geometry: { ...p.geometry, extrusions: p.geometry.extrusions.map(body => {
+        const ring = body.holes?.[0];
+        if (!ring) return body;
+        const holes = duplicate ? [ring, ring] : [ring.map(q => ({ ...q, y: q.y + 1000 }))];
+        return { ...body, holes };
+      }) },
+    }));
+    const members = imported({ ...source, products });
+    expect(members).toHaveLength(1);
+    expect(members[0]?.kind).toBe("beam");
+    expect(members[0]?.sectionHole).toBeUndefined();
+  }
 });

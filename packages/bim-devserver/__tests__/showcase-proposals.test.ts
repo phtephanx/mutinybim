@@ -47,11 +47,12 @@ describe("Showcase DevProposalQueue", () => {
     const crahProp = listed.find((p) => p.id === "prop-mep-crah-standby")!;
     expect(crahProp.status).toBe("pending");
     expect(crahProp.diff.counts.added).toBeGreaterThanOrEqual(1);
-    expect(crahProp.diff.counts.modified).toBe(1);
+    // CRAH-1's note, and the two chilled-water mains the new unit taps.
+    expect(crahProp.diff.modified.map((e) => e.id).sort()).toEqual(["dc-crah-1", "show-hall-return-s3", "show-hall-supply-s2"]);
     expect(crahProp.diff.added.some((e) => e.id === "dc-crah-1b-proposed")).toBe(true);
-    expect(crahProp.diff.modified[0]).toMatchObject({
+    expect(crahProp.diff.modified.find((e) => e.id === "dc-crah-1")).toMatchObject({
       id: "dc-crah-1",
-      fields: [{ path: "values.serves", before: "Data Hall 01", after: "Data Hall 01 (Primary, paired w/ CRAH-1B)" }],
+      fields: [{ path: "values.serves", before: "Data Hall 01", after: "Data Hall 01 (duty, CRAH-1B standby)" }],
     });
     expect(crahProp.afterElements["dc-crah-1b-proposed"]).toBeTruthy();
 
@@ -68,7 +69,7 @@ describe("Showcase DevProposalQueue", () => {
     const afterHead = await host.main.sequencer.head();
     expect(Number(afterHead.revision)).toBe(Number(beforeHead.revision) + 1);
     expect(afterHead.elements["dc-crah-1b-proposed"]).toBeDefined();
-    expect((afterHead.elements["dc-crah-1"] as { values?: Record<string, unknown> }).values?.serves).toBe("Data Hall 01 (Primary, paired w/ CRAH-1B)");
+    expect((afterHead.elements["dc-crah-1"] as { values?: Record<string, unknown> }).values?.serves).toBe("Data Hall 01 (duty, CRAH-1B standby)");
   });
 
   test("rebasing RFI-101 with acknowledged overrideDeterminationIds after CRAH-1B lands allows Approve & apply to commit cleanly", async () => {

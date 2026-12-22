@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { siteOf, type ModelState } from "@permitzip/bim-kernel";
-import { coolingDryBulbAtHour, evaluateAnalyticalDesignDaySpaces, resolveDesignHumidityRatio, roomMoistureKgPerS, type EvaluateAnalyticalDesignDayOptions } from "@permitzip/bim-pack-thermal";
+import { coolingDryBulbAtHour, coolingHumidityRatioAtTemperature, evaluateAnalyticalDesignDaySpaces, resolveDesignHumidityRatio, roomMoistureKgPerS, type EvaluateAnalyticalDesignDayOptions } from "@permitzip/bim-pack-thermal";
 import type { MechanicalPackRead } from "../../agent-tools";
 import { coilProcess, dryBulbFromEnthalpyAndW, mixAir, psychrometricState, type PsychrometricState } from "./engine";
 
@@ -72,11 +72,13 @@ function evaluate(model: ModelState, input: OutdoorAirStudy, boundaries?: Evalua
     throw new RangeError("Supply one outdoor air state per design hour without duplicates.");
   }
   const room = psychrometricState({ ...input.room, barometricPressurePa: barometricPa });
-  const humidityRatioKgPerKg = resolveDesignHumidityRatio(day, barometricPa, true);
+  const designW = resolveDesignHumidityRatio(day, barometricPa, true);
   const rows = hours.map(h => {
     const stream = Array.isArray(schedule) ? byHour?.get(h.hour) : schedule;
     if (!stream) throw new RangeError("Supply the missing outdoor air state at hour " + h.hour);
-    const outdoor = psychrometricState({ dryBulbC: coolingDryBulbAtHour(day, h.hour), humidityRatioKgPerKg, barometricPressurePa: barometricPa });
+    const dryBulbC = coolingDryBulbAtHour(day, h.hour);
+    const humidityRatioKgPerKg = coolingHumidityRatioAtTemperature(designW, dryBulbC, barometricPa);
+    const outdoor = psychrometricState({ dryBulbC, humidityRatioKgPerKg, barometricPressurePa: barometricPa });
     if (Math.abs(outdoor.humidityRatioKgPerKg - humidityRatioKgPerKg) > 1e-8) {
       throw new RangeError("Outdoor air exceeds saturation at hour " + h.hour + ". Verify the design day.");
     }

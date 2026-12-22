@@ -1,7 +1,7 @@
 import { indexNames } from "./function-index";
 import { z } from "zod";
 import { scriptParameterSchema } from "@permitzip/bim-library";
-import { COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
+import { isReadonlyArray, COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { kitExampleSource } from "./example-source";
@@ -9,6 +9,7 @@ import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
 import { namespacePage, type KitNamespaceQueryResult, type NamespacePageOptions } from "./namespace-page";
 import { stepRefusal } from "./output";
 import { CONTROL_DECLARATIONS, CONTROL_ENTRIES } from "./reference-controls";
+import { SEQUENCE_DECLARATIONS, SEQUENCE_ENTRIES } from "./reference-sequence";
 import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_NAMESPACE_SEARCH_PREFIXES, KIT_RECIPES, type KitEntry, type KitRecipe } from "./reference-entries";
 
 /**
@@ -159,10 +160,10 @@ const UPDATED_ENTRY_OVERRIDES: ReadonlyMap<string, KitEntry> = new Map<string, K
     "mechanical.envelopeSchedule",
     {
       name: "mechanical.envelopeSchedule",
-      summary: "Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest). Pass `codeBasis: \"iecc_2021\"` with `occupancy: \"group_r\"` to check against IECC 2021 Tables C402.1.4 and C402.4 (mass walls found from the assembly, glass walls counted as fenestration, WWR 30 %); `simulationBasis.codeLimits` names the tables and `simulationBasis.climateZoneSource` says whether the zone was authored, overridden, taken from a weather station, estimated from the nearest reference station, or assumed (with a warning).",
+      summary: "Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest). `spaceAssumptions[].gainHours` gives the hours each room's people, lights and equipment run on a cooling design day and whether the room, its unit or nothing set them; see the `load-assumptions` example. Pass `codeBasis: \"iecc_2021\"` with `occupancy: \"group_r\"` to check against IECC 2021 Tables C402.1.4 and C402.4 (mass walls found from the assembly, glass walls counted as fenestration, WWR 30 %); `simulationBasis.codeLimits` names the tables and `simulationBasis.climateZoneSource` says whether the zone was authored, overridden, taken from a weather station, estimated from the nearest reference station, or assumed (with a warning).",
       signature: "envelopeSchedule(ctx: ScriptContext, spec?: BuildingEnvelopeScheduleSpec): BuildingEnvelopeScheduleResult",
       example: `import { defineScript, mechanical } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.building_envelope_summary"] },\n  parameters: {},\n  run(ctx) {\n    const env = mechanical.envelopeSchedule(ctx);\n    ctx.report("Envelope & EnergyPlus basis", { wwrPct: env.overallWwrPct, uaBtuhF: env.totalUaBtuhPerF, assemblies: env.assemblies.length });\n  },\n});\n`,
-      topics: ["mechanical", "hvac", "envelope", "iecc", "iecc 2021", "c402", "code basis", "climate zone", "group r", "multifamily", "curtain wall", "ashrae 90.1", "ashrae 183", "wwr", "u-factor", "r-value", "shgc", "thermal mass", "thermalMassMode", "heatCapacityJPerM2K", "plan north", "true north", "trueAzimuthDeg", "surfaces", "energyplus", "load assumptions", "infiltration", "lpd", "epd", "plug load"],
+      topics: ["mechanical", "hvac", "envelope", "iecc", "iecc 2021", "c402", "code basis", "climate zone", "group r", "multifamily", "curtain wall", "ashrae 90.1", "ashrae 183", "wwr", "u-factor", "r-value", "shgc", "thermal mass", "thermalMassMode", "heatCapacityJPerM2K", "plan north", "true north", "trueAzimuthDeg", "surfaces", "energyplus", "load assumptions", "infiltration", "lpd", "epd", "plug load", "occupancy hours", "gain hours"],
     },
   ],
 ]);
@@ -177,9 +178,9 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.compileEpJson",
-    summary: "Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values. Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A ducted DX unit serving several zones (a split, an RTU) is ONE `AirLoopHVAC` with one `AirLoopHVAC:UnitarySystem` and a constant-volume terminal per zone; a packaged terminal unit (PTAC, VPAK) is `ZoneHVAC:PackagedTerminalHeatPump` only when its data says heat pump, else `ZoneHVAC:PackagedTerminalAirConditioner` with its stated heat. Each row has `systemObject`, `terminals`, `controlZone` (and why), `heating`, and `sizing`: whether capacity, airflow and efficiency are hard-sized from product data (`PartBuilder.hvacRatings`) or autosized. A unit it can't map, or whose heating is unknown, has `unmapped` with why. A window across a room line is written once per room, the part on each room's wall; one reaching past its wall surface (above a ceiling) is cut to fit. Each such part is a row of `summary.openingFits` and a warning: none is dropped. A room split into sub-rooms is written as its sub-rooms' zones only, never as a zone beside them: `summary.splitRooms` lists each with the zones that hold it, and `counts.zones` leaves it out. Each zone's design outdoor air is the governing ventilation result (Voz) when the ventilation calculation has one: `summary.designOutdoorAir` lists the flow and its `source` per zone. `summary.nativeLoadBasis` says what a native run of the document returns: `\"coil_with_ventilation\"` (a design-day run in `ideal_loads` mode: coil loads with outdoor air and a latent load solved at `indoorRelativeHumidity`, default 0.5) or `\"zone\"` (the room's sensible load only).",
+    summary: "Check `summary.valid` and `summary.validationErrors` before simulation. Adjacent vertices less than 10 mm apart can collapse a surface in EnergyPlus. Validation follows EnergyPlus vertex removal order. A surface that cannot retain three distinct vertices fails validation. Other short edges produce warnings. Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values. Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). On a cooling design day and in a weather-file run, people, lights and equipment follow the operating schedule of the unit the room's zone names; without one they run all day. Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A ducted DX unit serving several zones (a split, an RTU) is ONE `AirLoopHVAC` with one `AirLoopHVAC:UnitarySystem` and a constant-volume terminal per zone; a packaged terminal unit (PTAC, VPAK) is `ZoneHVAC:PackagedTerminalHeatPump` only when its data says heat pump, else `ZoneHVAC:PackagedTerminalAirConditioner` with its stated heat. Each row has `systemObject`, `terminals`, `controlZone` (and why), `heating`, and `sizing`: whether capacity, airflow and efficiency are hard-sized from product data (`PartBuilder.hvacRatings`) or autosized. A unit it can't map, or whose heating is unknown, has `unmapped` with why. A window across a room line is written once per room, the part on each room's wall; one reaching past its wall surface (above a ceiling) is cut to fit. Each such part is a row of `summary.openingFits` and a warning: none is dropped. A room split into sub-rooms is written as its sub-rooms' zones only, never as a zone beside them: `summary.splitRooms` lists each with the zones that hold it, and `counts.zones` leaves it out. Each zone's design outdoor air is the governing ventilation result (Voz) when the ventilation calculation has one: `summary.designOutdoorAir` lists the flow and its `source` per zone. `summary.nativeLoadBasis` says what a native run of the document returns: `\"coil_with_ventilation\"` (a design-day run in `ideal_loads` mode: coil loads with outdoor air and a latent load solved at `indoorRelativeHumidity`, default 0.5) or `\"zone\"` (the room's sensible load only).",
     topics: ["thermal", "energyplus", "epjson", "compile", "envelope", "hvac", "airloop", "plantloop", "hvacMode", "annual", "epw", "weather", "loads", "thermal mass", "true north", "zone mapping", "vpak", "ptac", "pthp", "unitary system", "air loop", "hard-sized", "autosize", "unmapped equipment", "outdoor air", "ventilation", "voz", "loadBasis", "indoor humidity"],
-    searchPhrases: ["interzone wall", "interzone walls", "infiltration", "air changes per hour", "infiltration ACH", "zero infiltration", "window larger than wall", "window across two rooms", "opening too much area for base surface", "split room zones", "room split into sub-rooms energy model", "parent room counted twice", "outdoor air in the energy model", "DesignSpecification:OutdoorAir"],
+    searchPhrases: ["energyplus short edge", "coincident vertices", "degenerate surface", "interzone wall", "interzone walls", "infiltration", "air changes per hour", "infiltration ACH", "zero infiltration", "window larger than wall", "window across two rooms", "opening too much area for base surface", "split room zones", "room split into sub-rooms energy model", "parent room counted twice", "outdoor air in the energy model", "DesignSpecification:OutdoorAir"],
     signature: "compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod, openingFits: compiled.summary.openingFits, zones: compiled.summary.counts.zones, splitRooms: compiled.summary.splitRooms });\n  },\n});\n`,
   },
@@ -190,6 +191,14 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     searchPhrases: ["return air plenum", "plenum heat pickup", "open plenum return", "ceiling space return air", "heat gain in the return air"],
     signature: "returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec): ReturnPlenumPlaced",
     example: kitExampleSource("return-plenum"),
+  },
+  {
+    name: "thermal.roomGainSchedule",
+    summary: "Sets when rooms' people, lights and equipment run on a cooling design day and in a weather-file run, for the load calculation and the EnergyPlus export alike. Rooms without a setting follow the operating schedule of the unit their thermal zone names. Pass `\"always_on\"` for a room that runs all night, such as a server room, an operating schedule's key for other hours, or null to follow the unit again. In the editor it is the room's `Hours of people, lights and equipment`.",
+    topics: ["thermal", "energyplus", "internal gains", "occupancy", "schedule", "server room", "24 hours", "always on", "people", "lights", "equipment", "design day", "peak load"],
+    searchPhrases: ["keep a room's gains on all day", "server room runs all night", "occupancy hours for a cooling load", "room schedule different from the unit"],
+    signature: "roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void",
+    example: kitExampleSource("room-gain-hours"),
   },
   {
     name: "thermal.exportEpJson",
@@ -205,6 +214,14 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     topics: ["thermal", "energyplus", "run", "simulate", "hvac", "hvacMode", "annual", "loads", "cooling", "heating", "writeback", "design day", "epw", "weather", "latent", "outdoor air", "loadBasis", "coil load", "unavailable"],
     signature: "runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.runEnergyPlus(ctx, { label: "Zero infiltration trial", infiltrationAch: 0, hvacMode: "auto", annual: true, writeback: false });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.unitAirStates",
+    summary: "Read the saved EnergyPlus result of one packaged unit. Use `reads: { all: true }` to check the saved inputs against the whole model. `values` has the air leaving each section (dry bulb, wet bulb, humidity ratio, relative humidity, airflow), coil total and sensible, and fan power, by section id and mode: cooling, subcooling, hot_gas_reheat, economizer, heating. Units are SI. A value or mode the run did not give is `null` with its `reason`, never zero. `parts` names the EnergyPlus object behind each section, read from the exported document. `status` is `current`, `out_of_date` (an input changed after the run) or `not_simulated`. Save one with `thermal.runEnergyPlus(ctx, { hvacMode: \"auto\", writeback: true })`. The part type needs its sections (`parts.unitAirPath`). The same record fills the state point sheet.",
+    topics: ["thermal", "energyplus", "state points", "air states", "rooftop unit", "packaged unit", "coil", "reheat", "economizer", "fan power", "out of date", "saved result", "simulation result"],
+    searchPhrases: ["state point table", "leaving air temperature by mode", "which energyplus object is the coil", "is the simulation out of date", "dehumidification with reheat results"],
+    signature: "unitAirStates(ctx: ScriptContext, unit: string | { id: string }): UnitAirStatesSummary",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const units = ctx.model.ofKind("part").filter((p) => p.mark === "RTU-1");\n    const [unit] = units;\n    if (!unit || units.length !== 1) {\n      ctx.report("RTU-1 air states", { issue: unit ? "More than one part is marked RTU-1. Select a unit by ID." : "Place RTU-1 first." });\n      return;\n    }\n    const { status, run, values } = thermal.unitAirStates(ctx, unit.id);\n    ctx.report("RTU-1 air states", { status, run, cooling: values.filter((v) => v.mode === "cooling") });\n  },\n});\n`,
   },
   {
     name: "thermal.verifyEquipmentCutSheet",
@@ -281,8 +298,8 @@ const EXTRA_MECHANICAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "mechanical.createSchematicView",
-    summary: "Create a live composable mechanical schematic view (`\"hydronic_schematic\"` or `\"hvac_system_schematic\"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints. The HVAC system schematic also tags the model's control points (`controls.addPoints`) at their devices, with a signal line to each controller.",
-    topics: ["mechanical", "hvac", "schematic", "diagram", "hydronic_schematic", "hvac_system_schematic", "cutaway", "sections", "controls", "control point tags", "view"],
+    summary: "Create a live composable mechanical schematic view (`\"hydronic_schematic\"` or `\"hvac_system_schematic\"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints. A unit whose part has an air path (`parts.unitAirPath`) draws as a cutaway; one that keeps its design load (`mechanical.selectUnit` with `saveToUnit`) also gets numbered air states, airflows at its openings and a table of them, solved from its capacity tables each time. The HVAC system schematic also tags the model's control points (`controls.addPoints`) at their devices, with a signal line to each controller.",
+    topics: ["airside schematic", "unit schematic", "state points", "air states", "mechanical", "hvac", "schematic", "diagram", "hydronic_schematic", "hvac_system_schematic", "cutaway", "sections", "controls", "control point tags", "view"],
     signature: "createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult",
     example: `import { defineScript, mechanical } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "HVAC System Schematic", showInternalSections: true, showControls: true });\n  },\n});\n`,
   },
@@ -295,6 +312,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   ...EXTRA_BUILDING_ENTRIES,
   ...EXTRA_MECHANICAL_ENTRIES,
   ...CONTROL_ENTRIES,
+  ...SEQUENCE_ENTRIES,
   ...EXTRA_THERMAL_ENTRIES,
 ];
 
@@ -406,7 +424,7 @@ export interface CommandEntry {
 }
 
 function typeOf(schema: z.ZodObject): string | null {
-  const t = schema.shape.type;
+  const t: unknown = schema.shape.type;
   return t instanceof z.ZodLiteral && typeof t.value === "string" ? t.value : null;
 }
 
@@ -488,7 +506,7 @@ export function jsonSchemaToTs(j: unknown, indent = ""): string {
   if (union) return union.map((b) => wrap(jsonSchemaToTs(b, indent))).join(" | ");
   if (typeof j.$ref === "string") return "unknown";
   const type = j.type;
-  if (Array.isArray(type)) return type.map((t) => jsonSchemaToTs({ ...j, type: t }, indent)).join(" | ");
+  if (isReadonlyArray(type)) return type.map((t) => jsonSchemaToTs({ ...j, type: t }, indent)).join(" | ");
   switch (type) {
     case "string":
       return "string";
@@ -751,6 +769,7 @@ export function systemKindsRecipe(): KitRecipe {
     steps: [
       ...(domainSteps.length > 0 ? domainSteps : ["Call parts.systemKinds() to list active registered systemKind IDs."]),
       'Unregistered systemKind IDs are rejected by PartBuilder.build(), bim_check_output, and bim_save_part_type before a part can be saved to the library.',
+      'For a room-to-room transfer duct, use mechanical.transfer_air on both grille necks and the route. See air-terminals-and-wall-caps. The generic other service routes in pipe.',
       'For project-specific specialty fluids not yet in a pack (e.g. chemical injection or RO reclaim), use systemKind: "other" on the connector and customize the system name / lineCode on the mep_system.',
     ],
     uses: ["parts.systemKinds", "PartBuilder.connector", "PartBuilder.connectorAt", "routes.along"],
@@ -1649,12 +1668,75 @@ export function searchReference(query: string, requestedLimit?: number): readonl
 }
 
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
-const KIT_PRELUDE = `/** A unit's manufacturer ratings for the energy model; capacities are AHRI net. \`heating\` is required. */
+const KIT_PRELUDE = `/** \`parts.unitAirPath\`: what the submitted unit has, in the order the air meets it. */
+export interface UnitAirPathSpec {
+  /** Fan before (\`blow_through\`) or after (\`draw_through\`) the cooling coil. */
+  readonly fan: "blow_through" | "draw_through";
+  /** True: the outdoor and return dampers modulate for free cooling. False: a fixed minimum outdoor position. */
+  readonly economizer: boolean;
+  /**
+   * Outdoor dry bulb (°F) and enthalpy (Btu/lb) above which the economizer returns to minimum outdoor air. The sequence of
+   * operation and the energy model both read these. Leave out what the unit's controls don't state.
+   */
+  readonly economizerHighLimitF?: number;
+  readonly economizerHighLimitBtuLb?: number;
+  /** One motor linked to both economizer dampers, or a motor on each. Leave out when the product data doesn't say. */
+  readonly damperActuators?: "linked" | "separate";
+  /** How extra air leaves the unit. Leave out when the unit has no relief. */
+  readonly relief?: "barometric" | "powered";
+  readonly filterMerv?: number;
+  /** A coil after the cooling coil that puts heat back to hold humidity. */
+  readonly reheat?: "hot_gas" | "electric";
+  readonly heat?: "electric" | "gas";
+  /** Compressor stages. Leave out when the product data doesn't say. */
+  readonly coolingStages?: number;
+  /** Where duct smoke detectors are. */
+  readonly smokeDetectors?: readonly ("supply" | "return")[];
+  /**
+   * The unit's duct connectors. Supply and return default to \`sa\` and \`ra\`. Name the outdoor air and relief
+   * connectors when the type has them: the coil load calculation starts the outdoor air at its connector.
+   */
+  readonly connectors?: { readonly supply?: string; readonly return?: string; readonly outdoor?: string; readonly relief?: string };
+}
+
+type SavedAnalysis = Extract<EditCommand, { type: "save_analysis_result" }>;
+export interface UnitAirStatesSummary {
+  readonly status: "current" | "out_of_date" | "not_simulated";
+  readonly run: string | null;
+  readonly values: Readonly<SavedAnalysis["values"]>;
+  readonly parts: Readonly<NonNullable<SavedAnalysis["parts"]>>;
+  readonly notes: readonly string[];
+}
+
+/** A unit's manufacturer ratings for the energy model; capacities are AHRI net. \`heating\` is required. */
 export interface HvacRatings {
   readonly heating: "heat_pump" | "electric_resistance" | "gas" | "hot_water" | "none";
   readonly coolingBtuh?: number; readonly heatingBtuh?: number; readonly supplementalHeatKw?: number; readonly airflowCfm?: number; readonly outdoorAirCfm?: number;
   readonly seer2?: number; readonly eer2?: number; readonly hspf2?: number; readonly eer?: number; readonly cop47?: number; readonly afue?: number;
   readonly economizer?: boolean; readonly economizerHighLimitF?: number; readonly economizerHighLimitBtuLb?: number;
+}
+/** What \`mechanical.energyCodeCheck\` needs beyond \`HvacRatings\`. Give only what the submittal states. */
+export interface EnergyCodeData {
+  readonly equipmentClass?: "split_air_conditioner" | "packaged_air_conditioner" | "split_heat_pump" | "packaged_heat_pump" | "ptac" | "pthp" | "other";
+  readonly ieer?: number; readonly cop17?: number; readonly zoning?: "single_zone" | "multiple_zone"; readonly economizer?: "none" | "air" | "water";
+  readonly economizerHighLimit?: "fixed_dry_bulb" | "differential_dry_bulb" | "fixed_enthalpy_fixed_dry_bulb" | "differential_enthalpy_fixed_dry_bulb";
+  /** High-limit settings, °F and Btu/lb. */
+  readonly economizerHighLimitF?: number; readonly economizerHighLimitBtuLb?: number; readonly economizerRelief?: "none" | "barometric" | "powered";
+  readonly economizerFaultDetection?: boolean; readonly modulatingOutdoorDamper?: boolean; readonly demandControlVentilation?: boolean;
+  /** Enthalpy recovery ratio at design, percent. 0 says the unit has no energy recovery. */
+  readonly energyRecoveryRatioPct?: number; readonly exhaustAirCfm?: number; readonly outdoorDamperMotorized?: boolean;
+  /** Damper leakage at 1 in. w.g., cfm per ft² of damper. */
+  readonly outdoorDamperLeakage?: number; readonly exhaustDamperMotorized?: boolean; readonly exhaustDamperLeakage?: number;
+  /** The damper's smaller dimension, inches. */
+  readonly exhaustDamperMinIn?: number;
+  /** Totals for every fan in the system: supply, return, relief, exhaust, terminal. */
+  readonly fanMotorHp?: number; readonly fanBhp?: number;
+  /** The code's pressure adjustment A, brake horsepower, with credits and deductions. */
+  readonly fanPressureAdjustmentHp?: number; readonly fanVolumeControl?: "constant" | "single_zone_variable" | "multiple_zone_variable";
+  readonly fanLowSpeedPct?: number; readonly fanLowPowerPct?: number; readonly automaticStart?: boolean; readonly setbackControl?: boolean;
+  readonly supplementalHeatLockout?: boolean;
+  /** Exceptions claimed for the unit, as the code lists them (\`mechanical.energyCode(ctx).code.exceptions\`), such as "economizer:heat_recovery". */
+  readonly exceptions?: readonly string[];
 }
 /** One published capacity point. Sensible may be zero or negative only in a reheat mode. */
 export interface CoolingCapacityRow {
@@ -2935,6 +3017,9 @@ export interface AnchorAssemblyRead {
   readonly findings: readonly AnchorFinding[];
 }
 export type PartTypeDefinition = Extract<EditCommand, { type: "save_part_types" }> extends { types: (infer T)[] } ? (T extends { definition: infer D } ? D : never) : never;
+type PartSection = NonNullable<PartTypeDefinition["sections"]>[number];
+type PartSectionLink = NonNullable<PartTypeDefinition["sectionLinks"]>[number];
+type PartSchematic = NonNullable<PartTypeDefinition["schematic"]>;
 export interface PartTypeReloadSpec { readonly typeId: string; readonly partId: string; readonly replacement: PartTypeDefinition }
 export type PartReloadRows<T> = { readonly total: number; readonly rows: readonly T[] };
 export type PartReloadPoint = { readonly x: Measure; readonly y: Measure; readonly z: Measure };
@@ -3186,7 +3271,8 @@ export interface ActivityStageMap {
 }
 export interface ScheduleClassFields { readonly id: string; readonly label: string; readonly fields: readonly { readonly path: string; readonly label: string; readonly valueType: string; readonly kind?: string; readonly unit?: string; readonly totals?: string }[]; readonly relationships: readonly { readonly id: string; readonly label: string; readonly to: string }[] }
 export type AutoTagCategory = "duct" | "pipe" | "air_terminal" | "equipment" | "fixture" | "part" | "room" | "space" | "opening" | "beam" | "column" | "wall" | "slab" | "footing";
-/** One-line equipment with a name, ratings and children. A "fused_disconnect" with no children ends at the fuse. */
+/** A live one-line dots demolished equipment and its feed. Use diagram.demolition for a static removal drawing.
+ * One-line equipment with a name, ratings and children. Use "tap_box" for a wireway with separate outgoing conductors. A "fused_disconnect" with no children ends at the fuse. */
 export interface OneLineNode { readonly id: string; readonly kind: string; readonly name: string; readonly ratings?: readonly string[]; readonly main?: { readonly device: string; readonly label?: string }; readonly feeder?: Readonly<Record<string, string | number | undefined>>; readonly children?: readonly OneLineNode[]; readonly placeholder?: boolean }
 /** A surface found over or under a point: its elevation (mm) and height above the floor. */
 export interface SurfaceAt { readonly role: string; readonly elevationMm: number; readonly aboveFloorMm: number | null; readonly source: unknown }
@@ -3397,11 +3483,16 @@ export interface LinkedOpeningsFilter { readonly levelId?: string; readonly elev
 export interface LinkedSpacesFilter { readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
 export interface LinkedElementsFilter { readonly ifcClass?: string; readonly kind?: string; readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
 export interface LinkedWallSnapScriptOptions { readonly cutZMm?: number; readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly maxDistanceMm?: number; readonly preferRoomSidePoint?: { readonly x: number; readonly y: number }; readonly modelId?: string }
+/** These identities belong to every routed segment and fitting, in any discipline. */
+type SliceElement<K extends string> =
+  K extends Level["kind"] ? Level :
+  K extends "run_segment" | "run_fitting" ? BimElement & { readonly kind: K; readonly systemId: string; readonly levelId: string } :
+  BimElement & { readonly kind: K };
 export interface SliceReader {
   get(id: string): BimElement;
   find(id: string): BimElement | undefined;
   /** Preserve the requested kind without closing the list of add-on kinds or guessing their fields. */
-  ofKind<K extends string>(kind: K): (K extends Level["kind"] ? Level : BimElement & { readonly kind: K })[];
+  ofKind<K extends string>(kind: K): SliceElement<K>[];
   levels(): Level[];
   /** With reads.ids set to "selection", read the attached IDs. Pass selection_context to pin the saved target. */
   selection(): BimElement[];
@@ -4014,6 +4105,7 @@ export interface SiteLocationReport {
   readonly climate?: SiteClimateRef;
   readonly designConditions: readonly { readonly id: string; readonly label: string; readonly season: "summer" | "winter" | (string & {}); readonly dryBulbC: number; readonly wetBulbC?: number; readonly dailyRangeC?: number; readonly month?: number; readonly day?: number; readonly windSpeedMPerS?: number; readonly windDirectionDeg?: number; readonly skyClearness?: number }[];
 }
+/** Wall-face placement. A type's wall_recess_offset shifts its pocket vertically, leaving the placement height unchanged. */
 export interface WallMountSpec { readonly wall: string; readonly along?: Measure; readonly side?: 1 | -1; readonly toward?: PlanPoint; readonly offset?: Measure }
 export interface CalloutBoundarySpec { readonly from?: PlanPoint; readonly to?: PlanPoint; readonly polygon?: readonly PlanPoint[]; readonly head?: PlanPoint; readonly showLabel?: boolean; readonly syncViewCrop?: boolean }
 export type TextStyleRole = "part_mark" | "link_label" | "tag" | "dimension" | "note" | "space_label";
@@ -4408,7 +4500,7 @@ export interface ClashCheckSpec {
   readonly structureClearance?: Measure;
   readonly maxFindings?: number;
   readonly skipRules?: readonly string[];
-  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. */
+  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. Use ["parallel-supply-flow"] to check shared supply headers. */
   readonly onlyRules?: readonly string[];
   /** Parameters for this check only, by rule id (checks.rules lists them), e.g. { "architecture.door_clearance": { code_basis: "IBC 1010.1.5" } }. Unknown rules, parameters or bad values are refused. */
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, number | string | boolean | readonly string[]>>>>;
@@ -5654,6 +5746,117 @@ export interface MechanicalSystemDesignSpec {
   readonly existing?: "apply" | "keep";
   readonly sizing?: { readonly frictionInPer100Ft?: number; readonly maxVelocityFpm?: number; readonly maxAspectRatio?: number } | null;
 }
+export type RtuPointTag = "SF-CMD" | "SF-STS" | "SAT" | "ZT" | "ZCO2" | "OA-CMD";
+export type RtuFanProof = "differential-pressure" | "airflow-switch" | "unassigned";
+
+export interface RtuDrawingSpec {
+  readonly equipmentId: string;
+  /** First number for the five consecutive BA sheets. Defaults to 101. */
+  readonly start?: number;
+}
+
+export interface RtuDrawingSet {
+  /** False when the same five live drawings already exist. */
+  readonly created: boolean;
+  readonly sheets: readonly { number: string; name: string; sheetId: string; viewId: string }[];
+}
+
+export interface RtuReviewSpec {
+  readonly equipmentId: string;
+  /** Simulated input for one fan proof check. No device is read or commanded. */
+  readonly proof?: {
+    readonly request: boolean;
+    readonly feedback: "on" | "off" | "unknown";
+    readonly delayElapsed: boolean;
+  };
+}
+
+export interface RtuConfigureSpec {
+  readonly equipmentId: string;
+  readonly controllerId: string;
+  readonly expectedVersion?: number | null;
+  readonly changes: {
+    readonly fanProof?: RtuFanProof;
+    readonly exhaustId?: string;
+    readonly bacnet?: { readonly deviceId?: number; readonly instances?: Readonly<Record<string, number>> };
+    readonly network?: string;
+    readonly sensorId?: string;
+    readonly spaceId?: string;
+    /** Supply only the tags being changed. An empty string clears a channel. */
+    readonly channels?: Readonly<Partial<Record<RtuPointTag, string>>>;
+  };
+}
+
+export interface RtuControlPoint {
+  readonly id: string;
+  readonly tag: RtuPointTag;
+  readonly name: string;
+  readonly io: "AI" | "AO" | "BI" | "BO";
+  readonly channel: string;
+  readonly sourceId: string | null;
+  readonly mapped: boolean;
+  readonly unit: string;
+  readonly trend: string;
+  readonly check: string;
+}
+
+export interface RtuSimulation {
+  readonly steps: readonly { atSec: number; mode: string; outputs: Readonly<Record<string, number | boolean | string | null>> }[];
+  readonly events: readonly { atSec: number; id: string; state: string }[];
+  readonly samples: readonly { atSec: number; tag: string; value: number | boolean | string | null; quality: string }[];
+}
+
+export interface RtuReview {
+  readonly version: number | null;
+  readonly integration: {
+    readonly fanProof: RtuFanProof;
+    readonly exhaustMark: string;
+    readonly exhaustCfm: number | null;
+    readonly exhaustId: string;
+    readonly authority: "DDC requests / OEM outputs";
+  };
+  readonly bacnet: {
+    readonly deviceId: number | null;
+    readonly points: readonly {
+      tag: string; name: string; objectType: string; instance: number; property: string; access: string; unit: string;
+      channel: string; priority: number | null; mapped: boolean; description: string; owner: string;
+    }[];
+    readonly csv: string;
+  };
+  readonly operation: {
+    readonly sequence: readonly { id: string; title: string; text: string }[];
+    readonly alarms: readonly { id: string; tag: string; priority: string; delaySec: number; condition: string; response: string; latched: boolean }[];
+    readonly trends: readonly { tag: string; method: string; intervalSec: number; retentionDays: number }[];
+    readonly tests: readonly { id: string; title: string; procedure: string; expected: string; actual: string; passed: boolean }[];
+  };
+  readonly equipmentId: string;
+  readonly mark: string;
+  readonly controllerId: string | null;
+  readonly controllerMark: string;
+  readonly network: string;
+  readonly sensorId: string | null;
+  readonly spaceId: string | null;
+  readonly confirmed: boolean;
+  readonly sensors: readonly { readonly id: string; readonly mark: string; readonly spaceId: string | null; readonly space: string; readonly eligible: boolean }[];
+  readonly spaces: readonly { readonly id: string; readonly name: string }[];
+  readonly schedule: string;
+  readonly sequence: string;
+  readonly points: readonly RtuControlPoint[];
+  readonly airflow: {
+    readonly ratedCfm: number | null;
+    readonly outdoorCfm: number | null;
+    readonly connectedCfm: number | null;
+    readonly differenceCfm: number | null;
+    /** Design assumptions for individual spaces, separate from connected outlet flow. */
+    readonly assumed: readonly { readonly spaceId: string; readonly cfm: number }[];
+    readonly returnCfm: number | null;
+    readonly grilles: readonly { readonly id: string; readonly levelId: string; readonly mark: string; readonly cfm: number | null; readonly spaceId: string | null }[];
+    readonly outlets: readonly { readonly id: string; readonly levelId: string; readonly mark: string; readonly cfm: number | null; readonly spaceId: string | null }[];
+  };
+  readonly issues: readonly string[];
+  readonly csv: string;
+  readonly proof: "pass" | "pending" | "mismatch" | "inconclusive";
+}
 export interface SizeDuctsSpec {
   readonly system?: string; readonly segments?: readonly string[]; readonly cfm?: number; readonly shape?: "rect" | "round";
   readonly systemKind?: string; readonly holdHeight?: Measure | number;
@@ -5670,6 +5873,7 @@ export interface AirBalanceResult {
   readonly ok: boolean; readonly scope: "model" | "level" | "zone";
   readonly building: { readonly netCfm: number | null; readonly exhaustCfm: number | null; readonly makeupCfm: number | null; readonly outdoorCfm: number | null; readonly state: string | null } | null;
   readonly zones: readonly unknown[]; readonly issues: readonly { readonly severity: string; readonly message: string }[];
+  /** Without a connected fan, requiredEspInWc is null. See totalPa and issues for estimated path loss. */
   readonly pressure?: { readonly systemId: string; readonly requiredEspInWc: number | null; readonly totalPa: number | null; readonly criticalEnd: string | null; readonly criticalPath: readonly AirPressureStep[]; readonly partsWithoutDrop: readonly { readonly elementId: string; readonly label: string }[]; readonly issues: readonly { readonly severity: string; readonly message: string }[] };
   readonly raw: unknown;
 }
@@ -5704,6 +5908,7 @@ export interface MountedRegister {
   readonly atMm: number;
 }
 
+/** Omit typeId to match the duct size and air service automatically. */
 export interface PlaceDamperSpec {
   readonly segment: string; readonly kind?: DamperKind; readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number;
   readonly typeId?: string; readonly mark?: string; readonly flip?: boolean; readonly id?: string;
@@ -6022,6 +6227,8 @@ export interface UnitSelectionSpec {
     readonly outdoorAir?: Measure | number;
     readonly airflow?: Measure | number;
   };
+  /** Also keep the cooling conditions, loads and humidity setpoint on the placed unit (\`design_*\` values), for the air states an \`hvac_system_schematic\` draws. */
+  readonly saveToUnit?: boolean;
 }
 
 export type UnitSelectionStatus = "pass" | "fail" | "not_verified";
@@ -6086,6 +6293,182 @@ export interface UnitSelectionReport {
   } | null;
   readonly heating: { readonly mixedDryBulbF: number; readonly riseF: number; readonly leavingDryBulbF: number; readonly requiredLeavingDryBulbF: number } | null;
   readonly issues: readonly string[];
+}
+
+/**
+ * An energy code as data, for \`mechanical.saveEnergyCode\`: a whole edition,
+ * or changes to one. Conditions are formulas in the same language as schedule
+ * formulas. They read facts (\`{unit.supply_airflow_cfm}\`, listed by
+ * \`mechanical.energyCode(ctx).vocabulary\`), \`{param.x}\`, \`{derived.x}\`,
+ * \`{result.<provision>}\`, \`{claim.<group>.<name>}\` and \`{stated.<fact>}\`.
+ * Write numbers, labels and reasons in your own words, never the code's text.
+ */
+export type ProvisionSetInput = ProvisionSetWhole | ProvisionSetAmended;
+interface ProvisionSetIdentity {
+  readonly schema: 1;
+  readonly id: string;
+  /** As it prints. */
+  readonly label: string;
+  readonly version?: string;
+  /** What the project's code of record calls it, such as "IECC" and "2021". */
+  readonly instrument?: string;
+  readonly edition?: string;
+  /** Where it was adopted. A code for the project's own place is used before a general one. */
+  readonly jurisdiction?: string;
+  /** Where the numbers were read, and when. */
+  readonly source?: string;
+}
+export interface ProvisionSetWhole extends ProvisionSetIdentity {
+  readonly instrument: string;
+  readonly edition: string;
+  readonly parameters?: readonly ProvisionParameter[];
+  readonly tables?: readonly ProvisionTable[];
+  readonly facts?: readonly ProvisionFact[];
+  readonly derived?: readonly ProvisionDerived[];
+  readonly exceptions?: readonly ProvisionException[];
+  readonly provisions: readonly Provision[];
+  /** Checked once over all the units, such as a building total. */
+  readonly overall?: readonly Provision[];
+  /** What this code data leaves out. Printed with every result. */
+  readonly not_checked?: readonly string[];
+}
+export interface ProvisionSetAmended extends ProvisionSetIdentity {
+  /** The id of the code it changes. */
+  readonly base: string;
+  readonly changes: readonly ProvisionChange[];
+}
+interface ProvisionParameter { readonly name: string; readonly label?: string; readonly value: number | string | boolean; readonly unit?: string; readonly section?: string }
+type ProvisionCell = number | string | boolean | null;
+interface ProvisionTable {
+  readonly name: string;
+  readonly label?: string;
+  /** \`floor\`: the largest key at or below the value. */
+  readonly key: { readonly unit?: string; readonly match: "exact" | "floor" };
+  readonly across?: { readonly unit?: string; readonly match: "exact" | "floor" };
+  readonly columns: readonly { readonly name: string; readonly at?: number | string; readonly unit?: string }[];
+  /** The key, then a cell per column. "none": the code leaves it out. null: not filled in, so the answer is unknown. */
+  readonly rows: readonly (readonly ProvisionCell[])[];
+  readonly section?: string;
+}
+/** A value MutinyBIM doesn't know yet. For \`item\` it is read from the unit's own parameter of that name, as \`{unit.<name>}\`; for \`project\` from \`project\` in the check. */
+interface ProvisionFact { readonly name: string; readonly of: "item" | "project"; readonly label: string; readonly type: "quantity" | "text" | "boolean"; readonly unit?: string }
+/** One of \`value\`, \`cell\`, \`any\` or \`sum\`. */
+interface ProvisionDerived {
+  readonly name: string;
+  readonly label?: string;
+  readonly value?: string;
+  readonly cell?: { readonly table: string; readonly row: string; readonly column?: string; readonly across?: string };
+  readonly any?: { readonly in: string; readonly when: string };
+  readonly sum?: { readonly of: string; readonly when?: string };
+  readonly unit?: string;
+}
+interface ProvisionException { readonly id: string; readonly label: string; readonly section?: string; readonly releases: readonly string[] }
+interface ProvisionCase<T extends string> { readonly when?: string; readonly then: T; readonly must_show?: boolean; readonly reason?: string; readonly section?: string }
+/** The first case that is true answers. The last has no \`when\`. */
+export interface Provision {
+  readonly id: string;
+  readonly label: string;
+  readonly short?: string;
+  readonly section: string;
+  /** Raise a check-rule warning when it is required and the product doesn't state it. */
+  readonly warn?: boolean;
+  readonly cases: readonly ProvisionCase<"required" | "not_required" | "unknown">[];
+  /** Whether the product provides it: a yes/no formula, or cases. */
+  readonly provided?: string | readonly ProvisionCase<"yes" | "no" | "unknown">[];
+  readonly open?: string;
+  readonly inputs?: readonly string[];
+}
+interface ProvisionWhy { readonly reason: string; readonly section?: string; readonly source?: string }
+/** One change to the base, with its reason. The reason prints beside every answer that rests on it. */
+export type ProvisionChange = ProvisionWhy & (
+  | { readonly change: "parameter"; readonly name: string; readonly value: number | string | boolean; readonly unit?: string; readonly label?: string }
+  | { readonly change: "rows"; readonly table: string; readonly rows: readonly (readonly ProvisionCell[])[] }
+  | { readonly change: "table"; readonly table: ProvisionTable }
+  | { readonly change: "fact"; readonly fact: ProvisionFact }
+  | { readonly change: "derived"; readonly derived: ProvisionDerived }
+  | { readonly change: "exception"; readonly exception: ProvisionException }
+  | { readonly change: "remove_exception"; readonly id: string }
+  | { readonly change: "provision"; readonly provision: Provision; readonly scope?: "item" | "overall" }
+  | { readonly change: "remove_provision"; readonly id: string }
+);
+export type ProvisionSet = ProvisionSetWhole & { readonly [K in "parameters" | "tables" | "facts" | "derived" | "exceptions" | "overall" | "not_checked"]-?: NonNullable<ProvisionSetWhole[K]> };
+
+/** \`mechanical.energyCodeCheck\`: which units, and what the model can't say about the project. */
+export interface EnergyCodeCheckSpec {
+  /** Placed units by id or mark, or part type ids. Default: every placed fan cooling unit. */
+  readonly units?: readonly string[];
+  /** A code by id: "iecc_2021", or one saved with \`mechanical.saveEnergyCode\`. Default: the project's energy code of record. With neither, the check doesn't run. */
+  readonly code?: string;
+  /** Such as "4A", as the code names it. Default: the site's stated zone; an estimated one is never used. */
+  readonly climateZone?: string;
+  /** Left out: checked as \`all_other\`, and the report says it was assumed. */
+  readonly occupancy?: "all_other" | "group_r";
+  readonly storiesAboveGrade?: number;
+  readonly ventilationHoursPerYear?: number;
+  /** Values for the project facts the code declares itself (\`facts\` with \`of: "project"\`). */
+  readonly project?: Readonly<Record<string, number | string | boolean>>;
+  /** Values for a unit the model doesn't hold yet, by the unit's id or mark. They win over the part's. */
+  readonly given?: Readonly<Record<string, EnergyCodeGiven>>;
+}
+
+export interface EnergyCodeGiven extends EnergyCodeData, Omit<Partial<HvacRatings>, keyof EnergyCodeData> {
+  /** Values for the unit facts the code declares itself, by parameter name. */
+  readonly declared?: Readonly<Record<string, number | string | boolean>>;
+}
+
+export interface EnergyCodeProvisionResult {
+  /** The provision's id in the code. */
+  readonly id: string;
+  readonly label: string;
+  readonly requirement: "required" | "not_required" | "unknown";
+  /** Whether the selected product provides it; \`unknown\` when its data doesn't say. */
+  readonly provided: "yes" | "no" | "unknown";
+  readonly section: string;
+  readonly input: string;
+  readonly reason: string;
+  /** The local changes this answer rests on, each with its reason. */
+  readonly amendments: readonly string[];
+}
+
+/** \`mechanical.energyCode\`: a code as data, to read or to amend. */
+export interface EnergyCodeRecord {
+  /** Every code this model can use, by id. */
+  readonly codes: readonly string[];
+  /** The code with its amendments applied: parameters, tables, exceptions and provisions. Null when it can't be used. */
+  readonly code: ProvisionSet | null;
+  readonly amendments: readonly string[];
+  readonly problem: string | null;
+  /** What a formula in a code may read about a unit and the project. */
+  readonly vocabulary: readonly { readonly name: string; readonly label: string; readonly type: "quantity" | "text" | "boolean"; readonly unit?: string }[];
+}
+
+/** Columns and rows ready for \`documents.staticTable(ctx, table)\`. */
+export interface EnergyCodeTable {
+  readonly name: string;
+  readonly columns: readonly { readonly key: string; readonly label: string; readonly widthMm: number; readonly align?: "left" | "center" | "right" }[];
+  readonly rows: readonly Readonly<Record<string, string>>[];
+  readonly footerNotes: readonly string[];
+}
+
+export interface EnergyCodeReport {
+  /** False when the check could not run (\`issues\` says why). It is not a verdict. */
+  readonly ok: boolean;
+  /** The code used, why it was chosen, and every local change it holds. */
+  readonly code: { readonly id: string; readonly label: string; readonly jurisdiction: string | null; readonly source: string | null; readonly chosen: "named" | "code_of_record"; readonly notes: readonly string[]; readonly amendments: readonly string[] } | null;
+  readonly climateZone: string | null;
+  readonly climateZoneNote: string;
+  readonly occupancy: "all_other" | "group_r";
+  readonly occupancyAssumed: boolean;
+  readonly units: readonly { readonly id: string; readonly label: string; readonly typeName: string; readonly checks: readonly EnergyCodeProvisionResult[] }[];
+  /** Required and not provided, required and not stated, or unknown. */
+  readonly openItems: readonly { readonly unit: string; readonly provision: string; readonly requirement: "required" | "unknown"; readonly provided: "no" | "unknown" | "yes"; readonly section: string; readonly reason: string }[];
+  /** Provisions over all the units together, such as the building's cooling without economizers. */
+  readonly overall: readonly EnergyCodeProvisionResult[];
+  readonly skipped: readonly string[];
+  readonly notChecked: readonly string[];
+  /** \`comcheck\` holds the values to type into COMcheck by hand. Nothing is sent there. */
+  readonly tables: { readonly requirements: EnergyCodeTable; readonly openItems: EnergyCodeTable; readonly comcheck: EnergyCodeTable } | null;
+  readonly issues: readonly { readonly severity: string; readonly message: string }[];
 }
 export interface PsychrometricsResult {
   readonly ok: boolean;
@@ -6534,6 +6917,24 @@ export interface BuildingEnvelopeScheduleSpec {
   readonly roofClass?: "insulation_above_deck" | "metal_building" | "attic_and_other";
   readonly daylightResponsiveControls?: boolean;
 }
+/** One room's inputs to the load calculation, each with where it came from. */
+export interface SpaceLoadAssumption extends Readonly<Record<string, unknown>> {
+  readonly spaceId: string;
+  readonly spaceNumber: string;
+  readonly spaceName: string;
+  readonly occupants: number;
+  readonly occupantSource: string;
+  readonly lpdWPerFt2: number;
+  readonly lightingSource: string;
+  readonly epdWPerFt2: number;
+  readonly equipmentSource: string;
+  /**
+   * When its people, lights and equipment run. \`coolingDay\` is the cooling design day in words: "06:00–21:00 (20–100%)", "All day" or "Off".
+   * \`source\` is "room" (own or inherited from a suite), "unit" (serving unit) or "none" (full all day).
+   * A fallback indicates an unusable schedule or a missing cooling day rule. Both use full gains all day.
+   */
+  readonly gainHours: { readonly scheduleKey: string | null; readonly scheduleName: string | null; readonly source: "room" | "unit" | "none"; readonly inheritedFromSpaceId?: string; readonly fallback?: "unusable_schedule" | "no_cooling_rule"; readonly coolingDay: string };
+}
 export interface BuildingEnvelopeScheduleResult {
   readonly ok: boolean;
   readonly grossExtWallFt2: number;
@@ -6548,7 +6949,7 @@ export interface BuildingEnvelopeScheduleResult {
   readonly byOrientation: readonly Record<string, unknown>[];
   /** Per-surface envelope details (thermalMassMode, heatCapacityJPerM2K, planOrientation, trueCardinal, trueAzimuthDeg, orientationDisplayLabel) when present in raw.detail. */
   readonly surfaces?: readonly Record<string, unknown>[];
-  readonly spaceAssumptions: readonly Record<string, unknown>[];
+  readonly spaceAssumptions: readonly SpaceLoadAssumption[];
   /** Simulation basis including trueNorthDeg, planNorthLabel, isRotatedFromTrueNorth, climateZone, epJsonDigest, designDays, and solverProvenance. */
   readonly simulationBasis: Record<string, unknown> | null;
   readonly totals: Record<string, unknown> | null;
@@ -7373,6 +7774,12 @@ export interface CompileEpJsonResult {
   readonly surfaceThermalAssemblies: Readonly<Record<string, CompiledSurfaceThermalAssemblySummary>>;
   readonly buildingNorthAxisDeg: number;
 }
+/** The hours of rooms' people, lights and equipment (\`thermal.roomGainSchedule\`). */
+export interface RoomGainScheduleSpec {
+  readonly rooms: readonly string[];
+  /** An operating schedule's key, "always_on" for rooms that run all night, or null to follow the unit that serves them. */
+  readonly schedule: string | null;
+}
 /** A ceiling return plenum over rooms on one level (\`thermal.returnPlenum\`). */
 export interface ReturnPlenumSpec {
   readonly rooms: readonly string[]; readonly outline: readonly PlanPoint[];
@@ -7666,7 +8073,7 @@ export interface LinkMechanicalSystemsResult {
   readonly role?: string;
   readonly members: readonly { readonly elementId: string; readonly connector?: string }[];
 }
-${CONTROL_DECLARATIONS}export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
+${CONTROL_DECLARATIONS}${SEQUENCE_DECLARATIONS}export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
 export interface CreateMechanicalSchematicViewSpec {
   readonly kind: MechanicalSchematicViewKind;
   readonly name?: string;

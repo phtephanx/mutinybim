@@ -19,18 +19,29 @@ function specifierFor(spec: string, cwd: string): string {
   return spec;
 }
 
+function isFactory(value: unknown): value is (context: ModelServerHostContext) => unknown {
+  return typeof value === "function";
+}
+
 /** The module's exports checked against the contract. */
 export function asHostModule(value: unknown, spec: string): ModelServerHostModule {
   if (!isRecord(value)) throw new Error(`[host] ${spec} did not load as a module`);
   const create = value.createModelServerHost;
-  if (typeof create !== "function") throw new Error(`[host] ${spec} must export createModelServerHost(context)`);
+  if (!isFactory(create)) throw new Error(`[host] ${spec} must export createModelServerHost(context)`);
   const digests = value.forbiddenDbRefDigests;
   if (digests !== undefined && !(Array.isArray(digests) && digests.every((d) => typeof d === "string" && /^[0-9a-f]{64}$/.test(d)))) {
     throw new Error(`[host] ${spec}: forbiddenDbRefDigests must be SHA-256 hex digests`);
   }
+  function checked(host: unknown): ModelServerHost {
+    assertModelServerHost(host, spec);
+    return host;
+  }
   return {
     ...(digests ? { forbiddenDbRefDigests: digests } : {}),
-    createModelServerHost: (context: ModelServerHostContext) => create(context),
+    createModelServerHost(context) {
+      const host = create(context);
+      return isRecord(host) && typeof host.then === "function" ? Promise.resolve(host).then(checked) : checked(host);
+    },
   };
 }
 

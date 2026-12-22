@@ -42,20 +42,24 @@ function inBand(s: Surface, bottom: number): boolean {
   return s.bottom <= bottom + BAND_ABOVE_MM && standsOn(s) >= bottom - BAND_BELOW_MM;
 }
 
+function buildingSurfaceFor(ctx: RuleContext, partId: string, s: Surface): boolean {
+  return !isSiteSurface(s) && (s.elementId === null || ctx.coexists(partId, s.elementId));
+}
+
 /**
  * The building's surfaces near a part's level within 200 ft in plan: what
  * its footprint is compared with. None: nothing to compare with, and the
  * placement rules stay quiet rather than guess.
  */
-export function surfacesInBand(ctx: RuleContext, cx: number, cy: number, bottom: number): Surface[] {
+export function surfacesInBand(ctx: RuleContext, partId: string, cx: number, cy: number, bottom: number): Surface[] {
   const reach = 60_960;
   const box = { min: { x: cx - reach, y: cy - reach, z: bottom - BAND_BELOW_MM }, max: { x: cx + reach, y: cy + reach, z: bottom + BAND_ABOVE_MM } };
-  return ctx.surfacesNear(box).filter((s) => inBand(s, bottom) && !isSiteSurface(s));
+  return ctx.surfacesNear(box).filter((s) => inBand(s, bottom) && buildingSurfaceFor(ctx, partId, s));
 }
 
 /** Over (or under) no slab, roof, space or room of the building at this plan point, on any level; the site's slabs are not the building. */
-export function outsideFootprint(ctx: RuleContext, x: number, y: number): boolean {
-  return !ctx.surfacesAt(x, y).some((s) => !isSiteSurface(s));
+export function outsideFootprint(ctx: RuleContext, partId: string, x: number, y: number): boolean {
+  return !ctx.surfacesAt(x, y).some((s) => buildingSurfaceFor(ctx, partId, s));
 }
 
 /** A wall body: one of our walls, or a linked model's (when linked models are read). */
@@ -80,7 +84,7 @@ function freeOutside(ctx: RuleContext, part: BimElement, body: BodyRecord): bool
   if (part.kind !== "part" || part.host) return false;
   const cx = (body.box.min.x + body.box.max.x) / 2;
   const cy = (body.box.min.y + body.box.max.y) / 2;
-  return surfacesInBand(ctx, cx, cy, body.box.min.z).length > 0 && outsideFootprint(ctx, cx, cy);
+  return surfacesInBand(ctx, part.id, cx, cy, body.box.min.z).length > 0 && outsideFootprint(ctx, part.id, cx, cy);
 }
 
 /**
@@ -191,7 +195,8 @@ export function containmentByWalls(ctx: RuleContext, part: BimElement, x: number
   if (level?.kind !== "level") return { kind: "outside" };
   const sameLevel = (name: string | undefined) => name === level.name || name === level.id;
   const accepts = (w: WallEl) => sameLevel(w.partition?.level) && ctx.coexists(part.id, w.id);
-  const rooms = band.filter(r => (r.level === null || sameLevel(r.level)) && (r.elementId === null || ctx.coexists(part.id, r.elementId)));
+  // surfacesInBand already excluded surfaces from incompatible phases.
+  const rooms = band.filter(r => r.level === null || sameLevel(r.level));
   if (!rooms.length) return { kind: "outside" };
   const seed = { x, y };
   const traced = previewRoomFromWalls(ctx.model.elements, level.id, seed, id => {

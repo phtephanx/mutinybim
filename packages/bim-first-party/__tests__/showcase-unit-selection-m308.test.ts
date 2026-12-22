@@ -4,25 +4,26 @@
  *
  * M-308: a rooftop unit type with published capacity tables, checked against
  * one load at three humidity setpoints. The type is in the model for a script
- * to check; no unit is placed, so the campus's loads are not changed.
+ * to check. The one placed unit is on M-312, on no duct system.
  */
 import { buildSheetSceneFor, elementsOfKind, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { readCoolingCapacityTables } from "@permitzip/bim-pack-thermal";
 import { createShowcaseDemoModel } from "../src/seed";
 import { UNIT_SELECTION_SHEET, UNIT_SELECTION_TYPE, unitSelectionStudy } from "../src/seed/showcase-unit-selection";
+import { UNIT_SCHEMATIC_UNIT } from "../src/seed/showcase-unit-schematic";
 
 describe("Showcase M-308 unit selection from published capacity", () => {
   const model = createShowcaseDemoModel("showcase-unit-selection");
   const sheet = sceneToSvg(buildSheetSceneFor(model, UNIT_SELECTION_SHEET, { projectName: "Showcase" })).replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/[\u00a0\s]+/g, " ");
   const { at } = unitSelectionStudy();
 
-  it("keeps the type's tables, with no unit placed", () => {
+  it("keeps the type's tables, and places only M-312's unit, on no duct", () => {
     const type = model.elements[UNIT_SELECTION_TYPE];
     if (type?.kind !== "part_type") throw new Error("the M-308 part type is missing");
     const { tables, issues } = readCoolingCapacityTables({ def: type.definition });
     expect(issues).toEqual([]);
     expect(tables?.stages.map((s) => Object.keys(s.modes))).toEqual([["subcooling", "hot_gas_reheat"], ["subcooling", "hot_gas_reheat"]]);
-    expect(elementsOfKind(model.elements, "part").filter((p) => p.typeId === UNIT_SELECTION_TYPE)).toEqual([]);
+    expect(elementsOfKind(model.elements, "part").filter((p) => p.typeId === UNIT_SELECTION_TYPE).map((p) => [p.id, p.links])).toEqual([[UNIT_SCHEMATIC_UNIT, undefined]]);
   });
 
   it("runs more reheat as the humidity setpoint drops, until the hour is too short", () => {

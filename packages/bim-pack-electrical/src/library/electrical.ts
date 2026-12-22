@@ -1,3 +1,4 @@
+import { STARTER_WALL_BOX_GEOMETRY, STARTER_WALL_BOX_PARAMS } from "@permitzip/bim-kernel";
 import type { ClearanceZone, Dim, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
 import { ELECTRICAL_MATERIAL } from "../materials";
 import { dedicatedSpaceZone } from "../calc/working-space";
@@ -163,14 +164,11 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
       typeName: "20A 120/277V",
       category: "electrical_device",
       hosting: "wall_face",
-      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("device_role", "Device role")],
+      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("device_role", "Device role"), ...STARTER_WALL_BOX_PARAMS],
       typeValues: { voltage: 120, rating: 20, device_role: "lighting_control" },
       instanceParams: [text("circuit", "Circuit"), text("switch_leg", "Controls"), controlTypeParam("line_voltage")],
       connectors: [wallBoxPower(p("voltage"), 1, 0)],
-      geometry: [
-      { kind: "box", center: [0, -10, 60], size: [55, 20, 95] },
-      { kind: "box", center: [0, 3, 60], size: [70, 6, 115] },
-    ],
+      geometry: STARTER_WALL_BOX_GEOMETRY,
       symbol: switchSymbol(),
       tagFields: ["circuit"],
       source: source(version),
@@ -184,14 +182,11 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
       typeName: "20A 120/277V",
       category: "electrical_device",
       hosting: "wall_face",
-      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("device_role", "Device role")],
+      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("device_role", "Device role"), ...STARTER_WALL_BOX_PARAMS],
       typeValues: { voltage: 120, rating: 20, device_role: "lighting_control" },
       instanceParams: [text("circuit", "Circuit"), text("switch_leg", "Controls"), controlTypeParam("line_voltage")],
       connectors: [wallBoxPower(p("voltage"), 1, 0)],
-      geometry: [
-      { kind: "box", center: [0, -10, 60], size: [55, 20, 95] },
-      { kind: "box", center: [0, 3, 60], size: [70, 6, 115] },
-    ],
+      geometry: STARTER_WALL_BOX_GEOMETRY,
       symbol: switchSymbol("3"),
       tagFields: ["circuit"],
       source: source(version),
@@ -205,14 +200,11 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
       typeName: "20A 120/277V",
       category: "electrical_device",
       hosting: "wall_face",
-      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("device_role", "Device role")],
+      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("device_role", "Device role"), ...STARTER_WALL_BOX_PARAMS],
       typeValues: { voltage: 120, rating: 20, device_role: "lighting_control" },
       instanceParams: [text("circuit", "Circuit"), text("switch_leg", "Controls"), controlTypeParam("line_voltage")],
       connectors: [wallBoxPower(p("voltage"), 1, 0)],
-      geometry: [
-      { kind: "box", center: [0, -10, 60], size: [55, 20, 95] },
-      { kind: "box", center: [0, 3, 60], size: [70, 6, 115] },
-    ],
+      geometry: STARTER_WALL_BOX_GEOMETRY,
       symbol: switchSymbol("4"),
       tagFields: ["circuit"],
       source: source(version),
@@ -226,14 +218,11 @@ export function electricalStarterTypes(version: string): LibraryEntry[] {
       typeName: "0-10V / LED 120/277V",
       category: "electrical_device",
       hosting: "wall_face",
-      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("device_role", "Device role")],
+      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("device_role", "Device role"), ...STARTER_WALL_BOX_PARAMS],
       typeValues: { voltage: 120, rating: 20, device_role: "lighting_control" },
       instanceParams: [text("circuit", "Circuit"), text("switch_leg", "Controls"), controlTypeParam("0-10v")],
       connectors: [wallBoxPower(p("voltage"), 1, 0)],
-      geometry: [
-      { kind: "box", center: [0, -10, 60], size: [55, 20, 95] },
-      { kind: "box", center: [0, 3, 60], size: [70, 6, 115] },
-    ],
+      geometry: STARTER_WALL_BOX_GEOMETRY,
       symbol: switchSymbol("D", "superscript"),
       tagFields: ["circuit"],
       source: source(version),
@@ -598,6 +587,30 @@ function distributionTypes(version: string): LibraryEntry[] {
     },
   };
 
+  // The placement height is the bottom of the trough, against the wall at y = 0.
+  const wireTrough = (voltage: 208 | 480): LibraryEntry => ({
+    id: `builtin:wire-trough-${voltage}@1`,
+    definition: {
+      familyName: "Wire trough",
+      typeName: voltage === 208 ? "208Y/120V" : "480Y/277V",
+      category: "electrical_equipment",
+      description: "Wall-mounted wireway for service or feeder conductors. Width runs along the wall. No bus, breaker or circuit positions.",
+      hosting: "wall_face",
+      typeParams: [
+        text("device_role", "Device role"),
+        { ...length("width", "Width"), min: 1 }, { ...length("height", "Height"), min: 1 }, { ...length("depth", "Depth"), min: 1 },
+        num("voltage", "Voltage", "v"), choice("phases", "Phases", ["3"]), choice("enclosure", "Enclosure", ENCLOSURES),
+      ],
+      typeValues: { device_role: "wireway", width: 48 * IN, height: 8 * IN, depth: 8 * IN, voltage, phases: "3", enclosure: "NEMA 1" },
+      instanceParams: [text("panel_name", "Name")],
+      connectors: [{ ...power("line", p("height"), p("voltage"), 3, 0), label: "Line", position: [0, half("depth"), p("height")] }],
+      geometry: [{ kind: "box", center: [0, half("depth"), half("height")], size: [p("width"), p("depth"), p("height")], material: ELECTRICAL_MATERIAL.switchgearAnsi61 }],
+      symbol: [{ kind: "rect", center: [0, half("depth")], size: [p("width"), p("depth")], fill: "mask", pen: "medium" }],
+      tagFields: ["panel_name"],
+      source: source(version),
+    },
+  });
+
   const disconnectSymbol = (fused: boolean): SymbolPrimitive[] => [
     // ANSI/NECA 100 wall-mounted safety disconnect switch: wall face sits on y = 0, box projects into room (+y).
     // Thin wall-side mounting bar clearly indicates wall orientation on all 4 sides without obscuring upright DS/DF text.
@@ -711,6 +724,8 @@ function distributionTypes(version: string): LibraryEntry[] {
     ATS,
     METER,
     TAP_BOX,
+    wireTrough(208),
+    wireTrough(480),
     disconnect(false, 30, null, "NEMA 3R"),
     disconnect(false, 60, null, "NEMA 1"),
     disconnect(true, 60, 40, "NEMA 1"),
@@ -726,10 +741,6 @@ function distributionTypes(version: string): LibraryEntry[] {
  */
 function deviceTypes(version: string): LibraryEntry[] {
   // Mounting height is where it is placed (the placement height); `mounting` only says where it goes.
-  const WALL_BOX_GEOMETRY: PartTypeDefinition["geometry"] = [
-    { kind: "box", center: [0, -10, 60], size: [55, 20, 95] },
-    { kind: "box", center: [0, 3, 60], size: [70, 6, 115] },
-  ];
   const FLOOR_BOX_GEOMETRY: PartTypeDefinition["geometry"] = [
     { kind: "box", center: [0, 0, -40], size: [120, 120, 80] },
     { kind: "box", center: [0, 0, 2], size: [140, 140, 4] },
@@ -750,11 +761,12 @@ function deviceTypes(version: string): LibraryEntry[] {
       typeName,
       category: "electrical_device",
       hosting: opts?.hosting ?? (mounting === "Floor" ? "floor" : mounting === "Ceiling" ? "ceiling" : "wall_face"),
-      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("nema", "NEMA configuration"), text("mounting", "Mounting")],
+      typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("nema", "NEMA configuration"), text("mounting", "Mounting"),
+        ...(mounting === "Floor" || mounting === "Ceiling" || opts?.geometry ? [] : STARTER_WALL_BOX_PARAMS)],
       typeValues: { voltage: 120, rating: 20, nema: "5-20R", mounting },
       instanceParams: [text("circuit", "Circuit"), text("switch_leg", "Switch leg"), num("load", "Load", "va", load), yesNo("gfci", "GFCI", gfci), CONNECTION_TYPE],
       connectors: [{ ...(mounting === "Floor" ? floorBoxPower(p("voltage"), 1, p("load")) : wallBoxPower(p("voltage"), 1, p("load"))), loadClass: "receptacle" }],
-      geometry: opts?.geometry ?? (mounting === "Floor" ? FLOOR_BOX_GEOMETRY : WALL_BOX_GEOMETRY),
+      geometry: opts?.geometry ?? (mounting === "Floor" ? FLOOR_BOX_GEOMETRY : STARTER_WALL_BOX_GEOMETRY),
       symbol,
       tagFields: ["circuit"],
       source: source(version),
@@ -835,11 +847,11 @@ function deviceTypes(version: string): LibraryEntry[] {
         typeName: "20A 208/240V 2-pole",
         category: "electrical_device",
         hosting: "wall_face",
-        typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("nema", "NEMA configuration"), text("mounting", "Mounting")],
+        typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("nema", "NEMA configuration"), text("mounting", "Mounting"), ...STARTER_WALL_BOX_PARAMS],
         typeValues: { voltage: 208, rating: 20, nema: "6-20R", mounting: "Wall" },
         instanceParams: [text("circuit", "Circuit"), num("load", "Load", "va", 1500), yesNo("gfci", "GFCI", false), CONNECTION_TYPE],
         connectors: [{ ...wallBoxPower(p("voltage"), 2, p("load")), loadClass: "receptacle" }],
-        geometry: WALL_BOX_GEOMETRY,
+        geometry: STARTER_WALL_BOX_GEOMETRY,
         symbol: [
           { kind: "circle", center: [0, 2.0], radius: 1.5, fill: "mask", pen: "medium", units: "paper" },
           { kind: "line", from: [-0.75, 0], to: [-0.75, 3.45], pen: "medium", units: "paper" },
@@ -858,11 +870,11 @@ function deviceTypes(version: string): LibraryEntry[] {
         typeName: "20A 208/240V NEMA L6-20R locking",
         category: "electrical_device",
         hosting: "wall_face",
-        typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("nema", "NEMA configuration"), text("mounting", "Mounting")],
+        typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("nema", "NEMA configuration"), text("mounting", "Mounting"), ...STARTER_WALL_BOX_PARAMS],
         typeValues: { voltage: 208, rating: 20, nema: "L6-20R", mounting: "Wall" },
         instanceParams: [text("circuit", "Circuit"), num("load", "Load", "va", 1500), yesNo("gfci", "GFCI", false), CONNECTION_TYPE],
         connectors: [{ ...wallBoxPower(p("voltage"), 2, p("load")), loadClass: "receptacle" }],
-        geometry: WALL_BOX_GEOMETRY,
+        geometry: STARTER_WALL_BOX_GEOMETRY,
         symbol: [
           { kind: "circle", center: [0, 2.0], radius: 1.5, fill: "mask", pen: "medium", units: "paper" },
           { kind: "line", from: [-0.65, 0], to: [-0.65, 3.45], pen: "medium", units: "paper" },
@@ -881,11 +893,11 @@ function deviceTypes(version: string): LibraryEntry[] {
         typeName: "Junction box & flexible whip",
         category: "electrical_device",
         hosting: "wall_face",
-        typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("mounting", "Mounting")],
+        typeParams: [num("voltage", "Voltage", "v"), num("rating", "Rating", "a"), text("mounting", "Mounting"), ...STARTER_WALL_BOX_PARAMS],
         typeValues: { voltage: 208, rating: 20, mounting: "Wall" },
         instanceParams: [text("circuit", "Circuit"), num("load", "Load", "va", 1800), CONNECTION_TYPE],
         connectors: [{ ...wallBoxPower(p("voltage"), 2, p("load")), loadClass: "equipment" }],
-        geometry: WALL_BOX_GEOMETRY,
+        geometry: STARTER_WALL_BOX_GEOMETRY,
         symbol: [
           { kind: "circle", center: [0, 1.6], radius: 1.4, fill: "mask", pen: "medium", units: "paper" },
           { kind: "line", from: [0, 0], to: [0, 0.2], pen: "medium", units: "paper" },

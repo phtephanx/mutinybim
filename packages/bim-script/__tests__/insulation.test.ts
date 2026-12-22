@@ -233,11 +233,46 @@ it("rejects full contact when a 550 mm shift leaves only a 50 mm strip in contac
   ]);
 });
 
+it("withholds full insulation coverage over a native roof cut", async () => {
+  const m = layers(0);
+  const hole = rectangle(100, 500).map(({ x, y }) => ({ x, y: 500 + y / 2 }));
+  m.ok({ type: "set_element_placement", elementId: "layer", placement: {
+    kind: "area", levelId: "L2", offsetMm: 0, vertical: "bottom", outline: rectangle(), holes: [hole],
+  } });
+  expect(await inspect(m, ctx => checks.insulationFit(ctx, { ...fit, expectedGap: mm(0) }))).toMatchObject({
+    status: "mismatch", fullCoverage: false, coverage: expect.closeTo(2 / 3), coveredAreaM2: expect.closeTo(0.8),
+  });
+});
+
+it("measures a deck with an opening and rejects a malformed cut", async () => {
+  const m = layers(0);
+  const hole = rectangle(100, 500).map(({ x, y }) => ({ x, y: 500 + y / 2 }));
+  m.ok({
+    type: "create_element", kind: "slab", elementId: "cut", levelId: "L2", size: { thicknessMm: 15 },
+    placement: { kind: "area", outline: rectangle(), holes: [hole] },
+  });
+  const compare = (ctx: ScriptContext) => [
+    checks.insulationPenetration(ctx, { ...pair, counterpartId: "cut" }),
+    checks.insulationFit(ctx, { ...fit, liningId: "cut", expectedGap: mm(0) }),
+    checks.insulationFit(ctx, { ...fit, liningId: "cut", interface: { face: "underside", outline: patch(0, 90) }, expectedGap: mm(0) }),
+  ];
+  expect(await inspect(m, compare)).toMatchObject([
+    { status: "clear", penetrationMm: 0 },
+    { status: "mismatch", fullCoverage: false, coverage: expect.closeTo(2 / 3), coveredAreaM2: expect.closeTo(0.8) },
+    { status: "fit", coverage: 1, minGapMm: 0, maxGapMm: 0 },
+  ]);
+  const el = m.head.elements.cut;
+  if (el?.kind !== "slab" || el.placement?.kind !== "area") throw new Error("Missing deck");
+  const cut = { ...el, placement: { ...el.placement, holes: [hole, hole] } };
+  m.head = { ...m.head, elements: { ...m.head.elements, cut } };
+  expect(await inspect(m, compare)).toMatchObject([unverified, unverified, unverified]);
+});
+
 it("keeps missing, unsupported and degenerate inputs unverified", async () => {
   const m = layers(0);
   m.ok({
     type: "create_element", kind: "slab", elementId: "cut", levelId: "L2", size: { thicknessMm: 15 },
-    placement: { kind: "area", outline: rectangle(), holes: [rectangle(100, 500).map(({ x, y }) => ({ x, y: 500 + y / 2 }))] },
+    placement: { kind: "area", outline: rectangle(), slope: { rise: 0.1, directionDeg: 90 } },
   });
   const results = await inspect(m, ctx => [
     checks.insulationPenetration(ctx, { ...pair, insulationId: "absent" }),

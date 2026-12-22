@@ -16,7 +16,7 @@ import { routeSpanFrame, type ClearanceRule, type CrossingPartMatch, type Crossi
  * crossing stays on the Checklist saying what to add.
  */
 
-const AIR_SERVICES: ReadonlySet<string> = new Set(["supply_air", "return_air", "exhaust_air", "outside_air"]);
+const AIR_SERVICES: ReadonlySet<string> = new Set(["supply_air", "return_air", "exhaust_air", "outside_air", "mechanical.transfer_air"]);
 const IN = 25.4;
 
 /** A damper part's type value: `fire`, `smoke` or `fire_smoke`. Part parameter names are lower_snake_case (`place_part` refuses others). */

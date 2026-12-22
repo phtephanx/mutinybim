@@ -24,6 +24,7 @@ import {
   LEGACY_PROTOCOL,
 } from "../src";
 import { branchHistory, storeHistory } from "../src/branches/history";
+import { branchRebaseResolutionSchema } from "../src/branches/protocol";
 import { computeBranchRebase } from "../src/branches/rebase";
 import { InMemoryLineageCheckpointStore } from "../src/lineages";
 import { attach, avery, expectAnswer, jordan, settle, startHost } from "./support/b8-branch-host";
@@ -37,6 +38,13 @@ function airflowOf(el: BimElement | undefined): number {
 }
 
 describe("branch_rebase: pull/rebase Main into an open branch (#676)", () => {
+  it("requires a value for a custom resolution on the wire, including whole-record deletions", () => {
+    const custom = { elementId: "level", choose: "custom" };
+    expect(branchRebaseResolutionSchema.safeParse(custom).success).toBe(false);
+    expect(branchRebaseResolutionSchema.safeParse({ ...custom, value: null }).success).toBe(true);
+    expect(branchRebaseResolutionSchema.safeParse({ ...custom, field: "elevationMm", value: 0 }).success).toBe(true);
+  });
+
   it("returns up_to_date when Main has not advanced past the branch baseRevision", async () => {
     const host = await startHost();
     const onMain = attach(host.main.hub, avery, "main-avery", { modelId: "site-1" });

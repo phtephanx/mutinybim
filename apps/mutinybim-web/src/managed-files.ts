@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
 import { ok } from "@permitzip/bim-object-store/result";
 import type { ObjectRange, StoredObject } from "@permitzip/bim-object-store";
 import type { SupabaseStoreOptions } from "./db-supabase";
@@ -8,6 +9,7 @@ import type { SupabaseStoreOptions } from "./db-supabase";
 // compatibility layer ignores conditional PUT. Bound both memory and transfer
 // size independently of the project's single-object limit.
 export const PART_BYTES = 6 * 1024 ** 2;
+const privateBucket = z.looseObject({ public: z.literal(false) });
 const bucket = "mutinybim-files";
 const root = "/object/" + bucket + "/";
 const part = (id: string, index: number) => "uploads/" + id + "/" + index;
@@ -57,7 +59,7 @@ export function managedFiles(options: SupabaseStoreOptions) {
       await created.body?.cancel();
       response = await request(path);
     }
-    if (!response.ok || (await response.json()).public !== false) throw new Error("A private upload bucket is required.");
+    if (!response.ok || !privateBucket.safeParse(await response.json()).success) throw new Error("A private upload bucket is required.");
     const id = randomUUID();
     try {
       if (!await write(part(id, 0), Uint8Array.of(1)) || await write(part(id, 0), Uint8Array.of(2)) ||

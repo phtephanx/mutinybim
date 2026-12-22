@@ -24,6 +24,7 @@ import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } fr
 import { TrackedReader, requireKind } from "../model";
 import { PLACEMENT_MAX_HOLES, PLACEMENT_MAX_OFFSET_MM, PLACEMENT_MAX_POINTS, type GeometricPlacement } from "../placement/geometric";
 import { areaOf, lineCentreline, pathEnd } from "../placement/geometric-math";
+import { planRings } from "../placement/plan-rings";
 import { areaHolesProblem } from "../placement/area-holes";
 import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/top-tie";
 import { surfaceBindingWords, surfaceBoundPlacement } from "../placement/surface-bind";
@@ -461,7 +462,25 @@ function relocatedAddOnRecord(reader: TrackedReader, el: BimElement, p: Placemen
   const savedLevel: unknown = (el as unknown as { readonly levelId?: unknown }).levelId;
   if (savedLevel !== p.levelId) refuse("invalid_value", `A ${what} moves on its own level (${String(savedLevel)}); to put it on ${p.levelId}, delete it and draw it again there`, [el.id]);
   if (!face.relocate) refuse("invalid_value", `The add-on that defines ${what}s doesn't say how to move one; delete it and draw it again where you want it`, [el.id]);
-  const placement = checkedKindPlacement(p, el.id);
+  // Carry native openings through a translation. For a reshape there is
+  // no unambiguous transform: require new rings (or [] to close them).
+  let next = p;
+  if (p.kind === "area" && p.holes === undefined) {
+    const rings = planRings(el);
+    if (rings?.holes.length) {
+      const first = rings.outline[0], target = p.outline[0];
+      if (!first || !target) refuse("invalid_value", "Give the new outline with its holes", [el.id]);
+      const dx = target.x - first.x, dy = target.y - first.y;
+      if (p.outline.length !== rings.outline.length || p.outline.some((v, i) => {
+        const was = rings.outline[i];
+        return !was || Math.abs(v.x - was.x - dx) > 1e-6 || Math.abs(v.y - was.y - dy) > 1e-6;
+      })) {
+        refuse("invalid_value", "Give the holes with the new outline, or [] to close them", [el.id]);
+      }
+      next = { ...p, holes: rings.holes.map(h => h.map(v => ({ x: v.x + dx, y: v.y + dy }))) };
+    }
+  }
+  const placement = checkedKindPlacement(next, el.id);
   const moved = face.relocate(el, placement, reader.model.elements, (id, span) => reader.trackPlacementRead(asElementId(id), span));
   if ("refused" in moved) refuse("invalid_value", moved.refused, [el.id]);
   if (moved.kind !== el.kind || (moved as unknown as { readonly levelId?: unknown }).levelId !== savedLevel) {

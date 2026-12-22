@@ -53,7 +53,7 @@ describe("s10-kept-state-wired", () => {
     expect(retire).toMatch(/reason === "shutdown" \? runtime\.store\.flushValidationState\(\) : runtime\.store\.settleValidationState\(\)/);
     // The release waits for the state (it is chained after it), and a failed state write is logged, never thrown past the release.
     expect(retire).toMatch(/validationSettled\s*\.then\(\(\) => runtime\.store\.releaseLease\(\)\)/);
-    expect(retire).toMatch(/\.catch\(\(stateErr\) =>\s*console\.error\(/);
+    expect(retire).toMatch(/\.catch\(\(stateErr: unknown\) =>\s*console\.error\(/);
   });
 
   it("the flush writes only when a quiet-spell write was pending, after stopping the timer", () => {

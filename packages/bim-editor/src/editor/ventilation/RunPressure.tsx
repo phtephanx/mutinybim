@@ -70,7 +70,9 @@ export function RunPressure({ element: el, model, canEdit, actorName, onCommand 
       {!mine && <FieldDescription>Not on a path from the fan, so no air flows through it.</FieldDescription>}
       <Rows
         rows={[
-          [`${report.systemName}: fan needs`, `${wc(report.requiredEspPa)} external static`],
+          report.requiredEspPa !== null
+            ? [`${report.systemName}: fan needs`, `${wc(report.requiredEspPa)} external static`]
+            : [`${report.systemName}: estimated path loss`, wc(report.totalPa)],
           ['Critical path', `${report.criticalPath.length} pieces, to ${report.criticalPath[report.criticalPath.length - 1]?.label ?? 'nothing yet'}`],
         ]}
       />

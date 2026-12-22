@@ -38,7 +38,7 @@ describe("Hydraulic charts & Hunter curve unification (kernel, plumbing pack, bi
     expect(dcw!.method.demandCurve).toBe("ashrae_d");
     expect(dcw!.method.demandCurveLabel).toContain("ASHRAE Curve D");
     expect(dcw!.totalFixtureUnits).toBeGreaterThan(40);
-    // ASHRAE Curve D at ~52 WSFU is ~12.7 gpm (far lower than power fit or Curve A)
+    // ASHRAE Curve D at 50 WSFU is 12.5 gpm (far lower than power fit or Curve A)
     expect(dcw!.peakGpm).toBeGreaterThan(10);
     expect(dcw!.peakGpm).toBeLessThan(18);
 

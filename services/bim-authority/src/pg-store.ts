@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { toJson } from "./pg-json";
 import {
   applyChangeset,
   branchAcceptsEdits,
@@ -51,6 +52,7 @@ import { collectPages } from "./paged-load";
 import { loadBranchHead, type BaseSource } from "./pg-branches";
 import { nativeCopyGrant } from "./auth/native-socket";
 
+export { toJson };
 export type Sql = postgres.Sql;
 type Tx = postgres.TransactionSql;
 export type QuerySql = Sql | Tx;
@@ -1178,7 +1180,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
     }
     const body = { revision, elements, connections: cache.model.connections, settings: cache.model.settings };
     this.checkpointing = this.writeCheckpoint(term, revision, elements.length, body)
-      .catch((err) => {
+      .catch((err: unknown) => {
         console.error("[bim-authority] checkpoint failed; will try again at the next interval", { modelId: this.opts.modelId, revision, err });
       })
       .finally(() => {
@@ -1247,7 +1249,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
     if (this.validationTimer) clearTimeout(this.validationTimer);
     this.validationTimer = setTimeout(() => {
       this.validationTimer = null;
-      this.writeValidationState().catch((err) => console.error("[bim-authority] writing the validation state failed; will try after the next commit", { modelId: this.opts.modelId, err }));
+      this.writeValidationState().catch((err: unknown) => console.error("[bim-authority] writing the validation state failed; will try after the next commit", { modelId: this.opts.modelId, err }));
     }, this.opts.validationStateIdleMs ?? VALIDATION_STATE_IDLE_MS);
     this.validationTimer.unref?.();
   }
@@ -1435,9 +1437,4 @@ function insertConnections(sql: Sql | Tx, modelId: string, rows: readonly Connec
     from jsonb_array_elements(${sql.json(toJson(rows))}::jsonb) with ordinality as x(r, ord)
     where exists (select 1 from ${guardRef})
     returning 1`;
-}
-
-/** JSONB boundary: our own plain data objects, serialized as-is. */
-export function toJson(value: unknown): postgres.JSONValue {
-  return JSON.parse(JSON.stringify(value));
 }

@@ -131,7 +131,7 @@ export class FindingLedger {
     this.byId.set(f.id, f);
     this.sourceOf.set(f.id, sourceId);
     let mine = this.bySource.get(sourceId);
-    if (!mine) this.bySource.set(sourceId, (mine = new Map()));
+    if (!mine) this.bySource.set(sourceId, (mine = new Map<string, FindingRef>()));
     mine.set(f.id, f);
     for (const s of f.subjects) {
       let set = this.bySubject.get(s);

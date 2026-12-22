@@ -10,7 +10,7 @@ import {
   asElementId, asRevision, builtinPartType, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy,
   type Command, type ModelState, type PartConnector, type PartSectionLink, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
-import { evaluateAnalyticalDesignDaySpaces } from "@permitzip/bim-pack-thermal";
+import { coolingDryBulbAtHour, coolingHumidityRatioAtTemperature, evaluateAnalyticalDesignDaySpaces, resolveDesignHumidityRatio } from "@permitzip/bim-pack-thermal";
 import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
 import { outdoorAirDelivery, OUTDOOR_AIR_READ, type OutdoorAirStudy } from "../src/calc/psychrometrics/outdoor-air-delivery";
 import { psychrometricState } from "../src/calc/psychrometrics/engine";
@@ -149,6 +149,8 @@ describe("a return path that forks", () => {
     expect(plain).not.toBeNull();
     expect(withRelief(2000, 400).load).toEqual({ ...plain, returnAirCfm: 2000, reliefAirCfm: 400 });
     expect(withRelief(1750, 150).load).toEqual({ ...plain, returnAirCfm: 1750, reliefAirCfm: 150 });
+    // A relief damper stated as closed is known, unlike one with no airflow.
+    expect(withRelief(1600, 0).load).toEqual(plain);
     expect(withRelief(1600, 400)).toMatchObject({ load: null, reason: expect.stringContaining("relief") });
   });
 
@@ -265,4 +267,16 @@ it("preserves legacy allowances but counts dry infiltration in an explicit air b
   expect(signed.roomLatentW).toBeLessThan(prior.roomLatentW);
   expect(() => solve(true, {})).toThrow(/humidity/);
   expect(() => solve(true, { wetBulbC: 36 })).toThrow(/moisture/);
+});
+
+it("limits only derived cool hours to saturation and still rejects impossible design moisture", () => {
+  const day = { id: "humid", label: "Humid", season: "summer", basis: "peak_enthalpy", dryBulbC: 31.9, dailyRangeC: 10.3, enthalpyKJPerKg: 79.8 } as const;
+  const pressure = 101325;
+  const design = resolveDesignHumidityRatio(day, pressure, true);
+  const night = coolingDryBulbAtHour(day, 0);
+  const saturated = psychrometricState({ dryBulbC: night, relativeHumidity: 1, barometricPressurePa: pressure });
+  expect(saturated.humidityRatioKgPerKg).toBeLessThan(design);
+  expect(coolingHumidityRatioAtTemperature(design, night, pressure)).toBeCloseTo(saturated.humidityRatioKgPerKg, 12);
+  expect(coolingHumidityRatioAtTemperature(design, day.dryBulbC, pressure)).toBe(design);
+  expect(() => resolveDesignHumidityRatio({ ...day, enthalpyKJPerKg: 150 }, pressure, true)).toThrow(/saturation/);
 });

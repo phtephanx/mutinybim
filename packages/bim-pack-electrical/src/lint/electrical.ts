@@ -1,10 +1,10 @@
 import { NEC_IGNITABLE_MATERIAL } from "@permitzip/bim-calc";
-import { faultCurrentAt } from "../calc/fault-current";
+import { faultCurrentAt, faultCurrentKA } from "../calc/fault-current";
 import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-from";
 import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFILE_KEY } from "../fields/rules-registry";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
-import { containsPoint, elementsOfKind, evaluateDiagram, lengthText, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
+import { containsPoint, elementsOfKind, evaluateDiagram, hasPartPlanSymbol, lengthText, paramValue, linkAdapterId, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
@@ -23,6 +23,32 @@ export function atOf(ctx: RuleContext, id: string) {
   const el = ctx.model.elements[id];
   return { level: el ? ctx.levelNameOf(el) : "", x_ft: b ? feet((b.box.min.x + b.box.max.x) / 2) : 0, y_ft: b ? feet((b.box.min.y + b.box.max.y) / 2) : 0, z_ft: b ? feet(b.box.min.z) : 0 };
 }
+
+/** The generic solid check permits model-only parts. Lighting controls also need
+ * a symbol for plans. Run at placement so previews and merge checks agree. */
+const controlPlanSymbol: RuleDef = {
+  id: "lighting-control-plan-symbol",
+  version: 1,
+  pack: "placement",
+  severity: "warning",
+  title: "A lighting control with no plan symbol at any detail level",
+  scope: "element",
+  kinds: ["part"],
+  previewOnPlacement: true,
+  dependencyIds: (_, el) => el.kind === "part" ? [el.typeId] : [],
+  run(ctx, el) {
+    if (el.kind !== "part" || el.planned !== undefined) return;
+    const type = ctx.model.elements[el.typeId];
+    if (type?.kind !== "part_type" || type.definition.category !== "electrical_device") return;
+    if (paramValue(type.definition, el.values, "device_role") !== "lighting_control" || hasPartPlanSymbol(ctx.model, el)) return;
+    const name = clip(el.mark || type.definition.typeName, 34);
+    ctx.emit({
+      rule: "lighting-control-plan-symbol", severity: "warning", elementIds: [el.id], at: atOf(ctx, el.id),
+      message: `${name} has no plan symbol. Use a matching built-in switch, dimmer or sensor, or add a plan symbol to the custom control.`,
+      fix: { tool: "bim_run_script", hint: "Find a matching control with parts.starterTypes or give the custom type a plan symbol. Keep the control wiring and switch leg." },
+    });
+  },
+};
 
 const distributionRules: readonly RuleDef[] = [
   {
@@ -242,7 +268,7 @@ const faultCurrentRules: readonly RuleDef[] = [
         severity: "error",
         elementIds: [el.id],
         at: atOf(ctx, el.id),
-        message: clip(`${node.name}: ${Math.round(node.ratingA / 100) / 10} kAIC is below the ${Math.round(node.availableA).toLocaleString("en-US")} A available (NEC 110.9): ${node.chain.join(" → ")}`),
+        message: clip(`${node.name}: ${faultCurrentKA(node.ratingA)} kAIC is below the ${Math.round(node.availableA).toLocaleString("en-US")} A available (NEC 110.9): ${node.chain.join(" → ")}`),
         fix: { tool: "bim_set_parameters", hint: clip(`raise ${node.name}'s interrupting rating (aic) to at least ${Math.ceil(node.availableA / 1000)} kA, or add impedance upstream`, 120) },
       });
     },
@@ -254,7 +280,7 @@ const IN_SIGHT_LIMIT_MM = 50 * 304.8; // NEC 440.14 / 430.102(B): "within sight"
 const disconnectRules: readonly RuleDef[] = [
   {
     id: "equipment-missing-disconnect",
-    version: 1,
+    version: 2,
     pack: "electrical",
     severity: "warning",
     title: "Remote HVAC / motor equipment fed without a local disconnect within sight (NEC 440.14 / 430.102)",
@@ -276,7 +302,7 @@ const disconnectRules: readonly RuleDef[] = [
         el.values.local_disconnect === "not_required"
       ) return;
       const link = elementsOfKind(ctx.model.elements, "service_link").find(
-        (cand) => cand.members.some((m) => m.elementId === el.id),
+        (cand) => linkAdapterId(cand) === "electrical" && cand.members.some((m) => m.elementId === el.id),
       );
       if (!link || link.kind !== "service_link") return;
       const sourceId = typeof link.source === "string" ? link.source : "elementId" in link.source ? link.source.elementId : null;
@@ -372,7 +398,7 @@ const demandAreaReview: RuleDef = {
 };
 
 /** Distribution, then NEC 240.24(D), then fault current, then local equipment disconnects (the order the Coordination panel groups them). */
-export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules, demandAreaReview, loadEvidenceReview];
+export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules, demandAreaReview, loadEvidenceReview, controlPlanSymbol];
 
 export const processRules: readonly RuleDef[] = [
   {

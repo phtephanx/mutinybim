@@ -560,6 +560,10 @@ interface Supply {
   readonly supply: SupplyFrom;
 }
 
+function integralDevice(info: DistributionInfo): "breaker" | "fuses" {
+  return info.fused ? "fuses" : "breaker";
+}
+
 export interface EffectiveOcpd {
   readonly ratingA: number;
   readonly deviceKind: "breaker" | "fuses";
@@ -570,7 +574,7 @@ export interface EffectiveOcpd {
 /**
  * Resolve the actual overcurrent protective device governing `link` leaving `nodePart`:
  * - `branch_ocpd` (panelboard / switchboard): the outgoing link's `ratingA` breaker
- * - `integral_ocpd` (fused disconnect): its `mainA` fuses (falling back to `link.ratingA` only when `mainA === null`)
+ * - `integral_ocpd` (disconnect): its `mainA` fuses or breaker (falling back to `link.ratingA` only when `mainA === null`)
  * - `passthrough` (non-fused disconnect, ATS, tap box, meter, etc.): walk upstream via `supplyOf`
  *   until reaching an `integral_ocpd` or `branch_ocpd`. Never treats a non-fused switch rating as OCPD.
  */
@@ -587,7 +591,7 @@ export function effectiveOcpdFor(
   if (nodeInfo.ocpdRole === "integral_ocpd") {
     const ratingA = nodeInfo.mainA ?? link.ratingA;
     if (ratingA === null) return null;
-    return { ratingA, deviceKind: "fuses", label: nodeInfo.name, elementIds: [nodePart.id, link.linkId] };
+    return { ratingA, deviceKind: integralDevice(nodeInfo), label: nodeInfo.name, elementIds: [nodePart.id, link.linkId] };
   }
   const seen = new Set<ElementId>([nodePart.id]);
   let curPart = nodePart;
@@ -599,7 +603,7 @@ export function effectiveOcpdFor(
     const upInfo = up.sourceInfo;
     if (upInfo.ocpdRole === "integral_ocpd") {
       const ratingA = upInfo.mainA ?? up.supply.ratingA;
-      if (ratingA !== null) return { ratingA, deviceKind: "fuses", label: upInfo.name, elementIds: [up.source.id, up.link.id] };
+      if (ratingA !== null) return { ratingA, deviceKind: integralDevice(upInfo), label: upInfo.name, elementIds: [up.source.id, up.link.id] };
     }
     if (upInfo.ocpdRole === "branch_ocpd") {
       if (up.supply.ratingA !== null) return { ratingA: up.supply.ratingA, deviceKind: "breaker", label: up.supply.name, elementIds: [up.link.id] };
@@ -622,7 +626,7 @@ function supplyOf(elements: Elements, part: PartInstance, info: DistributionInfo
   const device =
     sourceInfo.ocpdRole === "integral_ocpd"
       ? (sourceInfo.mainA ?? ratingA) !== null
-        ? ` via ${sourceInfo.mainA ?? ratingA} A fuses`
+        ? ` via ${sourceInfo.mainA ?? ratingA} A ${integralDevice(sourceInfo)}`
         : ""
       : sourceInfo.ocpdRole === "branch_ocpd" && ratingA !== null
         ? ` via ${ratingA} A ${poles > 0 ? `${poles}-pole ` : ""}breaker`
@@ -643,7 +647,7 @@ function capacityOf(rules: ElectricalRules, part: PartInstance, info: Distributi
   const supplyToOutput = vaPerAmp(info.supply) / here;
   const bused = info.kind === "panelboard" || info.kind === "switchboard";
   if (info.busA !== null) limits.push({ kind: "bus", amps: info.busA, description: bused ? `its ${amps(info.busA)} bus` : `its ${amps(info.busA)} rating`, at: part.id, cite: [] });
-  if (info.mainA !== null) limits.push({ kind: "main", amps: info.mainA, description: info.kind === "disconnect" ? `its ${amps(info.mainA)} fuses` : `its ${amps(info.mainA)} main breaker`, at: part.id, cite: [] });
+  if (info.mainA !== null) limits.push({ kind: "main", amps: info.mainA, description: info.fused ? `its ${amps(info.mainA)} fuses` : `its ${amps(info.mainA)} main breaker`, at: part.id, cite: [] });
   if (info.kva !== null) {
     const a = (info.kva * 1000) / here;
     limits.push({ kind: "transformer", amps: a, description: `its ${info.kva} kVA ${info.kind === "generator" ? "generator " : ""}rating (${amps(a)} at ${voltageSystemLabel(info.system)})`, at: part.id, cite: [] });
@@ -702,9 +706,9 @@ function findingsOf(elements: Elements, part: PartInstance, info: DistributionIn
       continue;
     }
     if (info.ocpdRole === "integral_ocpd") {
-      const fuseA = info.mainA ?? l.ratingA;
-      if (fuseA !== null && a > fuseA + 1e-9) {
-        out.push({ kind: "circuit_overloaded", severity: "warning", message: `${l.name}${l.description ? ` (${l.description})` : ""} needs ${a.toFixed(1)} A with continuous loads at 125%, on ${amps(fuseA)} fuses`, elementIds: [part.id, l.linkId] });
+      const mainA = info.mainA ?? l.ratingA;
+      if (mainA !== null && a > mainA + 1e-9) {
+        out.push({ kind: "circuit_overloaded", severity: "warning", message: `${l.name}${l.description ? ` (${l.description})` : ""} needs ${a.toFixed(1)} A with continuous loads at 125%, on ${amps(mainA)} ${integralDevice(info)}`, elementIds: [part.id, l.linkId] });
       }
       continue;
     }

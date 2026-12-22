@@ -10,7 +10,7 @@
  * imported riser count), and the id, zone, group, phases and source stay.
  */
 import { asRailing, asRoof, asStair, railingPath, stairGeometry } from "@permitzip/bim-pack-architecture";
-import { ELEMENT_KIND_POINT, readSetStillValid, type BimElement } from "../src";
+import { ELEMENT_KIND_POINT, measuredPlanRings, readSetStillValid, type BimElement } from "../src";
 import { contribute, definePack, PackSet, withPackSet } from "../src/packs";
 import { kindRowFaceProblems } from "../src/registry/kind-row-faces";
 import { element, Log, twoLevels } from "./a13a-fixtures";
@@ -257,17 +257,42 @@ describe("set_element_placement on an add-on kind", () => {
     expect(kindRowFaceProblems("zz.x", { create: { placements: ["line"], make: () => null, relocate: 1 } })).toEqual(["element kind zz.x: create.relocate must be a function"]);
   });
 
-  it("refuses unsupported roof holes and span directions without affecting slab placement", () => {
+  it.each(["flat", "shed"])("keeps %s openings through moves, nets area, and rejects invalid placements atomically", form => {
+    const m = twoLevels();
+    const outline = [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 4000 }, { x: 0, y: 4000 }];
+    const hole = [{ x: 500, y: 500 }, { x: 1500, y: 500 }, { x: 1500, y: 1500 }, { x: 500, y: 1500 }];
+    const roof = { type: "create_element", elementId: "roof-1", kind: "architecture.roof", levelId: "L2", values: { "architecture.roof_form": form, "architecture.slope_rise": form === "shed" ? 0.25 : 0 } };
+    const move = { type: "set_element_placement", elementId: roof.elementId };
+    const placement = { kind: "area", levelId: "L2", outline, vertical: "bottom", offsetMm: 0 };
+    const invalid = [[hole, hole], [hole.map(v => ({ ...v, x: v.x - 500 }))], [hole.map(v => ({ ...v, y: v.y + 5000 }))], [[hole[0], hole[2], hole[1], hole[3]]]];
+    const empty = m.head;
+    for (const holes of invalid) expect(m.refused({ ...roof, placement: { kind: "area", outline, holes } })).toMatch(/hole/);
+    expect(m.head).toBe(empty);
+    m.ok({ ...roof, placement: { kind: "area", outline, holes: [hole] } });
+    expect(measuredPlanRings(element(m.head, roof.elementId))?.netAreaMm2).toBe(19_000_000);
+    const before = m.head;
+    for (const holes of invalid) expect(m.refused({ ...move, placement: { ...placement, holes } })).toMatch(/hole/);
+    expect(m.refused({ ...move, placement: { ...placement, outline: outline.slice(0, 3) } })).toMatch(/holes/);
+    expect(m.head).toBe(before);
+    const shift = (v: { x: number; y: number }) => ({ x: v.x + 2500, y: v.y - 700 });
+    m.ok({ ...move, placement: { ...placement, outline: outline.map(shift) } });
+    expect(asRoof(element(m.head, roof.elementId))?.holes).toEqual([hole.map(shift)]);
+    m.ok({ ...move, placement: { ...placement, holes: [] } });
+    expect(measuredPlanRings(element(m.head, roof.elementId))?.netAreaMm2).toBe(20_000_000);
+  });
+
+  it.each(["gable", "hip"])("refuses unsupported %s roof holes and span directions without affecting slab placement", (form) => {
     const m = twoLevels();
     const outline = [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 4000 }, { x: 0, y: 4000 }];
     const holes = [[{ x: 500, y: 500 }, { x: 1500, y: 500 }, { x: 1500, y: 1500 }, { x: 500, y: 1500 }]];
     const roof = { type: "create_element", elementId: "roof-1", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline } };
     const withHole = { ...roof.placement, holes };
     const empty = m.head;
-    expect(m.refused({ ...roof, placement: withHole })).toMatch(/cannot cut holes/);
+    const shaped = { ...roof, values: { "architecture.roof_form": form } };
+    expect(m.refused({ ...shaped, placement: withHole })).toMatch(/cannot cut holes/);
     expect(m.refused({ ...roof, placement: { ...roof.placement, spanDirectionDeg: 0 } })).toMatch(/omit the span direction/);
     expect(m.head).toBe(empty);
-    m.ok(roof);
+    m.ok(shaped);
     const before = m.head;
     expect(m.refused({ type: "set_element_placement", elementId: "roof-1", placement: { ...withHole, levelId: "L2", offsetMm: 0, vertical: "bottom" } })).toMatch(/cannot cut holes/);
     expect(m.head).toBe(before);
@@ -300,7 +325,7 @@ describe("set_element_placement on an add-on kind", () => {
     const area = (levelId: string) => ({ type: "set_element_placement", elementId: "roof-1", placement: { kind: "area", levelId, outline, offsetMm: 0, vertical: "bottom" } });
     expect(m.refused(area("L9"))).toBe("A roof can't be placed on L9: it isn't a level in this model");
     expect(m.refused(area("roof-1"))).toBe("A roof can't be placed on roof-1: it isn't a level in this model");
-    const holes = [[{ x: 200, y: 200 }, { x: 800, y: 200 }, { x: 800, y: 800 }, { x: 200, y: 800 }]];
+    const holes = [[{ x: 0, y: 200 }, { x: 800, y: 200 }, { x: 800, y: 800 }, { x: 200, y: 800 }]];
     const before = m.head;
     expect(m.refused({ ...area("L2"), placement: { ...area("L2").placement, holes } })).toMatch(/hole/);
     expect(m.head).toBe(before);

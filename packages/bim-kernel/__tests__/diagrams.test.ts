@@ -150,6 +150,27 @@ describe("live one-line diagram", () => {
     golden("one-line-horizontal-box3d.svg", sceneToSvg(buildViewScene(b.head, "v-one-line").scene));
   });
 
+  it("dots the demolished bus, its breaker and feed while the retained bus stays solid", () => {
+    const b = withUpgradePolicy(() => true, () => withOneLine({ phaseScope: "demolition" }));
+    b.ok({ type: "set_element_phases", ids: ["mdp", "h1"], phaseCreated: "phase-existing" });
+    b.ok({ type: "demolish_elements", ids: ["h1"] });
+    const items = evaluateDiagram(b.head.elements, view(b, "v-one-line"), "imperial")?.items ?? [];
+    const dotted = items.filter(i => i.lineStyle?.pattern === "dotted");
+    expect(dotted.some(i => i.component?.symbolId === "elec_breaker")).toBe(true);
+    expect(dotted.some(i => i.shape === "line" && i.lineStyle?.weight === "medium")).toBe(true);
+    expect(dotted.filter(i => i.lineStyle?.weight === "heavy")).toHaveLength(1);
+    expect(items.some(i => i.lineStyle?.weight === "heavy" && !i.lineStyle.pattern)).toBe(true);
+    expect(dotted.some(i => i.shape === "text")).toBe(false);
+    expect(texts(b)).toContain("(TO BE DEMOLISHED)");
+    b.ok({ type: "create_view", viewId: "v-riser", name: "Riser", viewType: "detail", props: { diagram: { kind: "electrical_riser" } } });
+    const riser = evaluateDiagram(b.head.elements, view(b, "v-riser"), "imperial");
+    expect(riser?.items.some(i => i.lineStyle?.pattern === "dashed")).toBe(true);
+    expect(riser?.items.some(i => i.lineStyle?.pattern === "dotted")).toBe(false);
+    for (const scene of [buildViewScene(b.head, "v-one-line").scene, buildSheetSceneFor(b.head, "s-e601", { projectName: "Example" })]) {
+      expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "line", pen: "heavy", dash: [0.3, 1] }));
+    }
+  });
+
   it("draws equipment loads and future spaces when asked", () => {
     const b = withOneLine({ showLoads: true, futureSpaces: { mdp: 2 }, detail: "schematic" });
     const words = texts(b);
@@ -159,7 +180,7 @@ describe("live one-line diagram", () => {
     // Schematic: no conductor tags.
     expect(words.some((w) => w.includes("#10"))).toBe(false);
     const dashed = evaluateDiagram(b.head.elements, view(b, "v-one-line"), "imperial")?.items.filter((i) => i.lineStyle?.pattern === "dashed") ?? [];
-    expect(dashed.length).toBeGreaterThan(0);
+    expect(dashed.filter(i => i.component?.symbolId === "elec_breaker")).toHaveLength(2);
   });
 
   it("draws no utility above a panel nothing feeds, and still says NOT FED (#28)", () => {

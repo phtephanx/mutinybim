@@ -150,3 +150,70 @@ describe("interzone area matching", () => {
     }
   });
 });
+
+describe("EnergyPlus coincident vertex threshold", () => {
+  function jog(mm: number) {
+    const levelId = asElementId("level");
+    const core = { version: 1, authoredRev: {} };
+    const outline = [
+      { x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: mm },
+      { x: 4500, y: mm }, { x: 4500, y: 3500 }, { x: 0, y: 3500 },
+    ];
+    return compileModelToEpJson({
+      modelId: "jog", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, connections: [],
+      elements: {
+        level: { ...core, id: levelId, kind: "level", name: "First", elevationMm: 0, buildingStory: true },
+        studio: {
+          ...core, id: asElementId("studio"), levelId, kind: "space", name: "Studio", number: "1",
+          origin: { kind: "drawn" }, ceilingHeightMm: 3000, bounds: { kind: "outline", outline },
+        },
+      },
+    }).epJson;
+  }
+
+  it("flags the thin wall even when its area is well above the area tolerance", () => {
+    const result = validateEpJsonDocument(jog(6));
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContainEqual(expect.objectContaining({
+      code: "polygon_short_edge", path: expect.stringMatching(/^BuildingSurface:Detailed\..+\.vertices$/),
+      message: expect.stringContaining("0.006 m apart in epJSON, below the EnergyPlus 10 mm threshold"),
+    }));
+    expect(result.warnings.filter((w) => w.code === "polygon_short_edge")).toHaveLength(2);
+    expect(validateEpJsonDocument(jog(10))).toEqual({ ok: true, errors: [], warnings: [] });
+  });
+
+  it("checks the closing edge of numbered fenestration in 3D", () => {
+    const doc = jog(12);
+    const [name, parent] = Object.entries(doc["BuildingSurface:Detailed"] as Record<string, Record<string, unknown>>)[0]!;
+    const validate = (height: number) => validateEpJsonDocument({
+      ...doc,
+      "FenestrationSurface:Detailed": {
+        pane: {
+          building_surface_name: name, construction_name: parent.construction_name,
+          vertex_1_x_coordinate: 0, vertex_1_y_coordinate: 0, vertex_1_z_coordinate: 0,
+          vertex_2_x_coordinate: 1, vertex_2_y_coordinate: 0, vertex_2_z_coordinate: 0,
+          vertex_3_x_coordinate: 0, vertex_3_y_coordinate: 0, vertex_3_z_coordinate: height,
+        },
+      },
+    });
+    expect(validate(0.009).errors).toContainEqual(expect.objectContaining({
+      code: "polygon_short_edge", path: "FenestrationSurface:Detailed.pane",
+    }));
+    expect(validate(0.010).errors).toEqual([]);
+  });
+});
+
+describe("EnergyPlus vertex removal order", () => {
+  function shade(points: number[][]) {
+    const vertices = points.map(([x, y, z = 0]) => ({ vertex_x_coordinate: x, vertex_y_coordinate: y, vertex_z_coordinate: z }));
+    const result = validateEpJsonDocument({ "Shading:Building:Detailed": { shade: { vertices } } });
+    return [result.errors, result.warnings].map(group => group.filter(e => e.code === "polygon_short_edge").length);
+  }
+  it("detects a narrow pentagon that degenerates only after two removals", () => {
+    expect(shade([[0, 0], [0.006, 0], [0.006, 3], [0.003, 3.001], [0, 3]])).toEqual([1, 0]);
+    expect(shade([[0, 0], [0.006, 0], [2, 3], [0, 3]])).toEqual([0, 1]);
+  });
+  it("matches the solver's distance arithmetic on an oblique 10 mm edge", () => {
+    expect(shade([[0, 0], [0.0001, 0.0034, 0.009403722667114338], [2, 3]])).toEqual([0, 0]);
+  });
+});

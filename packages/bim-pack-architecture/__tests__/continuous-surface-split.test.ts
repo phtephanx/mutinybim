@@ -78,6 +78,34 @@ describe("continuous surface split advisory", () => {
     expect(check(state, { partial: true })).toEqual([]);
   });
 
+  it("keeps a verified interior opening but does not infer a seam through an ambiguous cut", () => {
+    const state = model(roof("a", 0), roof("b", 3000));
+    const opening = [{ x: 2000, y: 500 }, { x: 2500, y: 500 }, { x: 2500, y: 1500 }, { x: 2000, y: 1500 }];
+    const withCuts = (holes: unknown) => {
+      const a = { ...state.elements.a! };
+      Object.assign(a, { holes });
+      return check({ ...state, elements: { ...state.elements, a } });
+    };
+    expect(withCuts([opening])).toHaveLength(1);
+    expect(withCuts([opening.map(p => ({ ...p, x: p.x + 500 }))])).toEqual([]);
+    expect(withCuts([opening, opening])).toEqual([]);
+    expect(withCuts(null)).toEqual([]);
+  });
+
+  it("uses the same 64-corner bound for an interior roof opening as for the outer ring", () => {
+    const state = model(roof("a", 0), roof("b", 3000));
+    const withBore = (count: number) => {
+      const hole = Array.from({ length: count }, (_, i) => {
+        const angle = 2 * Math.PI * i / count;
+        return { x: 1500 + 100 * Math.cos(angle), y: 1000 + 100 * Math.sin(angle) };
+      });
+      const a = { ...state.elements.a!, holes: [hole] };
+      return check({ ...state, elements: { ...state.elements, a } });
+    };
+    expect(withBore(64)).toHaveLength(1);
+    expect(withBore(65)).toEqual([]);
+  });
+
   it("distinguishes two resolved build-ups of equal thickness", () => {
     const entry = { type: "material_layer_set", id: "project.deck", name: "Concrete deck",
       layers: [{ materialId: "architecture.concrete_slab", thicknessMm: 361 }] };

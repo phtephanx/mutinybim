@@ -127,6 +127,40 @@ describe('"+" at an open end places an elbow right there', () => {
     expect(validateModel(m)).toEqual([]);
   });
 
+  it.each([false, true])("turns at a vertical pipe end, with explicit height %s", (explicit) => {
+    const pipe = { levelId: "lvl-1", domain: "pipe", size: PEX1, system: CW } as const;
+    const m = ok(empty(), { type: "route_run", ...pipe, idPrefix: "up", elevationMm: 0, points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: Z }] });
+    const lateral: Command = { type: "route_run", ...pipe, idPrefix: "across", from: { kind: "run_end", elementId: "up-s1", port: "end" }, ...(explicit ? { elevationMm: Z } : {}), points: [{ x: 5 * FT, y: 0 }] };
+    expect(refused(m, lateral)).toMatch(/faces up/);
+    expect(refused(m, { ...lateral, turnAtStart: true, elevationMm: Z - FT })).toMatch(/faces up/);
+    const result = ok(m, { ...lateral, turnAtStart: true });
+    const [bend] = fits(result);
+    expect(fits(result)).toHaveLength(1);
+    expect(bend?.position).toEqual({ x: 0, y: 0, z: Z });
+    expect(bend?.ports.map((port) => port.link?.elementId)).toEqual(["up-s1", "across-s1"]);
+    expect(segs(result)).toHaveLength(2);
+    expect(validateModel(result)).toEqual([]);
+  });
+
+  it("a sloped drain turns at the foot of the drop and falls from that elevation", () => {
+    const pipe = { levelId: "lvl-1", domain: "pipe", size: { shape: "pipe", nominalMm: 3 * IN, material: "pvc" }, system: { id: "waste", kind: "sanitary" } } as const;
+    const m = ok(empty(), { type: "route_run", ...pipe, idPrefix: "drop", elevationMm: Z, points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: 0 }] });
+    const result = ok(m, { type: "route_run", ...pipe, idPrefix: "drain", slopeInPerFt: 0.25, flow: "with_points", from: { kind: "run_end", elementId: "drop-s1", port: "end" }, turnAtStart: true, points: [{ x: 4 * FT, y: 0 }] });
+    expect(segs(result).find((s) => s.id === "drain-s1")?.end.z).toBeCloseTo(-IN);
+    expect(fits(result)[0]?.position).toEqual({ x: 0, y: 0, z: 0 });
+    expect(validateModel(result)).toEqual([]);
+  });
+
+  it("turns off the top of a round duct and retains the rectangular restriction", () => {
+    const turn = (size: RunSize) => {
+      const duct = { levelId: "lvl-1", domain: "duct", size, system: SA } as const;
+      const m = ok(empty(), { type: "route_run", ...duct, idPrefix: "up", elevationMm: 0, points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: Z }] });
+      return ok(m, { type: "route_run", ...duct, idPrefix: "out", from: { kind: "run_end", elementId: "up-s1", port: "end" }, turnAtStart: true, points: [{ x: 5 * FT, y: 0 }] });
+    };
+    expect(validateModel(turn(ROUND10))).toEqual([]);
+    expect(() => turn(TRUNK)).toThrow(/straight piece/);
+  });
+
   it("when the end's straight piece is too short for the elbow, it says so instead of making one", () => {
     const short = ok(empty(), { type: "route_run", idPrefix: "A", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: Z, system: SA, points: [{ x: 0, y: 0 }, { x: 1.2 * FT, y: 0 }] });
     expect(refused(short, turnNorth({ turnAtStart: true, points: [{ x: 1.2 * FT, y: 15 * FT }] }))).toMatch(/No room for an elbow right at the end/);

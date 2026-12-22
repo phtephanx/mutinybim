@@ -57,7 +57,7 @@ describe("x11 mutinybim-script CLI", () => {
     expect(await runCli(["check", "out.json", "--slice", "slice.json"], io)).toBe(0);
     expect(JSON.parse(io.out[0] ?? "{}")).toMatchObject({ kind: "edits", ok: true });
 
-    files.set("pkg/mutinybim.json", enc({ format: "mutinybim-package", formatVersion: 1, name: "@acme/drains", version: "1.0.0", license: "Apache-2.0", authors: [PERSON], requires: { kernelContract: ">=1.9.0" }, contents: [{ type: "script", id: "acme.drains", path: "scripts/acme.drains.json" }], rightsDeclaration: { basis: "own_work", statement: "Ours.", declaredBy: PERSON, declaredAt: "2026-11-02T00:00:00Z" } }));
+    files.set("pkg/mutinybim.json", enc({ format: "mutinybim-package", formatVersion: 1, name: "@acme/drains", version: "1.0.0", license: "Apache-2.0", authors: [{ ...PERSON, extra: "author metadata" }], extra: "package metadata", requires: { kernelContract: ">=1.9.0" }, contents: [{ type: "script", id: "acme.drains", path: "scripts/acme.drains.json", hash: "stale", extra: "content metadata" }], rightsDeclaration: { basis: "own_work", statement: "Ours.", declaredBy: PERSON, declaredAt: "2026-11-02T00:00:00Z" } }));
     files.set("pkg/scripts/acme.drains.json", files.get("script.json") ?? new Uint8Array());
     files.set("pkg/LICENSE", enc("Apache-2.0"));
     expect(await runCli(["pack", "pkg"], io)).toBe(0);
@@ -65,7 +65,36 @@ describe("x11 mutinybim-script CLI", () => {
     expect(tgz).toBeDefined();
     const unpacked = readPackageTar(new Uint8Array(gunzipSync(tgz ?? new Uint8Array())));
     expect([...unpacked.keys()].sort()).toEqual(["LICENSE", "mutinybim.json", "scripts/acme.drains.json"]);
+    expect(JSON.parse(new TextDecoder().decode(unpacked.get("mutinybim.json")))).toMatchObject({
+      extra: "package metadata",
+      authors: [{ extra: "author metadata" }],
+      contents: [{ extra: "content metadata", hash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/) }],
+    });
     expect(io.out.at(-1)).toMatch(/unsigned: a person signs it to publish/);
+  });
+
+  it("identifies a bad draft before packing any files", async () => {
+    const files = new Map([["pkg/mutinybim.json", enc({ contents: [null] })]]);
+    const io = host(files, drains);
+    expect(await runCli(["pack", "pkg"], io)).toBe(1);
+    expect(io.err[0]).toMatch(/pkg\/mutinybim\.json.*contents\.0/);
+    expect([...files.keys()]).toEqual(["pkg/mutinybim.json"]);
+  });
+
+  it("checks draft size before file lookups and identifies malformed package JSON", async () => {
+    const entry = { type: "script", id: "acme.drains", path: "missing.json" };
+    for (const contents of [[], Array.from({ length: 5001 }, () => entry)]) {
+      const files = new Map([["pkg/mutinybim.json", enc({ contents })]]);
+      const io = host(files, drains);
+      expect(await runCli(["pack", "pkg"], io)).toBe(1);
+      expect(io.err[0]).toMatch(/pkg\/mutinybim\.json.*contents:/);
+      expect([...files.keys()]).toEqual(["pkg/mutinybim.json"]);
+    }
+    for (const bytes of [enc("{"), new Uint8Array([255])]) {
+      const io = host(new Map([["pkg/mutinybim.json", bytes]]), drains);
+      expect(await runCli(["pack", "pkg"], io)).toBe(1);
+      expect(io.err[0]).toMatch(/pkg\/mutinybim\.json.*(JSON|UTF-8)/);
+    }
   });
 
   it("says what's wrong in words and exits non-zero", async () => {

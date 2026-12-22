@@ -274,7 +274,7 @@ function evaluateLookupND(curve: LookupPerformanceCurveND, coords: readonly numb
     const next = new Array<number>(outerCount);
     for (let o = 0; o < outerCount; o += 1) {
       const base = o * len;
-      const pts: LookupPoint[] = new Array(len);
+      const pts = new Array<LookupPoint>(len);
       for (let i = 0; i < len; i += 1) {
         pts[i] = { x: ax.values[i]!, y: current[base + i]! };
       }

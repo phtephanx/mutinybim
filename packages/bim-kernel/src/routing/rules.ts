@@ -30,7 +30,7 @@ const RULES_BY_REGISTRY = new WeakMap<ServiceRegistry, Map<string, SystemRules>>
 export function systemRules(kind: string): SystemRules {
   const registry = activeServiceRegistry();
   let byKind = RULES_BY_REGISTRY.get(registry);
-  if (!byKind) RULES_BY_REGISTRY.set(registry, (byKind = new Map()));
+  if (!byKind) RULES_BY_REGISTRY.set(registry, (byKind = new Map<string, SystemRules>()));
   let rules = byKind.get(kind);
   if (!rules) byKind.set(kind, (rules = serviceRoutingRules(kind, registry)));
   return rules;

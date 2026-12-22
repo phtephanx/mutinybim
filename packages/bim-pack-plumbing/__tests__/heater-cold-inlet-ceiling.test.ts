@@ -12,9 +12,9 @@
  * Fails before the fix: the cold inlet carries 4.4 gpm, labelled "all its
  * fixtures at once", while the hot outlet carries 5.7 gpm.
  */
-import { DEFAULT_SETTINGS, planCommit, type Command, type ElementId, type ModelState, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, diagramNodes, planCommit, type Command, type ElementId, type ModelState, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
-import { plumbingStarterTypes, type PipeSystemSizing } from "../src";
+import { waterReportOf, plumbingDiagramGraph, plumbingStarterTypes, type PipeSystemSizing } from "../src";
 
 const registry = builtinCalcRegistry();
 const FT = 304.8;
@@ -103,7 +103,7 @@ function tankHeater(): { readonly typeId: string; readonly def: PartTypeDefiniti
  * The heater sits 550 mm up so its ports (450 mm above its base) meet the 1000 mm pipe. The cold main comes in
  * from the west at y = 4 ft; the hot main runs west at y = 2 ft to the fixtures, its branches south, so no pipes cross.
  */
-function heaterModel(heater: { readonly typeId: string; readonly def: PartTypeDefinition }): ModelState {
+function heaterModel(heater: { readonly typeId: string; readonly def: PartTypeDefinition }, basin = HOT_FIXTURE): ModelState {
   const hw = (prefix: string, to: string, from: unknown, points: Array<{ x: number; y: number }>): Command =>
     ({
       type: "route_run",
@@ -123,9 +123,9 @@ function heaterModel(heater: { readonly typeId: string; readonly def: PartTypeDe
     { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
     { type: "place_part", partId: "src", typeId: "t:src", partType: WATER_SOURCE, levelId: "L1", position: { x: 0, y: 4 * FT }, offsetMm: 1000, mark: "WS-1" },
     { type: "place_part", partId: "wh", typeId: heater.typeId, partType: heater.def, levelId: "L1", position: { x: 10 * FT, y: 0 }, offsetMm: 550, mark: "WH-1" },
-    { type: "place_part", partId: "f1", typeId: "t:basin", partType: HOT_FIXTURE, levelId: "L1", position: { x: -10 * FT, y: 2 * FT }, offsetMm: 1000, mark: "B-1" },
-    { type: "place_part", partId: "f2", typeId: "t:basin", partType: HOT_FIXTURE, levelId: "L1", position: { x: -10 * FT, y: -1 * FT }, offsetMm: 1000, mark: "B-2" },
-    { type: "place_part", partId: "f3", typeId: "t:basin", partType: HOT_FIXTURE, levelId: "L1", position: { x: -10 * FT, y: -4 * FT }, offsetMm: 1000, mark: "B-3" },
+    { type: "place_part", partId: "f1", typeId: "t:basin", partType: basin, levelId: "L1", position: { x: -10 * FT, y: 2 * FT }, offsetMm: 1000, mark: "B-1" },
+    { type: "place_part", partId: "f2", typeId: "t:basin", partType: basin, levelId: "L1", position: { x: -10 * FT, y: -1 * FT }, offsetMm: 1000, mark: "B-2" },
+    { type: "place_part", partId: "f3", typeId: "t:basin", partType: basin, levelId: "L1", position: { x: -10 * FT, y: -4 * FT }, offsetMm: 1000, mark: "B-3" },
     {
       type: "route_run",
       idPrefix: "cw",
@@ -152,6 +152,11 @@ describe("#288: a heater's cold inlet sizes on the flow of the hot side it feeds
     ["a plate heat exchanger", () => ({ typeId: "t:hx", def: HEAT_EXCHANGER })],
   ])("%s with a 4.5 WSFU hot side: the cold inlet carries the hot outlet's 5.7 gpm, not a one-fixture cap", (_name, heater) => {
     const m = heaterModel(heater());
+    // A cold-only view must still follow changes to the hot fixtures that feed its inlet label.
+    const graph = plumbingDiagramGraph(m.elements, { systemKinds: ["domestic_cold_water"] });
+    const inlet = diagramNodes(graph).find((n) => n.elementId === "wh");
+    expect(inlet?.lines.map((l) => l.text)).toContain("4.5 WFU");
+    expect(graph.reads).toContain("f1");
     const cw = size(m, "sys-cw");
     const hw = size(m, "sys-hw");
     const outlet = hw.proposals.find((p) => p.segmentId === "hw1-s1");
@@ -165,6 +170,18 @@ describe("#288: a heater's cold inlet sizes on the flow of the hot side it feeds
     for (const inlet of cw.proposals) {
       expect([inlet.segmentId, inlet.carries, inlet.demandBasis]).toEqual([inlet.segmentId, outlet.carries, "hunter_main"]);
     }
+  });
+
+  it("tracks the outlet system's fixture table at the cold inlet when the basin has no declared flow", () => {
+    const basin = { ...HOT_FIXTURE, connectors: HOT_FIXTURE.connectors.map(({ flow: _flow, ...c }) => c) };
+    const m = apply(heaterModel(tankHeater(), basin), [
+      { type: "set_system_design", systemId: "sys-hw", design: { pipe: { fixtureTable: [{ fixture: "Test basin", wsfu: 2 }] } } },
+    ]);
+    expect(waterReportOf(m.elements, "sys-hw")?.totalFixtureUnits).toBe(6);
+    expect(waterReportOf(m.elements, "sys-cw")?.totalFixtureUnits).toBe(6);
+    const graph = plumbingDiagramGraph(m.elements, { systemKinds: ["domestic_cold_water"] });
+    expect(graph.reads).toContain("sys-hw");
+    expect(diagramNodes(graph).find(n => n.elementId === "wh")?.lines.map(l => l.text)).toContain("6 WFU");
   });
 
   it("still caps a small branch to a fixture at what it can draw (the one-fixture rule is kept)", () => {

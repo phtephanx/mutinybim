@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isMaterial, isMesh, isTexture } from "./scene-objects";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
@@ -478,10 +479,9 @@ function disposeMaterialWithTextures(
   material: THREE.Material,
   disposedTextures: Set<THREE.Texture>,
 ): void {
-  const record = material as unknown as Record<string, unknown>;
   for (const slot of MATERIAL_TEXTURE_SLOTS) {
-    const tex = record[slot];
-    if (tex instanceof THREE.Texture && !disposedTextures.has(tex)) {
+    const tex: unknown = Reflect.get(material, slot);
+    if (isTexture(tex) && !disposedTextures.has(tex)) {
       disposedTextures.add(tex);
       tex.dispose();
     }
@@ -495,14 +495,14 @@ function disposeSceneResources(scene: THREE.Object3D): void {
   const disposedTextures = new Set<THREE.Texture>();
 
   scene.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
+    if (isMesh(obj)) {
       if (!disposedGeos.has(obj.geometry)) {
         disposedGeos.add(obj.geometry);
         obj.geometry.dispose();
       }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
-        if (mat instanceof THREE.Material && !disposedMats.has(mat)) {
+        if (isMaterial(mat) && !disposedMats.has(mat)) {
           disposedMats.add(mat);
           disposeMaterialWithTextures(mat, disposedTextures);
         }
@@ -544,7 +544,7 @@ function attachClonedAsset(
   const clone = prototypeScene.clone(true);
   clone.traverse((obj) => {
     obj.userData.elementId = elementId;
-    if (obj instanceof THREE.Mesh) {
+    if (isMesh(obj)) {
       obj.castShadow = true;
       obj.receiveShadow = true;
       if (overrideMaterial) {

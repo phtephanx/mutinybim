@@ -46,12 +46,32 @@ export const old = {
   },
 };
 
+// The adapter now also reports the source role. Pin these fixtures independently
+// of the role lookup that both adapters use to choose their source port.
+const fixtureRoles: Readonly<Record<string, PlumbingSourceRole>> = {
+  "type-manhole": "sewer_connection",
+  "builtin:plumbing-sanitary-manhole-existing@1": "sewer_connection",
+  "builtin:plumbing-sewage-ejector@1": "sewage_pump",
+  "builtin:plumbing-backwater-valve@1": "backwater_valve",
+  "builtin:plumbing-water-heater-tank@1": "water_heater",
+  "builtin:plumbing-water-heater-electric-tank@1": "water_heater",
+  "builtin:plumbing-water-heater-gas-tankless@1": "water_heater",
+  "builtin:plumbing-water-heater-electric-tankless@1": "water_heater",
+  "builtin:plumbing-water-meter@1": "water_meter",
+  "builtin:plumbing-gas-meter@1": "gas_meter",
+  "builtin:plumbing-gas-regulator@1": "gas_meter",
+  "builtin:plumbing-grease-interceptor@1": "grease_interceptor",
+};
+
 export function compare(model: ModelState): { parts: number; pairs: number } {
   const elements = model.elements;
   const parts = Object.values(elements).filter((e): e is PartInstance => e.kind === "part");
   let pairs = 0;
   for (const p of parts) {
-    expect([p.id, plumbingAdapter.source(elements, p)]).toEqual([p.id, old.source(elements, p)]);
+    const previous = old.source(elements, p);
+    const sourceRole = fixtureRoles[p.typeId];
+    expect([p.id, plumbingSourceRole(elements, p)]).toEqual([p.id, sourceRole ?? null]);
+    expect([p.id, plumbingAdapter.source(elements, p)]).toEqual([p.id, previous && { ...previous, sourceRole }]);
     expect([p.id, plumbingAdapter.connectors(elements, p)]).toEqual([p.id, old.connectors(elements, p)]);
   }
   for (const src of parts) {

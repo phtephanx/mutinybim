@@ -91,6 +91,7 @@ from `@permitzip/bim-pack`. The most used ones:
 | `lint.rule` | `LINT_RULE_POINT` | Checks that run in the coordination lint. |
 | `calc.calc` | `CALC_POINT` | Calculations built with `defineCalc`: typed input, a worked example, and a result that names its method. |
 | `calc.code_edition` | `CODE_EDITION_POINT` | A code family with its editions and resolver. |
+| `calc.provision_set` | `PROVISION_SET_POINT` | A code's provisions, or a place's amendments to one, as data with no code of its own. The HVAC energy code check reads these. |
 | `library.space_use` / `library.space_use_rate_value` | `SPACE_USE_POINT` / `SPACE_USE_RATE_VALUE_POINT` | Space uses and per-use rates (a live load on the office use). |
 | `kernel.library_rows` | `LIBRARY_ROWS_POINT` | Built-in library items as JSON rows (fields, formulas, schedule templates, tag types, lookup tables, design limits). |
 | `kernel.symbol`, `kernel.view_graphics`, `kernel.diagram_layout` | | How things draw on plans and diagrams. |

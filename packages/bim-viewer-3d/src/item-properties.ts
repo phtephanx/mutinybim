@@ -273,12 +273,12 @@ function globalIdOf(item: ItemData): string | null {
 }
 
 function localIdOf(item: ItemData): number | null {
-  const value = attribute(item, "_localId")?.value;
+  const value: unknown = attribute(item, "_localId")?.value;
   return typeof value === "number" ? value : null;
 }
 
 function category(item: ItemData): string | null {
-  const value = attribute(item, "_category")?.value;
+  const value: unknown = attribute(item, "_category")?.value;
   return typeof value === "string" ? value.toUpperCase() : null;
 }
 

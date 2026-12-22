@@ -289,7 +289,7 @@ export class DetailBuilder {
 
 /**
  * Appends Sheet M-501 (Mechanical Details) with two CAD-standard 2D drafting details
- * tailored to the Showcase building's RTU-1 (Carrier 48FCDA06) and restroom exhaust
+ * tailored to the Showcase building's RTU-1 (design allowance) and restroom exhaust
  * assembly: lineweight hierarchy, hatched assemblies, detail components, break lines
  * with cut masks, real CAD dimensions, and opaque-masked aligned callout stacks.
  */
@@ -324,14 +324,14 @@ export function appendShowcaseDetails(model: ModelState): ModelState {
   rtu.component("mechanical.roof_curb_rail", pt(-2, 1.5), { widthIn: 8, heightIn: 14 });
   rtu.component("mechanical.roof_curb_rail", pt(58, 1.5), { widthIn: 8, heightIn: 14, mirror: true });
 
-  // Carrier 48FCDA06 RTU-1 cabinet + condenser discharge shroud + OA intake hood
+  // Schematic RTU-1 cabinet + condenser discharge shroud + OA intake hood
   rtu.regionRect(0, 15.5, 64, 34, { hatch: "solid", tone: "screened", boundary: false });
   rtu.rect(0, 15.5, 64, 34, "wide");
   rtu.line(pt(24, 15.5), pt(24, 49.5), "thin");
   rtu.line(pt(48, 15.5), pt(48, 49.5), "thin");
   rtu.rect(8, 49.5, 22, 4, "medium");
   rtu.chain([pt(64, 39.5), pt(74, 31.5), pt(74, 23.5), pt(64, 23.5)], "medium");
-  rtu.note(pt(8, 37.5), 2.9, "CARRIER 48FCDA06 PACKAGED RTU\nRTU-1 (5-TON, 480V/3PH)\nEAST PARAPET ROOF DECK", {
+  rtu.note(pt(8, 37.5), 2.9, "TRANE YHK072 CANDIDATE\nRTU-1 (6-TON, 460V/3PH)\nADAPTER BY SUBMITTAL", {
     align: "center",
     bold: true,
     textHeightIn: 0.1,
@@ -364,10 +364,10 @@ export function appendShowcaseDetails(model: ModelState): ModelState {
 
   // Aligned margin callouts (zero overlaps)
   rtu.calloutStack("left", -54, 20, 2.85, [
-    { text: '14" INSULATED ROOF CURB\n(CRRFCURB) W/ CANT & FLASHING', to: pt(0.5, 11.5) },
+    { text: '14" INSULATED ROOF CURB\nW/ CANT & FLASHING', to: pt(0.5, 11.5) },
   ]);
   rtu.calloutStack("left", -54, 3.5, 2.85, [
-    { text: "FLAT ROOF METAL DECK\nW/ RIGID INSULATION & MEMBRANE", to: pt(-28, -0.5) },
+    { text: "FLAT CONCRETE ROOF DECK\nW/ RIGID INSULATION & MEMBRANE", to: pt(-28, -0.5) },
   ]);
   rtu.calloutStack("left", -54, -16, 2.85, [
     { text: "SUPPLY DROP DUCT W/ BAL. DAMPER\nSEAL ALL JOINTS (SMACNA CLASS A)", to: pt(10, -20) },
@@ -377,8 +377,8 @@ export function appendShowcaseDetails(model: ModelState): ModelState {
     { text: "OUTDOOR AIR INTAKE HOOD\nW/ BIRD SCREEN & MOTORIZED DAMPER", to: pt(74, 29) },
   ]);
   rtu.calloutStack("right", 106, -16, 2.95, [
-    { text: 'RETURN DROP DUCT W/ 1" INTERNAL\nACOUSTIC DUCT LINER (NFPA 90A)', to: pt(54, -20) },
-    { text: "PLENUM TRANSITION & CONCENTRIC BOX\nCONNECT TO 10'-8\" PLENUM TRUNKS", to: pt(56, -46) },
+    { text: 'RETURN DROP W/ 1/2" INTERNAL\nACOUSTIC DUCT LINER (NFPA 90A)', to: pt(54, -20) },
+    { text: "OFFSET CURB ADAPTER TO SEPARATE\n20x10 SUPPLY AND 18x12 RETURN", to: pt(56, -46) },
   ]);
 
   // ── DETAIL 2: RESTROOM EXHAUST FAN & EXTERIOR WALL CAP ──

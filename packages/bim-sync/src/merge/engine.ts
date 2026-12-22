@@ -182,6 +182,8 @@ export interface ComputedMerge {
   readonly connections: { readonly add: readonly Connection[]; readonly remove: readonly Connection[] };
   readonly branchChanges: readonly Changeset[];
   readonly deps: ReadonlyMap<ElementId, readonly ElementId[]>;
+  /** Main's record of a changed element, for naming one the branch removed. */
+  readonly onMain: (id: ElementId) => BimElement | null;
   readonly conflicts: MergePreview["conflicts"];
 }
 
@@ -287,7 +289,7 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
     }
   }
   const records = new Map<ElementId, BimElement | null>(merged.writes.map((w) => [w.elementId, w.record]));
-  const deps = mergeDependencies(records, { connectionsOf: topologyConnections(sides.branchHead) });
+  const deps = mergeDependencies(records, { connectionsOf: topologyConnections(sides.branchHead), targetOf: read(atMain) });
   return {
     preview: {
       branchId: sides.branch.branchId,
@@ -315,6 +317,7 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
     connections: { add: merged.addConnections, remove: merged.removeConnections },
     branchChanges,
     deps,
+    onMain: read(atMain),
     conflicts: allConflicts,
   };
 }
@@ -359,7 +362,7 @@ export async function applyMerge(
   // An approval counts only for the digest of the part as the model holds it now (product decision, answer 2).
   const evaluator = approvalEvaluator(computed.parts, { ...snapshot, ruleFor: ruleReader(snapshot.rules), changedSince: () => new Set(), digestOf: computed.digestOf });
   const labels = (d: string) => disciplineLabel(d);
-  const name = (id: ElementId) => (id === MODEL_SETTINGS_MERGE_ID ? "Model settings" : mergeElementName(computed.writes.get(id)?.record ?? null, id));
+  const name = (id: ElementId) => (id === MODEL_SETTINGS_MERGE_ID ? "Model settings" : mergeElementName(computed.writes.get(id)?.record ?? computed.onMain(id), id));
   const plan = planLanding(computed.parts, evaluator.gate, computed.deps, computed.conflicts, { label: labels, name });
   const waiting: WaitingPart[] = plan.verdicts.filter((v) => !v.lands).map((v) => ({ discipline: v.part.discipline, words: v.words ?? "Waiting" }));
   // Only the author can choose to land a subset of approved parts.

@@ -187,7 +187,11 @@ describe("pr-governance config and rules", () => {
       });
     }
 
-    it.each(config.limits.extended.logins)("gives %s higher caps without exemption", (author) => {
+    it.each(config.limits.extended.logins)("respects the queue limits and role of %s", (author) => {
+      if (config.maintainers.includes(author)) {
+        expect(queue(author, 13, 13, false)).toMatchObject({ exempt: true, overLimit: false });
+        return;
+      }
       expect(gov.isMaintainer(author, config)).toBe(false);
       expect(queue(author, 11, 8, false)).toMatchObject({ exempt: false, overLimit: false });
       expect(queue(author, 8, 11, true)).toMatchObject({ exempt: false, overLimit: false });
@@ -611,6 +615,16 @@ describe("pr-governance config and rules", () => {
   });
 
   describe("classifyOpenPrsForDigest and formatting", () => {
+    it.each(config.limits.extended.logins)("puts %s ahead of an older ordinary review", (login) => {
+      const prs = [
+        { number: 1, user: { login: "regular" } },
+        { number: 2, user: { login: login.toUpperCase() } },
+      ];
+      const digest = gov.classifyOpenPrsForDigest({ prs, config });
+      expect(digest.needsReview.map((p) => p.number)).toEqual([2, 1]);
+      expect(digest.readyToMerge).toEqual([]);
+    });
+
     it("prioritizes the current roster before truncation, without moving holds or granting reviews", () => {
       const policy = { ...config, limits: { ...config.limits,
         extended: { ...config.limits.extended, logins: ["new-founder"] },

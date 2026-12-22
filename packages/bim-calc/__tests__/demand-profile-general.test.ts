@@ -287,3 +287,14 @@ it("inherits an inventory hold without dropping flow evidence or bypassing unit 
   expect(validateDemandProfile({ ...inventory, demandUnit: { kind: "flow_liquid", unit: "VA" } })).toContain("the demand unit: VA is not a unit of flow_liquid");
   expect(validateDemandProfile({ ...inventory, inventoryOnly: "true" as never }).join(" ")).toContain("inventoryOnly");
 });
+
+it("reports an excessively deep override even in a very wide rule list", () => {
+  let nested: DemandRule = { kind: "full" };
+  for (let i = 0; i < 5; i++) nested = { kind: "larger_of", rules: [nested, { kind: "full" }] };
+  const rules = Array<DemandRule>(150_000).fill({ kind: "full" });
+  rules[0] = nested;
+  expect(() => overrideDemandProfile(power({ kind: "full" }), {
+    id: "wide", label: "Wide", version: "1",
+    overrides: [{ line: "a", rule: { kind: "larger_of", rules }, reason: "Test criteria" }],
+  })).toThrow(/rules nest more than 4 deep/);
+});

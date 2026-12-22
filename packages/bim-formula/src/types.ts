@@ -196,6 +196,8 @@ export interface FormulaEngine {
   evaluateColumn(formula: CompiledFormula, inputs: ColumnarInputs): ValueColumn;
   evaluateRow(formula: CompiledFormula, row: RowValues): FormulaValue;
   explain(formula: CompiledFormula, row: RowValues): Explanation;
+  /** What to fill in when a formula is empty at a row: the empty fields it needed there, and the tables with no row for a known key. Nothing when it has a value. */
+  whyEmpty(formula: CompiledFormula, row: RowValues): { readonly fields: readonly string[]; readonly tables: readonly string[] };
   /** Names a formula reads, from the text alone (no schema). Library cycle checks build graphs from this. */
   dependenciesOf(source: string): { readonly ok: true; readonly fields: readonly string[]; readonly calculations: readonly string[]; readonly tables: readonly string[]; readonly relationships: readonly string[] } | { readonly ok: false; readonly errors: readonly FormulaError[] };
   /** Cycles in a dependency graph (id -> ids it uses), each listed once in a stable order. */

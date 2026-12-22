@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isInstancedMesh, isMesh } from "./scene-objects";
 import { walkKeyOf, type WalkKey } from "./walk-keys";
 import type { CameraModeClaim } from "./viewer";
 
@@ -140,7 +141,7 @@ export class ColliderSpatialIndex {
     const visit = (obj: THREE.Object3D) => {
       if (!obj.visible) return;
       if (obj.userData && obj.userData.nonPickable === true) return;
-      if (obj instanceof THREE.InstancedMesh) {
+      if (isInstancedMesh(obj)) {
         const geom = obj.geometry;
         if (geom && obj.count > 0) {
           if (!geom.boundingBox) geom.computeBoundingBox();
@@ -156,7 +157,7 @@ export class ColliderSpatialIndex {
             }
           }
         }
-      } else if (obj instanceof THREE.Mesh) {
+      } else if (isMesh(obj)) {
         const geom = obj.geometry;
         if (geom) {
           if (!geom.boundingBox) geom.computeBoundingBox();
@@ -321,7 +322,7 @@ function sweepHorizontalRays(
         const worldNormal = new THREE.Vector3();
         if (hit.face) {
           let world = hit.object.matrixWorld;
-          if (maxStepY !== undefined && hit.instanceId !== undefined && hit.object instanceof THREE.InstancedMesh) {
+          if (maxStepY !== undefined && hit.instanceId !== undefined && isInstancedMesh(hit.object)) {
             hit.object.getMatrixAt(hit.instanceId, SHARED_INSTANCE_WORLD);
             world = SHARED_INSTANCE_WORLD.premultiply(world);
           }

@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { isoDateOf } from "../project-parameters";
 
 /** Identifies the exact source cut and place that supplied a term, event or holiday calendar. */
@@ -119,7 +120,7 @@ function calendarOf(input: BusinessCalendar): BusinessCalendar {
   const from = dayOf(input.from);
   const through = dayOf(input.through);
   if (from > through) throw new Error("The business calendar ends before it starts.");
-  if (!Array.isArray(input.nonworkingWeekdays) || !Array.isArray(input.holidays)) {
+  if (!isReadonlyArray(input.nonworkingWeekdays) || !isReadonlyArray(input.holidays)) {
     throw new Error("Supply the calendar's nonworking weekdays and holidays, even if neither list has entries.");
   }
   const nonworkingWeekdays = [...new Set(input.nonworkingWeekdays)].sort((a, b) => a - b);

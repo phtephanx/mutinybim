@@ -6,6 +6,7 @@
  * A merge is never a change order and never carries a cost: a part lands on
  * Main as ordinary revisions attributed to the person who pressed Merge.
  */
+import { z } from "zod";
 import { boundedWords } from "../words";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelSettings } from "../types";
 
@@ -89,6 +90,19 @@ export interface MergeResolution {
   /** Required when `choose === "custom"`. */
   readonly value?: unknown;
 }
+
+/** Whole-record null is an explicit deletion. An absent choice must never imply one. */
+export function hasMergeResolutionValue(r: Pick<MergeResolution, "choose" | "value">): boolean {
+  return r.choose !== "custom" || r.value !== undefined;
+}
+
+/** Same wire contract for raw script actions and hosted branch messages. */
+export const mergeResolutionInputSchema = z.object({
+  elementId: z.string().min(1).max(200),
+  field: z.string().min(1).max(200).optional(),
+  choose: z.enum(["ours", "theirs", "custom"]),
+  value: z.unknown().optional(),
+}).strict().refine(hasMergeResolutionValue, { path: ["value"], message: "A custom resolution requires an explicit value." });
 
 /**
  * What became of one supplied resolution. `applied`: it settled a conflict,

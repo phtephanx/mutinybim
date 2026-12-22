@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { KernelError, collectHeightChange, commandSchema, executeCommand, planCopyToLevels, type Command, type CopyDetached, type CopyOpenEnd, type CopyRejoined, type CopyToLevels, type CopyToLevelsPlan } from "@permitzip/bim-kernel";
+import { isReadonlyArray, KernelError, collectHeightChange, commandSchema, executeCommand, planCopyToLevels, type Command, type CopyDetached, type CopyOpenEnd, type CopyRejoined, type CopyToLevels, type CopyToLevelsPlan } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
@@ -148,7 +148,7 @@ export function copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyTo
       ? `building.copyToLevels found nothing to copy starting with ${prefixes.map((p) => `"${p}"`).join(", ")}. Read the kinds to copy (reads.kinds: ["part", "run_segment", "run_fitting", "ceiling"]) or give ids.`
       : "building.copyToLevels needs ids or prefixes: the parts, runs, fittings and ceilings to copy.");
   }
-  if (!Array.isArray(spec.levels) || spec.levels.length === 0) throw new ScriptRunError("building.copyToLevels needs levels: the level ids or names to copy to.");
+  if (!isReadonlyArray(spec.levels) || spec.levels.length === 0) throw new ScriptRunError("building.copyToLevels needs levels: the level ids or names to copy to.");
   const firstId = ids[0] as string;
   const source = onWorking(ctx, "building.copyToLevels", (model) => {
     const el = model.elements[firstId];

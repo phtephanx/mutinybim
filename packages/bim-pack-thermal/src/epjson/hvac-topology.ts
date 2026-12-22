@@ -69,6 +69,7 @@ import {
 } from "./cooling-capacity-table";
 import { known } from "./known";
 import type { HvacReportSystem } from "./hvac-report";
+import { unitSimulationMap, type EpJsonObjects } from "./unit-parts";
 import { createReturnPathWriter, type CompiledReturnPlenum, type ReturnPlenumInput, type ReturnZone } from "./return-plenum";
 import { measureIn } from "@permitzip/bim-units";
 import { economizerControlText, economizerControllerFields, economizerHighLimit, sectionEconomizer, sectionFanPosition, unitSections, type EconomizerHighLimit, type UnitSections } from "./unit-sections";
@@ -1899,6 +1900,9 @@ export function compileHvacTopologyToEpJson(
     const economizerControl = hasOa ? economizerOf(rp, sections) : undefined;
     const economizer = !!economizerControl;
     const highLimit = economizerControl?.limit;
+    if (hasOa && sectionEconomizer(sections) === undefined && !data.economizer && sections.outdoorDamper?.params?.control === "modulating") {
+      warnings.push(`${rp.part.mark || rp.part.id}: the outdoor air damper modulates, but the part doesn't say whether it is an economizer, so the simulation has no free cooling. Set economizer to true or false on the damper section "${sections.outdoorDamper.id}".`);
+    }
     /** The part's section order places the fan; a part without sections keeps it before the coil. */
     const drawThrough = sectionFanPosition(sections) === "draw_through";
     const continuousFan = hasOa;
@@ -2437,6 +2441,7 @@ export function compileHvacTopologyToEpJson(
       airLoopName: loopName,
       unitarySystemName: usName,
       zoneNames,
+      controlZoneName: control.zone.zoneName,
       ...(throughPlenums.length > 0 ? { returnPlenums: throughPlenums } : {}),
       coolingCoilName: coolCoilName,
       fanName,
@@ -4337,7 +4342,11 @@ export function compileHvacTopologyToEpJson(
       },
     },
     warnings,
-    reportSystems,
+    // Read from the finished objects, so the map can't differ from what is exported.
+    reportSystems: reportSystems.map((system) => {
+      const def = resolvedParts.get(system.equipmentId)?.def;
+      return def?.sections?.length ? { ...system, sections: unitSimulationMap(objects as EpJsonObjects, system.airLoopName, def, system.dehumidification?.modes) } : system;
+    }),
     watchedElementIds: [...watchedIds].sort(byLex).map(asElementId),
   };
 }

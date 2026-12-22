@@ -1,4 +1,4 @@
-import { wallLength, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { isReadonlyArray, wallLength, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { measure, type Measure } from "@permitzip/bim-units";
 import { checkScriptOutput } from "./check";
 import type { ScriptContext } from "./context";
@@ -127,11 +127,11 @@ export function compareWallAlternatives(ctx: ScriptContext, spec: WallAlternativ
         return { status: "not_checked", reason: "This comparison is limited to complete input models with up to 4096 records." };
       }
     }
-    if (!Array.isArray(spec?.wallIds) || spec.wallIds.length < 1 || spec.wallIds.length > MAX_SELECTED_IDS ||
+    if (!isReadonlyArray(spec?.wallIds) || spec.wallIds.length < 1 || spec.wallIds.length > MAX_SELECTED_IDS ||
       spec.wallIds.some((id) => typeof id !== "string" || !id.trim() || id.length > 200)) {
       return { status: "not_checked", reason: "Supply 1 to 16 exact wall IDs to compare." };
     }
-    if (!Array.isArray(spec.alternatives) || spec.alternatives.length !== 2) return { status: "not_checked", reason: "Supply exactly two proposed edits." };
+    if (!isReadonlyArray(spec.alternatives) || spec.alternatives.length !== 2) return { status: "not_checked", reason: "Supply exactly two proposed edits." };
 
     const ids = [...new Set(spec.wallIds)].sort();
     const before = ids.map((id) => evidence(model, id));

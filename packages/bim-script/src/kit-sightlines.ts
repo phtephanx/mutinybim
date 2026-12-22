@@ -1,4 +1,5 @@
 import {
+  isReadonlyArray,
   SIGHTLINE_EYE_HEIGHT_MM,
   elementsOfKind,
   readonlyElementValues,
@@ -302,7 +303,7 @@ export const sightlines = {
 
   /** The same test from each of a list of viewpoints: a review's line-of-sight study. Reads the model only. */
   study(ctx: ScriptContext, spec: SightlineStudySpec): SightlineStudyResult {
-    if (!Array.isArray(spec?.viewpoints) || spec.viewpoints.length === 0) throw new ScriptRunError("sightlines.study needs viewpoints: a list of { name, at }.");
+    if (!isReadonlyArray(spec?.viewpoints) || spec.viewpoints.length === 0) throw new ScriptRunError("sightlines.study needs viewpoints: a list of { name, at }.");
     if (spec.viewpoints.length > 50) throw new ScriptRunError(`sightlines.study takes up to 50 viewpoints per call; this one has ${spec.viewpoints.length}. Split the study.`);
     const names = new Set<string>();
     for (const vp of spec.viewpoints) {

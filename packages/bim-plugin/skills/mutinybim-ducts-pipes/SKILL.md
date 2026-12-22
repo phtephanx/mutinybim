@@ -158,7 +158,7 @@ no `elevation_ft` (the tap takes the trunk's height and system) → fix any
 **Rooftop unit to ceiling diffusers on the floor below** (a downflow RTU):
 1. `bim_list_levels` (the roof and the floor below; their elevations) and
    `bim_list_part_types` `search: "rooftop"`: place the current RTU
-   (`builtin:rtu-5-ton@2`, with its outdoor-air hood) on the **roof** level at
+   (`builtin:rtu-5-ton@3`, with its outdoor-air hood) on the **roof** level at
    its curb height.
 2. Diffusers on the floor below: on the ceiling (`height_above_level_ft`),
    or where there is no ceiling, `bim_set_mounting_plane` (`mutinybim-parts`) and

@@ -36,6 +36,12 @@ export const CONTROL_POINT_ACCESS = ["Read", "Read/write"] as const;
 export const CONTROL_POINT_FURNISHED = ["Factory", "Field", "Not furnished"] as const;
 export const CONTROL_POINT_LOGIC = ["any", "all"] as const;
 
+/** "av 12", "AV-12" and "AV:12" name one object; so do MV:3 and MSV:3. Null: not a type and a number. */
+export function networkObject(written: string): { readonly type: string; readonly instance: number } | null {
+  const m = /^([A-Z]+)[:,.#-]*(\d+)$/.exec(written.toUpperCase().replace(/\s+/g, ""));
+  return m?.[1] ? { type: m[1] === "MV" ? "MSV" : m[1], instance: Number(m[2]) } : null;
+}
+
 const key = (name: string): string => `mechanical.point_${name}`;
 
 /** The record's own values, each a parameter Properties and a schedule cell edit. */
@@ -62,6 +68,7 @@ export const POINT = {
   group: key("group"),
   onSchematic: key("on_schematic"),
   notes: key("notes"),
+  purpose: key("purpose"),
 } as const;
 
 /** What the record points at, by element id. Kept out of the parameters: nobody types an id into a schedule cell. */
@@ -106,6 +113,7 @@ export const CONTROL_POINT_PARAMETER_SET: PackParameterSet = {
     flag(POINT.onSchematic, "Tag on schematic", "Draw the point's tag on the HVAC system schematic."),
     text(POINT.fieldCheck, "Field check", "What to verify on site (compare with a reference meter).", 200),
     text(POINT.notes, "Notes", undefined, 400),
+    text(POINT.purpose, "Purpose", "What the point is for, in a fixed code the sequence of operation finds it by (supply_fan.proof). It never changes with the name or mark.", 80),
   ],
 };
 
@@ -149,6 +157,8 @@ export interface ControlPoint {
   readonly group: string;
   readonly onSchematic: boolean;
   readonly notes: string;
+  /** What it is for, whatever it is called ("supply_fan.proof"): the sequence of operation finds a unit's points by it. */
+  readonly purpose: string;
   /** Points whose state starts, stops or releases this one. */
   readonly interlockIds: readonly string[];
   readonly interlockLogic: "any" | "all";
@@ -182,7 +192,7 @@ export function readControlPoint(el: object): ControlPoint | null {
     setpoint: str(POINT.setpoint), range: str(POINT.range), alarm: v[POINT.alarm] === true, trend: v[POINT.trend] === true,
     alarmLimits: str(POINT.alarmLimits), failPosition: str(POINT.failPosition), graphic: v[POINT.graphic] === true,
     trendInterval: num(POINT.trendInterval), trendChange: num(POINT.trendChange), fieldCheck: str(POINT.fieldCheck),
-    furnished: str(POINT.furnished), group: str(POINT.group), notes: str(POINT.notes),
+    furnished: str(POINT.furnished), group: str(POINT.group), notes: str(POINT.notes), purpose: str(POINT.purpose),
     onSchematic: typeof onSchematic === "boolean" ? onSchematic : isHardwarePoint(type),
     interlockIds: str(POINT_REF.interlock).split(/\s+/).filter(Boolean),
     interlockLogic: str(POINT_REF.interlockLogic) === "all" ? "all" : "any",
@@ -229,6 +239,7 @@ const CHOICES: Readonly<Record<string, readonly string[]>> = {
 };
 const MAX_LENGTH: ReadonlyMap<string, number> = new Map(CONTROL_POINT_PARAMETER_SET.parameters.flatMap((p) => (p.maxLength ? [[p.key, p.maxLength] as const] : [])));
 const NUMBERS: ReadonlySet<string> = new Set(CONTROL_POINT_PARAMETER_SET.parameters.filter((p) => p.valueType === "quantity").map((p) => p.key));
+const PURPOSE = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/;
 /** Types whose value has states, not an amount. */
 const STATES: ReadonlySet<string> = new Set(["BI", "BO", "BV", "MSV"]);
 const FLAGS: ReadonlySet<string> = new Set(CONTROL_POINT_PARAMETER_SET.parameters.filter((p) => p.valueType === "boolean").map((p) => p.key));
@@ -250,6 +261,8 @@ function valuesProblem(id: string, stored: Values, incoming: Readonly<Record<str
     const max = MAX_LENGTH.get(k);
     if (max !== undefined && String(v).length > max) return `${PARAM_LABEL.get(k) ?? k} is at most ${max} characters`;
   }
+  const purpose = incoming[POINT.purpose];
+  if (typeof purpose === "string" && purpose !== "" && !PURPOSE.test(purpose)) return `Purpose is a code of letters, digits and _, with a dot between its parts, like supply_fan.proof. "${purpose}" is not`;
   if (incoming[POINT.name] !== undefined && String(incoming[POINT.name]).trim() === "") return "A control point needs a name";
   const after = { ...stored, ...incoming };
   const ref = (k: string): string => (typeof after[k] === "string" ? (after[k] as string).trim() : "");
@@ -349,6 +362,7 @@ export const controlPointInputSchema = z
     group: words(40).optional(),
     onSchematic: z.boolean().optional(),
     notes: words(400).optional(),
+    purpose: words(80).optional(),
     interlockIds: z.array(id).max(40).optional(),
     interlockLogic: z.enum(CONTROL_POINT_LOGIC).optional(),
   })
@@ -391,6 +405,7 @@ function storedValues(p: ControlPointInput): Record<string, ParamValue> {
   put(POINT.furnished, p.furnished);
   put(POINT.group, p.group);
   put(POINT.notes, p.notes);
+  put(POINT.purpose, p.purpose);
   if (p.interlockIds && p.interlockIds.length > 0) {
     out[POINT_REF.interlock] = p.interlockIds.join(" ");
     out[POINT_REF.interlockLogic] = p.interlockLogic ?? "any";

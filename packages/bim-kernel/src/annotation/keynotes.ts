@@ -1,16 +1,9 @@
-import { clipSegmentToPolygon, pointInPolygon } from "../drawing/polygon-clip";
-import { planProjector, projectSolidFaces, projectSolid, sectionProjector, type ProjPoint } from "../drawing/projection";
-import { elementSolid, planPointsOf } from "../drawing/solids";
-import { ownFloor, viewFloor, visibleViewLevelElements } from "../drawing/view-visibility";
-import { ceilingSectionCuts, slabSectionCuts } from "../drawing/section-cuts";
-import { perp, scale, sub, unit } from "../geometry";
-import { planRings } from "../placement/plan-rings";
-import { effectiveCrop } from "../crop";
-import { clipSegment } from "../reference";
+import { elementInCrop } from "../drawing/element-in-crop";
+import { visibleViewLevelElements } from "../drawing/view-visibility";
 import { resolveViewElement } from "../documents";
-import { documentIndex, viewContentItems } from "../commands/views";
+import { documentIndex } from "../commands/views";
 import { readonlyElementValues, isLiveElement, recordsOfKinds } from "../store";
-import { asRevision, DEFAULT_SETTINGS, type BimElement, type ElementId, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
+import { asRevision, DEFAULT_SETTINGS, type BimElement, type ElementId, type ModelState, type Sheet, type ViewElement } from "../types";
 import type { TagSpec } from "./annotations";
 import type { RenderedBlock } from "../blocks/types";
 import type { KeynoteBadgeShape, SheetTableGraphics } from "../drawing/table-graphics";
@@ -66,52 +59,6 @@ export function keynoteOf(el: BimElement): string | null {
   return null;
 }
 
-/** Clip the carrier itself. A short visible stretch can be far from a run's midpoint. */
-function carrierInCrop(model: ModelState, view: ViewElement): (el: BimElement) => boolean {
-  const vertical = view.viewType === "section" || view.viewType === "elevation";
-  const cut = vertical ? view.props?.section : undefined;
-  if (vertical && !cut) return () => false;
-  const projector = cut && sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm);
-  const floor = viewFloor(model, view);
-  const plan = planProjector(view.viewType === "ceiling_plan");
-  const look = cut ? scale(perp(unit(sub(cut.end, cut.start))), cut.direction) : null;
-  const { min, max } = effectiveCrop(model, view, viewContentItems(model, view));
-  const polygon = view.props?.cropView !== false ? view.props?.cropPolygon : undefined;
-  const segment = (a: Vec2, b: Vec2) => {
-    const clipped = clipSegment(a, b, min, max);
-    return !!clipped && (!polygon || clipSegmentToPolygon(clipped[0], clipped[1], polygon).length > 0);
-  };
-  const edges = (points: readonly Vec2[]) => points.some((a, i) => segment(a, points[(i + 1) % points.length] ?? a));
-  const corner = polygon?.[0] ?? min;
-  const outline = (points: readonly Vec2[]) => edges(points) || pointInPolygon(corner, points);
-  const xy = (p: ProjPoint) => ({ x: p.u, y: p.v });
-  return (el) => {
-    const z = ownFloor(model, el, floor);
-    if (!projector || !cut) {
-      const rings = planRings(el);
-      if (rings) {
-        return edges(rings.outline) || rings.holes.some(edges)
-          || (pointInPolygon(corner, rings.outline) && !rings.holes.some(hole => pointInPolygon(corner, hole)));
-      }
-      if (outline(planPointsOf(el))) return true;
-      // A crop can intersect a solid without crossing its axis.
-      const body = elementSolid(model, el, z);
-      return !!body && projectSolidFaces(body, plan).some(face => outline(face.poly.map(xy)));
-    }
-    if (el.kind === "slab") return slabSectionCuts(el, cut, z).some(outline);
-    if (el.kind === "ceiling") return ceilingSectionCuts(model, view, el, look).some(({ a, b }) => segment(a, b));
-    const solid = elementSolid(model, el, z);
-    if (!solid) return false;
-    // Projection clips at the actual cut and far plane before the paper window.
-    const projected = projectSolid(solid, projector);
-    return projected.edges.some(e => segment(xy(e.a), xy(e.b)))
-      || projected.centerline.some(e => segment(xy(e.a), xy(e.b)))
-      || projected.cuts.some(poly => outline(poly.map(xy)))
-      || projected.cutFills.some(poly => outline(poly.map(xy)))
-      || projected.faces.some(face => outline(face.poly.map(xy)));
-  };
-}
-
 /** Per model revision (the elements record): the elements that carry a keynote, found once and shared by every sheet's list. */
 const carrierCache = new WeakMap<object, ReadonlySet<string>>();
 
@@ -132,7 +79,7 @@ export function compareKeynoteKeys(a: string, b: string): number {
 /** Carrier visibility is per placed view, even when another view keeps a duplicate key on the sheet. */
 function visibleCarriers(model: ModelState, view: ViewElement, ids: ReadonlySet<string>): BimElement[] {
   const candidates = visibleViewLevelElements(model, view, ids);
-  return candidates.length ? candidates.filter(carrierInCrop(model, view)) : [];
+  return candidates.length ? candidates.filter(elementInCrop(model, view)) : [];
 }
 
 /** Only a dedicated keynote marker follows the list. Independent labels and

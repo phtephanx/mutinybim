@@ -132,6 +132,8 @@ export interface ControlPointSpec {
   readonly graphic?: boolean;
   /** What to verify on site ("Compare with a reference meter"). */
   readonly fieldCheck?: string;
+  /** What the point is for, whatever it is called ("supply_fan.proof"): the sequence of operation finds a unit's points by it. Starter points have it set. */
+  readonly purpose?: string;
   readonly furnished?: "Factory" | "Field" | "Not furnished";
   /** A name to filter a points list by ("core"). */
   readonly group?: string;
@@ -223,6 +225,7 @@ export interface ControlPointRow {
   readonly failPosition: string;
   readonly graphic: boolean;
   readonly fieldCheck: string;
+  readonly purpose: string;
   readonly furnished: string;
   readonly group: string;
   readonly onSchematic: boolean;

@@ -1,4 +1,4 @@
-import type { z } from "zod"
+import { safeParse, type $ZodType } from "zod/v4/core"
 import type { EditorDataAnswer } from "@permitzip/bim-editor-host"
 
 function refusalWords(body: unknown): string | null {
@@ -23,9 +23,9 @@ function isAbort(err: unknown): boolean {
  */
 export async function readAnswer<T>(
   answer: EditorDataAnswer | Promise<EditorDataAnswer>,
-  schema: z.ZodType<T>,
+  schema: $ZodType<T>,
   what: string,
-  { refusal }: { readonly refusal?: z.ZodType<T> } = {},
+  { refusal }: { readonly refusal?: $ZodType<T> } = {},
 ): Promise<T> {
   let res: EditorDataAnswer
   try {
@@ -41,13 +41,13 @@ export async function readAnswer<T>(
     return undefined
   })
   if (!res.ok) {
-    const refused = refusal?.safeParse(body)
+    const refused = refusal && safeParse(refusal, body)
     if (refused?.success) return refused.data
     const words = refusalWords(body)
     console.error(`[read-answer] ${what}: refused`, { status: res.status, words })
     throw new Error(words ?? `Couldn't ${what} (error ${res.status}).`)
   }
-  const read = schema.safeParse(body)
+  const read = safeParse(schema, body)
   if (read.success) return read.data
   console.error(`[read-answer] ${what}: unexpected answer`, read.error.issues.slice(0, 3))
   // The server may already have done the work, so don't just say "try again".

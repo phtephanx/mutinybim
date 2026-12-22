@@ -3,10 +3,10 @@ import { placedGeometry, placedSymbol } from "../part-placed";
 import { elementSymbolId } from "../categories/element";
 import { symbolById } from "../categories/symbol-registry";
 import { planDisplayFor } from "../categories/symbols";
-import type { DetailLevel } from "../part-model/schema";
+import { DETAIL_LEVELS, type DetailLevel } from "../part-model/schema";
 import { isSolidProgramModel } from "../part-model/schema-3";
 import { partSymbolLines } from "../part-model/symbols";
-import type { ModelState, PartInstance, Vec2 } from "../types";
+import type { ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
 
 /**
  * Pure plan symbol / outline resolution for placed parts. Kept free of routing,
@@ -143,7 +143,7 @@ function scaleLocalSymbols(rawSymbols: readonly ResolvedSymbol[], viewScale: num
   }
   const paperK = viewScale * symbolScale;
   if (modelBoost === 1 && (!hasPaper || paperK === 1)) return rawSymbols;
-  const out: ResolvedSymbol[] = new Array(rawSymbols.length);
+  const out = new Array<ResolvedSymbol>(rawSymbols.length);
   for (let i = 0; i < rawSymbols.length; i++) {
     const s = rawSymbols[i]!;
     out[i] = scaleSymbolPrimitive(s, s.units === "paper" ? paperK : modelBoost);
@@ -166,17 +166,8 @@ export function growBox(box: { minX: number; minY: number; maxX: number; maxY: n
   if (p.y > box.maxY) box.maxY = p.y;
 }
 
-export function resolvePartPlan(
-  model: ModelState,
-  part: PartInstance,
-  planSymbol: boolean | null,
-  detail: DetailLevel,
-  viewScale: number,
-  symbolScale = 1,
-): { readonly symbols: readonly ResolvedSymbol[]; readonly planDisplay: "symbol" | "model" | "both"; readonly bodyOutline: PlanOutline[]; readonly bodyBounds: PartLabelBox | null } | null {
-  if (part.planned !== undefined) return null;
-  const type = model.elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
+/** Shared class, detail and instance lines for drawing and symbol checks. */
+function planLines(model: ModelState, part: PartInstance, type: PartTypeElement, detail: DetailLevel) {
   const classSymbolId = elementSymbolId(model.elements, part);
   const classSymbol = classSymbolId === null ? null : symbolById(classSymbolId);
   const solidProgram = type.definition.model !== undefined && isSolidProgramModel(type.definition.model);
@@ -191,8 +182,47 @@ export function resolvePartPlan(
       : null;
   const rawSymbols = placedSymbol(symbolSource ? { ...type, definition: { ...type.definition, symbol: symbolSource } } : type, part);
   const filteredSymbols = rawSymbols.filter((s) => !s.detailLevels || s.detailLevels.includes(detail));
-  const ownSymbols = scaleLocalSymbols(filteredSymbols, viewScale, symbolScale);
   const typeDisplay = solidProgram && !classSymbol && levelSymbol === null && directSymbol.length === 0 ? "model" : type.definition.model?.planDisplay;
+  return { filteredSymbols, typeDisplay };
+}
+
+/** A dimension can collapse when instance parameters resolve. A blank label
+ * or a path consisting of one repeated point contributes no visible symbol. */
+function drawsPlanMark(s: ResolvedSymbol): boolean {
+  switch (s.kind) {
+    case "text": return s.text.trim().length > 0;
+    case "line": return s.from.x !== s.to.x || s.from.y !== s.to.y;
+    case "polyline": {
+      const first = s.points[0];
+      return !!first && s.points.some(p => p.x !== first.x || p.y !== first.y);
+    }
+    case "rect": return s.size.x !== 0 || s.size.y !== 0;
+    case "circle": return s.radius > 0;
+    case "arc": return s.radius > 0 && s.sweepDeg !== 0;
+  }
+}
+
+/** Can a plan draw a symbol at any detail level, without projecting the body?
+ * A view can request symbols even for a type that normally draws its model. */
+export function hasPartPlanSymbol(model: ModelState, part: PartInstance): boolean {
+  const type = model.elements[part.typeId];
+  return part.planned === undefined && type?.kind === "part_type" &&
+    DETAIL_LEVELS.some(detail => planLines(model, part, type, detail).filteredSymbols.some(drawsPlanMark));
+}
+
+export function resolvePartPlan(
+  model: ModelState,
+  part: PartInstance,
+  planSymbol: boolean | null,
+  detail: DetailLevel,
+  viewScale: number,
+  symbolScale = 1,
+): { readonly symbols: readonly ResolvedSymbol[]; readonly planDisplay: "symbol" | "model" | "both"; readonly bodyOutline: PlanOutline[]; readonly bodyBounds: PartLabelBox | null } | null {
+  if (part.planned !== undefined) return null;
+  const type = model.elements[part.typeId];
+  if (type?.kind !== "part_type") return null;
+  const { filteredSymbols, typeDisplay } = planLines(model, part, type, detail);
+  const ownSymbols = scaleLocalSymbols(filteredSymbols, viewScale, symbolScale);
   const planDisplay = planDisplayFor(planSymbol, { typeDisplay, hasSymbol: ownSymbols.length > 0, hasBody: type.definition.model !== undefined });
   const symbols = planDisplay === "model" ? [] : ownSymbols;
   const bodyOutline: PlanOutline[] = [];

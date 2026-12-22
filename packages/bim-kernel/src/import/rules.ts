@@ -149,7 +149,7 @@ const wallReads = new WeakMap<object, Map<string, WallRead>>();
 
 function rememberWall(scope: object, sourceId: string, read: WallRead): void {
   let reads = wallReads.get(scope);
-  if (!reads) wallReads.set(scope, (reads = new Map()));
+  if (!reads) wallReads.set(scope, (reads = new Map<string, WallRead>()));
   reads.set(sourceId, read);
 }
 
@@ -918,7 +918,7 @@ function rectangularTurn(p: ImportProduct, outline: readonly Vec2[]): { readonly
   return { rotationDeg: ((deg % 360) + 360) % 360, size: firstIsX ? { x: first, y: second } : { x: second, y: first } };
 }
 
-/** Native members are solid. A rolled or hollow profile's outer dimensions cannot stand in for its section (#923). */
+/** An outer box alone cannot stand in for a rolled or hollow section (#923). */
 function incompleteMemberSection(p: ImportProduct): boolean {
   const [only] = p.geometry.extrusions;
   return p.geometry.extrusions.length === 1 && !!(only?.outerBound || only?.holes?.length || only?.topCuts?.length);
@@ -937,9 +937,8 @@ const column: ImportRuleDef = {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
-    // Only a verified catalogue column can reproduce a through-opening. An
-    // arbitrary hollow section still stays linked, never a solid rectangle.
-    const hollow = p.catalogueProfile && p.geometry.unread === OUTLINE_WITH_HOLES;
+    // Keep the inner boundary in the same frame as the outer outline.
+    const hollow = (p.catalogueProfile || p.geometry.extrusions[0]?.polygonalVoid) && p.geometry.unread === OUTLINE_WITH_HOLES;
     const prism = hollow ? holedPrism(p.geometry) : verticalPrism(p.geometry);
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
     if (!hollow && incompleteMemberSection(p)) return fail("its section isn't a solid rectangle");
@@ -957,7 +956,7 @@ const column: ImportRuleDef = {
       material: material || "unspecified",
       position,
       size: own ? own.size : turn!.size,
-      ...(own && !p.catalogueProfile ? { sectionOutline: own.outline } : {}),
+      ...(own && !p.catalogueProfile ? { sectionOutline: own.outline, ...(own.holes?.[0] ? { sectionHole: own.holes[0] } : {}) } : {}),
       height: round(prism.top - prism.bottom),
       placement: {
         kind: "point", levelId: level.id, position, offsetMm: pointOffset(prism.bottom, level), rotationDeg: own ? own.rotationDeg : turn!.rotationDeg,
@@ -965,7 +964,8 @@ const column: ImportRuleDef = {
       },
     };
     if (p.catalogueProfile && (!own || !matchesCatalogueOutline(record, own.outline, own.holes))) return fail(CATALOGUE_MISMATCH);
-    if (!p.catalogueProfile && !own && catalogueSectionOf(record)?.holes?.length) return fail(CATALOGUE_MISMATCH);
+    // A polygon proves the shape alone. A named hollow catalogue entry also needs its source marker.
+    if (!p.catalogueProfile && catalogueSectionOf(record)?.holes?.length) return fail(CATALOGUE_MISMATCH);
     return { ok: true, records: [withNamedSectionChecked(record)] };
   },
 };
@@ -1040,13 +1040,17 @@ const beam: ImportRuleDef = {
     // Pushed straight up, a beam is its plan footprint (a flat strip) when that is longer than the push: it lies along it.
     const along = straightSweep(p.geometry);
     const sweep = along && Math.abs(along.end.z - along.start.z) > 1 ? (lyingSweep(p.geometry) ?? along) : along;
-    if (!sweep && p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
-    // A section that is one closed outline (an I, L or angle) comes in with it, around the file's own line (#923).
-    const own = sweep || incompleteMemberSection(p) ? null : beamOutline(p);
+    // A four-corner polygon can also be a real section in its own right.
+    // Keep its frame when the file supplies the member axis and class,
+    // even when the class has no catalogue entry for a rectangular bar.
+    const explicit = sweep?.upright && p.statedClassId && p.lineFace && !p.catalogueProfile &&
+      !p.geometry.extrusions[0]?.rectangle && Math.abs(sweep.end.z - sweep.start.z) <= 0.01;
+    const own = !sweep || explicit ? beamOutline(p) : null;
+    if (!own && !sweep && p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
     if (own && "reason" in own) return fail(own.reason);
     if (p.catalogueProfile && !own) return fail(CATALOGUE_MISMATCH);
     if (own) {
-      const face = p.catalogueProfile ? p.lineFace ?? "top" : "top";
+      const face = p.catalogueProfile || explicit ? p.lineFace ?? "top" : "top";
       const offset = steady(own.topZ - level.elevationMm - (face === "bottom" ? own.depthMm : face === "center" ? own.depthMm / 2 : 0));
       const record: Beam = {
         ...memberBase(ctx, p, level),
@@ -1056,7 +1060,7 @@ const beam: ImportRuleDef = {
         end: own.end,
         widthMm: own.widthMm,
         depthMm: own.depthMm,
-        ...(p.catalogueProfile ? {} : { sectionOutline: own.outline }),
+        ...(p.catalogueProfile ? {} : { sectionOutline: own.outline, ...(own.hole ? { sectionHole: own.hole } : {}) }),
         placement: { kind: "line", levelId: level.id, start: own.start, end: own.end, startOffsetMm: offset, endOffsetMm: offset, lateral: "center", vertical: face },
       };
       if (p.catalogueProfile && !matchesCatalogueOutline(record, own.outline)) return fail(CATALOGUE_MISMATCH);
@@ -2641,7 +2645,7 @@ const typeParameterReads = new WeakMap<readonly ImportProduct[], Map<string, Typ
 function typeParameters(ctx: ImportRuleContext, p: ImportProduct, category: PartCategory, typeName: string): TypeParameters {
   const siblings = ctx.sameType(p);
   let reads = typeParameterReads.get(siblings);
-  if (!reads) typeParameterReads.set(siblings, (reads = new Map()));
+  if (!reads) typeParameterReads.set(siblings, (reads = new Map<string, TypeParameters>()));
   const readKey = `${category}\n${typeName}`;
   const had = reads.get(readKey);
   if (had) return had;

@@ -10,7 +10,7 @@ Installed together by `@permitzip/bim-first-party`.
 
 ### Electrical
 
-Id `electrical`, version 1.0.0, written for kernel contract ^1.16.0.
+Id `electrical`, version 1.0.0, written for kernel contract ^1.17.0.
 
 Panels, circuits, feeders and their loads; dedicated equipment space; electrical calcs and checks.
 
@@ -20,7 +20,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Agent tools | 17 |
 | Block dependencies | 1 |
 | Block hops | 1 |
-| Built-in part types | 117 |
+| Built-in part types | 121 |
 | Calculations | 11 |
 | Catalog record types | 5 |
 | Commands | 2 |
@@ -37,13 +37,13 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Fitting families | 5 |
 | Form schedules | 10 |
 | Link-type catalogs | 1 |
-| Lint rules | 18 |
+| Lint rules | 19 |
 | Load sections | 1 |
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Pack reads | 21 |
-| Parameter sets | 5 |
+| Parameter sets | 6 |
 | Position policies | 1 |
 | Preview calculations | 1 |
 | Proposers | 1 |
@@ -56,7 +56,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 
 ### Plumbing and gas
 
-Id `plumbing_gas`, version 1.0.0, written for kernel contract ^1.16.0.
+Id `plumbing_gas`, version 1.0.0, written for kernel contract ^1.17.0.
 
 Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas sizing.
 
@@ -108,7 +108,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 
 ### Mechanical
 
-Id `mechanical`, version 1.0.0, written for kernel contract ^1.16.0.
+Id `mechanical`, version 1.0.0, written for kernel contract ^1.17.0.
 
 Air and hydronic networks served by equipment; ventilation and pressurization.
 
@@ -116,37 +116,40 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | --- | --- |
 | Add-on library rows | 6 |
 | Block tables | 7 |
-| Built-in part types | 41 |
-| Calculations | 18 |
+| Built-in part types | 44 |
+| Calculations | 19 |
+| Catalog record types | 1 |
 | Clearance purposes | 1 |
-| Commands | 7 |
+| Code provision sets | 1 |
+| Commands | 10 |
 | Connector end types | 7 |
 | Connector faces | 1 |
 | Design limit defaults | 1 |
 | Detail assemblies | 6 |
-| Diagram graphs | 3 |
-| Diagram layouts | 3 |
-| Disciplines | 1 |
-| Element classes | 1 |
-| Element kinds | 6 |
-| Field providers | 3 |
+| Diagram graphs | 8 |
+| Diagram layouts | 8 |
+| Disciplines | 2 |
+| Element classes | 3 |
+| Element kinds | 9 |
+| Field providers | 4 |
 | Fitting families | 20 |
+| Form schedules | 7 |
 | Linked model categories in plans | 5 |
 | Linked model elements as reference geometry | 4 |
-| Lint rules | 14 |
+| Lint rules | 21 |
 | Load sections | 1 |
 | Materials | 7 |
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
-| Pack reads | 7 |
-| Parameter sets | 4 |
+| Pack reads | 13 |
+| Parameter sets | 5 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
-| Schematic role glyphs | 32 |
+| Schematic role glyphs | 33 |
 | Service inline codes | 8 |
-| Services | 15 |
+| Services | 16 |
 | Space-use rate values | 26 |
 | Space-use rates | 2 |
 | Symbols | 12 |
@@ -156,7 +159,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 
 ### Fire protection
 
-Id `fire_protection`, version 1.0.0, written for kernel contract ^1.16.0.
+Id `fire_protection`, version 1.0.0, written for kernel contract ^1.17.0.
 
 Fire protection and its two disciplines, fire alarm and fire suppression, each with its own engineer of record.
 
@@ -169,7 +172,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 
 ### Architecture
 
-Id `architecture`, version 1.0.0, written for kernel contract ^1.16.0.
+Id `architecture`, version 1.0.0, written for kernel contract ^1.17.0.
 
 Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and stairs with their types; clean corners, openings cut in their hosts, rooms bounded by walls, and the building in IFC.
 
@@ -196,7 +199,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 
 ### Structural
 
-Id `struct`, version 0.1.0, written for kernel contract ^1.16.0.
+Id `struct`, version 0.1.0, written for kernel contract ^1.17.0.
 
 Steel and precast concrete beams, columns and pad footings, wide-flange and precast section catalogues, live load by use, tributary areas and the gravity load path to the footings. One service-level load case.
 
@@ -237,7 +240,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 
 ### Civil
 
-Id `civil`, version 0.1.0, written for kernel contract ^1.16.0.
+Id `civil`, version 0.1.0, written for kernel contract ^1.17.0.
 
 Storm catchments, inlets, manholes, outfalls and alignments; rational-method runoff on a gravity network; existing and proposed TIN surfaces from LandXML with prismoidal cut and fill.
 

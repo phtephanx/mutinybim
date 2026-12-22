@@ -1,10 +1,12 @@
-import { paramValue, resolveConnectors, type ConnectorRole, type PartConnector } from "../parts";
+import { paramValue, resolveConnectors, resolveDim, type ConnectorRole, type PartConnector } from "../parts";
 import { sectionFlowConnectedConnectors } from "../part-model/sections";
 import type { BimElement, ElementId, PartInstance } from "../types";
 import { partConnectionTypeLoad } from "../load-points/model";
 import { runEndOf } from "../requirements/anchor";
-import { couplingRoleFor, endHasLoadPoint, isCouplerPart, loadPointLoads, loadPointNeighbours } from "../load-points/walk-loads";
-import { loadPointLoad } from "../load-points/model";
+import { componentBeyond, couplingRoleFor, endHasLoadPoint, isCouplerPart, loadPointLoads, loadPointNeighbours } from "../load-points/walk-loads";
+import { adapterForService } from "../connections/model";
+import { balancedSegmentPeaks } from "./balanced-flow";
+import { declaredLoadPointDemand, loadPointLoad, loadPointSystemKind, primaryQuantity } from "../load-points/model";
 import { captureTree, flowForestOf, forestWith, setFlowForest, withOwn, type FlowTree } from "./flow-trees";
 import { linksOf, samePoint } from "./geometry";
 import { hostedPortsAt } from "./hosted-double";
@@ -64,7 +66,8 @@ function isDrainKind(systemKind: string): boolean {
   return row !== null && row.regime === "gravity" && row.medium === "liquid";
 }
 
-function isSupplyDeliveryKind(systemKind: string): boolean {
+/** Services for which routing treats an outward equipment port as a supply. */
+export function isSupplyDeliveryKind(systemKind: string): boolean {
   if (SUPPLY_DELIVERY_SYSTEMS.has(systemKind)) return true;
   const row = serviceById(systemKind);
   return row !== null && row.regime === "pressure" && row.medium !== "air" && row.medium !== "liquid";
@@ -93,7 +96,12 @@ export function connectorRoleOf(elements: Readonly<Elements>, part: PartInstance
   if (couplingRole !== null) return couplingRole;
   // 3. Inline pass-through accessories and explicitly paired inline parts.
   if (inlineThrough(elements, part, connectorId).length > 0) return "passthrough";
-  // 4. Category-based inference for legacy and unannotated part definitions.
+  // 4. Directed peer services can root at an endpoint without requiring a particular equipment category.
+  if (c.flowDirection === "in" || c.flowDirection === "out") {
+    const source = serviceById(c.systemKind)?.sourceDirection;
+    if (source) return c.flowDirection === source ? "source" : "load";
+  }
+  // 5. Category-based inference for legacy and unannotated part definitions.
   const cat = def.category;
   if (cat === EQUIP_CAT_M) {
     const kind = c.systemKind;
@@ -345,7 +353,8 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node, opts?: R
  * branch fittings follow their hosts, then each touched system's segments
  * carry the sum of the loads beyond them, counted away from the system's
  * source (a unit or panel). Without a source, use the outfall for gravity
- * systems. Otherwise prefer a run end over the first element in the run.
+ * systems or the feed of an inline source for pressure systems. Otherwise
+ * prefer a run end over the first element in the run.
  * Returns the ids it changed, sorted so every path reports the same order.
  */
 export function deriveRuns(elements: Elements, seeds: Iterable<ElementId>): ElementId[] {
@@ -421,7 +430,7 @@ function localLoadEdits(forest: NonNullable<ReturnType<typeof flowForestOf>>, ba
     const tree = forest.treeOf.get(id);
     if (!tree || tree.coupled || !tree.index.has(b.elementId)) return null;
     let changes = out.get(tree);
-    if (!changes) out.set(tree, (changes = new Map()));
+    if (!changes) out.set(tree, (changes = new Map<string, number>()));
     changes.set(id, loadPointLoad(elements, now));
   }
   return out;
@@ -485,12 +494,94 @@ function isRunEnd(elements: Readonly<Elements>, node: Node): boolean {
   return false;
 }
 
+/** A complete, reciprocal tree. A spanning walk alone hides links around a loop. */
+export function isRunTree(elements: Readonly<Elements>, nodes: readonly Node[]): boolean {
+  const root = nodes[0];
+  if (!root) return false;
+  const remaining = new Set(nodes);
+  remaining.delete(root);
+  const todo: { node: Node; parent?: Node }[] = [{ node: root }];
+  for (const { node, parent } of todo) {
+    let back = false;
+    for (const next of runNeighbours(elements, node)) {
+      if (next === parent && !back) {
+        back = true;
+        continue;
+      }
+      if (!remaining.delete(next)) return false;
+      todo.push({ node: next, parent: node });
+    }
+    if (parent !== undefined && !back) return false;
+  }
+  return todo.length === nodes.length;
+}
+
 /** A source connector on a part (a unit, board or coupler outlet): where a system is fed from. */
 export function isSourceNode(elements: Readonly<Elements>, node: Node): boolean {
   const hash = node.indexOf("#");
   if (hash < 0) return false;
   const part = elements[node.slice(0, hash)];
   return part?.kind === "part" && isSourceConnector(elements, part, node.slice(hash + 1));
+}
+
+/** An inline source stays connected across both ports. Start upstream of it
+ * so the service feeding its inlet carries the same loads as its outlet. */
+function inlineSupplyRoot(elements: Readonly<Elements>, nodes: readonly Node[], kind: string): Node | undefined {
+  const service = serviceById(kind);
+  if (service?.regime !== "pressure" || !service.sourceRoles?.length) return;
+  const adapter = adapterForService(kind);
+  if (!adapter) return;
+  const inlets = new Map<Node, PartInstance>();
+  for (const node of nodes) {
+    const hash = node.indexOf("#");
+    if (hash < 0) continue;
+    const part = elements[node.slice(0, hash)];
+    if (part?.kind !== "part") continue;
+    const type = elements[part.typeId];
+    if (type?.kind !== "part_type") continue;
+    const port = type.definition.connectors.find((c) => c.id === node.slice(hash + 1));
+    if (port?.systemKind !== kind || port.flowDirection !== "in") continue;
+    const through = inlineThrough(elements, part, port.id);
+    if (!through.length) continue;
+    const source = adapter.source(elements, part);
+    // A logical link can fall back to an available port even when the part
+    // supplies a different service. Only a declared role establishes a feed.
+    if (!source?.sourceRole || !service.sourceRoles.includes(source.sourceRole)) continue;
+    if (source.port !== port.id && !through.includes(source.port)) continue;
+    if (connectorRoleOf(elements, part, port.id) !== "passthrough") continue;
+    // Several directed outlets are unambiguous if each has this one inlet.
+    for (const id of through) {
+      const out = type.definition.connectors.find((c) => c.id === id);
+      const back = inlineThrough(elements, part, id);
+      if (out?.flowDirection !== "out" || out.domain !== port.domain || back.length !== 1 || back[0] !== port.id) return;
+      if (connectorRoleOf(elements, part, id) !== "passthrough") return;
+    }
+    inlets.set(node, part);
+  }
+  const first = inlets.entries().next().value;
+  if (!first || !isRunTree(elements, nodes)) return;
+  const [node, part] = first;
+  const upstream = componentBeyond(elements, part.id, node, (n) => runNeighbours(elements, n));
+  const ends = upstream.filter((n) => {
+    const feed = inlets.get(n);
+    return feed ? !feed.links?.[n.slice(feed.id.length + 1)] : isRunEnd(elements, n);
+  });
+  const root = ends[0];
+  if (!root || ends.length !== 1) return;
+  if (inlets.size > 1) {
+    // A regulator and a meter may be in series. Both must face away from
+    // the same feed. Opposed supplies keep the existing unrooted fallback.
+    const seen = new Set([root]);
+    for (const n of seen) {
+      for (const next of runNeighbours(elements, n)) {
+        if (seen.has(next)) continue;
+        const feed = inlets.get(next);
+        if (feed && n.startsWith(`${feed.id}#`)) return;
+        seen.add(next);
+      }
+    }
+  }
+  return root;
 }
 
 /** Prefer the lowest open end in project coordinates, then the lowest segment end. Sorted nodes break ties within 0.5 mm. */
@@ -536,6 +627,70 @@ export function runLoadTree(elements: Readonly<Elements>, root: Node) {
   return { order, parent, points, incomplete };
 }
 
+/** An additive supply tree can use design flows stated on all source ports.
+ * No equal shares, generic equipment ratings or pressure assumptions. When
+ * evidence is incomplete, demand is the known subtotal and peaks stay null. */
+export function parallelSupplyBalance(elements: Readonly<Elements>, tree: ReturnType<typeof runLoadTree>) {
+  const { order, points } = tree;
+  const kind = systemKindNear(elements, order);
+  const service = kind ? serviceById(kind) : null;
+  const fixed = kind && isSupplyDeliveryKind(kind) && service?.regime === "pressure" &&
+    service.connector === "pipe" && service.flowUnit === "GPM" && service.quantities.length === 1 && service.quantities[0] === "load.gpm_fixed";
+  const net = new Map<Node, number>();
+  let demand = 0, supply = 0, sources = 0;
+  let complete = !tree.incomplete && !points.alsoRead.length;
+  let declared = true;
+  for (const n of order) {
+    const el = elements[n];
+    if (el?.kind === "run_segment" || el?.kind === "run_fitting") {
+      if (isRunEnd(elements, n) && !(el.kind === "run_fitting" && el.fittingType === "cap")) complete = false;
+      continue;
+    }
+    if (el?.kind === "load_point") {
+      if (primaryQuantity(loadPointSystemKind(elements, el)) !== primaryQuantity(kind)) { complete = false; continue; }
+      const flow = declaredLoadPointDemand(elements, el);
+      if (flow === null || flow < 0 || !Number.isFinite(flow)) complete = false;
+      else { demand += flow; net.set(n, flow); }
+      continue;
+    }
+    const hash = n.indexOf("#");
+    const part = elements[n.slice(0, hash)];
+    const type = part?.kind === "part" ? elements[part.typeId] : null;
+    if (hash < 0 || part?.kind !== "part" || type?.kind !== "part_type" || isCouplerPart(elements, part)) {
+      complete = false;
+      continue;
+    }
+    const id = n.slice(hash + 1);
+    const port = type.definition.connectors.find(c => c.id === id);
+    if (port?.domain !== "pipe" || port.systemKind !== kind) { complete = false; continue; }
+    const role = connectorRoleOf(elements, part, id);
+    if (role === "passthrough" || (role === "load" && points.attachedParts.has(part.id))) continue;
+    if (role === "source") sources++;
+    if (points.own.has(n) || runNeighbours(elements, n).length !== 1) complete = false;
+    // resolveDim falls back to zero on an absent parameter. Only an explicit
+    // numeric design flow can establish that an outlet is idle.
+    const spec = port.flow;
+    const value = spec === undefined || (typeof spec === "object" && "param" in spec && typeof paramValue(type.definition, part.values, spec.param) !== "number")
+      ? null : resolveDim(type.definition, part.values, spec);
+    const valid = value !== null && Number.isFinite(value) && value >= 0;
+    if (role === "source") {
+      if (!valid || port.flowDirection === "in" || !part.links?.[id]) declared = false;
+      else { supply += value; net.set(n, -value); }
+    } else {
+      // For supply balance, never compare a fallback such as a unit count
+      // with an explicitly scheduled volume rate.
+      const load = spec === undefined ? declaredConnectorDemand(elements, part, id) : value;
+      if (load === null || !Number.isFinite(load) || load < 0) complete = false;
+      else { demand += load; net.set(n, load); }
+      if (!valid) declared = false;
+    }
+  }
+  const balanced = Number.isFinite(demand + supply) && Math.abs(demand - supply) <= Number.EPSILON * order.length * Math.max(demand, supply);
+  const peaks = fixed && sources >= 2 && declared && complete && balanced && isRunTree(elements, order)
+    ? balancedSegmentPeaks(elements, order, tree.parent, net) : null;
+  return { demand, complete, peaks };
+}
+
 /** One connected system: walk it, pick the root, sum loads below each node, write segment flows. */
 function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capture: FlowTree[] | null): ElementId[] {
   const nodes: Node[] = [];
@@ -557,10 +712,13 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
   // open stub must not take the outlet's load just because its id sorts first.
   const kind = sourceNode ? null : systemKindNear(elements, nodes);
   const outfall = kind && isGravity(kind) ? gravityOutfallNode(elements, nodes) : undefined;
-  const root = sourceNode ?? outfall ?? nodes.find((n) => isRunEnd(elements, n)) ?? nodes.find((n) => !n.includes("#")) ?? nodes[0];
+  const supply = kind && !outfall ? inlineSupplyRoot(elements, nodes, kind) : undefined;
+  const root = sourceNode ?? outfall ?? supply ?? nodes.find((n) => isRunEnd(elements, n)) ?? nodes.find((n) => !n.includes("#")) ?? nodes[0];
   if (root === undefined) return [];
 
-  const { order, parent, points } = runLoadTree(elements, root);
+  const walk = runLoadTree(elements, root);
+  const { order, parent, points } = walk;
+  let shared = false;
   const sum = new Map<Node, number>();
   const ownOf = capture ? new Map<Node, number>() : null;
   let coupled = points.alsoRead.length > 0;
@@ -571,7 +729,11 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
     let own = points.own.get(n) ?? 0;
     if (hash >= 0) {
       const part = elements[n.slice(0, hash)];
-      if (n !== root && part?.kind === "part" && !points.attachedParts.has(part.id) && !points.own.has(n)) own += loadOf(elements, part, n.slice(hash + 1));
+      if (n !== root && part?.kind === "part" && !points.attachedParts.has(part.id) && !points.own.has(n)) {
+        const load = connectorLoadOf(elements, part, n.slice(hash + 1));
+        own += load.value;
+        if (load.role === "source") shared = true;
+      }
       if (capture && part?.kind === "part" && isCouplerPart(elements, part)) coupled = true;
     }
     if (ownOf) ownOf.set(n, own);
@@ -580,12 +742,19 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
     const up = parent.get(n);
     if (up !== null && up !== undefined) sum.set(up, (sum.get(up) ?? 0) + total);
   }
-  if (capture && ownOf) capture.push(captureTree(order, parent, ownOf, sum, coupled));
+  // One changed load can invalidate the balance on all source legs, even those
+  // outside its path to the root. Keep single-source edits on the local path.
+  const peaks = shared ? parallelSupplyBalance(elements, walk).peaks : null;
+  if (capture && ownOf) {
+    const tree = captureTree(order, parent, ownOf, sum, coupled || shared);
+    capture.push(peaks ? { ...tree, peaks } : tree);
+  }
   const changed: ElementId[] = [];
   for (const n of order) {
     const el = elements[n];
     if (el?.kind !== "run_segment") continue;
-    const flow = Math.round((sum.get(n) ?? 0) * 1000) / 1000;
+    const carried = peaks ? Math.abs(peaks.get(n) ?? 0) : sum.get(n) ?? 0;
+    const flow = Math.round(carried * 1000) / 1000;
     if (el.flow !== flow) {
       elements[n] = { ...el, flow };
       changed.push(el.id);

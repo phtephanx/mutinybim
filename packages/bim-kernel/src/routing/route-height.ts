@@ -12,11 +12,17 @@ import { runLabel } from "./validate";
 /** What `withRouteHeight` reads off a route: its height (maybe absent), its ends and its plan points. */
 export interface RouteHeightInput {
   readonly elevationMm?: number | undefined;
+  readonly turnAtStart?: boolean | undefined;
   readonly from?: RouteEndpoint | undefined;
   readonly to?: RouteEndpoint | undefined;
   readonly points: readonly Vec2[];
   /** The route's level; heights are from its floor. */
   readonly levelId?: string | undefined;
+}
+
+/** Only an open straight segment can put its first elbow directly on the start anchor. */
+export function allowsTurnAtStart(model: ModelState, cmd: RouteHeightInput): boolean {
+  return cmd.turnAtStart === true && cmd.from?.kind === "run_end" && model.elements[asElementId(cmd.from.elementId)]?.kind === "run_segment";
 }
 
 /**
@@ -58,8 +64,8 @@ export function inheritedRouteHeight(model: ModelState, cmd: RouteHeightInput): 
   const info = portInfoIn(model.elements, ref, cmd.levelId ?? null);
   if (!info) refuse("element_not_found", `There is no connector ${ref.port} on ${ref.elementId} to route from`, [ref.elementId]);
   if (isVertical(info.direction)) {
-    // Straight into a connector or open end directly over (under) it that faces back: the run is plumb, so it needs no height.
-    if (facesStraightAcross(model, cmd, info)) return Math.round(info.position.z * 1000) / 1000;
+    // An elbow at this open end inherits its height, as does a plumb join to the facing end.
+    if (allowsTurnAtStart(model, cmd) || facesStraightAcross(model, cmd, info)) return Math.round(info.position.z * 1000) / 1000;
     refuse("invalid_value", `That connector faces ${info.direction.z < 0 ? "down" : "up"} (it is at ${lengthText(info.position.z, unitSystemOf(model))}), so the run's height has to be chosen ${info.direction.z < 0 ? "below" : "above"} it; give the run a height`, [ref.elementId]);
   }
   return Math.round(info.position.z * 1000) / 1000;

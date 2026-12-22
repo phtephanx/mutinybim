@@ -107,10 +107,10 @@ function partBasis(p: PartPressure): string {
 
 export const ductSystemPressureCalc = defineCalc({
   id: "mech.duct_system_pressure",
-  version: "1.1.0",
+  version: "1.2.0",
   domain: "mechanical",
   title: "Duct system static pressure (fan ESP)",
-  summary: "The duct pressure report for one system on the plugin interface: friction for every stretch, each fitting's C x VP with its coefficient source, the pressure drop entered for each inline part (damper, attenuator, filter, coil) and terminal (diffuser, grille, register, louver) on a path, the critical path, and the external static pressure the fan needs. Parts with no pressure drop entered add nothing and are named in a warning. Identical numbers to bim_pressure_report.",
+  summary: "The duct pressure report for one system on the plugin interface: friction for every stretch, each fitting's C x VP with its coefficient source, the pressure drop entered for each inline part (damper, attenuator, filter, coil) and terminal (diffuser, grille, register, louver) on a path, the critical path, and the external static pressure a connected fan needs. Without a fan, estimate path loss from the sole open end and warn if the starting point is ambiguous. Parts with no pressure drop entered add nothing and are named in a warning. Identical numbers to bim_pressure_report.",
   codeFamily: null,
   needsModel: true,
   input: systemInput,
@@ -122,9 +122,9 @@ export const ductSystemPressureCalc = defineCalc({
     const cite = pressureCitations(report);
     const values: CalcValue[] = report.calculable
       ? [
-          { key: "required_esp_in_wc", label: "External static pressure the fan needs", value: report.requiredEspInWc, unit: "in_wc", cite },
+          ...(report.requiredEspInWc !== null ? [{ key: "required_esp_in_wc", label: "External static pressure the fan needs", value: report.requiredEspInWc, unit: "in_wc" as const, cite }] : []),
           { key: "total_pa", label: "Critical path loss", value: report.totalPa, unit: "Pa", cite },
-          { key: "fan", label: "Counted from", value: report.rootLabel, unit: null, cite },
+          { key: report.hasFan ? "fan" : "pressure_datum", label: "Counted from", value: report.rootLabel, unit: null, cite },
           { key: "critical_end", label: "Critical path ends at", value: report.ends.find((e) => e.pathPa === report.totalPa)?.label ?? null, unit: null, cite },
           { key: "part_loss_in_wc", label: "Of which parts and terminals on the critical path", value: round(partLossPa(report) / PA_PER_IN_WC, 4), unit: "in_wc", cite: [PART_DROP] },
           { key: "parts_without_pressure_drop", label: "Parts with no pressure drop entered (left out of the total)", value: report.partsWithoutDrop.length, unit: null, cite: [PART_DROP] },

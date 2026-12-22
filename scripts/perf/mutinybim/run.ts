@@ -16,7 +16,7 @@
  *
  * Budgets: docs/perf/mutinybim-budgets.json.
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { FULL_BIM_TIERS } from "@permitzip/bim-first-party/seed";
@@ -24,15 +24,21 @@ import {
   BASELINE_DIR,
   RESULT_PREFIX,
   REPO_ROOT,
+  SIZE_SUITES,
   absoluteVerdict,
   combineRuns,
   gitInfo,
   hardware,
+  invariantVerdict,
   loadBudgets,
   metricsWithoutTolerance,
   regressionVerdict,
   round,
+  roundFailure,
+  runShape,
+  suiteOf,
   summarize,
+  timingUnit,
   toleranceFor,
   type Budgets,
   type Counts,
@@ -50,8 +56,6 @@ const ALL_SUITES = ["synthetic", "reference", "browser", "remote", "parameters",
 /** What CI measures: the synthetic tier, the part editor, the calc plugins, electrical load totals and circuiting, plumbing load point totals, sheets (view regen, tag styles, linked plan cuts from a synthetic IFC), schedules (row engine, formula column, unit formatting, class recognition), the schedule grid scroll, and the batch hot paths (linked reference index and snap, door and window bodies, discipline lookup); no recorded fixtures, no browser, no network. */
 const CI_SUITES = ["synthetic", "parts", "calc", "electrical", "plumbing", "sheets", "lint", "schedules", "grid", "batch"] as const;
 type SuiteName = (typeof ALL_SUITES)[number];
-/** Rows the schedules suite emits (schedule.evaluate stays with sheets). */
-const SCHEDULE_SUITE_METRIC = /^(schedule\.(grid|patch|formula|paste|authority|join)\.|schedules\.equipment\.|units\.|registry\.|fields\.|serves\.)/;
 
 // ------------------------------------------------------------------ self-test
 
@@ -84,6 +88,32 @@ function selfTest(): void {
     ["median-of-N ignores one outlier run", combineRuns([{ p50: 10, p95: 12, n: 21 }, { p50: 11, p95: 13, n: 21 }, { p50: 90, p95: 99, n: 21 }])?.p50 === 11],
     ["cold runs: p95 is nearest-rank of runs", combineRuns([10, 11, 12, 13, 50].map((v) => ({ p50: v, p95: v, n: 1 })))?.p95 === 50],
   ];
+  const shape = (relative: boolean, quick: boolean, requested: string | null = null): string => {
+    try {
+      const s = runShape(budgets, { ci: true, relative, quick }, requested);
+      return `${s.atOnce} at once, sheets ${s.roundsOf("sheets")}, synthetic ${s.roundsOf("synthetic")}`;
+    } catch {
+      return "refused";
+    }
+  };
+  cases.push(
+    ["the full run takes every round, one at a time", [true, false].every((relative) => shape(relative, false) === "1 at once, sheets 3, synthetic 3")],
+    ["a quick run keeps every round of the suites that measure sizes", shape(true, true) === "2 at once, sheets 1, synthetic 3"],
+    ["absolute budgets refuse a quick run", shape(false, true) === "refused"],
+    ["no rounds, or not a number, is refused", ["0", "-1", "1.5", "", "x"].every((n) => shape(true, false, n) === "refused")],
+    ["the gate refuses fewer rounds than it judges by", shape(true, true, "1") === "refused" && shape(false, false, "2") === "refused"],
+    ["several samples from one child are one round", (() => {
+      const sample = { metric: "m", values: [1] };
+      const row = aggregate([{ samples: [sample, sample, sample] }, { samples: [sample] }]).get("m");
+      return row?.rounds === 2 && row.perRun.length === 4;
+    })()],
+    ["a sample that isn't a number is no round", (() => {
+      const lost: unknown = JSON.parse(JSON.stringify([Number.NaN, 1, 1]));
+      const bad = { metric: "m", values: lost as number[] };
+      const good = { metric: "m", values: [1] };
+      return aggregate([{ samples: [bad, good] }, { samples: [good, bad] }, { samples: [good] }]).get("m")?.rounds === 1;
+    })()],
+  );
   const failed = cases.filter(([, ok]) => !ok);
   for (const [name, ok] of cases) console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
   if (failed.length > 0) process.exit(1);
@@ -125,26 +155,70 @@ const HOST_CHILDREN = [
 ] as const;
 const childPresent = (script: string): boolean => existsSync(path.join(REPO_ROOT, "scripts/perf/mutinybim", script));
 
+/** Wall time of each child process, as each finished: where the gate's own time goes (building models and checking, not only what it samples). */
+const childSeconds: Array<{ readonly script: string; readonly seconds: number }> = [];
+
+const running = new Set<ChildProcess>();
+
 function runChild(script: string, childArgs: string[], heapMB: number, nodeArgs: readonly string[] = []): Promise<SuiteOutput> {
+  const started = performance.now();
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--expose-gc", `--max-old-space-size=${heapMB}`, ...nodeArgs, "--import", "tsx", path.join(REPO_ROOT, "scripts/perf/mutinybim", script), ...childArgs], {
       cwd: REPO_ROOT,
       stdio: ["ignore", "pipe", "inherit"],
     });
+    running.add(child);
     let out = "";
     child.stdout.on("data", (chunk: Buffer) => {
       out += chunk.toString();
     });
     child.on("error", reject);
     child.on("close", (code) => {
+      running.delete(child);
       const line = out.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
       if (code !== 0 || !line) {
         reject(new Error(`[perf] ${script} exited ${code}${line ? "" : " without a result line"}:\n${out.slice(-2000)}`));
         return;
       }
-      resolve(JSON.parse(line.slice(RESULT_PREFIX.length)) as SuiteOutput);
+      const seconds = round((performance.now() - started) / 1000, 1);
+      childSeconds.push({ script, seconds });
+      console.log(`[perf]   ${script} ${seconds} s`);
+      resolve({ ...(JSON.parse(line.slice(RESULT_PREFIX.length)) as SuiteOutput), script });
     });
   });
+}
+
+interface Child {
+  readonly script: string;
+  readonly args: string[];
+  readonly heapMB: number;
+  readonly nodeArgs?: readonly string[];
+  /** Which round of how many, for the log. */
+  readonly round: string;
+}
+
+/** Runs every child, up to `atOnce` at a time, and answers in the order given. The first failure fails the run. */
+async function runPlan(plan: readonly Child[], atOnce: number): Promise<SuiteOutput[]> {
+  const outputs = new Array<SuiteOutput>(plan.length);
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < plan.length) {
+      const i = next++;
+      const child = plan[i];
+      if (!child) return;
+      console.log(`[perf] ${child.script} round ${child.round}`);
+      outputs[i] = await runChild(child.script, child.args, child.heapMB, child.nodeArgs);
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: atOnce }, lane));
+  } catch (err) {
+    // The run has failed: start nothing more, and stop what is still measuring beside it.
+    next = plan.length;
+    for (const child of running) child.kill();
+    throw err;
+  }
+  return outputs;
 }
 
 // ------------------------------------------------------------------ aggregation
@@ -154,23 +228,30 @@ interface Row {
   readonly metric: string;
   readonly variant: string | undefined;
   readonly perRun: Summary[];
+  /** How many children measured it. One child can give several samples of it, which are not several rounds. */
+  rounds: number;
+  readonly script: string | undefined;
   counts?: Counts;
   note?: string;
 }
 
-function aggregate(outputs: readonly SuiteOutput[]): Map<string, Row> {
+function aggregate(outputs: ReadonlyArray<Pick<SuiteOutput, "samples" | "script">>): Map<string, Row> {
   const rows = new Map<string, Row>();
   for (const out of outputs) {
+    const valid = new Map<Row, boolean>();
     for (const s of out.samples) {
       const key = s.variant ? `${s.metric}|${s.variant}` : s.metric;
       const summary = summarize(s.values);
       if (!summary) continue;
-      const row = rows.get(key) ?? { key, metric: s.metric, variant: s.variant, perRun: [] };
+      const row = rows.get(key) ?? { key, metric: s.metric, variant: s.variant, perRun: [], rounds: 0, script: out.script };
       row.perRun.push(summary);
+      // JSON turns NaN into null, which would sort as the smallest value: a round with one measured nothing.
+      valid.set(row, valid.get(row) !== false && s.values.every(Number.isFinite));
       if (s.counts) row.counts = s.counts;
       if (s.note) row.note = s.note;
       rows.set(key, row);
     }
+    for (const [row, ok] of valid) if (ok) row.rounds++;
   }
   return rows;
 }
@@ -229,16 +310,19 @@ async function main(): Promise<void> {
   const budgets: Budgets = loadBudgets();
   const ci = flag("ci");
   const tier = arg("tier", ci ? budgets.ci.tier : "250k");
-  const runs = Number(arg("runs", String(ci ? budgets.ci.runs : budgets.regression.minRuns)));
   const samplesPerRun = arg("samples", "21");
-  const suites = arg("suites", (ci ? CI_SUITES : ALL_SUITES).join(","))
-    .split(",")
-    .filter((s): s is SuiteName => (ALL_SUITES as readonly string[]).includes(s));
+  const suites = arg("suites", (ci ? CI_SUITES : ALL_SUITES).join(",")).split(",");
+  if (!suites.every((s): s is SuiteName => (ALL_SUITES as readonly string[]).includes(s))) {
+    throw new Error(`--suites=${suites.join(",")} contains an unknown or empty name. Use ${ALL_SUITES.join(", ")}`);
+  }
   const enforce = ci || flag("enforce");
   const factor = ci ? budgets.ci.budgetFactor : 1;
   const budgetMode = process.env.MUTINYBIM_PERF_BUDGETS ?? "absolute";
   if (budgetMode !== "absolute" && budgetMode !== "relative") throw new Error(`MUTINYBIM_PERF_BUDGETS=${budgetMode} is not "absolute" or "relative"`);
   const relative = budgetMode === "relative";
+  const quick = flag("quick");
+  const { requiredRounds, atOnce, roundsOf } = runShape(budgets, { ci, relative, quick }, args.some((a) => a.startsWith("--runs=")) ? arg("runs", "") : null);
+  const runs = Math.max(...suites.map(roundsOf));
   const fixtureDir = arg("fixture-dir", process.env.MUTINYBIM_FIXTURE_DIR ?? defaultReferenceFixtureDir());
   const referenceRuns = Number(arg("reference-runs", "3"));
   const browserRuns = Number(arg("browser-runs", "3"));
@@ -252,108 +336,53 @@ async function main(): Promise<void> {
   const notRun: Record<string, string> = {};
   const outputs: SuiteOutput[] = [];
 
-  console.log(`[perf] tier=${tier} runs=${runs} suites=${suites.join(",")} budgets=${budgetMode} hardware=${hw.hardwareClass}${hw.noisy ? " (NOISY: load or memory)" : ""}`);
+  console.log(`[perf] tier=${tier} runs=${runs}${quick ? " quick" : ""} suites=${suites.join(",")} budgets=${budgetMode} hardware=${hw.hardwareClass}${hw.noisy ? " (NOISY: load or memory)" : ""}`);
   const hostChildrenAbsent = HOST_CHILDREN.filter((c) => !childPresent(c.script));
 
-  if (suites.includes("synthetic")) {
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      const out = await runChild("synthetic.ts", [`--tier=${tier}`, `--samples=${samplesPerRun}`, ...(i === 0 ? [`--write-slice=${slicePath}`] : [])], heapMB);
-      outputs.push(out);
-      console.log(`[perf] synthetic run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  if (suites.includes("sheets")) {
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      outputs.push(await runChild("sheets.ts", [`--tier=${tier}`, `--samples=${samplesPerRun}`], heapMB));
-      console.log(`[perf] sheets run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  if (suites.includes("parts")) {
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      outputs.push(await runChild("parts.ts", [`--samples=${samplesPerRun}`], 1024));
-      console.log(`[perf] parts run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  if (suites.includes("calc")) {
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      outputs.push(await runChild("calc.ts", [`--samples=${samplesPerRun}`], 1024));
-      console.log(`[perf] calc run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  if (suites.includes("electrical")) {
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      outputs.push(await runChild("electrical.ts", [`--tier=${tier}`, `--samples=${samplesPerRun}`], heapMB));
-      console.log(`[perf] electrical run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  if (suites.includes("plumbing")) {
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      outputs.push(await runChild("plumbing.ts", [`--tier=${tier}`, `--samples=${samplesPerRun}`], heapMB));
-      console.log(`[perf] plumbing run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  if (suites.includes("lint")) {
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      outputs.push(await runChild("lint.ts", [`--tier=${tier}`, `--samples=${samplesPerRun}`], heapMB));
-      console.log(`[perf] lint run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  if (suites.includes("schedules")) {
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      outputs.push(await runChild("schedules.ts", [`--tier=${tier}`, `--samples=${samplesPerRun}`], heapMB));
-      if (childPresent("equipment-list.ts")) outputs.push(await runChild("equipment-list.ts", [`--samples=${samplesPerRun}`], 1024));
-      console.log(`[perf] schedules run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  if (suites.includes("grid")) {
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      outputs.push(await runChild("grid.ts", [], 1024));
-      console.log(`[perf] grid run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  const fixtureHere = existsSync(fixtureDir);
-  if (suites.includes("batch")) {
-    // Planned parts, spaces and the load lifecycle (Oct 27 batch): each reads from per-kind indexes and advances from changed ids.
-    for (let i = 0; i < runs; i++) {
-      const t0 = performance.now();
-      outputs.push(await runChild("planned-parts.ts", [`--tier=${tier}`], heapMB));
-      outputs.push(await runChild("spaces-density.ts", [`--samples=${samplesPerRun}`], heapMB));
-      outputs.push(await runChild("requirements-engine.ts", [`--tier=${tier}`], heapMB));
-      outputs.push(await runChild("structural-load-path.ts", [`--samples=${samplesPerRun}`], 1024));
-      outputs.push(await runChild("command-dispatch.ts", [`--samples=${samplesPerRun}`], 1024));
-      outputs.push(await runChild("package-verify.ts", [`--samples=${samplesPerRun}`], 1024));
-      // Per-call hot paths whose budgets used to be Jest wall clocks (moved 2026-11-08).
-      outputs.push(await runChild("d16-linked-reference.ts", ["50000", "5000"], heapMB));
-      outputs.push(await runChild("a15-walls-openings.ts", [tier, samplesPerRun], heapMB));
-      outputs.push(await runChild("discipline-lookup.ts", [`--samples=${samplesPerRun}`], 1024));
-      console.log(`[perf] batch run ${i + 1}/${runs} done in ${round((performance.now() - t0) / 1000, 1)} s`);
-    }
-  }
-  if (suites.includes("batch") && childPresent("pack-tools-dispatch.ts")) {
+  // Every child is its own process, so what one measures can't leak into another. In order: each suite's rounds
+  // together, and `outputs` in this order however they finish.
+  const plan: Child[] = [];
+  const eachRound = (suite: SuiteName, children: (round: number) => ReadonlyArray<Omit<Child, "round">>): void => {
+    if (!suites.includes(suite)) return;
+    const rounds = roundsOf(suite);
+    for (let i = 0; i < rounds; i++) for (const c of children(i)) plan.push({ ...c, round: `${i + 1}/${rounds}` });
+  };
+  const tierArg = `--tier=${tier}`;
+  const samplesArg = `--samples=${samplesPerRun}`;
+  eachRound("synthetic", (i) => [{ script: "synthetic.ts", args: [tierArg, samplesArg, ...(i === 0 ? [`--write-slice=${slicePath}`] : [])], heapMB }]);
+  eachRound("sheets", () => [{ script: "sheets.ts", args: [tierArg, samplesArg], heapMB }]);
+  eachRound("parts", () => [{ script: "parts.ts", args: [samplesArg], heapMB: 1024 }]);
+  eachRound("calc", () => [{ script: "calc.ts", args: [samplesArg], heapMB: 1024 }]);
+  eachRound("electrical", () => [{ script: "electrical.ts", args: [tierArg, samplesArg], heapMB }]);
+  eachRound("plumbing", () => [{ script: "plumbing.ts", args: [tierArg, samplesArg], heapMB }]);
+  eachRound("lint", () => [{ script: "lint.ts", args: [tierArg, samplesArg], heapMB }]);
+  eachRound("schedules", () => [
+    { script: "schedules.ts", args: [tierArg, samplesArg], heapMB },
+    ...(childPresent("equipment-list.ts") ? [{ script: "equipment-list.ts", args: [samplesArg], heapMB: 1024 }] : []),
+  ]);
+  eachRound("grid", () => [{ script: "grid.ts", args: [], heapMB: 1024 }]);
+  // Planned parts, spaces and the load lifecycle (Oct 27 batch): each reads from per-kind indexes and advances from changed ids.
+  eachRound("batch", () => [
+    { script: "planned-parts.ts", args: [tierArg], heapMB },
+    { script: "spaces-density.ts", args: [samplesArg], heapMB },
+    { script: "requirements-engine.ts", args: [tierArg], heapMB },
+    { script: "structural-load-path.ts", args: [samplesArg], heapMB: 1024 },
+    { script: "command-dispatch.ts", args: [samplesArg], heapMB: 1024 },
+    { script: "package-verify.ts", args: [samplesArg], heapMB: 1024 },
+    // Per-call hot paths whose budgets used to be Jest wall clocks (moved 2026-11-08).
+    { script: "d16-linked-reference.ts", args: ["50000", "5000"], heapMB },
+    { script: "a15-walls-openings.ts", args: [tier, samplesPerRun], heapMB },
+    { script: "discipline-lookup.ts", args: [samplesArg], heapMB: 1024 },
     // The agent pack-tool host is host server code: it loads under the condition Next's server bundle resolves with.
-    for (let i = 0; i < runs; i++) {
-      outputs.push(await runChild("pack-tools-dispatch.ts", [`--samples=${samplesPerRun}`], 1024, ["--conditions=react-server"]));
-    }
-  }
-  if (suites.includes("batch")) {
+    ...(childPresent("pack-tools-dispatch.ts") ? [{ script: "pack-tools-dispatch.ts", args: [samplesArg], heapMB: 1024, nodeArgs: ["--conditions=react-server"] }] : []),
     // Approve-card preflight with open issues, at the x11 Jest test's size and at 250k (both sizes every run, whatever the tier).
-    for (let i = 0; i < runs; i++) outputs.push(await runChild("x11-preflight-open-issues.ts", ["50", "544"], heapMB));
-  }
-  if (suites.includes("linked")) {
-    // Needs web-ifc and a synthetic architect's IFC; local only until a CI fixture exists.
-    for (let i = 0; i < runs; i++) {
-      outputs.push(await runChild("linked-background-switch.ts", [`--samples=${samplesPerRun}`], 4096));
-    }
-  }
+    { script: "x11-preflight-open-issues.ts", args: ["50", "544"], heapMB },
+  ]);
+  // Needs web-ifc and a synthetic architect's IFC; local only until a CI fixture exists.
+  eachRound("linked", () => [{ script: "linked-background-switch.ts", args: [samplesArg], heapMB: 4096 }]);
+  outputs.push(...(await runPlan(plan, atOnce)));
+
+  const fixtureHere = existsSync(fixtureDir);
   if (suites.includes("reference")) {
     if (!fixtureHere || !childPresent("reference-model.ts")) notRun.reference = `reference model fixture not found at ${fixtureDir} (private; pass --fixture-dir)`;
     else
@@ -403,6 +432,10 @@ async function main(): Promise<void> {
   const known = new Set(flag("checkpoint") ? [] : (budgets.knownBudgetFailures?.[tier] ?? []));
   const results: MetricResult[] = [];
   const knownNowPassing: string[] = [];
+  const selected = new Set<string>(suites);
+  const coverageFailures: string[] = [];
+  /** How many rounds a script ran: `--runs` for most, `--reference-runs` for the private models. */
+  const roundsRun = (script: string | undefined): number => outputs.filter((o) => o.script === script).length;
   for (const [metric, b] of Object.entries(budgets.metrics)) {
     // Sizes and same-run ratios do not depend on the runner's speed.
     const hardwareIndependent = b.unit === "MB" || b.unit === "KB" || b.unit === "ratio";
@@ -410,7 +443,13 @@ async function main(): Promise<void> {
     const budget = { p50: b.p50 * scale, p95: b.p95 * scale };
     const matching = [...rows.values()].filter((r) => r.metric === metric);
     if (matching.length === 0) {
-      const suite = metric.startsWith("3d.reference.convert") || metric.startsWith("3d.reference.tessellate") ? "reference" : metric.startsWith("3d.") || metric.startsWith("memory.browser") || metric === "markup.draw.frame" ? "browser" : metric.startsWith("markup.") ? "sheets" : metric.startsWith("remote.") ? "remote" : metric.startsWith("revit.parameters.") ? "parameters" : metric.startsWith("part.") || metric.startsWith("geometry.") ? "parts" : metric.startsWith("calc.") ? "calc" : metric.startsWith("electrical.") || metric.startsWith("diagram.") ? "electrical" : metric.startsWith("plumbing.") ? "plumbing" : metric.startsWith("lint.") ? "lint" : SCHEDULE_SUITE_METRIC.test(metric) ? "schedules" : metric.startsWith("grid.") ? "grid" : metric.startsWith("planned.") || metric.startsWith("spaces.") || metric.startsWith("requirements.") || metric.startsWith("struct.") || metric.startsWith("kernel.packs.") || metric.startsWith("kernel.discipline.") || metric.startsWith("library.install.verify.") || metric.startsWith("linked.reference.") || metric.startsWith("viewer.opening.body.") ? "batch" : metric.startsWith("linked.") ? "linked" : metric.startsWith("stress.") ? "stress" : "synthetic";
+      const suite = suiteOf(metric);
+      const absent = hostChildrenAbsent.find((c) => c.rows.test(metric));
+      const expected = selected.has(suite) && !notRun[suite] && !absent;
+      const reason = absent ? `measures ${absent.what}, which this checkout does not have (${absent.script})`
+        : expected ? `suite "${suite}" did not report this metric` : `suite "${suite}" not selected`;
+      const failure = roundFailure(metric, b, expected ? 0 : undefined, requiredRounds);
+      if (failure) coverageFailures.push(failure);
       results.push({
         metric,
         label: b.label,
@@ -422,18 +461,13 @@ async function main(): Promise<void> {
         verdict: b.status === "pending" ? "PENDING" : "NOT-RUN",
         regression: "NO-BASELINE",
         baseline: null,
-        note:
-          b.status === "pending"
-            ? b.measures
-            : (notRun[suite] ??
-              (() => {
-                const absent = hostChildrenAbsent.find((c) => c.rows.test(metric));
-                return absent ? `measures ${absent.what}, which this checkout does not have (${absent.script})` : `suite "${suite}" not selected`;
-              })()),
+        note: b.status === "pending" ? b.measures : (notRun[suite] ?? reason),
       });
       continue;
     }
     for (const row of matching) {
+      const failure = roundFailure(row.key, b, row.rounds, quick ? requiredRounds : roundsRun(row.script));
+      if (failure) coverageFailures.push(failure);
       const current = combineRuns(row.perRun);
       if (!current) continue;
       // Remote rows describe shared test infrastructure (other people's commits, redeploys): absolute budgets only.
@@ -459,34 +493,39 @@ async function main(): Promise<void> {
   const info = [...rows.values()].filter((r) => !(r.metric in budgets.metrics)).map((r) => ({ key: r.key, current: combineRuns(r.perRun), counts: r.counts, note: r.note }));
 
   // Invariants: worst value across runs.
-  const invariantValues: Record<string, number> = {};
+  const invariantValues: Record<string, { value: number; measured: number; required: number }> = {};
   for (const out of outputs) {
-    for (const [k, v] of Object.entries(out.invariants ?? {})) invariantValues[k] = Math.max(invariantValues[k] ?? Number.NEGATIVE_INFINITY, v);
-    const sliceRow = out.samples.find((s) => s.metric === "join.cold");
-    if (sliceRow?.counts?.subscribedElements !== undefined) invariantValues.subscribedElements = Math.max(invariantValues.subscribedElements ?? 0, sliceRow.counts.subscribedElements);
+    const subscribed = out.samples.find((s) => s.metric === "join.cold")?.counts?.subscribedElements;
+    for (const [k, v] of Object.entries({ ...out.invariants, ...(subscribed === undefined ? {} : { subscribedElements: subscribed }) })) {
+      // JSON turns NaN into null, which Math.max would read as 0: a value that isn't a number is no value.
+      if (!Number.isFinite(v)) continue;
+      const seen = (invariantValues[k] ??= { value: v, measured: 0, required: roundsRun(out.script) });
+      seen.value = Math.max(seen.value, v);
+      seen.measured++;
+    }
   }
   const otherTier = tier === "1M" ? "250k" : tier === "250k" ? "1M" : null;
   const otherBaseline = otherTier ? readBaseline(baselinePath(hw.hardwareClass, otherTier)) : null;
+  const previewRow = rows.get("edit.preview.slide_branch");
   const previewNow = results.find((r) => r.metric === "edit.preview.slide_branch")?.current?.p50;
   const previewOther = otherBaseline?.metrics["edit.preview.slide_branch"]?.p50;
-  if (previewNow !== undefined && previewOther !== undefined && previewOther > 0) {
-    invariantValues.previewScale = tier === "1M" ? previewNow / previewOther : previewOther / previewNow;
+  if (previewRow && previewNow !== undefined && previewOther !== undefined && previewOther > 0) {
+    invariantValues.previewScale = { value: tier === "1M" ? previewNow / previewOther : previewOther / previewNow, measured: previewRow.rounds, required: roundsRun(previewRow.script) };
   }
-  const tierRank: Record<string, number> = { XS: 0, "250k": 1, "500k": 2, "1M": 3 };
+  const unavailable = { ...notRun, ...(previewOther ? {} : { previewScale: `needs a ${otherTier ?? "250k and a 1M"} baseline from this kind of machine to compare with` }) };
+  const picked = args.some((a) => a.startsWith("--suites=")) ? selected : null;
   const invariants = Object.entries(budgets.invariants).map(([id, inv]) => {
-    const value = invariantValues[id];
-    const applies = !inv.minTier || (tierRank[tier] ?? 0) >= (tierRank[inv.minTier] ?? 0);
-    const status = value === undefined || !applies ? "NOT-RUN" : value <= inv.max ? "PASS" : "FAIL";
-    return { id, label: inv.label, max: inv.max, value: value === undefined ? null : round(value, 4), status };
+    const seen = invariantValues[id];
+    return { id, label: inv.label, max: inv.max, value: seen ? round(seen.value, 4) : null, ...invariantVerdict(id, inv, { tier, picked, unavailable }, seen) };
   });
 
   // Relative budgets: a timing says nothing on a runner of unknown speed, so only sizes and same-run ratios block.
-  const timingRow = (r: MetricResult): boolean => r.unit === "ms" || r.unit === "frameMs" || r.unit === "us" || r.unit === "ns";
-  const blocks = (r: MetricResult): boolean => !relative || !timingRow(r);
+  const blocks = (r: MetricResult): boolean => !relative || !timingUnit(r.unit);
   const blocking = [
     ...results.filter((r) => r.verdict === "FAIL" && !known.has(r.metric) && blocks(r)).map((r) => `${r.metric}: over absolute budget`),
     ...results.filter((r) => r.regression === "REGRESSED" && blocks(r)).map((r) => `${r.metric}: regressed vs baseline${hw.noisy ? " (noisy run: re-run before acting)" : ""}`),
-    ...invariants.filter((i) => i.status === "FAIL").map((i) => `invariant ${i.id} = ${i.value} > ${i.max}`),
+    ...coverageFailures,
+    ...invariants.flatMap((i) => i.failure ?? []),
     ...(relative ? [] : knownNowPassing.map((k) => `${k} now passes: delete it from knownBudgetFailures["${tier}"]`)),
   ];
 
@@ -494,6 +533,7 @@ async function main(): Promise<void> {
     recordedAt: new Date().toISOString(),
     tier,
     runs,
+    quick,
     samplesPerRun: Number(samplesPerRun),
     ci,
     budgetMode,
@@ -501,6 +541,7 @@ async function main(): Promise<void> {
     hardware: hw,
     git,
     suites,
+    childSeconds,
     notRun,
     baseline: baseline ? { file: path.relative(REPO_ROOT, baselineFile), sha: baseline.git.sha, recordedAt: baseline.recordedAt } : null,
     suiteContext: outputs
@@ -527,6 +568,7 @@ async function main(): Promise<void> {
   lines.push(`- Hardware: ${hw.cpu}, ${hw.cores} cores, ${hw.memoryGB} GB (${hw.freeMemoryGB} GB free, load ${hw.loadAvg1m})${hw.noisy ? " — **noisy**" : ""}; ${hw.platform}; Node ${hw.node}`);
   lines.push(`- Runs: ${runs} synthetic × ${samplesPerRun} warm samples; combined median-of-N. Budget factor ×${factor}.`);
   if (relative) lines.push("- Budgets: **relative** (MUTINYBIM_PERF_BUDGETS=relative). Invariants, sizes and same-run ratios block; timings are reported against their budgets and do not block.");
+  if (quick) lines.push(`- **Quick run**: ${atOnce} suites at a time, once each (${SIZE_SUITES.join(" and ")} ${runs} times, because they measure sizes). For steadier timings, use a run on \`main\`.`);
   lines.push(`- Baseline: ${baseline ? `\`${path.relative(REPO_ROOT, baselineFile)}\` (${baseline.git.sha.slice(0, 9)})` : "none for this hardware class and tier (regression = NO-BASELINE)"}`);
   for (const s of context.suiteContext) lines.push(`- ${s.suite}: ${s.network}; participants ${s.participants}; workload ${JSON.stringify(s.workload).slice(0, 300)}`);
   for (const [s, why] of Object.entries(notRun)) lines.push(`- ${s}: NOT RUN — ${why}`);
@@ -538,7 +580,7 @@ async function main(): Promise<void> {
     );
   }
   lines.push("", "## Invariants (exact)", "", "| Invariant | Value | Max | Status |", "| --- | --- | --- | --- |");
-  for (const i of invariants) lines.push(`| ${i.id} — ${i.label} | ${i.value ?? "–"} | ${i.max} | ${i.status} |`);
+  for (const i of invariants) lines.push(`| ${i.id} — ${i.label} | ${i.value ?? "–"} | ${i.max} | ${i.status}${i.note ? `: ${i.note}` : ""} |`);
   if (info.length > 0) {
     lines.push("", "## Informational", "", "| Metric | p50 | p95 | Counts |", "| --- | --- | --- | --- |");
     for (const i of info) lines.push(`| ${i.key} | ${fmt(i.current?.p50, "ms")} | ${fmt(i.current?.p95, "ms")} | ${countsText(i.counts)} |`);

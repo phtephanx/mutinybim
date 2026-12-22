@@ -2,7 +2,7 @@ import { loadPointLoad, runEndOf, heightText, resolveConnectors, runHeightMm, sl
 import { isDeclaredVentThroughRoof } from "../checks/venting";
 import { gasNetwork, pressureLabel, type GasRegulator, type RegulatorRole } from "../routing/pipe/gas-zones";
 import { GAS_FUEL_LABEL, type GasFuel } from "../routing/pipe/gas-fuel";
-import { pipeSystemReportOf, type PipeSystemReport } from "../routing/pipe/hydraulics";
+import { pipeSystemAnalysisOf, type PipeSystemReport } from "../routing/pipe/hydraulics";
 import type { UnitSystem, MepSystem, PartInstance, PartTypeDefinition, RunFitting, RunPoint, RunSegment, BimElement, ElementId, DiagramEdge, DiagramNode, DiagramPipe, DiagramPipeRole } from "@permitzip/bim-kernel";
 
 /** Semantic device classification propagated from model part types / fitting families to diagram renderers. */
@@ -348,7 +348,7 @@ export function classifyPlumbingFixture(node: DiagramNode): PlumbingFixtureClass
  * own. Each drawn piece of pipe between two of those carries its size, length,
  * slope, invert and what it carries.
  *
- * The root and the loads are the pipe report's (`pipeSystemReportOf`), so the
+ * The root and the loads are the pipe report's (`pipeSystemAnalysisOf`), so the
  * riser prints the same numbers as the Properties panel and `bim_pipe_report`.
  * The walk is the report's breadth-first tree over `runNeighbours` (neighbours
  * in id order), so the same model always gives the same tree.
@@ -591,15 +591,16 @@ export function plumbingTrees(elements: Elements, system: MepSystem, hidden: Rea
 }
 
 function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet<string>, anchor: ElementId, covered: Set<string>, seenIds: Set<string>, units: UnitSystem): PipingTree | null {
-  const report = pipeSystemReportOf(elements, system.id, {}, anchor);
-  if (!report) return null;
+  const analysis = pipeSystemAnalysisOf(elements, system.id, {}, anchor);
+  if (!analysis) return null;
+  const { report } = analysis;
   const nodes = component(elements, anchor);
   for (const n of nodes) covered.add(n);
   const root = rootNode(elements, system, report, nodes);
   if (!root) return null;
   const walk = walkFrom(elements, root);
   const adj = adjacencyOf(elements);
-  const reads = new Set<ElementId>([system.id]);
+  const reads = new Set<ElementId>([system.id, ...(analysis.alsoRead ?? [])]);
   for (const n of nodes) {
     const el = elements[idOf(n)];
     if (!el) continue;
@@ -712,7 +713,15 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     const name = partName(elements, partId);
     const feed = edgeOf(piece);
     // The fixture's own load (its connector), not the pipe's: the pipe reaching it may carry the fixtures beyond it too.
-    const own = part?.kind === "part" && calculated ? Math.round(loadOf(elements, part, n.slice(n.indexOf("#") + 1)) * 100) / 100 : 0;
+    let own = 0;
+    if (part?.kind === "part" && calculated) {
+      const connectorId = n.slice(n.indexOf("#") + 1);
+      // Use the report's actual supply load, including hot demand carried by a heater inlet.
+      const load = report.kind === "water" && kind !== "domestic_hot_water_return"
+        ? (analysis.own?.get(n) ?? 0)
+        : loadOf(elements, part, connectorId);
+      own = Math.round(load * 100) / 100;
+    }
     const appliance = gas?.appliances.find((a) => a.elementId === partId);
     const lines = [{ text: name.toUpperCase(), bold: true }, ...(appliance ? [{ text: mbhText(appliance.mbh) }] : own > 0 && unit ? [{ text: `${own.toLocaleString("en-US")} ${unit}` }] : [])];
     const at = part?.kind === "part" ? { x: part.position.x, y: part.position.y, z: runHeightMm(elements, part.levelId, part.offsetMm ?? 0) } : undefined;

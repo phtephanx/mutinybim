@@ -34,8 +34,8 @@ const TARGETS = [
 ] as const;
 /** On the street south of the main building, in line with RTU-1: 30 ft and 150 ft from the south wall. */
 const VIEWPOINTS = [
-  { key: "vp1", name: "VP-1 Sidewalk", at: { x: 15_000, y: -30 * FT }, sectionScale: 96 },
-  { key: "vp2", name: "VP-2 Across street", at: { x: 15_000, y: -150 * FT }, sectionScale: 384 },
+  { key: "vp1", name: "VP-1 Sidewalk", at: { x: 14_210, y: -30 * FT }, sectionScale: 96 },
+  { key: "vp2", name: "VP-2 Across street", at: { x: 14_210, y: -150 * FT }, sectionScale: 384 },
 ] as const;
 
 export function showcaseSightlines(model: ModelState): Command[] {

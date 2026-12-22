@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "@permitzip/bim-kernel";
 import { UNITS, isKind, isUnitCode, unitAllowed, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { Citation } from "../types";
@@ -560,10 +561,12 @@ const storedProfile = z.object({
   unlisted: z.object({ ...named, rule: z.enum(["full", "refuse"]) }),
 });
 
-function ruleDepth(r: unknown, depth = 1): number {
-  if (depth > DEMAND_RULE_MAX_DEPTH + 1 || typeof r !== "object" || r === null) return depth;
-  const inner = (r as { rules?: unknown }).rules;
-  return Array.isArray(inner) ? Math.max(depth, ...inner.map((x) => ruleDepth(x, depth + 1))) : depth;
+// Check depth before parsing. A stored list can be too wide to spread into Math.max.
+function ruleTooDeep(rule: unknown, depth = 1): boolean {
+  if (depth > DEMAND_RULE_MAX_DEPTH) return true;
+  if (typeof rule !== "object" || rule === null || !("rules" in rule)) return false;
+  const children = rule.rules;
+  return isReadonlyArray(children) && children.some(child => ruleTooDeep(child, depth + 1));
 }
 
 interface Checked {
@@ -585,8 +588,8 @@ function check(profile: DemandProfile): Checked {
 }
 
 function checkProfile(profile: DemandProfile): Checked {
-  for (const line of Array.isArray(profile.lines) ? profile.lines : []) {
-    if (ruleDepth((line as { rule?: unknown } | null)?.rule) > DEMAND_RULE_MAX_DEPTH) return { problems: [`${String((line as { key?: unknown }).key)}: rules nest more than ${DEMAND_RULE_MAX_DEPTH} deep`], formulas: NO_FORMULAS };
+  for (const line of isReadonlyArray(profile.lines) ? profile.lines : []) {
+    if (line && typeof line === "object" && "rule" in line && ruleTooDeep(line.rule)) return { problems: [`${String(line.key)}: rules nest more than ${DEMAND_RULE_MAX_DEPTH} deep`], formulas: NO_FORMULAS };
   }
   const parsed = storedProfile.safeParse(profile);
   if (!parsed.success) return { problems: parsed.error.issues.map((issue) => `${issue.path.join(".") || "profile"}: ${issue.message}`), formulas: NO_FORMULAS };
@@ -994,10 +997,10 @@ export function derivedDemandProfileProblems(stored: unknown): string[] {
   if (!word(p.version, L.key)) problems.push(`the profile needs a version (at most ${L.key} characters)`);
   if (!word(p.base, L.key)) problems.push("a derived profile names the profile it starts from (base)");
   else if (p.base === p.id) problems.push("a derived profile can't start from itself");
-  if (!Array.isArray(p.overrides)) return [...problems, "a derived profile lists its overrides (an empty list changes nothing)"];
+  if (!isReadonlyArray(p.overrides)) return [...problems, "a derived profile lists its overrides (an empty list changes nothing)"];
   if (p.overrides.length > L.lines) return [...problems, `a derived profile has at most ${L.lines} overrides`];
   const overridden = new Set<string>();
-  for (const raw of p.overrides as readonly unknown[]) {
+  for (const raw of p.overrides) {
     const o = (typeof raw === "object" && raw !== null ? raw : {}) as Readonly<Record<string, unknown>>;
     if (!word(o.line, L.key)) {
       problems.push("an override names no line");
@@ -1011,7 +1014,7 @@ export function derivedDemandProfileProblems(stored: unknown): string[] {
     const hasFactor = o.factor !== undefined;
     if (hasRule === hasFactor) problems.push(`the override of ${o.line} gives ${hasRule ? "both a rule and a factor" : "neither a rule nor a factor"}: a class line takes a rule, a largest-unit adder takes a factor`);
     else if (hasFactor && !(typeof o.factor === "number" && Number.isFinite(o.factor))) problems.push(`the override of ${o.line}: the factor must be a finite number`);
-    else if (hasRule && (ruleDepth(o.rule) > DEMAND_RULE_MAX_DEPTH || !rule.safeParse(o.rule).success)) problems.push(`the override of ${o.line}: its rule is not one the evaluator reads`);
+    else if (hasRule && (ruleTooDeep(o.rule) || !rule.safeParse(o.rule).success)) problems.push(`the override of ${o.line}: its rule is not one the evaluator reads`);
   }
   return problems;
 }
@@ -1038,7 +1041,7 @@ export function overrideDemandProfile(base: DemandProfile, change: DemandProfile
   const worded = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
   if (!worded(change?.id) || change.id === base.id) throw new DemandProfileError("An overridden profile needs an id of its own.");
   if (!worded(change.label) || !worded(change.version)) throw new DemandProfileError(`The overridden profile ${change.id} needs a label and a version.`);
-  if (!Array.isArray(change.overrides)) throw new DemandProfileError(`The overridden profile ${change.id} needs a list of overrides.`);
+  if (!isReadonlyArray(change.overrides)) throw new DemandProfileError(`The overridden profile ${change.id} needs a list of overrides.`);
   for (const o of change.overrides) {
     if (!worded(o?.line)) throw new DemandProfileError(`An override of ${base.label} doesn't name its line. Its lines: ${base.lines.map((l) => l.key).join(", ")}.`);
     if (!worded(o.reason)) throw new DemandProfileError(`The override of ${o.line} gives no reason. Say why the line departs from ${base.label}.`);

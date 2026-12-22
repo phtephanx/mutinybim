@@ -119,7 +119,10 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`lock_group`](#lock_group) | kernel |
 | [`make_ceiling_from_space_height`](#make_ceiling_from_space_height) | kernel |
 | [`make_spaces_from_rooms`](#make_spaces_from_rooms) | kernel |
+| [`mechanical.configure_rtu`](#mechanicalconfigure_rtu) | add-on |
 | [`mechanical.create_control_points`](#mechanicalcreate_control_points) | add-on |
+| [`mechanical.create_sequence_steps`](#mechanicalcreate_sequence_steps) | add-on |
+| [`mechanical.record_sequence_test`](#mechanicalrecord_sequence_test) | add-on |
 | [`merge_space_children`](#merge_space_children) | kernel |
 | [`move_elements`](#move_elements) | kernel |
 | [`move_equipment`](#move_equipment) | kernel |
@@ -167,6 +170,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`route_flex`](#route_flex) | kernel |
 | [`route_into_flex`](#route_into_flex) | kernel |
 | [`route_run`](#route_run) | kernel |
+| [`save_analysis_result`](#save_analysis_result) | kernel |
 | [`save_catalog_entry`](#save_catalog_entry) | kernel |
 | [`save_connection_type`](#save_connection_type) | kernel |
 | [`save_part_types`](#save_part_types) | kernel |
@@ -1020,7 +1024,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## edit_schedule
 
 - viewId: string
-- steps: { op: "add_column"; column: { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "field"; path: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "parameter"; path: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "formula"; expression: string; calculation?: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "aggregate"; fn: "sum"|"count"|"min"|"max"|"avg"|"list"; relationship: string; path?: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "expand"; relationship: string; columns: string[]; paper: "nested"|"summary"|"hidden" }; at?: number } | { op: "move_column"; columnId: string; to: number } | { op: "remove_column"; columnId: string } | { op: "rename_column"; columnId: string; heading: string | null } | { op: "patch_column_heading"; columnId: string; replace: { old: string; new: string; all?: boolean }[] } | { op: "rename_title"; title: string } | { op: "patch_title"; replace: { old: string; new: string; all?: boolean }[] } | { op: "filter"; filters: { path: string; op: "equals"|"not_equals"|"contains"|"greater_than"|"less_than"|"present"|"absent"; value?: string } | { path: string; op: "in"|"not_in"; value: string[] }[] } | { op: "sort"; sort: { path: string; direction: "asc"|"desc" }[] } | { op: "auto_count"; show: boolean } | { op: "group"; groups: { path: string; header: boolean; footer: boolean; totals: boolean }[] } | { op: "totals"; columnId?: string; show: boolean } | { op: "resize_column"; columnId: string; widthMm: number | null } | { op: "upsert_form_note"; note: { mark: string; text: string; when?: string } } | { op: "remove_form_note"; mark: string } | { op: "patch_form_note"; mark: string; replace: { old: string; new: string; all?: boolean }[] } | { op: "patch_form_header"; label: string; replace: { old: string; new: string; all?: boolean }[] } | { op: "patch_form_column_heading"; columnIndex: number; replace: { old: string; new: string; all?: boolean }[] }[]
+- steps: { op: "add_column"; column: { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "field"; path: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "parameter"; path: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "formula"; expression: string; calculation?: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "aggregate"; fn: "sum"|"count"|"min"|"max"|"avg"|"list"; relationship: string; path?: string } | { id: string; heading?: string; unit?: unknown; precision?: {…} | {…}; total?: boolean; hideWhenEmpty?: boolean; width?: number; widthMm?: number; highlights?: {…}[]; kind: "expand"; relationship: string; columns: string[]; paper: "nested"|"summary"|"hidden" }; at?: number } | { op: "move_column"; columnId: string; to: number } | { op: "remove_column"; columnId: string } | { op: "rename_column"; columnId: string; heading: string | null } | { op: "patch_column_heading"; columnId: string; replace: { old: string; new: string; all?: boolean }[] } | { op: "rename_title"; title: string } | { op: "patch_title"; replace: { old: string; new: string; all?: boolean }[] } | { op: "set_footer_notes"; notes: string[]; expectedNotes?: string[] } | { op: "patch_footer_note"; expectedNotes?: string[]; index: number; replace: { old: string; new: string; all?: boolean }[] } | { op: "remove_footer_note"; expectedNotes?: string[]; index: number } | { op: "filter"; filters: { path: string; op: "equals"|"not_equals"|"contains"|"greater_than"|"less_than"|"present"|"absent"; value?: string } | { path: string; op: "in"|"not_in"; value: string[] }[] } | { op: "sort"; sort: { path: string; direction: "asc"|"desc" }[] } | { op: "auto_count"; show: boolean } | { op: "group"; groups: { path: string; header: boolean; footer: boolean; totals: boolean }[] } | { op: "totals"; columnId?: string; show: boolean } | { op: "resize_column"; columnId: string; widthMm: number | null } | { op: "upsert_form_note"; note: { mark: string; text: string; when?: string } } | { op: "remove_form_note"; mark: string } | { op: "patch_form_note"; mark: string; replace: { old: string; new: string; all?: boolean }[] } | { op: "patch_form_header"; label: string; replace: { old: string; new: string; all?: boolean }[] } | { op: "patch_form_column_heading"; columnIndex: number; replace: { old: string; new: string; all?: boolean }[] }[]
 
 ## edit_service_link
 
@@ -1177,9 +1181,31 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - levelId?: string
 - use?: { libraryId: string; useId: string; name: string; revision?: number; occupantsPerM2?: number; rates?: { key: "wsfu_cold"|"wsfu_hot"|"wsfu_total"|"dfu"|"gpm_fixed"|"gph_demand"|"mbh"|"min_inlet_pressure"|"cfm"|"va"; per: "area"|"occupant"; value: number }[]; parameterRates?: { key: string; per: "area"|"occupant"; value: number }[] }
 
+## mechanical.configure_rtu
+
+- equipmentId: string
+- controllerId: string
+- expectedVersion?: number | null
+- changes: { sensorId?: string | ""; spaceId?: string | ""; network?: string; fanProof?: "differential-pressure"|"airflow-switch"|"unassigned"; exhaustId?: string | ""; bacnet?: { deviceId?: number; instances?: object }; channels?: object }
+
 ## mechanical.create_control_points
 
-- points: { id: string; hostId: string; sectionId?: string; linkId?: string; servesId?: string; name: string; tag?: string; type: "AI"|"AO"|"BI"|"BO"|"AV"|"BV"|"MSV"|"MV"; terminal?: string; network?: string; access?: "Read"|"Read/write"; signal?: string; units?: string; setpoint?: string; range?: string; alarm?: boolean; alarmLimits?: string; trend?: boolean; trendInterval?: number; trendChange?: number; failPosition?: string; graphic?: boolean; fieldCheck?: string; furnished?: "Factory"|"Field"|"Not furnished"; group?: string; onSchematic?: boolean; notes?: string; interlockIds?: string[]; interlockLogic?: "any"|"all" }[]
+- points: { id: string; hostId: string; sectionId?: string; linkId?: string; servesId?: string; name: string; tag?: string; type: "AI"|"AO"|"BI"|"BO"|"AV"|"BV"|"MSV"|"MV"; terminal?: string; network?: string; access?: "Read"|"Read/write"; signal?: string; units?: string; setpoint?: string; range?: string; alarm?: boolean; alarmLimits?: string; trend?: boolean; trendInterval?: number; trendChange?: number; failPosition?: string; graphic?: boolean; fieldCheck?: string; furnished?: "Factory"|"Field"|"Not furnished"; group?: string; onSchematic?: boolean; notes?: string; purpose?: string; interlockIds?: string[]; interlockLogic?: "any"|"all" }[]
+
+## mechanical.create_sequence_steps
+
+- steps: { id: string; unitId: string; title: string; text: string; order: number; group?: "Enable and conditioning"|"Ventilation and humidity"|"Faults and recovery"; sectionIds?: string[]; refs?: object; starter?: string }[]
+
+## mechanical.record_sequence_test
+
+- id: string
+- unitId: string
+- testKey: string
+- basis: string
+- witness: string
+- date: string
+- result: "pass"|"fail"
+- observation: string
 
 ## merge_space_children
 
@@ -1558,6 +1584,21 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - flow?: "with_points"|"against_points"
 - pumped?: boolean
 - insulation?: { kind: "wrap"|"liner"; thicknessMm: number; material?: string; rValue?: number; surface?: "faced"|"spray_coated" } | null
+
+## save_analysis_result
+
+- subjectId: string
+- analysis: string
+- source: "simulation"|"calculation"
+- engine: string
+- engineVersion: string
+- ranAt: string
+- watchedIds: string[]
+- watchedKinds?: string[]
+- ranOnInputs?: string
+- values: { key: string; mode: string; quantity: string; value: number|null; unit: string; reason?: string }[]
+- parts?: { sectionId: string | null; objectType: string; objectName: string }[]
+- notes?: string[]
 
 ## save_catalog_entry
 

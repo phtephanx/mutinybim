@@ -41,6 +41,7 @@ import {
 } from "../calc/psychrometrics/engine";
 import {
   evaluateAnalyticalDesignDaySpaces,
+  designHumidity,
   DEFAULT_SUPPLY_FAN,
   isCalculatedRoomLoad,
   outOfDateAirflowMessage,
@@ -48,6 +49,7 @@ import {
   savedAirflowIsOutOfDate,
   type SavedAirflowBasis,
 } from "@permitzip/bim-pack-thermal";
+import { designAirState } from "../calc/psychrometrics/design-state";
 import { evaluateUnitCoolingLoad, unitsServingSpaces, unitVentilation, type EnteredRoomLoad } from "../calc/unit-cooling";
 import { scheduledUnitAirflows } from "../calc/ventilation/multi-zone";
 import { THERMAL_LOAD_CHANNELS } from "../loads/thermal-channels";
@@ -577,45 +579,14 @@ function readPartTextParam(elements: Elements, part: PartInstance, key: string):
 function stateFromDesignCondition(
   dc: SiteDesignCondition,
   barometricPressurePa: number,
-): { readonly state: PsychrometricState; readonly assumedRh: boolean } {
-  if (dc.wetBulbC !== undefined) {
-    return {
-      state: psychrometricState({ dryBulbC: dc.dryBulbC, wetBulbC: dc.wetBulbC, barometricPressurePa }),
-      assumedRh: false,
-    };
+): { readonly state: PsychrometricState; readonly assumedRh: boolean } | null {
+  if (designHumidity(dc)) {
+    const state = designAirState(dc, barometricPressurePa);
+    return state ? { state, assumedRh: false } : null;
   }
-  if (dc.enthalpyKJPerKg !== undefined) {
-    return {
-      state: psychrometricState({
-        dryBulbC: dc.dryBulbC,
-        enthalpyKJPerKg: dc.enthalpyKJPerKg,
-        barometricPressurePa,
-      }),
-      assumedRh: false,
-    };
-  }
-  if (dc.dewPointC !== undefined) {
-    return {
-      state: psychrometricState({ dryBulbC: dc.dryBulbC, dewPointC: dc.dewPointC, barometricPressurePa }),
-      assumedRh: false,
-    };
-  }
-  if (dc.relativeHumidity !== undefined) {
-    return {
-      state: psychrometricState({
-        dryBulbC: dc.dryBulbC,
-        relativeHumidity: dc.relativeHumidity,
-        barometricPressurePa,
-      }),
-      assumedRh: false,
-    };
-  }
+  // Retain the labeled fallback for reference only.
   return {
-    state: psychrometricState({
-      dryBulbC: dc.dryBulbC,
-      relativeHumidity: DEFAULT_REFERENCE_RH,
-      barometricPressurePa,
-    }),
+    state: psychrometricState({ dryBulbC: dc.dryBulbC, relativeHumidity: DEFAULT_REFERENCE_RH, barometricPressurePa }),
     assumedRh: true,
   };
 }
@@ -722,14 +693,16 @@ export function renderPsychrometricCoilTable(
   if (scope.kind === "zone") deps.add(scope.zoneId);
 
   const summerDbCond =
-    designConditions.find((c) => c.basis === "cooling_dry_bulb") ??
+    designConditions.find((c) => c.season === "summer" && c.basis === "cooling_dry_bulb") ??
     designConditions.find((c) => c.season === "summer" && c.wetBulbC !== undefined) ??
     designConditions.find((c) => c.season === "summer") ??
     null;
 
+  const summerAlternates = designConditions.filter((c) => c.season === "summer");
   const doasEnthCond =
-    designConditions.find((c) => c.basis === "peak_enthalpy" || c.basis === "peak_dew_point") ??
-    designConditions.find((c) => c.id !== summerDbCond?.id && c.season === "summer" && c.enthalpyKJPerKg !== undefined) ??
+    summerAlternates.find((c) => c.basis === "peak_enthalpy") ??
+    summerAlternates.find((c) => c.basis === "peak_dew_point") ??
+    summerAlternates.find((c) => c.id !== summerDbCond?.id && c.enthalpyKJPerKg !== undefined) ??
     null;
 
   const winterCond =
@@ -817,6 +790,7 @@ export function renderPsychrometricCoilTable(
   const spaceSupplyCfm = selectedLoads.reduce((sum, l) => sum + (l.supplyCfm ?? 0), 0);
   const incomplete = suppliedRooms !== selectedLoads.length || suppliedRooms === 0;
   const roomAirflowsKnown = !!unit && !incomplete && supplyOutOfDate === 0;
+  const canCompareRoute = !!unit && supplyOutOfDate === 0;
   const unitMark = unit?.mark || unit?.id || "RTU";
   const scheduled = unit ? scheduledUnitAirflows(elements, unit) : null;
   const supply = scheduled?.supplyCfm ?? null;
@@ -826,7 +800,7 @@ export function renderPsychrometricCoilTable(
   // A sum of room peaks can illustrate a mixing process, never establish the
   // coincident load on the equipment. Do not invent, substitute or clip OA.
   const aboveScheduled = roomAirflowsKnown && supply !== null && supply > 0 && spaceSupplyCfm > supply + 1e-6;
-  const scenario = roomAirflowsKnown && supply !== null && supply > 0 &&
+  const roomTrial = roomAirflowsKnown && supply !== null && supply > 0 &&
     outdoor !== null && outdoor >= 0 && outdoor <= supply && outdoor <= spaceSupplyCfm &&
     (minimum === null || (minimum >= 0 && outdoor >= minimum))
     ? { supply: spaceSupplyCfm, outdoor }
@@ -851,7 +825,7 @@ export function renderPsychrometricCoilTable(
   };
   const outdoorBasis = (condition: SiteDesignCondition, assumedRh: boolean): string =>
     assumedRh ? `${condition.label} (${DEFAULT_REFERENCE_RH * 100}% RH assumed)` : condition.label;
-  stateRow("OA — Summer DB (RTU)", outdoorBasis(summerDbCond, oaSummer.assumedRh), oaSummer.state);
+  if (oaSummer) stateRow("OA — Summer DB (RTU)", outdoorBasis(summerDbCond, oaSummer.assumedRh), oaSummer.state);
   if (oaDoas && doasEnthCond) {
     const basis = doasEnthCond.basis === "peak_enthalpy" ? "Peak Enthalpy" : "Alternate";
     stateRow(`OA — ${basis} (DOAS)`, outdoorBasis(doasEnthCond, oaDoas.assumedRh), oaDoas.state);
@@ -864,6 +838,11 @@ export function renderPsychrometricCoilTable(
   const noLoads: string[] = [];
   let fanAssumed = false;
   let anyCoilLoad = false;
+  let routedTrial: { supply: number; outdoor: number } | null = null;
+  if (!oaSummer || (doasEnthCond && !oaDoas) || (winterCond && !oaWinter)) {
+    unresolved.push("site.designConditions");
+    statuses.push("CAN'T CHECK: verify outdoor temperature and moisture for the missing state points.");
+  }
   for (const s of served) {
     const { unit } = s;
     const mark = unit.mark || unit.id;
@@ -879,6 +858,9 @@ export function renderPsychrometricCoilTable(
     if (load) {
       const { peak, supplyCfm, outdoorAirCfm } = load;
       anyCoilLoad = true;
+      // Use the proven connector flows, never the noncoincident room sum.
+      // The return here excludes relief, as verified in evaluateUnitCoolingLoad.
+      if (s === single && canCompareRoute) routedTrial = { supply: supplyCfm, outdoor: outdoorAirCfm };
       if (load.fanAssumed) fanAssumed = true;
       rows.push(`Outdoor Air | ${air.text(outdoorAirCfm)} / ${air.text(supplyCfm)} | ${air.symbol} | Intake / supply`);
       const day = (site.designConditions ?? []).find((c) => c.id === peak.conditionId)?.label ?? peak.conditionId;
@@ -922,12 +904,13 @@ export function renderPsychrometricCoilTable(
 
   // Keep scenario values separate from the routed unit's demand. They must
   // never populate a unit result or count towards its capacity comparison.
-  if (!anyCoilLoad) {
-    const mixed = scenario && mixAir([
+  const scenario = anyCoilLoad ? routedTrial : roomTrial;
+  if (!anyCoilLoad || scenario) {
+    const mixed = scenario && oaSummer && !oaSummer.assumedRh && mixAir([
       { state: oaSummer.state, airflowM3PerS: convert(scenario.outdoor, "cfm", "m3/s") },
       { state: raState, airflowM3PerS: convert(scenario.supply - scenario.outdoor, "cfm", "m3/s") },
     ]);
-    if (scenario && mixed) {
+    if (scenario && mixed && !mixed.condensed) {
       const oaPct = scenario.outdoor / scenario.supply * 100;
       stateRow("MA — Trial Mixed Air", `${fmtFixed(oaPct, 0)}% OA (${flow(scenario.outdoor)}) / ${fmtFixed(100 - oaPct, 0)}% RA`, mixed.state);
     }
@@ -936,11 +919,15 @@ export function renderPsychrometricCoilTable(
     lines.push(...unitLines);
     lines.push("Section: HYPOTHETICAL COIL • RETURN + RAW OUTDOOR AIR • NO RECOVERY");
     lines.push("Scenario | Value | Unit | Assumptions");
-    if (unit) {
+    if (routedTrial) {
+      lines.push(`${unitMark} connected OA / supply | ${air.text(routedTrial.outdoor)} / ${air.text(routedTrial.supply)} | ${air.symbol} | Trial only. No fan heat. Do not add to coil.`);
+    } else if (unit) {
       lines.push(`${unitMark} Room sum / Scheduled | ${air.text(roomAirflowsKnown ? spaceSupplyCfm : null)} / ${air.text(supply !== null && supply > 0 ? supply : null)} | ${air.symbol} | Room peaks may occur at different hours`);
     }
-    if (scenario && mixed) {
-      const coil = coilProcess(mixed.state, laState, convert(scenario.supply, "cfm", "m3/s"));
+    if (scenario && mixed && !mixed.condensed) {
+      // The trial must conserve dry air across the mixer, just as in the
+      // hourly delivery calculation. Actual mixed volume depends on density.
+      const coil = coilProcess(mixed.state, laState, mixed.airflowM3PerS);
       // Positive loads remove heat. Do not turn humidification or heating into
       // an apparent cooling load by taking the absolute value.
       const coilSensBtuh = -convert(coil.sensibleWatts, "W", "Btu/h");
@@ -956,17 +943,20 @@ export function renderPsychrometricCoilTable(
         ? `${fmtFixed(coil.dryAirMassFlowKgPerS, 3)} kg/s × ${fmtFixed(coil.entering.enthalpyKJPerKg - coil.leaving.enthalpyKJPerKg, 2)} kJ/kg`
         : `${fmtFixed(coilTons, 2)} tons (1.08→${fmtFixed(coil.sensibleFactorIp, 2)}, 4.5→${fmtFixed(coil.totalFactorIp, 2)})`;
       lines.push(`Scenario total | ${power.text(coilTotBtuh)} | ${power.symbol} | ${coilBasis}`);
-
-      if (oaDoas && scenario.outdoor > 0) {
-        const doas = coilProcess(oaDoas.state, laState, convert(scenario.outdoor, "cfm", "m3/s"));
-        lines.push(
-          `DOAS alternate | ${power.text(-convert(doas.totalWatts, "W", "Btu/h"))} | ${power.symbol} | ${flow(scenario.outdoor)} OA only • Do not add to coil`,
-        );
-      }
     } else {
-      lines.push(`Scenario total | — | ${power.symbol} | ${roomAirflowsKnown ? "Verify scheduled supply and outdoor air" : "Needs current room airflows"}`);
+      const reason = !scenario
+        ? (roomAirflowsKnown ? "Verify scheduled supply and outdoor air" : "Needs current room airflows")
+        : mixed && mixed.condensed ? "Verify condensation in the mixer" : "Verify summer moisture";
+      lines.push(`Scenario total | — | ${power.symbol} | ${reason}`);
     }
-
+    if (doasEnthCond && scenario && scenario.outdoor > 0) {
+      if (oaDoas && !oaDoas.assumedRh) {
+        const doas = coilProcess(oaDoas.state, laState, convert(scenario.outdoor, "cfm", "m3/s"));
+        lines.push(`DOAS alternate | ${btuh(-doas.totalWatts)} | ${power.symbol} | ${flow(scenario.outdoor)} OA only • Do not add to coil • DOAS OA→LA`);
+      } else {
+        lines.push(`DOAS alternate | — | ${power.symbol} | Verify alternate outdoor moisture`);
+      }
+    }
   } else {
     lines.push(...unitLines);
   }
@@ -998,7 +988,7 @@ export function renderPsychrometricCoilTable(
   }
   if (anyCoilLoad) {
     lines.push(
-      `Unit load: every room on the unit at the same hour from the design-day reference calculation, 8 AM to 5 PM solar time on each cooling design day, plus the unit's outdoor air and supply fan heat${fanAssumed ? ` (${fmtInt(DEFAULT_SUPPLY_FAN.pressureRisePa)} Pa at ${fmtFixed(DEFAULT_SUPPLY_FAN.totalEfficiency * 100, 0)}% efficiency where the unit gives none)` : ""}. Loads someone entered count in full at every hour. A rating holds at its own test conditions: check the unit's total and sensible capacity at these conditions in its product data.`,
+      `Unit load: every room on the unit at the same hour from the design-day reference calculation, 8 AM to 5 PM solar time on each cooling design day (all 24 hours with scheduled room gains), plus the unit's outdoor air and supply fan heat${fanAssumed ? ` (${fmtInt(DEFAULT_SUPPLY_FAN.pressureRisePa)} Pa at ${fmtFixed(DEFAULT_SUPPLY_FAN.totalEfficiency * 100, 0)}% efficiency where the unit gives none)` : ""}. Loads someone entered count in full at every hour. A rating holds at its own test conditions: check the unit's total and sensible capacity at these conditions in its product data.`,
     );
   }
   lines.push(formatSiteLine(model));

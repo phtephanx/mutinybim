@@ -498,13 +498,18 @@ export function isOpeningAccessory(def: PartTypeDefinition): boolean {
   return param?.kind === "boolean" && def.typeParams.includes(param) && (def.typeValues[key] ?? param.default) === true;
 }
 
-/** A rectangular pocket centred at the part origin on a wall face. Its
+/** A rectangular pocket at the part station on a wall face. Its
  * explicit type lengths describe the install, never a void for other parts. */
 export const WALL_RECESS_PARAMS = [
   { name: "wall_recess_width", label: "Recess width", kind: "length", unit: "mm" },
   { name: "wall_recess_height", label: "Recess height", kind: "length", unit: "mm" },
   { name: "wall_recess_depth", label: "Recess depth", kind: "length", unit: "mm" },
 ] as const satisfies readonly ParamDef[];
+
+/** Signed local Z from the insertion point to the recess centre. */
+export const WALL_RECESS_OFFSET = {
+  name: "wall_recess_offset", label: "Recess centre above insertion", kind: "length", unit: "mm", default: 0,
+} as const satisfies ParamDef;
 
 export function wallRecessOf(def: PartTypeDefinition) {
   if (def.hosting !== "wall_face") return null;
@@ -515,7 +520,11 @@ export function wallRecessOf(def: PartTypeDefinition) {
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
   };
   const [widthMm, heightMm, depthMm] = WALL_RECESS_PARAMS.map(length);
-  return widthMm && heightMm && depthMm ? { widthMm, heightMm, depthMm } : null;
+  if (!widthMm || !heightMm || !depthMm) return null;
+  const offset = def.typeParams.find(p => p.name === WALL_RECESS_OFFSET.name);
+  if (offset && (offset.kind !== "length" || offset.formula)) return null;
+  const offsetMm = offset ? def.typeValues[offset.name] ?? offset.default : 0;
+  return typeof offsetMm === "number" && Number.isFinite(offsetMm) ? { widthMm, heightMm, depthMm, offsetMm } : null;
 }
 
 /** Default mounting/hosting behavior declared by a part type (discipline-neutral). */

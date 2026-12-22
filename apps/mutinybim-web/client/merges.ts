@@ -2,6 +2,7 @@ import { applyModelChange } from '@permitzip/bim-kernel'
 import type { PullRequestPort, PullRequestResult } from '@permitzip/bim-sync'
 import { z } from 'zod'
 import type { EditorResponsibilitiesPort } from '@permitzip/bim-editor-host'
+import { mergeResultWords } from '@permitzip/bim-editor/contracts/bim/merge/model'
 import { jsonAnswer } from '@permitzip/bim-editor/host/local'
 
 // The host reads the actual changes from the live model. Pin the reviewed
@@ -10,6 +11,11 @@ const digests = z.array(z.object({ deltaDigest: z.string() })).transform(parts =
 const proposal = z.object({
   branchId: z.string(), branchName: z.string(), baseRevision: z.number(),
   branchHead: z.number(), mainHead: z.number(), targetId: z.string().optional(), parts: digests,
+})
+/** A readable answer to a merge that left something out. Anything else may have landed unseen. */
+const partial = z.object({
+  allLanded: z.literal(false), landed: z.array(z.string()),
+  waiting: z.array(z.object({ part: z.string(), words: z.string().min(1) })).min(1),
 })
 const receipt = z.object({ allLanded: z.boolean(), landed: digests })
 
@@ -56,7 +62,10 @@ export function hostedPullRequests(modelId: string, userId: string, send: typeof
       const response = await post(modelId, { action: 'landReview', ...pin })
       const body: unknown = await response.json().catch(() => null)
       if (!response.ok || !record(body) || body.viewerId !== userId || body.allLanded !== true) {
-        throw Object.assign(new Error(errorText(body,
+        const left = response.ok && record(body) && body.viewerId === userId ? partial.safeParse(body) : undefined
+        if (left?.success) throw new Error(mergeResultWords(left.data))
+        const refusal = record(body) && body.viewerId !== undefined && body.viewerId !== userId ? null : body
+        throw Object.assign(new Error(errorText(refusal,
           'The merge may be incomplete. Reload the review before trying again.')), { status: response.status })
       }
     },

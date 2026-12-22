@@ -165,7 +165,10 @@ describe("hvac_system_schematic port tags", () => {
   it("leaves Showcase M-202's schematics as they print", () => {
     const proof = sheetProof(showcase, "sheet-m202", { projectName: "MutinyBIM Showcase" });
     expect(proof.findings).toEqual([]);
-    expect(viewport(showcase, "vp-diag-hvac-system").size).toEqual({ x: 462.4, y: 420.886 });
+    // The air-side view includes the DDC, room sensor, RTU-1's wired points and four return branches.
+    const vp = viewport(showcase, "vp-diag-hvac-system");
+    expect(vp.size).toEqual({ x: 514.9, y: 494.972 });
+    expect(vp.size).toEqual(frameForViewport(showcase, vp, view(showcase, vp.viewId)).size);
   });
 });
 

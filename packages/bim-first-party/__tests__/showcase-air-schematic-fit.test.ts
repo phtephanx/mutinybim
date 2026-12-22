@@ -8,7 +8,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { buildSheetSceneFor, documentIndex, evaluateDiagram, frameForViewport, layoutNote, paperTextWidth, sceneToSvg, sheetViewportOverhangs, sheetViewportOverlaps, unitSystemOf, type Primitive, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, documentIndex, evaluateDiagram, frameForViewport, layoutNote, paperTextWidth, sceneToSvg, sheetProof, sheetViewportOverhangs, sheetViewportOverlaps, unitSystemOf, type Primitive, type ViewElement } from "@permitzip/bim-kernel";
 import {
   AIR_SCHEMATIC_FIT_DAMPER_UPSTREAM_MM,
   AIR_SCHEMATIC_FIT_DIFFUSERS,
@@ -34,14 +34,14 @@ describe("Showcase M-217: an air schematic fitted to its sheet", () => {
     if (v?.kind !== "view") throw new Error(`missing view ${id}`);
     return v;
   };
-  const evaluate = (id: string) => {
-    const ev = evaluateDiagram(m.elements, view(id), unitSystemOf(m));
+  const evaluate = (id: string, model = m) => {
+    const ev = evaluateDiagram(model.elements, view(id), unitSystemOf(model));
     if (!ev) throw new Error(`${id} did not draw`);
     return ev;
   };
   /** Every block of text the diagram prints, laid out in the sheet font. */
-  const printed = (id: string): string[] =>
-    evaluate(id).items.flatMap((it) => (it.shape === "text" && it.note ? [layoutNote(it.note.paragraphs, { width: it.note.box.width, height: null, size: it.textSize ?? 2.4 }).lines.map((l) => l.pieces.map((p) => p.text).join("")).join("\n")] : []));
+  const printed = (id: string, model = m): string[] =>
+    evaluate(id, model).items.flatMap((it) => (it.shape === "text" && it.note ? [layoutNote(it.note.paragraphs, { width: it.note.box.width, height: null, size: it.textSize ?? 2.4 }).lines.map((l) => l.pieces.map((p) => p.text).join("")).join("\n")] : []));
 
   it("the system is its own group, hidden everywhere but M-217", () => {
     const members = Object.values(m.elements).filter((el) => /^m217-/.test(el.id) && (el.kind === "part" || el.kind === "run_segment" || el.kind === "run_fitting"));
@@ -102,6 +102,17 @@ describe("Showcase M-217: an air schematic fitted to its sheet", () => {
     expect(texts).toContain("SUPPLY AIR SCHEMATIC (SHEET 2 OF 2)");
     expect(texts.filter((t) => t === "CONT. FROM SHEET 1").length).toBeGreaterThan(0);
     expect(texts).not.toContain("P-RTU");
+  });
+
+  it("follows a switch to metric throughout the existing sheet and its notes", () => {
+    const metric = { ...m, settings: { ...m.settings, unitSystem: "metric" as const } };
+    const options = { projectName: "Sample Building" };
+    expect(sheetProof(metric, AIR_SCHEMATIC_FIT_SHEET, options).findings).toEqual([]);
+    const text = printed(AIR_SCHEMATIC_FIT_VIEW, metric).join(" ");
+    expect(text).toContain("92 L/s");
+    expect(text).not.toContain("CFM");
+    expect(text).toContain(" Pa");
+    expect(text).not.toContain("in.w.g.");
   });
 
   it("the sheet draws, black on white, with both schematics and the plan", () => {

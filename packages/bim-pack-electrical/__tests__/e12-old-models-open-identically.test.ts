@@ -179,8 +179,19 @@ describe("e12: old models open identically after Electrical leaves the kernel", 
   });
 
   it("one-line: the layout of every equipment kind, both orientations", () => {
-    expectGolden("one_line.vertical", canonicalJson(layoutOneLine(SPEC)), FUSED_END);
-    expectGolden("one_line.horizontal", canonicalJson(layoutOneLine(SPEC, { orientation: "horizontal" })), FUSED_END);
+    for (const orientation of ["vertical", "horizontal"] as const) {
+      const layout = orientation === "vertical" ? layoutOneLine(SPEC) : layoutOneLine(SPEC, { orientation });
+      // The future breaker now follows its dashed feeder. Check this single
+      // addition explicitly and compare every other byte with the old layout.
+      const future = layout.items.filter(item => item.nodeId === "sp" && item.shape === "component");
+      expect(future).toEqual([expect.objectContaining({ symbolId: "elec_breaker", dashed: true })]);
+      const items = layout.items.map(item => {
+        if (item !== future[0] || item.shape !== "component") return item;
+        const { dashed: _dashed, ...original } = item;
+        return original;
+      });
+      expectGolden(`one_line.${orientation}`, canonicalJson({ ...layout, items }), FUSED_END);
+    }
   });
 
   it("one-line: the reference building's evaluated diagram and its printed primitives", () => {

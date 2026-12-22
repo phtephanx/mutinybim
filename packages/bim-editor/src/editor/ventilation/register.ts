@@ -1,4 +1,5 @@
 import { createElement } from 'react'
+import CircuitBoard from 'lucide-react/icons/circuit-board'
 import Fan from 'lucide-react/icons/fan'
 import Flame from 'lucide-react/icons/flame'
 import TableProperties from 'lucide-react/icons/table-properties'
@@ -13,9 +14,19 @@ const RAIL_ID = ADDON_UI.slots[0].id
 const THERMAL_LOADS_RAIL_ID = 'thermal-loads-panel'
 const KITCHEN_HEAT_RAIL_ID = 'kitchen-heat-panel'
 
+function automationRail(initial: 'system' | 'points' | 'sequence' | 'proof' | 'bacnet' | 'alarms' | 'trends' | 'commissioning') {
+  return () => import('./AutomationPanel').then(({ AutomationPanel }) =>
+    function RailSection(props: RailSectionProps) {
+      return createElement(AutomationPanel, { ...props, initial })
+    })
+}
+
 /** This add-on's loader map: each id in its `ADDON_UI` and the screen code behind it (here and in `../balance`). */
 export const SCREENS = contributionsFrom(ADDON_UI, {
-  tabs: tabsFrom(ADDON_UI, () => import('./mechanical-tab')),
+  tabs: {
+    ...tabsFrom(ADDON_UI, () => import('./mechanical-tab')),
+    'mechanical.automation': () => import('./automation-tab').then(m => ({ build: m.automationTab })),
+  },
   commands: {
     'sheet-ventilation-table': () =>
       Promise.all([import('./ribbon'), import('../balance/ribbon')]).then(([v, b]) => ({
@@ -24,6 +35,7 @@ export const SCREENS = contributionsFrom(ADDON_UI, {
           return v.ventilationTableCommand(place ? () => place((sheet, submit, levelId) => b.placeTableBlock(sheet, v.ventilationTableBlock(levelId ? { kind: 'level', levelId } : { kind: 'model' }), submit)) : undefined, ctx.editBlocked)
         },
       })),
+    'model-automation': () => import('./automation-tab').then(m => ({ command: m.automationCommand })),
     'model-ventilation': () =>
       import('./ribbon').then((m) => ({
         command: (ctx: BuildingModelRibbonContext) => {
@@ -53,8 +65,16 @@ export const SCREENS = contributionsFrom(ADDON_UI, {
         },
       })),
   },
-  icons: { Fan, Flame, TableProperties, Thermometer, Wind },
+  icons: { CircuitBoard, Fan, Flame, TableProperties, Thermometer, Wind },
   components: {
+    'automation-system': automationRail('system'),
+    'automation-points': automationRail('points'),
+    'automation-sequence': automationRail('sequence'),
+    'automation-proof': automationRail('proof'),
+    'automation-bacnet': automationRail('bacnet'),
+    'automation-alarms': automationRail('alarms'),
+    'automation-trends': automationRail('trends'),
+    'automation-commissioning': automationRail('commissioning'),
     [RAIL_ID]: () =>
       import('./VentilationPanel').then((m) => {
         function RailSection(props: RailSectionProps) {

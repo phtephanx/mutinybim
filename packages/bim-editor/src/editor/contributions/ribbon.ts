@@ -93,7 +93,7 @@ export function contributedCommands(target: RibbonCommandTarget, ctx: BuildingMo
 export function addonTabAnalyzeCommands(ctx: BuildingModelRibbonContext): Record<string, RibbonCommand[]> {
   const out: Record<string, RibbonCommand[]> = {}
   for (const c of ribbonContributions()) {
-    if (c.kind !== 'ribbon-tab') continue
+    if (c.kind !== 'ribbon-tab' || c.inheritAnalyze === false) continue
     const commands = contributedCommands('trade-analyze', ctx, c.addon)
     if (commands.length > 0) out[c.id] = commands
   }

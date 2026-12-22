@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { SEQUENCE_PART_IDS } from "./showcase-sequence";
 import { PA_PER_IN_WC, systemPressure } from "@permitzip/bim-pack-mechanical";
 import { builtinPartType, insertPartOnRun, type Command, type ModelState, type PartTypeDefinition, type RunSegment } from "@permitzip/bim-kernel";
 
@@ -214,7 +215,7 @@ export function showcaseDuctPressureSheet(model: ModelState): readonly Command[]
     .filter((el) => el.kind === "mep_system" && el.domain === "duct" && el.id !== DUCT_PRESSURE_SYSTEM)
     .map((el) => el.id);
   const report = systemPressure(model, DUCT_PRESSURE_SYSTEM);
-  if (!report?.calculable) throw new Error(`M-404: ${report?.reason ?? "the supply system has no pressure report"}`);
+  if (!report?.calculable || report.requiredEspInWc === null) throw new Error(`M-404: ${report?.reason ?? "the supply system has no pressure report"}`);
   const partSteps = report.criticalPath.filter((s) => report.elements[s.elementId]?.kind === "part");
   const partsPa = partSteps.reduce((sum, s) => sum + s.lossPa, 0);
   const { attenuator, damper, diffuser } = DUCT_PRESSURE_ENTRIES;
@@ -225,7 +226,7 @@ export function showcaseDuctPressureSheet(model: ModelState): readonly Command[]
     {
       type: "create_view",
       viewId: DUCT_PRESSURE_PLAN,
-      name: "Supply fan, attenuator, damper and diffusers",
+      name: "SF-1 supply air distribution",
       viewType: "floor_plan",
       crop: { min: pt(X0 - 1200, Y0 - 1500), max: pt(x(44) + 1200, Y0 + Math.round(8 * FT) + 1200) },
       props: { level: "Level 1", discipline: "mechanical", scale: 48, showLineCodes: false, groupDisplay: { [groupId]: "show" } },
@@ -235,7 +236,7 @@ export function showcaseDuctPressureSheet(model: ModelState): readonly Command[]
       viewId: DUCT_PRESSURE_SCHEMATIC,
       name: "Air schematic: SF-1 required ESP",
       viewType: "detail",
-      props: { discipline: "mechanical", diagram: { kind: "air_schematic", hints: { highlightCriticalPath: true, hidden: otherSystems } } },
+      props: { discipline: "mechanical", diagram: { kind: "air_schematic", hints: { highlightCriticalPath: true, hidden: [...otherSystems, ...SEQUENCE_PART_IDS] } } },
     },
     {
       type: "create_text_note",
@@ -249,7 +250,7 @@ export function showcaseDuctPressureSheet(model: ModelState): readonly Command[]
         ...partSteps.map((s) => ({ runs: [{ text: `${s.label}: ${inWc(s.lossPa)} in. w.g.` }] })),
         { runs: [{ text: `SA-1 carries ${attenuator.inWc} in. w.g. at ${attenuator.atCfm} CFM on its type (PartBuilder.airPressureDrop). VD-1 (${damper.inWc} at ${damper.atCfm} CFM) and S-101 (${diffuser.inWc} at its design airflow) carry theirs on the placed part (mechanical.setPressureDrop). A drop rated at another airflow is scaled by the square of the flow ratio.` }] },
         ...report.warnings.filter((w) => w.includes("no pressure drop")).map((w) => ({ runs: [{ text: `Reported with the total: ${w}` }] })),
-        { runs: [{ text: "The values on this sheet are made up. Enter the manufacturer's published pressure drop for the selected product, or the engineer's own value. The duct-pressure-part-losses example builds a system like this from a script." }] },
+        { runs: [{ text: "These drops are examples. Use the manufacturer's data or the engineer's own values. Disconnect SF-1 in a copy to estimate the path loss from its open duct end. Without a unit, this estimate cannot establish fan ESP. See open-duct-pressure." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-m404-plan", sheetId: DUCT_PRESSURE_SHEET, viewId: DUCT_PRESSURE_PLAN, center: { x: 400, y: 400 }, scale: 48 },

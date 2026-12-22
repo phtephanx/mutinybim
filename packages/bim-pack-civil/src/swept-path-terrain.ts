@@ -1,3 +1,5 @@
+import { gradingSurfaceQuery, GRADING_SURFACE_KIND } from "./surfaces";
+import { footprintRise } from "./swept-footprint";
 import { z } from "zod";
 import { asElementId, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
 import { sampleSurfaceAlongPath } from "@permitzip/bim-pack/runtime";
@@ -22,14 +24,14 @@ export const sweptPathTerrainSchema = sweptPathLimitsSchema.extend({
 export type SweptPathTerrainOptions = Readonly<z.infer<typeof sweptPathTerrainSchema>>;
 
 type ConflictKind = "grade_exceeded" | "cross_slope_exceeded" | "high_centred"
-  | "front_overhang_strike" | "rear_overhang_strike" | "off_surface";
+  | "front_overhang_strike" | "rear_overhang_strike" | "off_surface" | "ambiguous_surface";
 
 export interface SweptPathTerrainConflict {
   readonly kind: ConflictKind;
   readonly stationMm: number;
   readonly body: "tractor" | "trailer";
   readonly surfaceId: string;
-  /** Negative vertical shortfall. Missing ground has no measurable margin. */
+  /** Negative vertical shortfall. Missing or conflicting ground has no measurable margin. */
   readonly marginMm: number | null;
 }
 
@@ -37,7 +39,7 @@ interface BodyReport {
   /** Signed worst track, positive forward or left respectively. */
   readonly gradePct: number;
   readonly crossSlopePct: number;
-  /** Minimum sampled vertical margins. Null when the limit or end does not apply. */
+  /** Minimum vertical margins at the solved pose. Null when the limit or end does not apply. */
   readonly breakOverMarginMm: number | null;
   readonly approachMarginMm: number | null;
   readonly departureMarginMm: number | null;
@@ -81,8 +83,9 @@ function overhangHeight(run: number, pitch: number, degrees: number): number {
 function checkBody(
   dims: Dimensions, rear: Vec2, heading: number, hitch: Support | undefined, last: boolean,
   limits: SweptPathLimits, sample: (path: Vec2[]) => number[],
+  terrain: ReturnType<typeof gradingSurfaceQuery>,
   flag: (kind: ConflictKind, marginMm: number) => void,
-): { report: BodyReport; support: Support } | null {
+): { report: BodyReport; support: Support } | "off_surface" | "ambiguous_surface" {
   const length = dims.wheelbaseFt * FT;
   const track = dims.widthFt * FT * SWEPT_PATH_TRACK_RATIO;
   const frontEnd = dims.frontOverhangFt * FT;
@@ -109,7 +112,7 @@ function checkBody(
   const path = positions.map(({ x, y }) => point(x, y));
   const z = sample(path);
   // The kernel omits uncovered samples. Never close up a gap by reindexing.
-  if (z.length !== path.length) return null;
+  if (z.length !== path.length) return "off_surface";
   const axle = (x: number, support?: Support) => {
     const i = offsets.indexOf(x) * 3;
     const right = support ? support(path[i]!) : z[i]!;
@@ -138,6 +141,12 @@ function checkBody(
       departure = Math.min(departure, start + overhangHeight(-x, -pitch, limits.departureAngleDeg) - ground);
     }
   }
+  if (terrain) {
+    const peak = footprintRise(terrain, rear, heading, length, edge, rearEnd, frontEnd, support);
+    if (peak === null) return "off_surface";
+    if (peak === "ambiguous_surface") return peak;
+    rise = Math.max(rise, peak);
+  }
   const clearance = limits.groundClearanceMm === undefined ? null : limits.groundClearanceMm - rise;
   if (limits.maxGradePct !== undefined) flag("grade_exceeded", (limits.maxGradePct / 100 - Math.abs(grade)) * length);
   if (limits.maxCrossSlopePct !== undefined) flag("cross_slope_exceeded", (limits.maxCrossSlopePct / 100 - Math.abs(cross)) * track);
@@ -155,7 +164,7 @@ function checkBody(
 }
 
 /** Read-only terrain screen at solved poses. PASS covers only supplied limits
- * and sampled points, not continuous clearance or suspension dynamics. */
+ * at these stations. It cannot establish continuous clearance or suspension response. */
 export function evaluateSweptPathTerrain(
   result: SweptPathResult, elements: Readonly<Record<string, BimElement>>, opts: SweptPathTerrainOptions,
 ): SweptPathTerrainResult {
@@ -170,6 +179,8 @@ export function evaluateSweptPathTerrain(
   const configured = Object.values(limits).some(v => v !== undefined);
   const conflicts: SweptPathTerrainConflict[] = [];
   const elementId = asElementId(surfaceId);
+  const selected = elements[elementId];
+  const terrain = selected && String(selected.kind) === GRADING_SURFACE_KIND ? gradingSurfaceQuery(selected) : null;
   // Batch explicit vertices in one kernel query per span, without resampling
   // the connecting zigzag or scanning other (e.g. existing) surfaces.
   const sample = (path: Vec2[]) => sampleSurfaceAlongPath(elements, path, Number.MAX_VALUE, {
@@ -181,7 +192,9 @@ export function evaluateSweptPathTerrain(
     const flag = (body: SweptPathTerrainConflict["body"]) => (kind: ConflictKind, marginMm: number) => {
       if (marginMm < -1e-6) conflicts.push({ stationMm, body, surfaceId, kind, marginMm });
     };
-    const tractor = checkBody(vehicle, pose.rearAxle, pose.headingRad, undefined, !vehicle.trailer, limits, sample, flag("tractor"));
+    const tractorCheck = checkBody(vehicle, pose.rearAxle, pose.headingRad, undefined, !vehicle.trailer, limits, sample, terrain, flag("tractor"));
+    const tractor = typeof tractorCheck === "string" ? null : tractorCheck;
+    let unavailable: ConflictKind = typeof tractorCheck === "string" ? tractorCheck : "off_surface";
     let trailer: BodyReport | null = null;
     if (vehicle.trailer && tractor && trailerCorners) {
       const [fl, , rr, rl] = trailerCorners;
@@ -191,16 +204,18 @@ export function evaluateSweptPathTerrain(
         x: (rl.x + rr.x) / 2 + overhang * Math.cos(heading),
         y: (rl.y + rr.y) / 2 + overhang * Math.sin(heading),
       };
-      trailer = checkBody(vehicle.trailer, rear, heading, tractor.support, true, limits, sample, flag("trailer"))?.report ?? null;
+      const trailerCheck = checkBody(vehicle.trailer, rear, heading, tractor.support, true, limits, sample, terrain, flag("trailer"));
+      if (typeof trailerCheck === "string") unavailable = trailerCheck;
+      else trailer = trailerCheck.report;
     }
     const covered = !!tractor && (!vehicle.trailer || !!trailer);
     if (!covered) conflicts.push({
-      stationMm, body: tractor ? "trailer" : "tractor", surfaceId, kind: "off_surface", marginMm: null,
+      stationMm, body: tractor ? "trailer" : "tractor", surfaceId, kind: unavailable, marginMm: null,
     });
     return { stationMm, evaluated: covered && configured, tractor: tractor?.report ?? null, ...(vehicle.trailer ? { trailer } : {}) };
   });
   const incomplete = !stations.length || stations.some(p => !p.evaluated);
-  const status = conflicts.some(c => c.kind !== "off_surface") ? "CONFLICT" : incomplete ? "NOT_EVALUATED" : "PASS";
+  const status = conflicts.some(c => c.marginMm !== null) ? "CONFLICT" : incomplete ? "NOT_EVALUATED" : "PASS";
   let peakGradePct: number | null = null;
   for (const station of stations) {
     if (station.evaluated && station.tractor) {

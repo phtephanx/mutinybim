@@ -145,6 +145,20 @@ it('requires merge confirmation and uses the returned review status even after a
   expect(screen.queryByText('Merged into Wing')).toBeNull()
 })
 
+it('keeps the review open and says what a merge left out, one reason per line', async () => {
+  const words = 'Nothing was merged.\nElectrical: Circuit 1 needs run segment old.\nArchitecture waits: what it depends on couldn\'t land just now.'
+  const request = mount(() => ({ ...result, viewerId: author.id, pull: {
+    ...pull, canMerge: true, canManage: true, canReview: false, blockers: [], reviewers: [{ ...reviewer, state: 'approved' }],
+  } }), { focusRecordId: pull.id }, true, async () => { throw new Error(words) })
+  fireEvent.click(await screen.findByTestId('pr-merge'))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm merge' }))
+  const alert = await screen.findByText(/Nothing was merged/)
+  expect(alert.textContent).toBe(words)
+  expect(alert).toHaveClass('whitespace-pre-line')
+  expect(screen.getByTestId('pr-merge')).toBeVisible()
+  expect(request).toHaveBeenCalledTimes(1)
+})
+
 it('provides the source branch and review together while reading checks on Main', async () => {
   const onOpenPullRequestBranch = jest.fn()
   mount(() => ({ ...result, pull }), { currentBranch: null, onOpenPullRequestBranch, focusRecordId: pull.id })
