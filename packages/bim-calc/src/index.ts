@@ -23,6 +23,7 @@ export * from "./packs/nec/receptacle-rules";
 export * from "./packs/ipc/pack";
 export * as ipcTables from "./packs/ipc/tables";
 export * from "./packs/ifgc/pack";
+export * from "./packs/code-of-record-editions";
 export * from "./packs/code-library/types";
 export * from "./packs/code-library/gas-table";
 export * from "./packs/code-library/proposal";

@@ -12,6 +12,7 @@
  * Jest the hook was registered on the sandbox's copy of `process`, which
  * never emits `exit`. Every such process left a 17 MB folder behind.
  */
+import { build } from "esbuild";
 import childProcess, { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
 import os from "node:os";
@@ -34,6 +35,29 @@ function freshRoot(): string {
   roots.push(root);
   return root;
 }
+// Compile the test harness once. Each host still creates a real runner, builds
+// its own script bundles in its own folder and launches fresh script processes.
+let hostFile: string;
+beforeAll(async () => {
+  hostFile = join(freshRoot(), "runner-host.cjs");
+  // The host needs esbuild's installed native executable when it builds the runner.
+  const esbuild = require.resolve("esbuild");
+  await build({
+    entryPoints: [HOST], outfile: hostFile, absWorkingDir: REPO_ROOT,
+    bundle: true, platform: "node", format: "cjs", target: "node22", keepNames: true,
+    alias: { esbuild }, external: [esbuild],
+  });
+}, 60_000);
+
+// A timeout or an assertion can leave a host waiting for input. Reap the
+// entire pair before the next test starts, even when its partner failed.
+const hosts: Host[] = [];
+afterEach(async () => {
+  await Promise.all(hosts.splice(0).map(({ child, closed }) => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    return closed;
+  }));
+});
 afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
@@ -57,7 +81,10 @@ interface Host {
 }
 
 function startHost(root: string, mode: "exit" | "throw" | "wait"): Host {
-  const child = spawn(process.execPath, ["--import", "tsx", HOST, mode], { cwd: REPO_ROOT, env: { ...process.env, TMPDIR: root }, stdio: ["pipe", "pipe", "pipe"] });
+  // Load as a module so the bundled supervisor does not run its CLI entry point.
+  const child = spawn(process.execPath, ["-e", "require(process.argv[1])", hostFile, mode], {
+    cwd: REPO_ROOT, env: { ...process.env, TMPDIR: root }, stdio: ["pipe", "pipe", "pipe"],
+  });
   const lines: Record<string, unknown>[] = [];
   const waiting: ((line: Record<string, unknown>) => void)[] = [];
   let stderr = "";
@@ -82,12 +109,18 @@ function startHost(root: string, mode: "exit" | "throw" | "wait"): Host {
       closed.then(({ code, signal }) => Promise.reject(new Error(`the host ended (${code ?? signal}) before answering: ${stderr.slice(-2000)}`))),
     ]);
   };
-  return { child, next, closed };
+  const host = { child, next, closed };
+  hosts.push(host);
+  return host;
 }
 
 describe("runner temporary folders", () => {
-  it("a host process leaves no runner folder however it ends, after scripts that succeed, throw and time out", async () => {
-    const endings = ["exit", "throw", "SIGTERM", "SIGINT", "SIGHUP", "SIGKILL"] as const;
+  // Two endings a test, so two hosts at a time: each loads the whole kit and starts script processes of its own. All six at once peaked at about 8 GB, two at 3 GB.
+  it.each([
+    ["exit", "throw"],
+    ["SIGTERM", "SIGINT"],
+    ["SIGHUP", "SIGKILL"],
+  ] as const)("a host process leaves no runner folder when it ends by %s or %s, after scripts that succeed, throw and time out", async (...endings) => {
     const outcomes = await Promise.all(endings.map(async (ending) => {
       const root = freshRoot();
       const host = startHost(root, ending === "exit" || ending === "throw" ? ending : "wait");
@@ -103,7 +136,7 @@ describe("runner temporary folders", () => {
     }));
     // Each host ended the way it was told to (the runner swallows no signal), and left nothing.
     expect(Object.fromEntries(outcomes)).toEqual(Object.fromEntries(endings.map((e) => [e, { ended: e === "exit" ? 0 : e === "throw" ? 1 : e, left: [] }])));
-  }, 120_000);
+  }, 60_000);
 
   it("runs that succeed, throw, time out or have their script process killed add no folder; dispose() removes the one", async () => {
     const root = freshRoot();

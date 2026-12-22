@@ -359,3 +359,64 @@ export function clipPolygonToPieces(subject: readonly Vec2[], pieces: readonly C
   }
   return results;
 }
+
+/**
+ * The uncovered part of a simple polygon as CCW triangles and trapezoids.
+ * Cuts may touch one another and the outline. They must not overlap or
+ * extend outside it. Return null instead of repairing ambiguous geometry.
+ * Unlike a triangulated ring with holes, this handles shared edges too.
+ */
+export function uncoveredPolygonPieces(outline: readonly Vec2[], cuts: readonly (readonly Vec2[])[]): Vec2[][] | null {
+  type Edge = { low: Vec2; high: Vec2 };
+  const starts = new Map<number, Edge[]>();
+  const stops = new Set<number>();
+  for (const ring of [outline, ...cuts]) {
+    if (ring.length < 3) return null;
+    let prev = ring.at(-1);
+    if (!prev) return null;
+    for (const point of ring) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+      stops.add(point.y);
+      if (point.y !== prev.y) {
+        const [low, high] = point.y < prev.y ? [point, prev] : [prev, point];
+        const edges = starts.get(low.y) ?? [];
+        edges.push({ low, high });
+        starts.set(low.y, edges);
+      }
+      prev = point;
+    }
+  }
+  const pieces: Vec2[][] = [];
+  const xAt = ({ low, high }: Edge, y: number) => low.x + ((high.x - low.x) * (y - low.y)) / (high.y - low.y);
+  // Between consecutive vertex levels all edge orders are fixed. Taking
+  // alternating spans subtracts each covered interval regardless of winding.
+  let active: Edge[] = [];
+  let y0: number | undefined;
+  for (const y1 of [...stops].sort((a, b) => a - b)) {
+    if (y0 !== undefined) {
+      const bottom = y0;
+      const xs = active.map((e) => ({ lo: xAt(e, bottom), hi: xAt(e, y1) })).sort((a, b) => (a.lo + a.hi) - (b.lo + b.hi));
+      if (xs.length % 2) return null;
+      for (let i = 1; i < xs.length; i++) {
+        const l = xs[i - 1];
+        const r = xs[i];
+        if (!l || !r || l.lo > r.lo + EPS || l.hi > r.hi + EPS) return null;
+        if (i % 2 === 0) continue;
+        const piece = [{ x: l.lo, y: bottom }];
+        if (r.lo > l.lo + EPS) piece.push({ x: r.lo, y: bottom });
+        piece.push({ x: r.hi, y: y1 });
+        if (r.hi > l.hi + EPS) piece.push({ x: l.hi, y: y1 });
+        if (piece.length > 2) pieces.push(piece);
+      }
+    }
+    active = active.filter((e) => e.high.y > y1);
+    active.push(...(starts.get(y1) ?? []));
+    y0 = y1;
+  }
+  // Even-odd spans would add back overlaps or include an exterior cut.
+  // Reject either case by requiring conservation of the original area.
+  const area = Math.abs(signedPolygonArea(outline));
+  const covered = cuts.reduce((sum, ring) => sum + Math.abs(signedPolygonArea(ring)), 0);
+  const remaining = pieces.reduce((sum, ring) => sum + signedPolygonArea(ring), 0);
+  return area > EPS && Math.abs(covered + remaining - area) <= Math.max(EPS, area * 1e-10) ? pieces : null;
+}

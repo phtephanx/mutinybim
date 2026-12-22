@@ -1,4 +1,4 @@
-import { MESH_FILE_LIMITS, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, type ImportExtrusion, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
+import { MESH_FILE_LIMITS, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, symmetricISectionOutline, type ImportExtrusion, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { closedMesh, mergeCoplanar, overLimit, type MeshFace } from "./mesh-faces";
 import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
@@ -570,6 +570,25 @@ export class GeometryReader {
     return this.entity(solid.args[0]);
   }
 
+  /** An IfcIShapeProfileDef is centred on its own 2D placement. A fillet, flange
+   * edge radius or slope changes the area. Keep those as bounds only. */
+  private iSection(solid: StepToken): ReturnType<GeometryReader["profile"]> {
+    const profile = this.extrusionProfile(solid);
+    if (!profile) return null;
+    const args = profile.args;
+    const schema = this.file.schemas.length === 1 ? this.file.schemas[0]?.toUpperCase() : undefined;
+    const legacy = schema?.startsWith("IFC2X3");
+    if ((!legacy && !schema?.startsWith("IFC4")) || args.length !== (legacy ? 8 : 10)) return null;
+    if (args[0]?.kind !== "enum" || args[0].value !== "AREA") return null;
+    if ((legacy || args[2]?.kind !== "null") && !this.readsAxisPlacement(args[2], 2)) return null;
+    if (args.slice(7).some((v) => v.kind !== "null" && (v.kind !== "number" || v.value !== 0))) return null;
+    const mm = (i: number) => args[i]?.kind === "number" ? args[i].value * this.scale : 0;
+    const outline = symmetricISectionOutline({ widthMm: mm(3), depthMm: mm(4), webMm: mm(5), flangeMm: mm(6) });
+    if (!outline) return null;
+    const frame = this.axis2(args[2]);
+    return { points: outline.map(({ x, y }) => apply(frame, { x, y, z: 0 })) };
+  }
+
   /** Validate the straight-edged extrusions the writer emits, including triangular facets. */
   readsPolygonalExtrusion(t: StepToken | undefined): boolean {
     return this.readsStraightProfile(t, "polygon");
@@ -837,7 +856,9 @@ export class GeometryReader {
         const local = compose(frame, this.axis2(e.args[1]));
         const dir = this.direction(e.args[2], { x: 0, y: 0, z: 1 });
         const length = (this.num(e.args[3]) ?? 0) * this.scale;
-        const profile = this.profile(e.args[0], opts.arcOutlines === true, opts.memberSections === true);
+        const member = opts.memberSections === true;
+        const exact = member && this.entity(e.args[0])?.type === "IFCISHAPEPROFILEDEF" ? this.iSection(t) : null;
+        const profile = exact ?? this.profile(e.args[0], opts.arcOutlines === true, member);
         if (!profile) {
           out.unread ??= "a section that couldn't be read";
           return;

@@ -853,7 +853,10 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         const pieces = sectionPieceConvexes(own);
         return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
       }
-      const classParts = classSolidsOf(el, { elements, floorMm: floor }, activeClassRegistry());
+      const classParts = classSolidsOf(el, { elements, floorMm: floor }, activeClassRegistry(), "check");
+      // A class can explicitly withhold an unverified body from clash checks.
+      // Missing providers and null still defer to the ordinary beam geometry.
+      if (classParts?.length === 0) return null;
       if (classParts && classParts.length > 0) {
         const pieces = classSolidConvexes(classParts);
         if (pieces.length > 0) {

@@ -92,6 +92,8 @@ export interface ImportRuleContext {
    * it. Absent: none are known.
    */
   openingsIn?(wall: ImportProduct): readonly ImportProduct[];
+  /** Explicit fills of this host whose classes opt into measuring frame depth. */
+  readonly depthFills?: readonly ImportProduct[];
 }
 
 /** What a rule that converts a group is given: the class the group resolved to, and the plan so far. */

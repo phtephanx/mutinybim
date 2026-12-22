@@ -170,7 +170,9 @@ export type ScheduleProblemCode =
   /** A library calculation the schedule uses isn't pinned in the model, or its pinned copy can't be read. */
   | "pin"
   /** A column's display unit doesn't measure what the column holds. */
-  | "unit";
+  | "unit"
+  /** A filter whose value doesn't fit its condition: one text where it takes a list, or a list where it takes one. */
+  | "filter_value";
 
 export interface ScheduleProblem {
   readonly code: ScheduleProblemCode;

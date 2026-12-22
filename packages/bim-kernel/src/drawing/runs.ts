@@ -2,7 +2,7 @@ import { add, dot, perp, scale, sub, unit } from "../geometry";
 import { paperTextWidth } from "../annotation/text-layout";
 import { partToWorld } from "../parts";
 import { flexPlanLines, flexPlanPoints } from "../routing/flex";
-import { FaceIndex, cellFor, planProjector, projectSolid, splitHidden } from "./projection";
+import { FaceIndex, planProjector, projectSolid, splitHidden } from "./projection";
 import { elementSolid } from "./solids";
 import { fittingBody, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
 import { resolveFitting } from "../routing/fittings/library";
@@ -1488,9 +1488,7 @@ function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn):
   if (!solid?.mesh) return;
   const projected = projectSolid(solid, planProjector(false));
   if (projected.faces.length === 0) return;
-  const xs = projected.faces.flatMap((f) => [f.minU, f.maxU]);
-  const ys = projected.faces.flatMap((f) => [f.minV, f.maxV]);
-  const index = new FaceIndex(cellFor(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)));
+  const index = new FaceIndex();
   for (const f of projected.faces) index.add(f);
   for (const e of projected.edges) {
     for (const [a, b] of splitHidden(e.a, e.b, index).visible) line({ x: a.u, y: a.v }, { x: b.u, y: b.v }, "medium");

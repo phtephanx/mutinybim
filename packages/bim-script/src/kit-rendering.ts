@@ -182,6 +182,8 @@ export interface RenderingMaterialInfo {
   readonly ripples?: MaterialDef["ripples"];
   readonly supportsPlacement?: boolean;
   readonly reflectance?: number;
+  /** `true`: its colour is only how it looks, not a measured surface (an IFC import's material). */
+  readonly displayColorOnly?: true;
   readonly visibleTransmittance?: number;
   readonly clearcoat?: number;
   readonly clearcoatRoughness?: number;
@@ -249,6 +251,12 @@ export interface ProjectMaterialSpec {
   readonly specificHeatJPerKgK?: number;
   /** Visible reflectance, 0 to 1. */
   readonly reflectance?: number;
+  /**
+   * `true`: the colour is only how it looks, not a measured surface, as an IFC import marks the materials it makes
+   * from its file's colours. Lighting then keeps its standard room values and glass is judged by opacity alone.
+   * Saving a material writes only what the spec gives, so leaving this out clears it.
+   */
+  readonly displayColorOnly?: true;
   /** Solar reflectance, 0 to 1 (cool-roof data). */
   readonly solarReflectance?: number;
   /** Thermal emittance, 0 to 1 (cool-roof data). */
@@ -1029,6 +1037,7 @@ const PROJECT_MATERIAL_SPEC_OPTIONS = knownOptionKeys<ProjectMaterialSpec>({
   densityKgPerM3: true,
   specificHeatJPerKgK: true,
   reflectance: true,
+  displayColorOnly: true,
   solarReflectance: true,
   thermalEmittance: true,
   clearcoat: true,
@@ -1217,6 +1226,7 @@ function toMaterialInfo(m: MaterialDef): RenderingMaterialInfo {
     ...(m.ripples !== undefined ? { ripples: m.ripples } : {}),
     ...(m.supportsPlacement !== undefined ? { supportsPlacement: m.supportsPlacement } : {}),
     ...(m.reflectance !== undefined ? { reflectance: m.reflectance } : {}),
+    ...(m.displayColorOnly === true ? { displayColorOnly: true as const } : {}),
     ...(m.visibleTransmittance !== undefined ? { visibleTransmittance: m.visibleTransmittance } : {}),
     ...(m.clearcoat !== undefined ? { clearcoat: m.clearcoat } : {}),
     ...(m.clearcoatRoughness !== undefined ? { clearcoatRoughness: m.clearcoatRoughness } : {}),
@@ -1345,6 +1355,7 @@ function projectMaterialEntry(spec: ProjectMaterialSpec): Record<string, unknown
     ...(spec.densityKgPerM3 !== undefined ? { densityKgPerM3: spec.densityKgPerM3 } : {}),
     ...(spec.specificHeatJPerKgK !== undefined ? { specificHeatJPerKgK: spec.specificHeatJPerKgK } : {}),
     ...(spec.reflectance !== undefined ? { reflectance: spec.reflectance } : {}),
+    ...(spec.displayColorOnly === true ? { displayColorOnly: true as const } : {}),
     ...(spec.solarReflectance !== undefined ? { solarReflectance: spec.solarReflectance } : {}),
     ...(spec.thermalEmittance !== undefined ? { thermalEmittance: spec.thermalEmittance } : {}),
     ...(spec.clearcoat !== undefined ? { clearcoat: spec.clearcoat } : {}),

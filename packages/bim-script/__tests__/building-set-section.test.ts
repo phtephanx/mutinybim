@@ -10,9 +10,9 @@
  * Fails on the code before it: there was no kit function, and the only edit
  * that reached `struct.section` left the member drawn at its old size.
  */
-import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, WALLS_TOP_CONSTRAINT_FEATURE, withUpgradePolicy, type Beam, type Column, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { measureElement, planGraphicsContext, planGraphicsOf, sectionProperties, DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, WALLS_TOP_CONSTRAINT_FEATURE, withUpgradePolicy, type Beam, type Column, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { building, defineScript, runScript, sliceModel, units, type ScriptContext } from "../src";
+import { building, defineScript, runScript, sliceModel, units, type ScriptContext, type WideFlangeSpec } from "../src";
 
 const IN = 25.4;
 const r1 = (mm: number) => Math.round(mm * 10) / 10;
@@ -74,6 +74,38 @@ describe("building.setSection re-sections a member in place", () => {
     installFirstPartyAddOns();
   });
 
+  it("creates and re-sections a steel tube at its outside dimensions, rejecting incompatible shapes", async () => {
+    const start = await run((ctx) => {
+      building.column(ctx, { id: "h1", level: "L1", at: { x: units.ft(9), y: units.ft(3) }, topLevel: "L2", section: "hss 10×6×3/8" });
+    }, await frame());
+    expect(start.elements.h1).toMatchObject({ classId: "struct.column_steel", size: { x: 152.4, y: 254 }, values: { "struct.section": "HSS10X6X3/8" } });
+    const changed = await run((ctx) => building.setSection(ctx, "h1", "HSS8X8X1/2"), start);
+    expect(changed.elements.h1).toMatchObject({ size: { x: 203.2, y: 203.2 }, values: { "struct.section": "HSS8X8X1/2" } });
+    for (const target of ["c1", "it1"]) expect(await refusal((ctx) => building.setSection(ctx, target, "HSS8X8X1/2"), start)).toMatch(/needs a steel column/);
+    expect(await refusal((ctx) => building.setSection(ctx, "s1", "HSS6.625X0.280"), start)).toMatch(/needs a steel column/);
+  });
+
+  it("keeps a void in both member helpers, the turned column plan and the sloped beam takeoff", async () => {
+    const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const outline = [at(-100, -50), at(100, -50), at(100, 50), at(-100, 50)];
+    const sectionHole = [at(-80, -30), at(80, -30), at(80, 30), at(-80, 30)];
+    const model = await run((ctx) => {
+      building.level(ctx, { id: "L1", name: "Ground", elevation: units.mm(0) });
+      building.column(ctx, { level: "L1", id: "post", classId: "struct.column_steel", at: at(50000, 30000), rotationDeg: 32, height: units.mm(3000), outline, sectionHole });
+      building.beam(ctx, { level: "L1", id: "tube", from: at(0, 0), to: at(6000, 0), startOffset: units.mm(3000), endOffset: units.mm(4000), outline, sectionHole });
+    });
+    const post = model.elements["post"]!;
+    const ctx = planGraphicsContext(model, { levelId: "L1", scale: 48, discipline: "structure", detail: "medium", drawing: "view" });
+    const cuts = planGraphicsOf(post, ctx)?.flatMap((g) => g.form === "polyline" && g.pen === "cut" ? [sectionProperties(g.points).areaMm2] : []);
+    expect(cuts?.[0]).toBeCloseTo(20000, 5);
+    expect(cuts?.[1]).toBeCloseTo(9600, 5);
+    for (const [id, volume] of [["post", 0.0312], ["tube", 0.0624]] as const) {
+      const quantities = measureElement(model.elements, model.elements[id]!)?.values;
+      expect(quantities?.["qto.volume"]).toBeCloseTo(volume, 7);
+      expect(quantities?.["qto.mass"]).toBeUndefined();
+    }
+  });
+
   it("redraws a precast column from the catalogue and keeps its id, placement, mark, phase and stage", async () => {
     const start = await frame();
     const before = start.elements["c1"] as Column;
@@ -118,5 +150,61 @@ describe("building.setSection re-sections a member in place", () => {
     expect(await refusal((ctx) => building.setSection(ctx, "L1", "PC24X36"), start)).toContain("L1 is a level, not a column or beam");
     // The kernel's own words for steel on a precast column.
     expect(await refusal((ctx) => building.setSection(ctx, "c1", "W8X31"), start)).toContain("is a precast concrete column, and W8X31 is a steel section");
+  });
+});
+
+/** Made up, not a rolled shape: 2 x 10 x 0.6 + 11.8 x 0.4 = 16.72 in² of plate, about 56.9 lb/ft. */
+const OWN: WideFlangeSpec = {
+  name: "DW13X58", depth: units.in(13), flangeWidth: units.in(10), webThickness: units.in(0.4), flangeThickness: units.in(0.6),
+  weight: units.of("line_load", 58, "plf"), source: "Made-up section, test data",
+};
+
+describe("a wide flange given with its own dimensions", () => {
+  beforeAll(() => {
+    installFirstPartyAddOns();
+  });
+
+  it("goes on a new column and beam, and on an existing one, and a catalogue section takes it off again", async () => {
+    const start = await frame();
+    const model = await run((ctx) => {
+      building.column(ctx, { id: "o1", level: "L1", at: { x: units.ft(60), y: units.ft(0) }, topLevel: "L2", section: OWN, mark: "O1" });
+      building.beam(ctx, { id: "ob1", level: "L2", from: { x: units.ft(60), y: units.ft(0) }, to: { x: units.ft(80), y: units.ft(0) }, section: OWN, mark: "OB1" });
+      building.setSection(ctx, "s1", OWN);
+    }, start);
+    const [o1, ob1, s1] = ["o1", "ob1", "s1"].map((id) => model.elements[id]) as [Column, Beam, Column];
+    expect([o1.classId, o1.material, o1.size]).toEqual(["struct.column_steel", "steel", { x: 254, y: 330.2 }]);
+    expect([ob1.classId, ob1.sectionName, ob1.widthMm, ob1.depthMm]).toEqual(["struct.beam_steel", "DW13X58", 254, 330.2]);
+    expect(s1.size).toEqual({ x: 254, y: 330.2 });
+    for (const el of [o1, ob1, s1]) {
+      expect(el.values?.["struct.section"]).toBe("DW13X58");
+      expect(JSON.parse(String(el.values?.["struct.section_definition"]))).toMatchObject({ name: "DW13X58", depth: 330.2, source: "Made-up section, test data" });
+    }
+    const back = await run((ctx) => building.setSection(ctx, "s1", "W10X33"), model);
+    expect((back.elements["s1"] as Column).values).toEqual({ "struct.section": "W10X33", mark: "S1" });
+  });
+
+  it.each(["metric", "imperial"] as const)("reports oversized sections in the project's %s units for creation and changes", async (unitSystem) => {
+    const model = await frame();
+    const start = { ...model, settings: { ...model.settings, unitSystem } };
+    const oversized = { ...OWN, depth: units.ft(13) };
+    const message = unitSystem === "metric" ? /mm deep and .*mm wide.*mm/ : /13'-0" deep and .*" wide.*"/;
+    expect(await refusal((ctx) => building.setSection(ctx, "s1", oversized), start)).toMatch(message);
+    expect(await refusal((ctx) => { building.column(ctx, { level: "L1", at: { x: units.ft(60), y: units.ft(0) }, section: oversized }); }, start)).toMatch(message);
+  });
+
+  it("is refused in words when it can't be the member's section", async () => {
+    const start = await frame();
+    const column = (section: WideFlangeSpec, more: object = {}) => (ctx: ScriptContext) => void building.column(ctx, { level: "L1", at: { x: units.ft(60), y: units.ft(0) }, topLevel: "L2", section, ...more });
+    expect(await refusal(column({ ...OWN, weight: units.of("line_load", 58, "N/m") }), start)).toMatch(/building\.column: "DW13X58"'s dimensions make about 56\.9 lb\/ft/);
+    expect(await refusal(column({ ...OWN, weight: units.in(58) }), start)).toContain(`"DW13X58"'s weight is a line load (units.of("line_load", …, "plf")); the value given is a length.`);
+    const { weight: _weight, ...unweighed } = OWN;
+    expect(await refusal(column(unweighed as WideFlangeSpec), start)).toContain(`"DW13X58" is missing its weight. Give the published value`);
+    expect(await refusal(column({ ...OWN, name: "W10X33" }), start)).toContain("W10X33 is already in the Structural catalogue");
+    expect(await refusal(column({ ...OWN, Ix: 1 } as WideFlangeSpec), start)).toMatch(/Ix/);
+    expect(await refusal(column(OWN, { width: units.in(10) }), start)).toContain("DW13X58's own dimensions set its shape; leave width, depth and outline out.");
+    expect(await refusal(column(OWN, { classId: "struct.column_precast" }), start)).toContain("needs class struct.column_steel");
+    expect(await refusal(column(OWN, { values: { "struct.section_definition": "{}" } }), start)).toContain("give a section's own dimensions as section");
+    expect(await refusal((ctx) => building.setSection(ctx, "c1", OWN), start)).toContain("c1 is a precast concrete column, and DW13X58 is a steel section");
+    expect(await refusal((ctx) => building.setSection(ctx, "s1", "DW13X58"), start)).toContain("give its name with its own published dimensions, weight and source");
   });
 });

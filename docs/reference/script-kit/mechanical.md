@@ -16,8 +16,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects supply diffusers and return/exhaust grilles into a duct trunk (`connect_into`), optionally setting per-terminal design `cfm` before connecting so airflow propagates upstream.
 - [`mechanical.unitFlows`](#mechanicalunitflows): Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums design flows from terminals and load points (counting an attached point only once) and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value.
 - [`mechanical.psychrometrics`](#mechanicalpsychrometrics): Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.
+- [`mechanical.selectUnit`](#mechanicalselectunit): Screens a stated mixed-air scenario against published capacity (`PartBuilder.coolingCapacityTables`).
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
+- [`mechanical.ductAcoustics`](#mechanicalductacoustics): What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss.
+- [`mechanical.roomCrosstalk`](#mechanicalroomcrosstalk): How much sound passes from one room to another by a return opening, its duct and the ceiling plenum: the level difference per octave band and its mean over 500 to 4000 Hz.
 - [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days.
+- [`mechanical.loadCalculationReport`](#mechanicalloadcalculationreport): One load calculation report as data: each unit's coil load at its own peak hour (or, in `incompleteUnits`, why it can't be worked), every room (cooling, heating, supply airflow and what set it, outdoor air), what makes up the load, whether the loads saved in the model still agree with this calculation, and `toConfirm`: every input that was assumed and every room or unit left out, with where.
+- [`mechanical.placeLoadReport`](#mechanicalplaceloadreport): Places one part of the load calculation report on a sheet as a live table: `summary`, `rooms`, or `assumptions` (what to confirm).
 - [`mechanical.thermalDesignDayBasis`](#mechanicalthermaldesigndaybasis): Review the prepared EnergyPlus design-day inputs for the script's model slice, with exact epJSON checksum, units, and missing authored facts.
 - [`mechanical.envelopeSchedule`](#mechanicalenvelopeschedule): Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
 - [`mechanical.setSpaceThermalLoads`](#mechanicalsetspacethermalloads): Sets or clears per-space thermal internal-load parameters (`mechanical.lighting_w_per_m2`, `mechanical.plug_load_w_per_m2`, `mechanical.infiltration_ach`, cooling/heating setpoints) via typed `bim-units` measures so EnergyPlus 26.1, design-day loads, Sheet M-303, and the editable Space Thermal Loads Schedule stay synchronized.
@@ -507,6 +512,190 @@ export default defineScript({
 
 </details>
 
+## mechanical.selectUnit
+
+Screens a stated mixed-air scenario against published capacity (`PartBuilder.coolingCapacityTables`). Verify the air route and fan duty separately. `verdict` is `pass`, `fail` or `not_verified`. `checks` compares thermal loads with available capacity. `states` shows design air conditions. Give `fan.stageWatts` at other airflows. For altitude-specific tables give `tablePressure` with the exact published source and range in Pa. Exclude outdoor air, plenum and fan heat from `roomLoad`. Give `plenumHeat` once as a thermal_power measure or Btu/h. `balance` reports room humidity. With reheat tables, `dehumidification` reports hourly mode shares, leaving air, whether both targets hold and `roomDrift` when prioritizing humidity. A relaxed moisture target uses its own operating point. `outdoor` and `heating.outdoorDryBulb` default to site design conditions. Needs licensed review.
+
+```ts
+selectUnit(ctx: ScriptContext, spec: UnitSelectionSpec): UnitSelectionReport
+```
+
+Topics: equipment selection, unit selection, RTU, capacity check, undersized unit, shortfall, psychrometrics, mixed air, coil leaving air, supply air temperature, latent load, sensible heat ratio, humidity setpoint, hot gas reheat, HGRH, subcooling, dehumidification, room humidity, heating rise
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check a packaged rooftop unit against its real published performance.
+ *
+ * A two-stage 5 ton unit with a reheat coil serves two classrooms. Its part
+ * type carries the expanded capacity tables a submittal prints: gross total
+ * and sensible Btu/h by airflow, entering wet bulb, entering dry bulb and
+ * outdoor temperature, for each stage, in normal cooling, subcooling and hot
+ * gas reheat (`PartBuilder.coolingCapacityTables`).
+ *
+ * 1. `mechanical.designDayLoads` gives the room loads; the outdoor-air part is
+ *    taken off, because the selection solves it from the mixed air.
+ * 2. `mechanical.selectUnit` works through outdoor, return, mixed, coil and
+ *    supply air, reads the table at those conditions, and passes or fails the
+ *    unit. When normal cooling leaves the room too humid it solves how long
+ *    subcooling and hot gas reheat run, and what is left over: the humidity
+ *    the room settles at, or the drift in its temperature.
+ * 3. `thermal.compileEpJson` runs the same tables as an EnergyPlus DX coil. The
+ *    fit's error against every published point is in the summary, with what
+ *    EnergyPlus's reheat coil leaves out.
+ *
+ * The humidity targets are parameters: change them and run again.
+ *
+ * Every number for the unit is synthetic. Use the submitted unit's own tables,
+ * at its own altitude and airflow. Needs licensed review.
+ *
+ * Run it: `npm run example -- rtu-real-performance`.
+ */
+import { building, defineScript, equipment, mechanical, parts, routes, thermal, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const degF = (v: number) => units.of("temperature", v, "degF");
+// An isolated area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(2600 + x), y: ft(1400 + y) });
+
+const ENTERING_DRY_BULB = [75, 80, 85];
+const OUTDOOR = [85, 95, 105];
+/** Synthetic gross capacity, MBH: airflow, entering wet bulb, total by outdoor temperature, sensible by entering dry bulb then outdoor temperature. */
+type Row = readonly [cfm: number, wetBulb: number, total: readonly number[], sensible: readonly (readonly number[])[]];
+const STAGES: readonly { readonly airflowCfm: number; readonly table: readonly Row[] }[] = [
+  {
+    airflowCfm: 1400,
+    table: [
+      [1200, 62, [34.3, 32.1, 30.0], [[29.2, 28.3, 27.4], [34.3, 32.1, 30.0], [34.3, 32.1, 30.0]]],
+      [1200, 67, [37.6, 35.5, 33.3], [[22.9, 22.1, 21.3], [29.1, 28.3, 27.4], [35.3, 34.5, 33.3]]],
+      [1200, 72, [41.3, 39.2, 37.0], [[16.5, 15.8, 15.1], [22.7, 22.0, 21.3], [28.9, 28.2, 27.5]]],
+      [1400, 62, [35.3, 33.1, 30.9], [[31.7, 30.8, 29.9], [35.3, 33.1, 30.9], [35.3, 33.1, 30.9]]],
+      [1400, 67, [38.7, 36.5, 34.3], [[24.5, 23.7, 22.9], [31.6, 30.7, 29.9], [38.6, 36.5, 34.3]]],
+      [1400, 72, [42.5, 40.3, 38.1], [[17.3, 16.5, 15.8], [24.4, 23.6, 22.9], [31.4, 30.7, 30.0]]],
+      [1600, 62, [36.3, 34.0, 31.8], [[34.0, 33.1, 31.8], [36.3, 34.0, 31.8], [36.3, 34.0, 31.8]]],
+      [1600, 67, [39.8, 37.5, 35.3], [[26.0, 25.2, 24.4], [33.9, 33.1, 32.3], [39.8, 37.5, 35.3]]],
+      [1600, 72, [43.8, 41.5, 39.2], [[18.0, 17.3, 16.5], [25.9, 25.2, 24.4], [33.8, 33.0, 32.3]]],
+    ],
+  },
+  {
+    airflowCfm: 2000,
+    table: [
+      [1750, 62, [57.5, 53.9, 50.3], [[45.4, 43.8, 42.3], [54.2, 52.6, 50.3], [57.5, 53.9, 50.3]]],
+      [1750, 67, [63.1, 59.5, 55.9], [[36.4, 35.0, 33.6], [45.2, 43.8, 42.4], [54.1, 52.7, 51.3]]],
+      [1750, 72, [69.3, 65.7, 62.1], [[27.2, 25.9, 24.7], [36.1, 34.8, 33.6], [45.0, 43.7, 42.5]]],
+      [2000, 62, [58.9, 55.3, 51.6], [[48.3, 46.8, 45.2], [58.1, 55.3, 51.6], [58.9, 55.3, 51.6]]],
+      [2000, 67, [64.7, 61.0, 57.3], [[38.3, 36.9, 35.5], [48.2, 46.7, 45.3], [58.0, 56.6, 55.2]]],
+      [2000, 72, [71.1, 67.4, 63.7], [[28.2, 26.9, 25.6], [38.1, 36.8, 35.5], [48.0, 46.7, 45.4]]],
+      [2250, 62, [60.4, 56.6, 52.9], [[51.1, 49.5, 48.0], [60.4, 56.6, 52.9], [60.4, 56.6, 52.9]]],
+      [2250, 67, [66.3, 62.5, 58.8], [[40.2, 38.7, 37.3], [51.0, 49.5, 48.1], [61.7, 60.3, 58.8]]],
+      [2250, 72, [72.9, 69.1, 65.3], [[29.1, 27.8, 26.5], [39.9, 38.6, 37.3], [50.7, 49.4, 48.2]]],
+    ],
+  },
+];
+
+/**
+ * One published table as rows. A real submittal prints the reheat modes as
+ * tables of their own: type those in. Here they are made from the cooling
+ * table: the evaporator does 4% more, and the reheat coil puts back a share of it.
+ */
+const rowsOf = (table: readonly Row[], reheatShare = 0) =>
+  table.flatMap(([airflowCfm, ewbF, total, sensible]) =>
+    ENTERING_DRY_BULB.flatMap((edbF, d) =>
+      OUTDOOR.map((odbF, o) => {
+        const reheat = reheatShare * total[o]!;
+        const evaporator = reheatShare > 0 ? 1.04 * total[o]! : total[o]!;
+        return { airflowCfm, ewbF, edbF, odbF, totalBtuh: Math.round((evaporator - reheat) * 1000), sensibleBtuh: Math.round((sensible[d]![o]! - reheat) * 1000) };
+      }),
+    ),
+  );
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check a two-stage rooftop unit with hot gas reheat against its published capacity tables, then compile the same tables to EnergyPlus." },
+  reads: { all: true, calc: ["mech.thermal_design_day_loads", "mech.unit_selection"] },
+  parameters: {
+    design_rh: { type: "number", label: "Room design humidity, %", default: 50 },
+    accepted_rh: { type: "number", label: "Highest accepted room humidity, %", default: 60 },
+    reheat_setpoint: { type: "number", label: "Humidity that calls for reheat, %", default: 55 },
+  },
+  run(ctx, { design_rh, accepted_rh, reheat_setpoint }) {
+    // A model with no weather yet gets a synthetic site; one with its own keeps it.
+    if (thermal.compileEpJson(ctx).summary.defaultDesignDays) {
+      building.setSiteLocation(ctx, {
+        location: { latitudeDeg: 37.5, longitudeDeg: -77.3, elevation: ft(160), timeZoneOffsetHours: -5, label: "Synthetic site" },
+        climate: { climateZone: "4A" },
+        designConditions: [
+          { id: "summer", label: "Summer", season: "summer", basis: "cooling_dry_bulb", dryBulb: degF(95), wetBulb: degF(76), dailyRange: units.of("temperature_delta", 20, "delta_degF"), month: 7, day: 21 },
+          { id: "winter", label: "Winter", season: "winter", basis: "heating_dry_bulb", dryBulb: degF(18), month: 1, day: 21 },
+        ],
+      });
+    }
+    const level = building.level(ctx, { name: "Classroom level", elevation: ft(0) });
+
+    // 1. Two 28 x 24 ft classrooms under one flat roof.
+    const outline = [at(0, 0), at(56, 0), at(56, 24), at(0, 24)];
+    building.walls(ctx, { level, points: outline, closed: true, thickness: inch(8), height: ft(12) });
+    building.wall(ctx, { level, from: at(28, 0), to: at(28, 24), thickness: inch(5), height: ft(12) });
+    const rooms = [at(14, 12), at(42, 12)].map((inside, i) => building.spaceInWalls(ctx, { level, inside, number: `10${i + 1}`, name: "Classroom", use: "classroom_9_plus" }));
+    building.roof(ctx, { level, points: outline, form: "flat", baseOffset: ft(12) });
+
+    // 2. The unit, with its published tables on the type.
+    const rtu = parts.part("Packaged rooftop unit", { type: "5 ton two-stage with reheat (synthetic)", category: "mechanical_equipment" });
+    rtu.box({ length: inch(84), width: inch(48), height: inch(42) });
+    rtu.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
+    rtu.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
+    rtu.hvacRatings({ heating: "electric_resistance", coolingBtuh: 59000, heatingBtuh: 51200, airflowCfm: 2000, outdoorAirCfm: 250, seer2: 14.3, eer2: 11 });
+    rtu.coolingCapacityTables({
+      basis: "gross",
+      source: "Synthetic table SYN-RTU-5, not a manufacturer's data",
+      stages: STAGES.map((st) => ({ airflowCfm: st.airflowCfm, rows: rowsOf(st.table), subcooling: { rows: rowsOf(st.table, 0.25) }, hotGasReheat: { rows: rowsOf(st.table, 0.62) } })),
+    });
+    ctx.edit({ type: "save_part_types", label: "RTU with published capacity", types: [{ typeId: "example.rtu-two-stage-reheat", definition: rtu.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.rtu-two-stage-reheat", at: at(5, 9), height: ft(13), mark: "RTU-C1", values: { dehumidification_setpoint_rh_pct: reheat_setpoint } });
+    const diffusers = [8, 20, 36, 48].map((x, i) => equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(x, 6), height: ft(9), mark: `SD-${i + 1}`, values: { airflow: 500 } }));
+    const main = routes.along(ctx, { id: "rtu1-sa", level, domain: "duct", size: routes.rect(inch(20), inch(14)), system: { id: "rtu1-supply", kind: "supply_air", name: "RTU-C1 supply" }, height: ft(10.5), from: unit.connector("sa"), points: [at(3, 9), at(52, 9)] });
+    mechanical.connectDiffusers(ctx, { from: diffusers, into: main.segment(2) });
+
+    // 3. The room loads, without their outdoor air. Named, because a model that has zones loads only its zoned rooms.
+    const loads = mechanical.designDayLoads(ctx, { spaceIds: rooms.map(String) });
+    const own = loads.spaces;
+    if (own.length !== rooms.length) throw new Error(`Loads came back for ${own.length} of ${rooms.length} rooms.`);
+    const part = (s: Record<string, unknown>, key: string) => Number((s.components as Record<string, number>)[key]);
+    const sensible = own.reduce((sum, s) => sum + Number(s.coolingSensibleBtuh) - part(s, "ventilationSensibleBtuh"), 0);
+    const latent = own.reduce((sum, s) => sum + Number(s.coolingLatentBtuh) - part(s, "ventilationLatentBtuh"), 0);
+
+    // 4. The selection, at the site's design conditions. It passes only when the published tables cover the coil's real entering air.
+    const selection = mechanical.selectUnit(ctx, {
+      unit: unit.id,
+      room: { dryBulb: degF(75), relativeHumidityPct: design_rh, maxRelativeHumidityPct: accepted_rh, humiditySetpointPct: reheat_setpoint },
+      outdoorAir: 250,
+      roomLoad: { sensible, latent },
+      fan: { watts: 900, position: "blow_through", stageWatts: [{ stage: 1, watts: 350 }] },
+      heating: { roomDryBulb: degF(70), roomLoss: 18000, capacity: 51200 },
+    });
+    if (!selection.ok) throw new Error(selection.summary);
+    ctx.report("Selection", { verdict: selection.verdict, summary: selection.summary, checks: selection.checks, issues: selection.issues });
+    ctx.report("Cooling stages", selection.stages);
+    ctx.report("Air states", selection.states.map((s) => ({ point: s.label, cfm: s.airflowCfm, db: `${s.dryBulbF.toFixed(1)} °F`, wb: `${s.wetBulbF.toFixed(1)} °F`, rh: `${s.relativeHumidityPct.toFixed(0)}%` })));
+    ctx.report("Dehumidification", selection.dehumidification);
+
+    // 5. The same tables in EnergyPlus.
+    const { summary, warnings } = thermal.compileEpJson(ctx, { hvacMode: "auto" });
+    const row = summary.hvacTopology?.equipment.find((e) => e.equipmentId === unit.id);
+    if (!row?.coolingTable) throw new Error(`RTU-C1 did not compile from its capacity tables: ${JSON.stringify(row ?? warnings)}`);
+    ctx.report("EnergyPlus coil", { stages: row.coolingTable.stages.map((s) => ({ stage: s.stage, mode: s.mode, residual: s.residual })), dehumidification: row.coolingTable.dehumidification });
+    // Runs on a host with an EnergyPlus worker. The result's hvacSystems holds coil loads, states, mode hours and unmet hours.
+    thermal.runEnergyPlus(ctx, { label: "RTU-C1 on its design days", hvacMode: "auto", writeback: false });
+    ctx.label(`RTU-C1: ${selection.verdict.replace("_", " ")}`);
+  },
+});
+```
+
+</details>
+
 ## mechanical.ventilationMultiZone
 
 Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts. With `unitId`, `recirculation` also checks rooms whose space use requires exhaust (art rooms, science labs, locker rooms, shops): the air they can return to the unit, after the exhaust modeled in zones that hold only such rooms (each zone's credit capped at its own supply; required exhaust alone is not credited, and a zone shared with other rooms counts its whole supply), against the use's limit on a shared supply airstream (IMC Table 403.3.1.1 note g: 10%). `over` adds a warning to `issues`. Example `school-ventilation`.
@@ -534,15 +723,275 @@ export default defineScript({
 
 </details>
 
+## mechanical.ductAcoustics
+
+What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss. Name drawn ducts and elbows by `elementId` and their clear size, liner, length and air speed are read. With `sources` (the manufacturer's sound power and where it is from, never a default) and a `room` it gives the room level, NC and dBA, checked against `target`. Unknowns are null with reasons in `issues`. A missing manufacturer value can hide a gain, so it withholds the bound too. A short boot is withheld: an elbow that changes size, or has less lined duct beside it than its own width, needs a tested insertion loss (a `data` piece). An engineering estimate from UFC 3-450-01, not a measurement, a rating or an STC. Not covered: noise the air makes, duct breakout, RC.
+
+```ts
+ductAcoustics(ctx: ScriptContext, spec: DuctAcousticsSpec): DuctAcousticsResult
+```
+
+Topics: mechanical, hvac, acoustics, duct noise, background noise, sound attenuation, insertion loss, sound power, octave band, lined duct, duct liner, lined elbow, return elbow, sound boot, silencer, end reflection, noise criteria, NC, dBA
+
+Search phrases: duct noise calculation, how much sound does a lined elbow take off, room NC from fan sound power
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * What a shop-built lined return elbow does for sound: two offices with
+ * open-plenum returns, each with a lined duct that comes up from the ceiling
+ * grille, turns and runs over before it opens into the ceiling space.
+ *
+ * The script draws both elbows, then asks two questions:
+ *
+ *   1. `mechanical.ductAcoustics`: how much one elbow takes off per octave
+ *      band, and what a unit in the ceiling space leaves in Office A. The
+ *      unit's sound power is entered band by band with where it came from.
+ *      There is no default: no sound power, no room level.
+ *   2. `mechanical.roomCrosstalk`: how much speech passes from Office A up its
+ *      elbow, across the ceiling space and down the elbow into Office B. The
+ *      answer is a level difference between the rooms. It is not an STC, which
+ *      rates a partition, or a CAC, which rates a ceiling.
+ *
+ * Pieces drawn in the model are read by element id: clear size inside the
+ * liner, length, liner and air speed. What the published tables don't cover is
+ * withheld and `issues` says why: here the 8000 Hz band of lined duct, and the
+ * low bands of the ceiling space.
+ *
+ * Every number entered here is made up. Use the selected unit's published
+ * sound power, tested absorption values and the project's own noise criteria.
+ * The results are an engineering estimate, not a measurement or a rating.
+ *
+ * Run it: `npm run example -- lined-return-elbow-sound`. Showcase sheet M-405
+ * prints a pair of elbows like these.
+ */
+import { building, defineScript, equipment, mechanical, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const ft2 = (v: number) => units.of("area", v, "ft2");
+const GRILLE = "example.return-grille-20x20-neck";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Two lined return elbows above office ceilings, with the sound each takes off, the unit noise left in the room and the speech carried between the rooms." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type"], calc: ["mech.duct_acoustics", "mech.room_crosstalk"] },
+  parameters: {
+    over_ft: { type: "quantity", kind: "length", unit: "ft", label: "Level leg after the elbow", default: ft(4), min: ft(2), max: ft(9) },
+  },
+  run(ctx, { over_ft }) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. A ceiling return grille with a 20x20 neck: 18x18 clear inside a 1 in. liner.
+    const grille = parts.part("Ceiling return grille", { type: "24x24, 20x20 neck", category: "air_terminal" });
+    grille.box({ length: inch(24), width: inch(24), height: inch(4) });
+    grille.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(20), flowDirection: "out" });
+    grille.instanceParam("airflow", { kind: "number", label: "Return airflow", unit: "cfm", min: 0 });
+    ctx.edit({ type: "save_part_types", label: "Ceiling return grille, 20x20 neck", types: [{ typeId: GRILLE, definition: grille.build() }] });
+
+    // 2. One elbow per office: up from the grille, a 90° turn, and a level leg that opens to the ceiling space.
+    const liner = { kind: "liner" as const, thicknessMm: 25.4 };
+    const elbow = (office: string, x: number, dir: 1 | -1) => {
+      const place = equipment.place(ctx, { level, type: GRILLE, at: { x: ft(x), y: ft(6) }, height: ft(9), mark: `R-${office}`, values: { airflow: 600 } });
+      const run = routes.along(ctx, {
+        id: `ra-${office.toLowerCase()}`, level, domain: "duct", size: routes.rect(inch(20), inch(20)), insulation: liner,
+        system: { id: `ra-${office.toLowerCase()}`, kind: "return_air", name: `Return air, Office ${office}` },
+        height: ft(12.5), from: place.connector("neck"), points: [{ x: units.in(x * 12 + dir * (20 + units.in_(over_ft, "in"))), y: ft(6) }],
+      });
+      return { riser: run.segment(1), turn: `${run.prefix}-f1`, leg: run.segment(2) };
+    };
+    const a = elbow("A", 8, 1);
+    const b = elbow("B", 34, -1);
+
+    // 3. The elbow on its own, then the ceiling unit heard in Office A. Sound from the unit meets the level leg first.
+    const up = [{ kind: "element", elementId: a.riser }, { kind: "element", elementId: a.turn }, { kind: "element", elementId: a.leg }] as const;
+    const alone = mechanical.ductAcoustics(ctx, { title: "Return elbow, Office A", path: up });
+    const tile = { name: "Ceiling tile", area: ft2(180), absorption: [0.3, 0.3, 0.6, 0.8, 0.8, 0.8], source: "Made-up test values for this example" };
+    const office = (name: string) => [
+      { ...tile, name: `${name} ceiling tile` },
+      { name: `${name} carpet`, area: ft2(180), absorption: [0.02, 0.06, 0.14, 0.37, 0.6, 0.65], source: "Made-up test values for this example" },
+      { name: `${name} walls`, area: ft2(490), absorption: [0.29, 0.1, 0.05, 0.04, 0.07, 0.09], source: "Made-up test values for this example" },
+    ];
+    const noise = mechanical.ductAcoustics(ctx, {
+      title: "Ceiling unit heard in Office A",
+      sources: [{
+        name: "HP-1 return side",
+        power: { 63: 66, 125: 64, 250: 60, 500: 56, 1000: 52, 2000: 48, 4000: 42, 8000: 36 },
+        source: "Made-up sound power for this example. Enter the selected unit's published data at its operating point.",
+        path: [...up].reverse(),
+      }],
+      room: { distance: ft(6), surfaces: office("Office A") },
+      target: { nc: 40, source: "Made-up project target" },
+    });
+
+    // 4. Speech in Office A, up its elbow, across the ceiling space and down into Office B.
+    const talk = mechanical.roomCrosstalk(ctx, {
+      title: "Office A to Office B by the return elbows",
+      from: { name: "Office A", level: { 125: 58, 250: 61, 500: 62, 1000: 57, 2000: 53, 4000: 48 }, source: "Made-up raised voice level for this example", opening: units.of("area", 18 * 18, "in2") },
+      path: [
+        ...up,
+        { kind: "plenum", label: "Ceiling space", outletWidth: inch(18), outletHeight: inch(18), distance: ft(12), angleDeg: 0, surfaces: [
+          { name: "Back of tile", area: ft2(400), absorption: [0.3, 0.3, 0.5, 0.6, 0.6, 0.6], source: "Made-up test values for this example" },
+          { name: "Deck above", area: ft2(400), absorption: [0.02, 0.02, 0.03, 0.03, 0.04, 0.05], source: "Made-up test values for this example" },
+        ] },
+        { kind: "element", elementId: b.leg }, { kind: "element", elementId: b.turn }, { kind: "element", elementId: b.riser },
+      ],
+      to: { name: "Office B", distance: ft(6), surfaces: office("Office B") },
+      ceiling: { cac: 35, source: "Made-up tile data sheet" },
+    });
+
+    const byBand = (values: readonly (number | null)[]) => Object.fromEntries(alone.bandsHz.map((hz, i) => [`${hz} Hz`, values[i] ?? "withheld"]));
+    ctx.report("One lined return elbow, attenuation in dB", { basis: alone.basis, attenuation: byBand(alone.path?.attenuationDb ?? []), pieces: alone.path?.pieces.map((p) => ({ piece: p.label, dB: p.attenuationDb, withheld: p.withheld })), sources: alone.citations });
+    ctx.report("Unit noise in Office A", { rating: noise.room?.text, nc: noise.room?.nc, dBAAtMost: noise.room?.dbaAtMost, level: byBand(noise.room?.levelDb ?? []), target: noise.room?.target, issues: noise.issues.map((i) => i.message) });
+    ctx.report("Office A to Office B, level difference in dB", { difference: byBand(talk.levelDifferenceDb), speechBands: talk.speechDifferenceDb, issues: talk.issues.map((i) => i.message), notCovered: talk.notCovered });
+    ctx.label(`Two lined return elbows: ${alone.path?.attenuationDb[4] ?? "?"} dB off at 1000 Hz each; unit noise in Office A ${noise.room?.text ?? "withheld"}`);
+  },
+});
+```
+
+</details>
+
+## mechanical.roomCrosstalk
+
+How much sound passes from one room to another by a return opening, its duct and the ceiling plenum: the level difference per octave band and its mean over 500 to 4000 Hz. Takes the level in the source room with where it is from, the path pieces of `mechanical.ductAcoustics`, and the receiving room; add `partition` with its transmission loss per band to count the wall. It never reports an STC, which rates a partition, and a ceiling's CAC is recorded, not combined. Unknown bands are withheld in words. An engineering estimate, not a measurement or a rating.
+
+```ts
+roomCrosstalk(ctx: ScriptContext, spec: RoomCrosstalkSpec): RoomCrosstalkResult
+```
+
+Topics: mechanical, acoustics, crosstalk, cross talk, speech privacy, transfer duct, return air plenum, ceiling plenum, room to room, sound transmission, STC, CAC, lined elbow, transfer grille
+
+Search phrases: speech between rooms through the ceiling plenum, transfer duct sound
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * What a shop-built lined return elbow does for sound: two offices with
+ * open-plenum returns, each with a lined duct that comes up from the ceiling
+ * grille, turns and runs over before it opens into the ceiling space.
+ *
+ * The script draws both elbows, then asks two questions:
+ *
+ *   1. `mechanical.ductAcoustics`: how much one elbow takes off per octave
+ *      band, and what a unit in the ceiling space leaves in Office A. The
+ *      unit's sound power is entered band by band with where it came from.
+ *      There is no default: no sound power, no room level.
+ *   2. `mechanical.roomCrosstalk`: how much speech passes from Office A up its
+ *      elbow, across the ceiling space and down the elbow into Office B. The
+ *      answer is a level difference between the rooms. It is not an STC, which
+ *      rates a partition, or a CAC, which rates a ceiling.
+ *
+ * Pieces drawn in the model are read by element id: clear size inside the
+ * liner, length, liner and air speed. What the published tables don't cover is
+ * withheld and `issues` says why: here the 8000 Hz band of lined duct, and the
+ * low bands of the ceiling space.
+ *
+ * Every number entered here is made up. Use the selected unit's published
+ * sound power, tested absorption values and the project's own noise criteria.
+ * The results are an engineering estimate, not a measurement or a rating.
+ *
+ * Run it: `npm run example -- lined-return-elbow-sound`. Showcase sheet M-405
+ * prints a pair of elbows like these.
+ */
+import { building, defineScript, equipment, mechanical, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const ft2 = (v: number) => units.of("area", v, "ft2");
+const GRILLE = "example.return-grille-20x20-neck";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Two lined return elbows above office ceilings, with the sound each takes off, the unit noise left in the room and the speech carried between the rooms." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type"], calc: ["mech.duct_acoustics", "mech.room_crosstalk"] },
+  parameters: {
+    over_ft: { type: "quantity", kind: "length", unit: "ft", label: "Level leg after the elbow", default: ft(4), min: ft(2), max: ft(9) },
+  },
+  run(ctx, { over_ft }) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. A ceiling return grille with a 20x20 neck: 18x18 clear inside a 1 in. liner.
+    const grille = parts.part("Ceiling return grille", { type: "24x24, 20x20 neck", category: "air_terminal" });
+    grille.box({ length: inch(24), width: inch(24), height: inch(4) });
+    grille.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(20), flowDirection: "out" });
+    grille.instanceParam("airflow", { kind: "number", label: "Return airflow", unit: "cfm", min: 0 });
+    ctx.edit({ type: "save_part_types", label: "Ceiling return grille, 20x20 neck", types: [{ typeId: GRILLE, definition: grille.build() }] });
+
+    // 2. One elbow per office: up from the grille, a 90° turn, and a level leg that opens to the ceiling space.
+    const liner = { kind: "liner" as const, thicknessMm: 25.4 };
+    const elbow = (office: string, x: number, dir: 1 | -1) => {
+      const place = equipment.place(ctx, { level, type: GRILLE, at: { x: ft(x), y: ft(6) }, height: ft(9), mark: `R-${office}`, values: { airflow: 600 } });
+      const run = routes.along(ctx, {
+        id: `ra-${office.toLowerCase()}`, level, domain: "duct", size: routes.rect(inch(20), inch(20)), insulation: liner,
+        system: { id: `ra-${office.toLowerCase()}`, kind: "return_air", name: `Return air, Office ${office}` },
+        height: ft(12.5), from: place.connector("neck"), points: [{ x: units.in(x * 12 + dir * (20 + units.in_(over_ft, "in"))), y: ft(6) }],
+      });
+      return { riser: run.segment(1), turn: `${run.prefix}-f1`, leg: run.segment(2) };
+    };
+    const a = elbow("A", 8, 1);
+    const b = elbow("B", 34, -1);
+
+    // 3. The elbow on its own, then the ceiling unit heard in Office A. Sound from the unit meets the level leg first.
+    const up = [{ kind: "element", elementId: a.riser }, { kind: "element", elementId: a.turn }, { kind: "element", elementId: a.leg }] as const;
+    const alone = mechanical.ductAcoustics(ctx, { title: "Return elbow, Office A", path: up });
+    const tile = { name: "Ceiling tile", area: ft2(180), absorption: [0.3, 0.3, 0.6, 0.8, 0.8, 0.8], source: "Made-up test values for this example" };
+    const office = (name: string) => [
+      { ...tile, name: `${name} ceiling tile` },
+      { name: `${name} carpet`, area: ft2(180), absorption: [0.02, 0.06, 0.14, 0.37, 0.6, 0.65], source: "Made-up test values for this example" },
+      { name: `${name} walls`, area: ft2(490), absorption: [0.29, 0.1, 0.05, 0.04, 0.07, 0.09], source: "Made-up test values for this example" },
+    ];
+    const noise = mechanical.ductAcoustics(ctx, {
+      title: "Ceiling unit heard in Office A",
+      sources: [{
+        name: "HP-1 return side",
+        power: { 63: 66, 125: 64, 250: 60, 500: 56, 1000: 52, 2000: 48, 4000: 42, 8000: 36 },
+        source: "Made-up sound power for this example. Enter the selected unit's published data at its operating point.",
+        path: [...up].reverse(),
+      }],
+      room: { distance: ft(6), surfaces: office("Office A") },
+      target: { nc: 40, source: "Made-up project target" },
+    });
+
+    // 4. Speech in Office A, up its elbow, across the ceiling space and down into Office B.
+    const talk = mechanical.roomCrosstalk(ctx, {
+      title: "Office A to Office B by the return elbows",
+      from: { name: "Office A", level: { 125: 58, 250: 61, 500: 62, 1000: 57, 2000: 53, 4000: 48 }, source: "Made-up raised voice level for this example", opening: units.of("area", 18 * 18, "in2") },
+      path: [
+        ...up,
+        { kind: "plenum", label: "Ceiling space", outletWidth: inch(18), outletHeight: inch(18), distance: ft(12), angleDeg: 0, surfaces: [
+          { name: "Back of tile", area: ft2(400), absorption: [0.3, 0.3, 0.5, 0.6, 0.6, 0.6], source: "Made-up test values for this example" },
+          { name: "Deck above", area: ft2(400), absorption: [0.02, 0.02, 0.03, 0.03, 0.04, 0.05], source: "Made-up test values for this example" },
+        ] },
+        { kind: "element", elementId: b.leg }, { kind: "element", elementId: b.turn }, { kind: "element", elementId: b.riser },
+      ],
+      to: { name: "Office B", distance: ft(6), surfaces: office("Office B") },
+      ceiling: { cac: 35, source: "Made-up tile data sheet" },
+    });
+
+    const byBand = (values: readonly (number | null)[]) => Object.fromEntries(alone.bandsHz.map((hz, i) => [`${hz} Hz`, values[i] ?? "withheld"]));
+    ctx.report("One lined return elbow, attenuation in dB", { basis: alone.basis, attenuation: byBand(alone.path?.attenuationDb ?? []), pieces: alone.path?.pieces.map((p) => ({ piece: p.label, dB: p.attenuationDb, withheld: p.withheld })), sources: alone.citations });
+    ctx.report("Unit noise in Office A", { rating: noise.room?.text, nc: noise.room?.nc, dBAAtMost: noise.room?.dbaAtMost, level: byBand(noise.room?.levelDb ?? []), target: noise.room?.target, issues: noise.issues.map((i) => i.message) });
+    ctx.report("Office A to Office B, level difference in dB", { difference: byBand(talk.levelDifferenceDb), speechBands: talk.speechDifferenceDb, issues: talk.issues.map((i) => i.message), notCovered: talk.notCovered });
+    ctx.label(`Two lined return elbows: ${alone.path?.attenuationDb[4] ?? "?"} dB off at 1000 Hz each; unit noise in Office A ${noise.room?.text ?? "withheld"}`);
+  },
+});
+```
+
+</details>
+
 ## mechanical.designDayLoads
 
-Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days. Solar gains use true bearings. Pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
+Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days. Loads are at the coil, with outdoor air. Each room's airflow comes from its own load without outdoor air (`roomCoolingSensibleBtuh`, `roomHeatingBtuh`), at least the outdoor air minimum, and `airflowGovernedBy` says which set it. `units` estimates gross cooling at each unit’s peak hour, including outdoor air and fan heat. Net or nominal ratings alone cannot verify equipment selection. `incompleteUnits` explains missing inputs and gives a simultaneous room peak when available. A return open to the ceiling plenum needs its port marked open (example `plenum-return-coil-load`). The airflow assumes a supply air difference: set `supplyDeltaTF` (default 20) and `heatingSupplyDeltaTF` (default 34) to the unit's real supply air. Solar gains use true bearings. Example `room-airflow`. Pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
 
 ```ts
 designDayLoads(ctx: ScriptContext, spec?: DesignDayLoadsSpec): DesignDayLoadsResult
 ```
 
-Topics: mechanical, hvac, thermal, loads, cooling, heating, design day, energyplus, tonnage, load_point, solar gains, true bearings
+Topics: mechanical, hvac, thermal, loads, cooling, heating, design day, energyplus, tonnage, load_point, cfm, supply airflow, room airflow, supply air temperature, unit peak hour, block load, rated capacity, rooftop unit, is the unit big enough, equipment check, solar gains, true bearings
 
 <details><summary>Example script</summary>
 
@@ -550,11 +999,66 @@ Topics: mechanical, hvac, thermal, loads, cooling, heating, design day, energypl
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
-  reads: { levels: true, kinds: ["site", "space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.thermal_design_day_loads"] },
+  reads: { levels: true, kinds: ["site", "space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point", "part", "part_type"], calc: ["mech.thermal_design_day_loads"] },
   parameters: {},
   run(ctx) {
     const loads = mechanical.designDayLoads(ctx);
-    ctx.report("Design-day loads", { tons: loads.coolingTons, heatBtuh: loads.heatingTotalBtuh, cfm: loads.supplyCfm });
+    ctx.report("Design-day loads", { tons: loads.coolingTons, heatBtuh: loads.heatingTotalBtuh, cfm: loads.supplyCfm, supplyAirBelowRoomF: loads.supplyDeltaTF, units: loads.units.map((u) => ({ mark: u.mark, hour: u.hour, grossBtuh: u.totalBtuh, ratingBasis: u.ratedFrom })), incompleteUnits: loads.incompleteUnits });
+  },
+});
+```
+
+</details>
+
+## mechanical.loadCalculationReport
+
+One load calculation report as data: each unit's coil load at its own peak hour (or, in `incompleteUnits`, why it can't be worked), every room (cooling, heating, supply airflow and what set it, outdoor air), what makes up the load, whether the loads saved in the model still agree with this calculation, and `toConfirm`: every input that was assumed and every room or unit left out, with where. The loads are a design-day reference calculation, not an EnergyPlus run. Changes nothing. Show `toConfirm` to the engineer with the numbers. Put it on sheets with `mechanical.placeLoadReport`. Example `load-calculation-report`.
+
+```ts
+loadCalculationReport(ctx: ScriptContext, spec?: LoadCalculationReportSpec): LoadCalculationReportResult
+```
+
+Topics: mechanical, hvac, load calculation report, load report, loads, manual n, block load, room loads, cooling, heating, assumptions, load summary, equipment sizing, submittal, saved loads out of date, what the load calculation assumed, inputs to confirm, is EnergyPlus used for the loads, which method works the loads, last hour worked
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { all: true, calc: ["mech.load_calculation_report"] },
+  parameters: {},
+  run(ctx) {
+    const report = mechanical.loadCalculationReport(ctx);
+    ctx.report("Load report", report.ok ? { units: report.units.map((u) => ({ mark: u.mark, coilLoadBtuh: u.totalBtuh })), notWorked: report.incompleteUnits.map((u) => ({ mark: u.mark, reason: u.reason })), heatingBtuh: report.building?.heatingBtuh, savedLoads: report.savedLoads?.message, toConfirm: report.toConfirm } : { problem: report.problem });
+  },
+});
+```
+
+</details>
+
+## mechanical.placeLoadReport
+
+Places one part of the load calculation report on a sheet as a live table: `summary`, `rooms`, or `assumptions` (what to confirm). A list longer than 40 rows goes on in the next `page`; `mechanical.loadCalculationReport(ctx).pages` says how many there are. The table prints in the model's units and follows the model until the sheet is issued.
+
+```ts
+placeLoadReport(ctx: ScriptContext, sheetRef: string, options: PlaceLoadReportOptions): string
+```
+
+Topics: mechanical, hvac, load calculation report, load report, sheet, schedule, table, submittal
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["sheet", "drawing_item"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "M-310", name: "Load Calculation Report" });
+    mechanical.placeLoadReport(ctx, sheet, { section: "summary", at: { x: units.mm(45), y: units.mm(45) } });
+    mechanical.placeLoadReport(ctx, sheet, { section: "assumptions", at: { x: units.mm(420), y: units.mm(45) } });
   },
 });
 ```
@@ -644,7 +1148,7 @@ export default defineScript({
 
 ## mechanical.linkSystems
 
-Queue a logical or control mechanical `create_service_link` (`adapter: "mechanical"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata. From an air source (an air handler, rooftop unit, fan or ERV: equipment with air duct connections) each member takes its air through one of its own air duct connectors: a member with none (a wall control, a part with no duct connection) is refused, naming the member, the connectors it has and the ways out (give its type a duct connector, leave it off, or link it from a controller with `design: { kind: "control" }`). A member named by its placed part with several air connectors gets the one the source can serve when only one carries an air the source offers and is not open to outdoors by design (a wall cap's or intake hood's duct collar, not its mouth); otherwise name it with `{ part, connector }`. A source that is not an air source (a chiller, a controller) makes a logical link, unchecked.
+Queue a logical or control mechanical `create_service_link` (`adapter: "mechanical"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata. From an air source (an air handler, rooftop unit, fan or ERV: equipment with air duct connections) each member takes its air through one of its own air duct connectors: a member with none (a wall control, a part with no duct connection) is refused, naming the member, the connectors it has and the ways out (give its type a duct connector, leave it off, or, for a control signal, link it with `design: { kind: "control" }` or `controls.link`). A member named by its placed part with several air connectors gets the one the source can serve when only one carries an air the source offers and is not open to outdoors by design (a wall cap's or intake hood's duct collar, not its mouth); otherwise name it with `{ part, connector }`. A source that is not an air source (a chiller, a controller) makes a logical link, unchecked. A control or signal link carries no air, so its members need no duct connector.
 
 ```ts
 linkSystems(ctx: ScriptContext, spec: LinkMechanicalSystemsSpec): LinkMechanicalSystemsResult
@@ -672,13 +1176,13 @@ export default defineScript({
 
 ## mechanical.createSchematicView
 
-Create a live composable mechanical schematic view (`"hydronic_schematic"` or `"hvac_system_schematic"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints.
+Create a live composable mechanical schematic view (`"hydronic_schematic"` or `"hvac_system_schematic"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints. The HVAC system schematic also tags the model's control points (`controls.addPoints`) at their devices, with a signal line to each controller.
 
 ```ts
 createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult
 ```
 
-Topics: mechanical, hvac, schematic, diagram, hydronic_schematic, hvac_system_schematic, cutaway, sections, controls, view
+Topics: mechanical, hvac, schematic, diagram, hydronic_schematic, hvac_system_schematic, cutaway, sections, controls, control point tags, view
 
 <details><summary>Example script</summary>
 

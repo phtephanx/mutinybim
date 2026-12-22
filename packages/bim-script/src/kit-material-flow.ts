@@ -1,5 +1,5 @@
 import { canonicalJson, clipPolygonToPieces, decomposePolygonConvex, isPlaced, levelOf,
-  partFootprint, pointInPolygon, sha256HexOf, signedPolygonArea, spaceOutlines, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+  partFootprint, pointInPolygon, serviceHasMember, sha256HexOf, signedPolygonArea, spaceOutlines, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { handoffValue, savedHandoff, type HandoffSnapshot, type HandoffValue } from "./handoff-evidence";
@@ -163,7 +163,7 @@ function connection(model: ModelState, part: Extract<BimElement, { kind: "part" 
   if (!actual) return "not_connected";
   if (actual !== elementId) return "connection_differs";
   const other = model.elements[actual];
-  if (expected.kind === "service") return other?.kind === "service_link" && other.members.some((end) => end.elementId === part.id && end.connector === connector) ? "matched" : "unresolved";
+  if (expected.kind === "service") return other?.kind === "service_link" && serviceHasMember(other, part.id, connector) ? "matched" : "unresolved";
   const opposite = part.links?.[connector]?.port;
   const back = other?.kind === "run_segment" && (opposite === "start" || opposite === "end") ? other.links?.[opposite]
     : other?.kind === "run_fitting" && Array.isArray(other.ports) ? other.ports.find((port) => port.id === opposite)?.link : undefined;

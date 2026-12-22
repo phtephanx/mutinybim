@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { deflateSync } from "node:zlib";
 import { copernicusGlo30 } from "../src/copernicus-dem";
-import { fetchSiteDem } from "../src/local-site-context";
+import { fetchSiteDem } from "@permitzip/bim-site-context";
 
 // Construct a synthetic TIFF directory and a predictor-3 scanline, without
 // shipping any Copernicus pixels or calling a live provider.

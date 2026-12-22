@@ -357,8 +357,10 @@ export function missingInputsOf(error: CommandError): readonly MissingInput[] | 
   return missingInputs.get(error);
 }
 
-export function refuseMissing(message: string, inputs: readonly MissingInput[]): never {
-  const error = new KernelError("element_not_found", message, inputs.map(({ id }) => id));
+/** Context IDs remain in the public refusal in their original order, but are
+ * never classified as missing inputs for repair advice. */
+export function refuseMissing(message: string, inputs: readonly MissingInput[], context: readonly ElementId[] = []): never {
+  const error = new KernelError("element_not_found", message, [...context, ...inputs.map(({ id }) => id)]);
   missingInputs.set(error, inputs);
   throw error;
 }

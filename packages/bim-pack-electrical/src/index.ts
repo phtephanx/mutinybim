@@ -6,6 +6,7 @@
  * and the add-on contract. The kernel imports nothing from it.
  */
 export * from "./pack";
+export * from "./fire-alarm";
 export * from "./controls/values";
 export * from "./catalog";
 export * from "./facets";

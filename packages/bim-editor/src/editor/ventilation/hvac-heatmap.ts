@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  bagMeasure,
   boxOf,
   containsPoint,
   elementsOfKind,
@@ -17,7 +16,6 @@ import {
   zonesOfSpace,
   type BimElement,
   type ElementId,
-  type LoadPointElement,
   type MepSystem,
   type ModelState,
   type PressureState,
@@ -30,17 +28,18 @@ import {
 } from '@permitzip/bim-kernel'
 import {
   ductPerformance,
+  loadDensityBasisNote,
   netCfm,
   PRESSURIZATION_DEFAULT_TOLERANCE_CFM,
   PRESSURIZATION_ZONE_PURPOSES,
   pressurizationOf,
   pressurizationScopeZones,
   systemPressure,
-  THERMAL_LOAD_CHANNELS,
+  spaceDensityLoads,
   type SystemPressureReport,
   type ZonePressurization,
 } from '@permitzip/bim-pack-mechanical'
-import { convert, measureIn, type Kind, type Measure } from '@permitzip/bim-units'
+import { convert } from '@permitzip/bim-units'
 import { heatmapCssColor, type ScalarHeatmapCell, type ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
 
 /**
@@ -99,27 +98,10 @@ const CRITICAL_PATH_THRESHOLD = 50
 const criticalPathColor = (value: number, fail: boolean) =>
   heatmapCssColor(value, 0, CRITICAL_PATH_VALUE, 'pass_fail', CRITICAL_PATH_THRESHOLD, fail)
 
-const COOLING_SENSIBLE_KEYS = ['hvac.cooling_sensible', THERMAL_LOAD_CHANNELS.coolingSensible.name] as const
-const COOLING_LATENT_KEYS = ['hvac.cooling_latent', THERMAL_LOAD_CHANNELS.coolingLatent.name] as const
-const COOLING_TOTAL_KEYS = ['hvac.cooling_total', THERMAL_LOAD_CHANNELS.coolingTotal.name] as const
-const HEATING_TOTAL_KEYS = ['hvac.heating_total', THERMAL_LOAD_CHANNELS.heatingTotal.name] as const
-
 const round1 = (v: number): number => Math.round(v * 10) / 10
 const round2 = (v: number): number => Math.round(v * 100) / 100
 const round3 = (v: number): number => Math.round(v * 1000) / 1000
 const fmtInt = (v: number): string => Math.round(v).toLocaleString('en-US')
-
-function firstBagMeasure(
-  bag: LoadPointElement['values'] | undefined,
-  names: readonly string[],
-  kind: Kind,
-): Measure | null {
-  for (const name of names) {
-    const m = bagMeasure(bag, name, kind)
-    if (m !== null) return m
-  }
-  return null
-}
 
 function spaceDisplayName(elements: Readonly<Record<string, BimElement>>, sp: SpaceAnalyticalBoundaries): string {
   const el = elements[sp.spaceId]
@@ -194,51 +176,6 @@ function rasterizeSpaceCells(
 
 // ------------------------------------------------------------------ Cooling / Heating Load Density
 
-function readSpaceThermalLoadBtuh(
-  allLoads: readonly LoadPointElement[],
-  spaceId: ElementId,
-  kind: 'cooling' | 'heating',
-): number | null {
-  let totalSum = 0
-  let hasTotal = false
-  let sensSum = 0
-  let hasSens = false
-  let latSum = 0
-  let hasLat = false
-
-  for (const lp of allLoads) {
-    if (lp.anchor?.kind !== 'space' || lp.anchor.id !== spaceId) continue
-    if (kind === 'heating') {
-      const heat = firstBagMeasure(lp.values, HEATING_TOTAL_KEYS, 'thermal_power')
-      if (heat !== null) {
-        totalSum += measureIn(heat, 'Btu/h')
-        hasTotal = true
-      }
-    } else {
-      const tot = firstBagMeasure(lp.values, COOLING_TOTAL_KEYS, 'thermal_power')
-      if (tot !== null) {
-        totalSum += measureIn(tot, 'Btu/h')
-        hasTotal = true
-      } else {
-        const sens = firstBagMeasure(lp.values, COOLING_SENSIBLE_KEYS, 'thermal_power')
-        const lat = firstBagMeasure(lp.values, COOLING_LATENT_KEYS, 'thermal_power')
-        if (sens !== null) {
-          sensSum += measureIn(sens, 'Btu/h')
-          hasSens = true
-        }
-        if (lat !== null) {
-          latSum += measureIn(lat, 'Btu/h')
-          hasLat = true
-        }
-      }
-    }
-  }
-
-  if (hasTotal) return totalSum
-  if (kind === 'cooling' && (hasSens || hasLat)) return sensSum + latSum
-  return null
-}
-
 function buildLoadDensityHeatmap(
   model: ModelState,
   kind: 'cooling' | 'heating',
@@ -249,7 +186,8 @@ function buildLoadDensityHeatmap(
   const scopedSpaces = levelId
     ? extracted.spaces.filter((sp) => sp.levelId === levelId)
     : extracted.spaces
-  const allLoads = elementsOfKind(model.elements, 'load_point')
+  const loads = spaceDensityLoads(model.elements, kind)
+  let calculatedPeaks = true
 
   const cells: ScalarHeatmapCell[] = []
   let loadedSpaces = 0
@@ -263,14 +201,16 @@ function buildLoadDensityHeatmap(
   for (const sp of scopedSpaces) {
     const floorFt2 = convert(sp.floorAreaM2, 'm2', 'ft2')
     if (floorFt2 <= 1e-6) continue
-    const loadBtuh = readSpaceThermalLoadBtuh(allLoads, sp.spaceId, kind)
-    if (loadBtuh === null || loadBtuh <= 0) continue
+    const load = loads.get(sp.spaceId)
+    if (!load) continue
+    const loadBtuh = load.btuh
 
     const density = loadBtuh / floorFt2
     const spaceCells = rasterizeSpaceCells(model, sp, round2(density), false)
     if (spaceCells.length === 0) continue
 
     for (const c of spaceCells) cells.push(c)
+    if (!load.calculatedPeak) calculatedPeaks = false
     loadedSpaces += 1
     if (!sp.isConvex) nonConvexSpaces += 1
     totalBtuh += loadBtuh
@@ -300,16 +240,18 @@ function buildLoadDensityHeatmap(
       ? ` (${nonConvexSpaces} non-convex space${nonConvexSpaces === 1 ? '' : 's'})`
       : ''
 
+  const basisNote = loadDensityBasisNote(calculatedPeaks)
   const legend: HvacHeatmapLegend = {
     title: kind === 'cooling' ? 'Cooling Load Density' : 'Heating Load Density',
     unit: 'Btu/h·ft²',
     min: minVal,
     max: maxVal,
-    ...(nonConvexSpaces > 0
-      ? {
-          note: `${nonConvexSpaces} non-convex space${nonConvexSpaces === 1 ? '' : 's'} detected in scope`,
-        }
-      : {}),
+    note: [
+      basisNote,
+      ...(nonConvexSpaces > 0
+        ? [`${nonConvexSpaces} non-convex space${nonConvexSpaces === 1 ? '' : 's'} detected in scope`]
+        : []),
+    ].join('. '),
   }
 
   const overlay: ScalarHeatmapOverlay = {
@@ -333,8 +275,8 @@ function buildLoadDensityHeatmap(
       : `${fmtInt(totalBtuh)} Btu/h`
 
   const summary =
-    `${label}: ${loadedSpaces} space${loadedSpaces === 1 ? '' : 's'} — ${totalText}, ` +
-    `avg ${avgDensity.toFixed(1)} / peak ${peakDensity.toFixed(1)} Btu/h·ft² (${peakSpace})${nonConvexSuffix}.`
+    `${label}: ${loadedSpaces} space${loadedSpaces === 1 ? '' : 's'}, ${calculatedPeaks ? 'room peaks' : 'saved loads'} add to ${totalText}, ` +
+    `avg ${avgDensity.toFixed(1)} / peak ${peakDensity.toFixed(1)} Btu/h·ft² (${peakSpace})${nonConvexSuffix}. ${basisNote}.`
 
   const stats: Record<string, number | string> = {
     spaceCount: loadedSpaces,

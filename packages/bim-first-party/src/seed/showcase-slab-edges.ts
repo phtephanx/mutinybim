@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { slabQuantitySchedule } from "@permitzip/bim-pack-structural";
+import type { Command, ModelState } from "@permitzip/bim-kernel";
 
 /**
  * S-514: turned-down and thickened slab edges (`building.slabEdge`).
@@ -45,25 +46,7 @@ export const SLAB_EDGE_IDS: readonly string[] = [SLAB_EDGE_L_SLAB, SLAB_EDGE_REC
 export const SLAB_EDGE_EXPECTED_CF = { lSlab: { slab: 432, edges: 205.77 }, rectSlab: { slab: 256, edges: 73.61 } } as const;
 
 /** The two slabs, by mark and slab type (NO TYPE when none), with the slab's own concrete and the turned-down edges beside it. */
-export const SLAB_EDGE_CONCRETE_SCHEDULE: ScheduleDefinitionV2 = {
-  name: "SLAB EDGE CONCRETE TAKEOFF",
-  source: { kind: "classes", classes: ["arch.slab"], includeSubclasses: true },
-  columns: [
-    { id: "mark", kind: "field", path: "mark", heading: "MARK" },
-    { id: "slab_type", kind: "field", path: "struct.slab_type_label", heading: "SLAB TYPE" },
-    { id: "thickness", kind: "field", path: "thickness", heading: "SLAB THICKNESS" },
-    { id: "qto.area", kind: "field", path: "qto.area", heading: "AREA", total: true },
-    { id: "qto.volume_edge_thickening", kind: "field", path: "qto.volume_edge_thickening", heading: "EDGE CONCRETE", total: true },
-    { id: "qto.volume", kind: "field", path: "qto.volume", heading: "TOTAL CONCRETE", total: true },
-  ],
-  filters: [{ path: "group_id", op: "equals", value: SLAB_EDGES_GROUP }, { path: "struct.slab_concrete_id", op: "present" }],
-  sort: [{ path: "mark", direction: "asc" }],
-  groups: [],
-  grandTotals: true,
-  itemize: true,
-  presentation: { kind: "list" },
-  display: { textSizeMm: 2.3, emptyText: "NONE" },
-};
+export const SLAB_EDGE_CONCRETE_SCHEDULE = slabQuantitySchedule({ groupId: SLAB_EDGES_GROUP, itemize: true });
 
 const slab = (elementId: string, mark: string, outline: readonly { x: number; y: number }[], thicknessIn: number): Command => ({
   type: "create_element",

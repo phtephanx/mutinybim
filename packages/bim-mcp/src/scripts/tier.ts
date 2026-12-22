@@ -1,3 +1,4 @@
+import { BULK_CHANGE_LIMIT } from "@permitzip/bim-script";
 import type { ScriptApproval, ScriptApprovalStore } from "../host";
 
 /**
@@ -37,8 +38,8 @@ export interface ScriptChangeSummary {
 /** Whether a result may ride an "Approve for this session" grant, with the reasons it may not. */
 export type ScriptApprovalTier = { readonly tier: "session_allowed" } | { readonly tier: "ask_every_time"; readonly reasons: readonly string[] };
 
-/** More changes than this in one result is a large batch: it asks every time. */
-export const SESSION_APPROVAL_MAX_CHANGES = 50;
+/** More changes than this in one result is a large batch: it asks every time (the same bulk line the approval shows). */
+export const SESSION_APPROVAL_MAX_CHANGES = BULK_CHANGE_LIMIT;
 
 /**
  * The risk rule for session approvals: only a low-risk result may ride an

@@ -43,13 +43,13 @@ export default defineScript({
 
 ## scriptRefusalOf
 
-Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors. A script can catch a refused edit and branch on its kernel_code. If the refusal stops the script, bim_run_script returns step_refused with the same fields beside the message. Pass { repairHint: true } to also get a scoped repair_hint for a confirmed create ID collision or a missing record. Its revision identifies the run's saved starting point, not what exists outside the script's reads. Nothing retries or edits for you.
+Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors. A script can catch a refused edit and branch on its kernel_code. If the refusal stops the script, bim_run_script returns step_refused with the same fields beside the message. Pass { repairHint: true } to also get a scoped repair_hint for a confirmed create ID collision or a missing record; its next is the kit call or argument that fixes it (ctx.id(...), reads: { ids }, ctx.model.find(...)), the same next bim_run_script gives. Its revision identifies the run's saved starting point, not what exists outside the script's reads. Nothing retries or edits for you.
 
 ```ts
 function scriptRefusalOf(err: unknown, options?: { readonly repairHint?: boolean }): ScriptRefusal | undefined
 ```
 
-Topics: refused, refusal, error, catch, code, already exists, element ids, branch, repair hint
+Topics: refused, refusal, error, catch, code, already exists, element ids, branch, repair hint, next
 
 <details><summary>Example script</summary>
 

@@ -6,10 +6,10 @@
  * home paths, and src imports only the add-on contract, Openings and zod. An optional private term list (env
  * DOOR_DETAILER_PRIVATE_TERMS, a file outside the repo) is reported by file, line and list line, never by term.
  */
-import ts from "typescript";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { moduleSpecifiers } from "../../bim-pack-openings/__tests__/helpers/module-specifiers";
 import { OTHER_PROJECT_DIGESTS, VENDOR_DIGESTS } from "./helpers/vendor-digests";
 
 const ROOT = join(__dirname, "..");
@@ -100,21 +100,18 @@ describe("clean room", () => {
 
   it("src imports only the add-on contract, the kernel, Openings, zod and its own files", () => {
     const bad: string[] = [];
-    for (const f of FILES.filter((x) => x.path.startsWith("src/") && x.path.endsWith(".ts"))) {
-      for (const imp of ts.preProcessFile(f.text, true, true).importedFiles) {
-        const spec = imp.fileName;
-        if (spec.startsWith(".")) {
-          if (!join(ROOT, f.path, "..", spec).startsWith(SRC)) bad.push(`${f.path}: ${spec}`);
-        } else if (!ALLOWED.has(spec)) bad.push(`${f.path}: ${spec}`);
-      }
+    for (const { path, spec } of moduleSpecifiers(FILES.filter((x) => x.path.startsWith("src/") && x.path.endsWith(".ts")))) {
+      if (spec.startsWith(".")) {
+        if (!join(ROOT, path, "..", spec).startsWith(SRC)) bad.push(`${path}: ${spec}`);
+      } else if (!ALLOWED.has(spec)) bad.push(`${path}: ${spec}`);
     }
     expect(bad).toEqual([]);
   });
 
   it("scripts use Node built-ins and their own files only (they run where TLC runs, with nothing installed)", () => {
     const bad: string[] = [];
-    for (const f of FILES.filter((x) => x.path.startsWith("scripts/") && x.path.endsWith(".mjs"))) {
-      for (const imp of ts.preProcessFile(f.text, true, true).importedFiles) if (!imp.fileName.startsWith("node:") && !imp.fileName.startsWith("./")) bad.push(`${f.path}: ${imp.fileName}`);
+    for (const { path, spec } of moduleSpecifiers(FILES.filter((x) => x.path.startsWith("scripts/") && x.path.endsWith(".mjs")))) {
+      if (!spec.startsWith("node:") && !spec.startsWith("./")) bad.push(`${path}: ${spec}`);
     }
     expect(bad).toEqual([]);
   });

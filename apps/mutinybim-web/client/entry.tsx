@@ -15,6 +15,7 @@ import { hostedReferences } from './ifc-references'
 import { uploadFile } from './upload'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { EditorHostProvider } from '@permitzip/bim-editor/host'
+import { editorIfcExport } from '../../../packages/bim-editor/demo/browser-exports'
 import { createLocalEditorHost, createLocalShellHost } from '@permitzip/bim-editor/host/local'
 import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
@@ -83,8 +84,9 @@ const editor = createLocalEditorHost({
   userId: data.userId,
   partPreview: true,
   displayName: data.displayName,
+  // Export IFC writes the file in this browser from the saved model, as Export 3D does: anyone who can open the model can download it, view-only included.
+  ifcExport: editorIfcExport(data.displayName),
   token: 'session',
-  connectHint: 'Connect your own AI assistant to this model: Connect an assistant, in the bar above.',
 })
 const filesBase = `/api/models/${encodeURIComponent(data.modelId)}/uploads/`
 const uploadPorts: Partial<EditorDataHost> = data.uploads ? {

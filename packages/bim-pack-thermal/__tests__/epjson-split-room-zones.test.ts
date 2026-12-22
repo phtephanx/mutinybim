@@ -79,7 +79,7 @@ describe("a split room is written to the energy model once, as its sub-rooms", (
     expect(rowIds).not.toContain(PARENT);
     for (const id of SUB_ROOMS) expect(rowIds).toContain(id);
     const area = envelope.spaceAssumptions.reduce((a, r) => a + r.areaM2, 0);
-    expect(area).toBeCloseTo(compiled.boundaries.totals.floorAreaM2, 0);
+    expect(area).toBeCloseTo(compiled.boundaries.totals.occupiedFloorAreaM2, 0);
   });
 });
 

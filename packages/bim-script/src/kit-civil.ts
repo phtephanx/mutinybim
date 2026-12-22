@@ -257,18 +257,39 @@ export interface CivilLandscapeSpec {
   readonly peripheralTreeSpacingFt?: number;
 }
 
-/** Only the supplied vehicle or project limits are checked on the selected surface. */
-export interface CivilSweptPathTerrain {
-  readonly surfaceId: string;
+/** Only supplied vehicle or project limits are checked. */
+export interface CivilSweptPathLimits {
   readonly groundClearanceMm?: number;
   readonly approachAngleDeg?: number;
   readonly departureAngleDeg?: number;
   readonly maxGradePct?: number;
   readonly maxCrossSlopePct?: number;
 }
+export interface CivilSweptPathTerrain extends CivilSweptPathLimits {
+  readonly surfaceId: string;
+}
+/** Custom read-time vehicle dimensions in feet, steering angle in degrees.
+ * Width and wheelbase: 0.1–100 ft. Overhangs: 0–100 ft. Steer: 3–80° inclusive.
+ * Trailer kingpin offset is signed (positive forward), ±100 ft. */
+export interface CivilDesignVehicleSpec extends CivilSweptPathLimits {
+  readonly id: string;
+  readonly name: string;
+  readonly widthFt: number;
+  readonly wheelbaseFt: number;
+  readonly frontOverhangFt: number;
+  readonly rearOverhangFt: number;
+  readonly maxSteerAngleDeg: number;
+  readonly trailer?: {
+    readonly kingpinOffsetFt: number;
+    readonly wheelbaseFt: number;
+    readonly frontOverhangFt: number;
+    readonly rearOverhangFt: number;
+    readonly widthFt: number;
+  };
+}
 export interface CivilSweptPathSpec {
   readonly terrain?: CivilSweptPathTerrain;
-  readonly vehicle?: "fire_apparatus" | "su_30" | "refuse_truck" | "wb_50" | "wb_67";
+  readonly vehicle?: "fire_apparatus" | "su_30" | "refuse_truck" | "wb_50" | "wb_67" | CivilDesignVehicleSpec;
   readonly featureLineId?: string;
   readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[];
   readonly clearanceBufferFt?: number;
@@ -1126,7 +1147,7 @@ export const civil = {
     });
   },
 
-  /** Runs the built-in kinematic Ackerman/articulated vehicle swept-path analysis for AASHTO/NFPA design vehicles (`civil.swept_path`). */
+  /** Runs kinematic swept-path analysis for a preset or custom vehicle (`civil.swept_path`). */
   sweptPath(ctx: ScriptContext, spec: CivilSweptPathSpec = {}): RunResult {
     return ctx.calc({
       calc: "civil.swept_path",

@@ -10,7 +10,7 @@ import type { TrackedReader } from "../model";
 import { OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingWallFit } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { SURFACE_BIND_TARGETS, type GeometricPlacement, type LinePlacement, type PointPlacement, type SurfaceBinding } from "../placement/geometric";
-import { surfaceFaceRow } from "../surfaces/faces";
+import { bindingFaceRow } from "../surfaces/faces";
 import { MIN_TIED_HEIGHT_MM, tiedHeightMm, topTieRow } from "../placement/top-tie";
 import { areaOf } from "../placement/geometric-math";
 import { areaHolesProblem } from "../placement/area-holes";
@@ -29,7 +29,7 @@ import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm } from
 import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { upgradeToElementCore } from "./upgrade";
 import { incompatibleSection } from "./member-catalogue";
-import { counterClockwise, SECTION_BOX_MATCH_MM, SECTION_OUTLINE_MAX_POINTS, sectionOutlineBox, sectionOutlineProblem } from "./member-section";
+import { counterClockwise, SECTION_BOX_MATCH_MM, SECTION_OUTLINE_MAX_POINTS, sectionHoleProblem, sectionOutlineBox, sectionOutlineProblem } from "./member-section";
 
 /**
  * The create family (contract 1.11.0, feature `elements:create`): draw a
@@ -98,7 +98,7 @@ export function checkSurfaceBindings(reader: TrackedReader, kind: string, name: 
     if (b?.elementId === undefined) continue;
     const found = reader.find(b.elementId);
     if (!found) refuse("element_not_found", `${b.elementId} isn't in this model, so ${name} can't run to it`, [id]);
-    if (!surfaceFaceRow(found.kind)) refuse("invalid_value", `${b.elementId} is a ${found.kind.replace(/_/g, " ")}; it has no top or underside to run to (floors, ceilings and roofs do)`, [id, found.id]);
+    if (!bindingFaceRow(found.kind)) refuse("invalid_value", `${b.elementId} is a ${found.kind.replace(/_/g, " ")}; it has no top or underside to run to (floors, ceilings and roofs do)`, [id, found.id]);
   }
 }
 
@@ -146,11 +146,12 @@ const common = {
   /** A sloped beam: its end's offset above the level, mm, when it differs from the start's (`baseOffsetMm`). Beams drawn one at a time only. */
   endOffsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
   /**
-   * Beams and columns: the member's own cross-section, one closed outline with no holes, mm (`elements/member-section.ts`).
+   * Beams and columns: the member's own cross-section, one closed outer ring and an optional sectionHole, mm (`elements/member-section.ts`).
    * A beam's is across its line (x to its left, y up, top at 0); a column's is its plan around its point. Its box is the
    * member's width and depth, so `size` may be left out; one given must match it.
    */
   sectionOutline: z.array(vec2Schema).min(3).max(SECTION_OUTLINE_MAX_POINTS).optional(),
+  sectionHole: z.array(vec2Schema).min(3).max(SECTION_OUTLINE_MAX_POINTS).optional(),
 };
 
 export const createCommandSchemas = [
@@ -199,7 +200,7 @@ export type CreateCommand = CreateElement | CreateElements | CreateHosted;
 export const CREATE_COMMAND_TYPES: readonly string[] = createCommandSchemas.map(schema => schema.shape.type.value);
 
 type DrawPlacement = CreateElement["placement"];
-type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm" | "sectionOutline">;
+type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm" | "sectionOutline" | "sectionHole">;
 
 /** How each kernel kind is drawn: on a line, an area or a point. Kinds missing here are made by their own commands. */
 const DRAWN: Readonly<Record<string, "line" | "area" | "point">> = {
@@ -466,6 +467,7 @@ function checkedFloorSlope(slope: { readonly directionDeg: number; readonly rise
 /** One drawn record, built and written. `start`/`end` for line kinds, the placement otherwise. */
 function draw(d: Draft, id: string, level: Level, input: Common, placement: DrawPlacement): BimElement {
   const eid = fresh(d, id);
+  if (input.sectionHole !== undefined && (input.sectionOutline === undefined || (input.kind !== "beam" && input.kind !== "column"))) refuse("invalid_value", `A section void goes with a beam's or column's own section outline: give sectionOutline with it, on a beam or a column`, [eid]);
   if (input.sectionOutline !== undefined && input.kind !== "beam" && input.kind !== "column") refuse("invalid_value", `Only a beam or a column takes a section outline; leave sectionOutline out of ${article(words(input.kind)).toLowerCase()}`, [eid]);
   const type = typeFor(d, input.typeId, input.kind);
   if (input.classId !== undefined) checkClassId(input.classId, input.kind);
@@ -534,7 +536,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
           sectionName: type?.name ?? input.label ?? "Beam",
           start,
           end,
-          ...(outline ? { widthMm: outline.widthMm, depthMm: outline.depthMm, sectionOutline: outline.points } : {}),
+          ...(outline ? { widthMm: outline.widthMm, depthMm: outline.depthMm, sectionOutline: outline.points, ...(outline.hole ? { sectionHole: outline.hole } : {}) } : {}),
           ...(!outline && size.widthMm !== undefined ? { widthMm: size.widthMm } : {}),
           ...(!outline && size.depthMm !== undefined ? { depthMm: size.depthMm } : {}),
           placement: p,
@@ -618,7 +620,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
       material: input.material ?? DEFAULTS.columnMaterial,
       position,
       size: outline ? { x: outline.widthMm, y: outline.depthMm } : { x: size.widthMm ?? DEFAULTS.columnSizeMm, y: size.depthMm ?? size.widthMm ?? DEFAULTS.columnSizeMm },
-      ...(outline ? { sectionOutline: outline.points } : {}),
+      ...(outline ? { sectionOutline: outline.points, ...(outline.hole ? { sectionHole: outline.hole } : {}) } : {}),
       ...(resolvedHeight !== undefined ? { height: resolvedHeight } : {}),
       placement: p,
     };
@@ -638,7 +640,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
  * or null when none is given. Refused on any other kind, when it isn't one simple outline, or when a stated width or
  * depth isn't its box.
  */
-function checkedSectionOutline(d: Draft, input: Common, size: { readonly widthMm?: number; readonly depthMm?: number }, eid: ElementId): { readonly points: readonly SectionPoint[]; readonly widthMm: number; readonly depthMm: number } | null {
+function checkedSectionOutline(d: Draft, input: Common, size: { readonly widthMm?: number; readonly depthMm?: number }, eid: ElementId): { readonly points: readonly SectionPoint[]; readonly hole?: readonly SectionPoint[]; readonly widthMm: number; readonly depthMm: number } | null {
   if (input.sectionOutline === undefined) return null;
   const points = counterClockwise(input.sectionOutline.map((q) => ({ x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 })));
   const problem = sectionOutlineProblem(points);
@@ -649,7 +651,11 @@ function checkedSectionOutline(d: Draft, input: Common, size: { readonly widthMm
   for (const [stated, own, what] of [[size.widthMm, widthMm, "width"], [size.depthMm, depthMm, "depth"]] as const) {
     if (stated !== undefined && Math.abs(stated - own) > SECTION_BOX_MATCH_MM) refuse("invalid_value", `The section outline is ${lengthText(own, unitSystemOf(d.reader.model))} in ${what}, not the ${lengthText(stated, unitSystemOf(d.reader.model))} given; leave size out and the outline sets it`, [eid]);
   }
-  return { points, widthMm, depthMm };
+  if (input.sectionHole === undefined) return { points, widthMm, depthMm };
+  const hole = counterClockwise(input.sectionHole.map((q) => ({ x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 })));
+  const holeProblem = sectionHoleProblem(points, hole);
+  if (holeProblem) refuse("invalid_value", `${article(words(input.kind))}'s section void is not valid: ${holeProblem}`, [eid]);
+  return { points, hole, widthMm, depthMm };
 }
 
 function createOne(d: Draft, c: CreateElement): string {

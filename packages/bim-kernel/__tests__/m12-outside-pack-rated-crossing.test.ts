@@ -12,7 +12,8 @@
  * Fails on round 12's code: `checkRouteSpan` refused every span ("Route
  * checks against rated walls and ceilings aren't built yet").
  */
-import { checkRouteSpan, RATING_KIND_POINT, ROUTE_CONSTRAINT_POINT, type CrossingRule, type RatingKindRow, type RouteConstraintHit, type RouteSpan } from "../src/routing/rated-routes";
+import { ringPoint, type Ring } from "../src/routing/fittings/geometry";
+import { checkRouteSpan, routeSpanFrame, RATING_KIND_POINT, ROUTE_CONSTRAINT_POINT, type CrossingRule, type RatingKindRow, type RouteConstraintHit, type RouteSpan } from "../src/routing/rated-routes";
 import { PackSet, contribute, definePack, isPackRefusal, withPackSet } from "../src/packs";
 import { twoLevels } from "./a13a-fixtures";
 
@@ -33,6 +34,19 @@ function walls() {
   m.ok({ type: "create_element", elementId: "w-2", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 6000, y: -2000 }, end: { x: 6000, y: 2000 } } });
   return m.head;
 }
+
+it.each([[200, 400], [400, 200]])("matches a %i by %i mm oval section to the rendered rim in both orientations", (widthMm, heightMm) => {
+  const frame = routeSpanFrame({ ...SPAN, section: "oval", widthMm, bottomMm: 3000 - heightMm / 2, topMm: 3000 + heightMm / 2 });
+  const ring: Ring = { shape: "oval", center: { x: 3000, y: 0, z: 3000 }, a: { x: 0, y: widthMm / 2, z: 0 }, b: { x: 0, y: 0, z: heightMm / 2 } };
+  expect(frame.contains({ x: 3000, y: 150 }, 3000)).toBe(widthMm === 400);
+  expect(frame.contains({ x: 3000, y: 0 }, 3150)).toBe(heightMm === 400);
+  for (let i = 0; i < 32; i++) {
+    const rim = ringPoint(ring, (2 * Math.PI * i) / 32);
+    const inside = (factor: number) => frame.contains({ x: rim.x, y: rim.y * factor }, 3000 + (rim.z - 3000) * factor);
+    expect(inside(0.999)).toBe(true);
+    expect(inside(1.001)).toBe(false);
+  }
+});
 
 describe("m12 outside pack: a firestop where a pipe crosses a rated wall", () => {
   it("the add-on's rule finds the 1-hour crossing and says what goes there; the unrated wall is passed", () => {

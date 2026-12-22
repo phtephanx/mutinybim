@@ -1,8 +1,9 @@
+import { instancesOfType } from "../../elements/types";
 import { quantityValues } from "../../elements/quantity-values";
 import { fromSI } from "@permitzip/bim-units";
 import { parseCommand } from "../../command-core";
 import type { Command } from "../../commands";
-import { elementsOfKind } from "../../store";
+import { draftElements, elementsOfKind } from "../../store";
 import type { BimElement } from "../../types";
 import type { Elements, FieldType, FieldWriteTarget } from "./fields";
 import type { CellValue, ColumnId, RowKey } from "./types";
@@ -25,17 +26,23 @@ export interface ScheduleCellEdit {
   readonly value: CellValue;
 }
 
+/** A private copy-on-write overlay for one preview. A new batch starts from the model again. */
+export interface TypeEditDraft {
+  pending?: ReturnType<typeof draftElements>;
+}
+
 export type CellEditPlan =
-  | {
+  | ({
       readonly ok: true;
       /** In order; one per element (or one per type for a type-scope edit). Commit as one undo step. */
       readonly commands: readonly Command[];
-      readonly scope: "instance" | "type";
+      /** Provider-normalized input, when it differs from the entered value. */
+      readonly normalizedValue?: CellValue;
       /** Every element the edit changes (all parts of the type for a type-scope edit). */
       readonly affectedElementIds: readonly string[];
       /** The question to ask before committing, null when the edit only touches the row's own elements. */
       readonly confirm: string | null;
-    }
+    } & ({ readonly scope: "instance" } | { readonly scope: "type"; readonly typeLabel: string }))
   | { readonly ok: false; readonly reason: string };
 
 /** Which argument names the element a command edits. */
@@ -82,6 +89,7 @@ function modelValue(type: FieldType, value: CellValue): { ok: true; value: Json 
 
 function typeName(elements: Elements, typeId: string): string {
   const t = elements[typeId];
+  if (t?.kind === "element_type") return t.name || typeId;
   return t?.kind === "part_type" ? t.definition.typeName || t.definition.familyName : typeId;
 }
 
@@ -118,14 +126,56 @@ export function partsAffectedByTypeEdit(elements: Elements, typeIds: readonly st
  * Plan one cell edit on the elements behind a row (several for a combined
  * row). `type` is the column's field as read on that row's class.
  */
-export function planFieldEdit(elements: Elements, rowElements: readonly BimElement[], type: FieldType | null, value: CellValue): CellEditPlan {
+export function planFieldEdit(elements: Elements, rowElements: readonly BimElement[], type: FieldType | null, value: CellValue, draft?: TypeEditDraft): CellEditPlan {
   if (!type) return { ok: false, reason: "This column isn't a field of this row, so there is nothing to change." };
   const target = type.target;
   if (!type.writer || !target) return { ok: false, reason: type.lockedReason ?? `"${type.label}" is calculated, so it can't be typed in.` };
+  const scope = target.scope ?? "instance";
+
+  if (scope === "type" && target.kind === "command") {
+    // A schedule of type records edits the type itself. Count its instances
+    // in the whole model, including those outside the schedule's filters.
+    if (target.command !== "set_element_values" || !rowElements.length || rowElements.some((el) => el.kind !== "element_type")) {
+      return { ok: false, reason: `"${type.label}" can only be edited on an element type.` };
+    }
+    const commands: Command[] = [];
+    const types = new Map(rowElements.map((el) => [el.id, el]));
+    const ids = [...types.keys()];
+    const prepared = type.prepareTypeEdit?.({ elements: draft?.pending ?? elements }, ids, value) ?? { value };
+    if ("reason" in prepared) return { ok: false, reason: prepared.reason };
+    const v = modelValue(type, prepared.value);
+    if (!v.ok) return v;
+    for (const el of types.values()) {
+      const c = commandFor(target, el, v.value, scope);
+      if (!c.ok) return c;
+      commands.push(c.command);
+    }
+    if (draft) {
+      // Stage only stored values. Never execute a command or change the model in a preview.
+      const pending = draft.pending ??= draftElements(elements);
+      for (const command of commands) {
+        if (command.type !== "set_element_values") continue;
+        for (const id of command.elementIds) {
+          const current = pending[id];
+          if (current?.kind !== "element_type") continue;
+          const values = { ...current.values };
+          for (const [key, next] of Object.entries(command.values ?? {})) {
+            if (next === null) delete values[key];
+            else values[key] = next;
+          }
+          pending[id] = { ...current, values };
+        }
+      }
+    }
+    const affectedElementIds = ids.flatMap((id) => instancesOfType(elements, id).map((el) => el.id));
+    const typeLabel = ids.map((id) => typeName(elements, id)).join(", ");
+    const n = affectedElementIds.length;
+    const confirm = n > 0 || ids.length > 1 ? `Changes ${typeLabel}, used by ${n} instance${n === 1 ? "" : "s"}` : null;
+    return { ok: true, commands, scope, typeLabel, affectedElementIds, confirm, ...(prepared.value !== value ? { normalizedValue: prepared.value } : {}) };
+  }
+
   const v = modelValue(type, value);
   if (!v.ok) return v;
-  const scope = target.kind === "parameter" ? target.scope : "instance";
-
   if (scope === "type") {
     const typeIds = [...new Set(rowElements.flatMap((el) => (el.kind === "part" ? [el.typeId] : el.kind === "part_type" ? [el.id] : [])))];
     if (typeIds.length === 0) return { ok: false, reason: `"${type.label}" belongs to a part type, and this row has no part.` };
@@ -145,7 +195,7 @@ export function planFieldEdit(elements: Elements, rowElements: readonly BimEleme
         : typeIds.length > 1
           ? `Changes all ${typeIds.length} types (${names})`
           : null;
-    return { ok: true, commands, scope, affectedElementIds: affected.length > 0 ? affected : typeIds, confirm };
+    return { ok: true, commands, scope, typeLabel: names, affectedElementIds: affected.length > 0 ? affected : typeIds, confirm };
   }
 
   const commands: Command[] = [];

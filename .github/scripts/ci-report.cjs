@@ -125,20 +125,24 @@ function locateInStack(message, file) {
 
 // `jest --json --outputFile <file>`; `--testLocationInResults` adds the test's own line.
 function parseJest(json) {
+  // Loaded here because the summary job checks out only .github/scripts.
+  const { wholeOf } = require("../../tools/jest/parts.cjs").default;
   const out = [];
   for (const suite of json.testResults || []) {
     if (suite.status !== "failed") continue;
-    const file = repoPath(suite.name) || suite.name;
+    // The tests of a part, such as x.part-1-of-4.test.ts, are written in x.test.ts.
+    const suitePath = wholeOf(suite.name);
+    const file = repoPath(suitePath) || suitePath;
     const failed = (suite.assertionResults || []).filter((a) => a.status === "failed");
     if (!failed.length) {
       const msg = suite.message || suite.failureMessage || "Test suite failed to run";
-      const loc = locateInStack(msg, suite.name) || { line: 1, col: 1 };
+      const loc = locateInStack(msg, suitePath) || { line: 1, col: 1 };
       out.push({ file, ...loc, message: firstMessageLines(msg, 8) || "Test suite failed to run", title: "Jest: suite failed to run" });
       continue;
     }
     for (const a of failed) {
       const msg = (a.failureMessages || []).join("\n") || "failed";
-      const loc = locateInStack(msg, suite.name) || (a.location ? { line: a.location.line, col: a.location.column } : { line: 1, col: 1 });
+      const loc = locateInStack(msg, suitePath) || (a.location ? { line: a.location.line, col: a.location.column } : { line: 1, col: 1 });
       out.push({ file, ...loc, message: `${a.fullName}\n${firstMessageLines(msg)}`, title: `Jest: ${a.fullName}` });
     }
   }
@@ -233,7 +237,8 @@ function annotation(e, stepName) {
   return `::error ${props.join(",")}::${escData(e.message)}`;
 }
 
-const cell = (s, max = 400) => {
+// Room for what went wrong, how to fix it and the line, which source checks print in that order.
+const cell = (s, max = 800) => {
   const one = String(s).replace(/\r?\n/g, " · ").replace(/\|/g, "\\|").replace(/</g, "&lt;");
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 };
@@ -383,6 +388,10 @@ function summary(opts) {
     md.push(`## CI summary: all ${results.length} jobs passed\n`);
   } else {
     md.push(`## CI summary: ${bad.length} of ${results.length} jobs did not pass\n`);
+    if (process.env.GITHUB_EVENT_NAME === "pull_request") {
+      const open = encodeURIComponent('is:issue is:open author:app/github-actions in:title "main is failing"');
+      md.push(`**Not your change?** [Check whether \`main\` is failing the same way](${runUrl.split("/actions/")[0]}/issues?q=${open}). An empty list means no known failure on \`main\`.\n`);
+    }
     const first = reports[0];
     if (first) {
       md.push(`**First failure:** ${first.job} → step **${first.step}** (${first.errors.length || "no recognised"} problem${first.errors.length === 1 ? "" : "s"}, at ${first.failedAt.slice(11, 19)} UTC).\n`);

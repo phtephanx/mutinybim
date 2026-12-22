@@ -52,7 +52,8 @@ import {
   type WireSwitchLabelOnPaper,
 } from '../electrical/WireContextMenu'
 import { parseLength } from '../views-sheets/draft/draft-input'
-import { clipOf, copiedHint, currentClip, pasteCommand, pasteIds, rememberClip, typingIn } from '../views-sheets/draft/copy-paste'
+import { clipOf, clipWords, copiedHint, currentClip, pasteCommand, pasteIds, rememberClip, typingIn } from '../views-sheets/draft/copy-paste'
+import { snapMemberMove } from '../architecture/member-move'
 import type { ModelEditBridge } from './bridge'
 import { dragToModel, idsAt, idsInBox, outlineOnPaper, paperOffsetFor, toleranceMm } from './drawing-pick'
 import { useDedupedHint } from './use-deduped-hint'
@@ -263,7 +264,7 @@ class PickIndexCache {
 
 type Drag =
   | { readonly kind: 'press'; readonly from: Vec2; readonly id: string | null }
-  | { readonly kind: 'move'; readonly from: Vec2; readonly to: Vec2; readonly ids: readonly string[]; readonly free: boolean }
+  | { readonly kind: 'move'; readonly from: Vec2; readonly to: Vec2; readonly ids: readonly string[]; readonly grab: string; readonly free: boolean }
   | { readonly kind: 'box'; readonly a: Vec2; readonly b: Vec2 }
   /** A plan wire (or one of its spline vertices) dragged to reshape it. */
   | { readonly kind: 'bend'; readonly from: Vec2; readonly to: Vec2; readonly join: WireJoinOnPaper; readonly vertexIndex: number | null }
@@ -565,6 +566,13 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
   }, [tool])
   const snapTolerance = toleranceMm(view, paperMmPerPx, SNAP_PX)
   const isPlanView = view.view.viewType === 'floor_plan' || view.view.viewType === 'ceiling_plan'
+  // A dragged beam, column or footing lands on column centres, beam ends and grid intersections; Alt drags free.
+  const memberMove = (d: Extract<Drag, { kind: 'move' }>): { readonly delta: RunPoint; readonly label: string | null } | null => {
+    const delta = dragToModel(view, d.from, d.to, d.free)
+    if (!delta || d.free || !isPlanView) return delta && { delta, label: null }
+    const snapped = snapMemberMove({ model, ids: d.ids, grabbedId: d.grab, delta, toleranceMm: snapTolerance })
+    return { delta: { ...snapped.delta, z: delta.z }, label: snapped.snap?.label ?? null }
+  }
   const shownPlanParts = useMemo(() => {
     if (!isPlanView) return new Map<string, PartInstance>()
     return visiblePlanParts(model, view.view)
@@ -681,9 +689,9 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
         const m = view.mapping.toModel(paperToDrawing(view, at))
         if (!m) return emitHint(view.mapping.modelReason ?? "This drawing can't place parts, so there is nowhere to paste them.")
         const command = pasteCommand(clipboard, { x: m.x, y: m.y }, pasteIds())
-        const refused = bridge.submit(command, command.ids.length === 1 ? 'paste 1 part' : `paste ${command.ids.length} parts`)
+        const refused = bridge.submit(command, `paste ${clipWords(clipboard)}`)
         if (refused) toast.error(refused)
-        emitHint(refused ?? `Pasted ${command.ids.length} ${command.ids.length === 1 ? 'part' : 'parts'}. Undo takes them back; Ctrl+V again pastes another set.`)
+        emitHint(refused ?? `Pasted ${clipWords(clipboard)}. Undo takes them back; Ctrl+V again pastes another set.`)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -1246,7 +1254,7 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
     if (!bridge.selectedIds.includes(drag.id)) bridge.select(drag.id)
     bridge.hover(null)
     setHover(null)
-    setDrag({ kind: 'move', from: drag.from, to: p, ids, free: e.altKey })
+    setDrag({ kind: 'move', from: drag.from, to: p, ids, grab: drag.id, free: e.altKey })
   }
 
   const onPointerUp = (e: React.PointerEvent<SVGRectElement>) => {
@@ -1417,7 +1425,7 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
       if (refused) toast.error(refused)
       return
     }
-    const delta = dragToModel(view, d.from, d.to, d.free)
+    const delta = memberMove(d)?.delta
     if (!delta || (delta.x === 0 && delta.y === 0 && delta.z === 0)) return
     const snap = !d.free && isPlanView ? dragWallFace(model, d.ids, delta, view, backgrounds) : null
     const refused = snap
@@ -1435,8 +1443,14 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
         : null
   const runStrokes = runPreviewModel ? runPreviewOnPaper(model, runPreviewModel, view, MAX_OUTLINES, previewChangedIds) : []
   const routeTicks = routing && runStrokes.length > 0 ? routeTicksAcross((bridge.tools.routeTicks?.() ?? []).map((q) => modelToPaperPoint(view, q)), runStrokes, TICK_HALF_MM) : []
-  const moveDelta: RunPoint | null = drag?.kind === 'move' ? dragToModel(view, drag.from, drag.to, drag.free) : null
-  const moveOffset = drag?.kind === 'move' ? paperOffsetFor(view, drag.from, drag.to, drag.free) : null
+  const memberDrag = drag?.kind === 'move' ? memberMove(drag) : null
+  const moveDelta: RunPoint | null = memberDrag?.delta ?? null
+  const rawOffset = drag?.kind === 'move' ? paperOffsetFor(view, drag.from, drag.to, drag.free) : null
+  // The outline follows the snap, not the pointer.
+  const rawDelta = drag?.kind === 'move' && memberDrag?.label ? dragToModel(view, drag.from, drag.to, drag.free) : null
+  const snappedPaper = rawDelta && moveDelta ? modelToPaperPoint(view, moveDelta) : null
+  const rawPaper = rawDelta ? modelToPaperPoint(view, rawDelta) : null
+  const moveOffset = rawOffset && snappedPaper && rawPaper ? { x: rawOffset.x + snappedPaper.x - rawPaper.x, y: rawOffset.y + snappedPaper.y - rawPaper.y } : rawOffset
   const moveWallPreview = useMemo(() => {
     if (drag?.kind !== 'move' || drag.free || !isPlanView || !moveDelta || !drag.ids[0]) return null
     const el = model.elements[drag.ids[0]]

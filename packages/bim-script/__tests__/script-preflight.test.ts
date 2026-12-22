@@ -53,7 +53,7 @@ describe("scriptPreflight: the manifest, checked from the source with defineScri
     expect(low.findings).toEqual([{ line: 5, rule: "parameters", message: expect.stringMatching(/^Width \(width\) is 0\.0508, below the minimum 0\.152\d* \(SI\)\.$/) }]);
     const required = scriptPreflight(script('{ name: { type: "text", label: "Name" } }', '    ctx.report("n", values.name);'));
     expect(required.findings).toEqual([]);
-    expect(required.warnings).toEqual([{ line: 5, rule: "parameters", message: "Name (name) needs a value: it has no default. Give it in bim_run_script's values, or give it a default." }]);
+    expect(required.warnings).toEqual([{ line: 5, rule: "parameters", message: "Name (name) needs a value: it has no default. Give it in bim_run_script's values, or give it a default.", next: 'bim_run_script values: { "name": <value> }, or a default in parameters' }]);
   });
 
   it("parameters written as anything but plain values are left for the run (no false finding)", () => {
@@ -77,8 +77,8 @@ describe("scriptPreflight: ctx.params and ctx.parameters don't exist", () => {
     const found = scriptPreflight(script('{ n: { type: "number", label: "N", default: 2 } }', '    ctx.report("n", ctx.params.n);\n    ctx.report("m", ctx.parameters);'));
     expect(found.findings).toEqual([]);
     expect(found.warnings).toEqual([
-      { line: 7, rule: "parameters", message: "Line 7 reads ctx.params, which is undefined: the script context has no parameters. A script's parameter values arrive as run's second argument: run(ctx, values) { ... values.width ... }." },
-      { line: 8, rule: "parameters", message: expect.stringContaining("Line 8 reads ctx.parameters, which is undefined") },
+      { line: 7, rule: "parameters", message: "Line 7 reads ctx.params, which is undefined: the script context has no parameters. A script's parameter values arrive as run's second argument: run(ctx, values) { ... values.width ... }.", next: "run(ctx, values) { ... values.<name> ... }" },
+      { line: 8, rule: "parameters", message: expect.stringContaining("Line 8 reads ctx.parameters, which is undefined"), next: "run(ctx, values) { ... values.<name> ... }" },
     ]);
   });
 
@@ -92,7 +92,7 @@ describe("scriptPreflight: a Storybook note on a strict-provenance model", () =>
   const edits = '    ctx.edit({ type: "create_level", levelId: "level-9", name: "Level 9", elevationMm: 9000 });';
   it("an edit command with no note is the run's refusal, in its words", () => {
     const found = scriptPreflight(script("{}", edits), { strictProvenance: true });
-    expect(found.findings).toEqual([{ line: 7, rule: "provenance", message: STRICT_PROVENANCE_NOTE_WORDS }]);
+    expect(found.findings).toEqual([{ line: 7, rule: "provenance", message: STRICT_PROVENANCE_NOTE_WORDS, next: 'ctx.note({ publicNote: "why this change was made" })' }]);
   });
 
   it("no finding without strict provenance, with a publicNote, a note given as a value, notes in defineScript, or a decision", () => {
@@ -111,7 +111,7 @@ describe("scriptPreflight: a Storybook note on a strict-provenance model", () =>
   it("a kit call that may only read is a warning, never a refusal; a part script and a report-only script say nothing", () => {
     const kit = scriptPreflight(script("{}", '    building.level(ctx, { name: "L9", elevation: units.ft(30) });'), { strictProvenance: true });
     expect(kit.findings).toEqual([]);
-    expect(kit.warnings).toEqual([{ line: 7, rule: "provenance", message: expect.stringContaining(STRICT_PROVENANCE_NOTE_WORDS) }]);
+    expect(kit.warnings).toEqual([{ line: 7, rule: "provenance", message: expect.stringContaining(STRICT_PROVENANCE_NOTE_WORDS), next: 'ctx.note({ publicNote: "why this change was made" })' }]);
     expect(scriptPreflight(script("{}", '    ctx.report("levels", ctx.model.levels());'), { strictProvenance: true })).toEqual({ findings: [], warnings: [] });
     const part = script("{}", edits).replace('kind: "layout"', 'kind: "part"');
     expect(scriptPreflight(part, { strictProvenance: true }).findings).toEqual([]);

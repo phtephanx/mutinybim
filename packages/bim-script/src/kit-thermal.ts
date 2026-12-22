@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  SPACE_ROLE_KEY,
+  spaceRoleOf,
   asElementId,
+  elementsOfKind,
   organizationOf,
   siteOf,
   type ElementId,
@@ -13,6 +16,8 @@ import {
 import {
   BUILT_IN_WEATHER_STATIONS,
   EPJSON_VERSION,
+  RETURN_AIR_PATH_PARAM,
+  SPACE_THERMAL_PARAM,
   buildApplyScenarioCommands,
   compareScenarios,
   compileModelToEpJson,
@@ -51,7 +56,10 @@ import {
   type ThermalLoadBasis,
   type ThermalMassMode,
 } from "@permitzip/bim-pack-thermal";
+import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { units } from "./define";
+import { building, type PlanPoint } from "./kit-building";
 import type { ScriptAnalysisRequest, ScriptExportRequest } from "./output";
 import { onWorking, onWorkingIfAny } from "./working";
 
@@ -220,6 +228,32 @@ export interface CompileEpJsonResult {
   readonly buildingNorthAxisDeg: number;
 }
 
+/** A ceiling return plenum over rooms on one level (`thermal.returnPlenum`). */
+export interface ReturnPlenumSpec {
+  /** The rooms under it, all on one level. Each takes `ceilingHeight` as its ceiling. */
+  readonly rooms: readonly string[];
+  /** The plenum's plan outline: the outside of the rooms it covers. */
+  readonly outline: readonly PlanPoint[];
+  /** Height of the ceiling above the rooms' floor. The plenum starts here. */
+  readonly ceilingHeight: Measure;
+  /** From the ceiling to the underside of the roof or floor above. */
+  readonly depth: Measure;
+  /** Room number for the plenum space, such as "PL-1". */
+  readonly number: string;
+  /** Default "Return plenum". */
+  readonly name?: string;
+  /** Rooms under it that return their air in duct instead. */
+  readonly ductedRooms?: readonly string[];
+  /** Share of the rooms' lighting heat the return air carries off at the lights, percent, from the light's data. Leave it out when it isn't known: all of it stays in the room. */
+  readonly lightingToReturnPct?: number;
+}
+
+export interface ReturnPlenumPlaced {
+  readonly spaceId: string;
+  /** The ceiling level it stands on: made here unless one was already at that height. */
+  readonly levelId: string;
+}
+
 export interface ExportEpJsonSpec {
   /** Indoor dehumidification setpoint as a fraction (default 0.5). */
   readonly indoorRelativeHumidity?: number;
@@ -261,8 +295,10 @@ export interface RunEnergyPlusSpec {
   readonly indoorHeatingTempC?: number;
   /** Indoor design relative humidity fraction in `(0, 1)`. */
   readonly indoorRelativeHumidity?: number;
-  /** Supply-air cooling ΔT across zone in K. */
+  /** Room air less supply air in cooling, K. EnergyPlus sizes each room's cooling airflow with it. Omit for 12.8 °C (55 °F) supply air. */
   readonly supplyAirDeltaTC?: number;
+  /** Supply air less room air in heating, K. EnergyPlus sizes each room's heating airflow with it. Omit for 40 °C (104 °F) supply air. */
+  readonly supplyAirHeatingDeltaTC?: number;
   /** Envelope infiltration rate in air changes per hour (ACH). */
   readonly infiltrationAch?: number;
   /** Worker request timeout in milliseconds. */
@@ -443,6 +479,48 @@ function ensureEpJsonFileName(raw: string): string {
 
 export const thermal = {
   /**
+   * Draws a ceiling return plenum over rooms: a space on a ceiling level, with
+   * the role `"plenum"`. Check the compiled return path separately from
+   * outdoor air. EnergyPlus reports the sensible change to the outlet as
+   * `heatPickupW`. For a separate selection at the same hour, pass only
+   * verified recirculated gain as `plenumHeat: units.of("thermal_power", watts, "W")`.
+   * Do not count lighting twice or add a pickup to an existing coil result.
+   * Read all elements (`reads: { all: true }`).
+   */
+  returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec): ReturnPlenumPlaced {
+    const what = "thermal.returnPlenum";
+    const pct = spec.lightingToReturnPct;
+    if (pct !== undefined && !(Number.isFinite(pct) && pct >= 0 && pct <= 100)) throw new ScriptRunError(`${what}: lightingToReturnPct is a percent from 0 to 100, such as 30.`);
+    if (spec.ceilingHeight.kind !== "length" || spec.depth.kind !== "length") throw new ScriptRunError(`${what}: ceilingHeight and depth are lengths, such as units.ft(9).`);
+    const ceilingMm = measureIn(spec.ceilingHeight, "mm");
+    if (!(ceilingMm > 0) || !(measureIn(spec.depth, "mm") > 0)) throw new ScriptRunError(`${what}: ceilingHeight and depth must both be more than zero.`);
+    if (new Set(spec.rooms).size !== spec.rooms.length) throw new ScriptRunError(`${what}: list each room only once.`);
+    const stray = (spec.ductedRooms ?? []).filter((id) => !spec.rooms.includes(id));
+    if (stray.length > 0) throw new ScriptRunError(`${what}: ${stray.join(", ")} is in ductedRooms but not in rooms.`);
+    const { floor, ceiling } = onWorking(ctx, what, (model) => {
+      const levels = spec.rooms.map((id) => {
+        const room = model.elements[asElementId(id)];
+        if (room?.kind !== "space") throw new ScriptRunError(`${what}: "${id}" isn't a room this script read or made.`);
+        if (spaceRoleOf(room) === "plenum") throw new ScriptRunError(`${what}: "${id}" is already a plenum. Name a room below it.`);
+        const on = room.levelId ? model.elements[room.levelId] : undefined;
+        if (on?.kind !== "level") throw new ScriptRunError(`${what}: room "${id}" is on no level.`);
+        return on;
+      });
+      const [first] = levels;
+      if (!first) throw new ScriptRunError(`${what}: name at least one room.`);
+      if (levels.some((l) => l.id !== first.id)) throw new ScriptRunError(`${what}: the rooms are on more than one level. Draw one plenum for each level.`);
+      const top = first.elevationMm + ceilingMm;
+      return { floor: first, ceiling: elementsOfKind(model.elements, "level").find((l) => Math.abs(l.elevationMm - top) < 1)?.id };
+    });
+    const levelId = ceiling ?? building.level(ctx, { name: `${floor.name} ceiling`, elevation: units.mm(floor.elevationMm + ceilingMm), buildingStory: false });
+    for (const id of spec.rooms) building.editSpace(ctx, id, { ceilingHeight: spec.ceilingHeight });
+    const spaceId = building.space(ctx, { level: levelId, number: spec.number, name: spec.name ?? "Return plenum", outline: spec.outline, ceilingHeight: spec.depth });
+    ctx.edit({ type: "set_element_values", elementIds: [asElementId(spaceId)], values: { [SPACE_ROLE_KEY]: "plenum" } });
+    if (spec.ductedRooms?.length) ctx.edit({ type: "set_element_values", elementIds: spec.ductedRooms.map(asElementId), values: { [RETURN_AIR_PATH_PARAM]: "ducted" } });
+    if (pct !== undefined) ctx.edit({ type: "set_element_values", elementIds: spec.rooms.map(asElementId), values: { [SPACE_THERMAL_PARAM.lightingToReturnPct]: pct } });
+    return { spaceId, levelId };
+  },
+  /**
    * Pure synchronous in-script EnergyPlus 26.1 epJSON compilation on the script's
    * working model. Supports `hvacMode` (`"ideal_loads" | "auto" | "detailed"`),
    * `hvacOptions`, and offline annual 8,760-hr EPW RunPeriod synthesis via
@@ -621,6 +699,7 @@ export const thermal = {
     assertFiniteOptional(opts.indoorHeatingTempC, "indoorHeatingTempC", { min: 5, max: 35 });
     assertFiniteOptional(opts.indoorRelativeHumidity, "indoorRelativeHumidity", { exclusiveMin: 0, exclusiveMax: 1 });
     assertFiniteOptional(opts.supplyAirDeltaTC, "supplyAirDeltaTC", { exclusiveMin: 0, max: 40 });
+    assertFiniteOptional(opts.supplyAirHeatingDeltaTC, "supplyAirHeatingDeltaTC", { exclusiveMin: 0, max: 60 });
     assertFiniteOptional(opts.infiltrationAch, "infiltrationAch", { min: 0, max: 50 });
     assertFiniteOptional(opts.timeoutMs, "timeoutMs", { min: 1_000, max: 600_000 });
     const runPeriod = validateRunPeriod(opts.runPeriod);
@@ -648,6 +727,7 @@ export const thermal = {
       ...(opts.indoorHeatingTempC !== undefined ? { indoorHeatingTempC: opts.indoorHeatingTempC } : {}),
       ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
       ...(opts.supplyAirDeltaTC !== undefined ? { supplyAirDeltaTC: opts.supplyAirDeltaTC } : {}),
+      ...(opts.supplyAirHeatingDeltaTC !== undefined ? { supplyAirHeatingDeltaTC: opts.supplyAirHeatingDeltaTC } : {}),
       ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
       ...(opts.timeoutMs !== undefined ? { timeoutMs: Math.round(opts.timeoutMs) } : {}),
     };

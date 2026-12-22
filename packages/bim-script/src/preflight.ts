@@ -2,6 +2,7 @@ import { scriptCodeAtSourceOffsets, scriptDefaultExport, type ScriptValue } from
 import type { Measure } from "@permitzip/bim-units";
 import { GRAPH_ONLY_COMMAND_TYPES, STRICT_PROVENANCE_NOTE_WORDS } from "./context";
 import { ScriptDefinitionError, checkScriptManifest, resolveValues, units } from "./define";
+import { NEXT_STEP, parameterValueNext, runValuesNext } from "./next-step";
 
 /**
  * What a run refuses before (or regardless of) what its code does, said
@@ -30,12 +31,16 @@ export interface ScriptPreflightFinding {
   readonly line: number;
   readonly rule: "parameters" | "provenance";
   readonly message: string;
+  /** The fix, when one call or argument makes it (the `next` convention). */
+  readonly next?: string;
 }
 
 export interface ScriptPreflightWarning {
   readonly line: number;
   readonly rule: "parameters" | "provenance";
   readonly message: string;
+  /** The fix, when one call or argument makes it (the `next` convention). */
+  readonly next?: string;
 }
 
 export interface ScriptPreflightOptions {
@@ -324,6 +329,7 @@ function contextParamWarnings(source: string, code: string): ScriptPreflightWarn
       line,
       rule: "parameters",
       message: `Line ${line} reads ${ctx}.${m[2]}, which is undefined: the script context has no parameters. A script's parameter values arrive as run's second argument: run(${ctx}, ${values}) { ... ${values}.width ... }.`,
+      next: runValuesNext(ctx, values),
     });
   }
   return out;
@@ -339,7 +345,7 @@ function writesStorybook(code: string, ctx: string): boolean {
 
 /** A call that may edit: the run's words, and that they apply only if it does. */
 function mayEditWarning(line: number): ScriptPreflightWarning {
-  return { line, rule: "provenance", message: `${STRICT_PROVENANCE_NOTE_WORDS} (This model has strict provenance on: if line ${line} edits the model, the run stops with these words.)` };
+  return { line, rule: "provenance", message: `${STRICT_PROVENANCE_NOTE_WORDS} (This model has strict provenance on: if line ${line} edits the model, the run stops with these words.)`, next: NEXT_STEP.storybookNote };
 }
 
 function provenanceChecks(source: string, code: string, kind: unknown): { findings: ScriptPreflightFinding[]; warnings: ScriptPreflightWarning[] } {
@@ -352,7 +358,7 @@ function provenanceChecks(source: string, code: string, kind: unknown): { findin
   for (const m of source.matchAll(new RegExp(String.raw`(?<![\w$.])${escaped}\s*\.\s*edit\s*\(\s*\{\s*type\s*:\s*["']([A-Za-z_]+)["']`, "g"))) {
     if (code[m.index] !== source[m.index] || GRAPH_ONLY_COMMAND_TYPES.has(m[1]!)) continue;
     const line = lineAt(source, m.index);
-    return { findings: [{ line, rule: "provenance", message: STRICT_PROVENANCE_NOTE_WORDS }], warnings: [] };
+    return { findings: [{ line, rule: "provenance", message: STRICT_PROVENANCE_NOTE_WORDS, next: NEXT_STEP.storybookNote }], warnings: [] };
   }
   // A kit call may edit the model or only read it; which one isn't known until it runs.
   const kitCall = /(?<![\w$.])(?!units\b|branches\b)([a-z][A-Za-z]*)\s*\.\s*[A-Za-z_$][\w$]*\s*\(\s*([A-Za-z_$][\w$]*)/g;
@@ -401,7 +407,7 @@ export function scriptPreflight(source: string, options: ScriptPreflightOptions 
           const name = Object.keys(checked.manifest.parameters).find((n) => err.message.includes(`(${n})`));
           const line = name !== undefined ? issueLine(source, declared, ["parameters", name]) : lineAt(source, declared.specStart);
           if (/needs a value: it has no default\.?$/.test(err.message)) {
-            warnings.push({ line, rule: "parameters", message: `${err.message} Give it in bim_run_script's values, or give it a default.` });
+            warnings.push({ line, rule: "parameters", message: `${err.message} Give it in bim_run_script's values, or give it a default.`, ...(name !== undefined ? { next: parameterValueNext(name) } : {}) });
           } else findings.push({ line, rule: "parameters", message: err.message });
         }
       }

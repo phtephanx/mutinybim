@@ -116,6 +116,19 @@ describe("an approval on a branch names that branch and survives work elsewhere"
     return (body.apply_with as { args: Body }).args;
   };
 
+  it("a repeated checkout switches the live session even if no model revision changed", async () => {
+    const opened = await call("bim_apply_output", await preview(script('branches.create(ctx, { name: "Return here" });')));
+    const onCopy = `${model_id}~${(opened.branch as { id: string }).id}`;
+    const toCopy = await preview(script('branches.checkout(ctx, { target: "Return here" });'));
+    expect(await call("bim_apply_output", toCopy)).toMatchObject({ branch_result: "checked_out" });
+    const toMain = await preview(script('branches.checkout(ctx, { target: "main" });'));
+    expect(await call("bim_apply_output", toMain)).toMatchObject({ branch_result: "checked_out" });
+    expect(await call("bim_apply_output", toCopy)).toMatchObject({ branch_result: "checked_out" });
+    expect(await preview(level("lvl-check", "Check", 3000))).toMatchObject({ model_id: onCopy });
+    expect(await call("bim_apply_output", toMain)).toMatchObject({ branch_result: "checked_out" });
+    expect(await preview(level("lvl-check", "Check", 3000))).toMatchObject({ model_id });
+  }, 120_000);
+
   it("pins the session's branch into apply_with and the approval, then lands there after edits on another branch and on Main", async () => {
     // A bare Main preview must not follow a later switch on this same thread.
     const pendingMain = await preview(level("lvl-before", "Before switch", 3500));

@@ -92,6 +92,7 @@ function readIssue(elements: Elements, el: BimElement | undefined, holdsAll: Hol
         const opening = row.voidOf(attachment, el, elements);
         if (opening !== null) return opening ? `Select an uncut solid in place of ${el.id}.` : unknown;
       } catch {
+        // not skipped: the message says it couldn't be determined
         return unknown;
       }
     }
@@ -187,7 +188,8 @@ export function checkInsulationFit(elements: Elements, spec: InsulationFitSpec, 
   const ids = { insulationId, liningId };
   const expectedGapMm = mm(spec.expectedGap), toleranceMm = mm(spec.tolerance);
   const outline = Array.isArray(patch?.outline) && patch.outline.length <= MAX_CORNERS
-    && convexBoundary(patch.outline.map(p => ({ x: mm(p?.x), y: mm(p?.y) })));
+    && convexBoundary(patch.outline.map((p: InsulationFitSpec["interface"]["outline"][number]) =>
+      ({ x: mm(p?.x), y: mm(p?.y) })));
   if (!outline || (patch.face !== "top" && patch.face !== "underside")) {
     return { ...ids, status: "not_verified", reason: "Specify the insulation face and a convex plan outline with 3 to 64 corners in order." };
   }

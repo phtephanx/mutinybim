@@ -5,9 +5,9 @@
 import { PackSet, PackSetError, runPackConformance } from "@permitzip/bim-pack";
 import { installedFirstPartyPacks } from "@permitzip/bim-pack/runtime";
 import { ARCHITECTURE_ADDON } from "@permitzip/bim-first-party";
-import ts from "typescript";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { moduleSpecifiers } from "./helpers/module-specifiers";
 import { OPENINGS_PACK } from "../src";
 
 const SRC = join(__dirname, "..", "src");
@@ -45,14 +45,11 @@ describe("openings on a bare kernel", () => {
 
   it("src imports only the runtime entry, the kernel, rated routes, units, zod and its own files", () => {
     const bad: string[] = [];
-    for (const file of srcFiles(SRC)) {
-      for (const imp of ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles) {
-        const spec = imp.fileName;
-        if (spec.startsWith(".")) {
-          const target = join(file, "..", spec);
-          if (!target.startsWith(SRC)) bad.push(`${file}: ${spec}`);
-        } else if (!ALLOWED.has(spec)) bad.push(`${file}: ${spec}`);
-      }
+    for (const { path, spec } of moduleSpecifiers(srcFiles(SRC).map((file) => ({ path: file, text: readFileSync(file, "utf8") })))) {
+      if (spec.startsWith(".")) {
+        const target = join(path, "..", spec);
+        if (!target.startsWith(SRC)) bad.push(`${path}: ${spec}`);
+      } else if (!ALLOWED.has(spec)) bad.push(`${path}: ${spec}`);
     }
     expect(bad).toEqual([]);
   });

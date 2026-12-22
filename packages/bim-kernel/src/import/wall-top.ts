@@ -184,24 +184,29 @@ export interface CutBody {
   readonly stations: readonly { readonly atMm: number; readonly base: number; readonly top: number }[] | null;
 }
 
-/** Highest foot over a closed span along the wall, including both sides of a step.
- * Each linear stretch reaches its maximum at one of its clipped endpoints. */
-export function highestFoot(body: CutBody, from: number, to: number): number {
+/** Foot extrema over a closed span, including both sides of any step. A sloping stretch
+ * reaches its extrema at its clipped ends, independent of wall direction. */
+export function footSpan(body: CutBody, from: number, to: number): { lowest: number; highest: number; stepped: boolean } {
   const { stations, bottom } = body;
-  if (!stations) return bottom;
-  let highest = bottom;
+  if (!stations) return { lowest: bottom, highest: bottom, stepped: false };
+  let lowest = Infinity, highest = bottom, stepped = false;
   for (const [i, a] of stations.entries()) {
     if (a.atMm > to) break;
     const b = stations[i + 1];
     if (!b || b.atMm < from) continue;
     if (a.atMm === b.atMm) {
+      if (Math.abs(a.base - b.base) > SAME_MM) stepped = true;
+      lowest = Math.min(lowest, a.base, b.base);
       highest = Math.max(highest, a.base, b.base);
       continue;
     }
-    const at = b.base > a.base ? Math.min(to, b.atMm) : Math.max(from, a.atMm);
-    highest = Math.max(highest, a.base + (b.base - a.base) * ((at - a.atMm) / (b.atMm - a.atMm)));
+    const slope = (b.base - a.base) / (b.atMm - a.atMm);
+    const left = a.base + slope * (Math.max(from, a.atMm) - a.atMm);
+    const right = a.base + slope * (Math.min(to, b.atMm) - a.atMm);
+    lowest = Math.min(lowest, left, right);
+    highest = Math.max(highest, left, right);
   }
-  return highest;
+  return { lowest, highest, stepped };
 }
 
 type Stations = readonly { readonly atMm: number; readonly z: number }[];

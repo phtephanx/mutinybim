@@ -1,6 +1,5 @@
-import { wallBodyProfile } from "./wall-span";
 import { lineJoinRow } from "../joins/contract";
-import { surfaceFaceRow } from "../surfaces/faces";
+import { bindingFaceRow } from "../surfaces/faces";
 import { surfacesAt, type SurfaceAt, type SurfaceOrigin } from "../surfaces/surfaces-at";
 import type { BimElement, ElementId, ModelState, Vec2, WallBodyPoint } from "../types";
 import type { LinePlacement, SurfaceBinding } from "./geometric";
@@ -110,7 +109,7 @@ function faceHit(model: ModelState, levelId: ElementId, b: SurfaceBinding, p: Ve
   }
   if (b.elementId !== undefined) {
     const el = model.elements[b.elementId];
-    const row = el ? surfaceFaceRow(el.kind) : null;
+    const row = el ? bindingFaceRow(el.kind) : null;
     const pair = el && row ? row.faceAt(el, model.elements, p) : null;
     if (!pair) return null;
     const face = b.face ?? (b.to === "floor" ? "top" : "underside");
@@ -263,14 +262,18 @@ export function resolveBoundBody(model: ModelState, el: BimElement): BoundBody |
     stepped.push(point);
   }
   const flat = stepped.every((q) => Math.abs(q.baseMm - (stepped[0]?.baseMm ?? 0)) < SAME_MM && Math.abs(q.topMm - (stepped[0]?.topMm ?? 0)) < SAME_MM);
-  const heightMm = Math.max(...stepped.map((q) => q.topMm - q.baseMm));
+  // The profile grid is whole millimetres. On a flat support a fixed-height
+  // element needs no profile, so keep the actual seat and the authored height.
+  // Rounding both elevations first can change the height each time it moves.
+  const fixedOnFlat = flat && !p.topSurface && !topLevel && samples.every((s) => Math.abs(s.base.z - first.base.z) < 1e-6);
+  const heightMm = fixedOnFlat ? fixedHeight : Math.max(...stepped.map((q) => q.topMm - q.baseMm));
   const ids = new Set<ElementId>();
   for (const s of samples) for (const h of [s.base, s.top]) if (h.id !== null) ids.add(h.id);
   return {
     ok: true,
     heightMm,
-    startOffsetMm: stepped[0]?.baseMm ?? 0,
-    endOffsetMm: stepped[stepped.length - 1]?.baseMm ?? 0,
+    startOffsetMm: fixedOnFlat ? first.base.z - z0 : stepped[0]?.baseMm ?? 0,
+    endOffsetMm: fixedOnFlat ? first.base.z - z0 : stepped[stepped.length - 1]?.baseMm ?? 0,
     profile: flat ? null : collinearDropped(stepped),
     sourceIds: [...ids].sort(),
   };
@@ -345,27 +348,4 @@ export function withBoundBody(el: BimElement, body: BoundBodyOk): BimElement | n
   return { ...rest, placement, ...(body.profile ? { bodyProfile: body.profile } : {}) };
 }
 
-export { wallBodyProfile } from "./wall-span";
-
-/**
- * The base elevation (mm above the wall's own level) at distance `sMm` along
- * the wall from its start. Matches the base surface `hostSolidBlocks` cuts
- * voids against (`bodyProfile`, `startOffsetMm`, and `endOffsetMm`), or `0`
- * when the wall stands flat on its level.
- */
-export function wallBaseAtMm(el: BimElement, sMm: number): number {
-  const profile = wallBodyProfile(el);
-  if (!profile || profile.length < 2) return 0;
-  let stretch: readonly [WallBodyPoint, WallBodyPoint] | null = null;
-  for (let i = 0; i + 1 < profile.length; i++) {
-    const p = profile[i] as WallBodyPoint;
-    const q = profile[i + 1] as WallBodyPoint;
-    if (q.atMm - p.atMm < 1e-6) continue;
-    stretch = [p, q];
-    if (sMm <= q.atMm) break;
-  }
-  if (!stretch) return profile[0]?.baseMm ?? 0;
-  const [p, q] = stretch;
-  const run = q.atMm - p.atMm;
-  return p.baseMm + ((q.baseMm - p.baseMm) / run) * (sMm - p.atMm);
-}
+export { sampleWallProfileMm, wallBaseAtMm, wallBodyProfile } from "./wall-span";

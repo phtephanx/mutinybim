@@ -1,5 +1,7 @@
+import type { UnitSystem } from "@permitzip/bim-kernel";
 import { qty, type Quantity } from "@permitzip/bim-units";
 import { precastFamiliesText, precastSectionById, sectionKey, type PrecastSection } from "./sections-precast";
+import { encodeSectionDefinition, readSectionDefinition, SECTION_DEFINITION_MAX_LENGTH, sectionDefinitionProblem, statedSectionNamed, type StatedWideFlangeSection, type WideFlangeDefinition } from "./sections-stated";
 
 /**
  * A small wide-flange catalogue as type data. Values are the AISC Steel
@@ -76,8 +78,11 @@ export function sectionById(name: string): WideFlangeSection | null {
   return BY_ID.get(key) ?? null;
 }
 
-/** A member section from either catalogue: a rolled steel wide flange or a precast concrete shape. */
-export type MemberSection = WideFlangeSection | PrecastSection;
+/** A steel section: a catalogue row, or one given with the member. A given one has null for each property nobody gave. */
+export type SteelSection = WideFlangeSection | StatedWideFlangeSection;
+
+/** A member section: a rolled steel wide flange (a catalogue row or one given with the member) or a precast concrete shape. */
+export type MemberSection = SteelSection | PrecastSection;
 
 /** True for a precast catalogue row. */
 export function isPrecastSection(s: MemberSection | null | undefined): s is PrecastSection {
@@ -85,19 +90,52 @@ export function isPrecastSection(s: MemberSection | null | undefined): s is Prec
 }
 
 /** The wide-flange or precast row a designation names ("W16X26", "12DT30", "IT32/20", "PC24X24"); null when neither catalogue has it. */
-export function memberSectionById(name: string): MemberSection | null {
+export function memberSectionById(name: string): WideFlangeSection | PrecastSection | null {
   return sectionById(name) ?? precastSectionById(name);
+}
+
+/**
+ * The steel section a name is, with the definition stored beside it (`struct.section_definition`): the definition when
+ * it is for that name, else the catalogue row. A stored definition comes first so a row added to the catalogue later
+ * never changes a member somebody already gave dimensions for.
+ */
+export function steelSectionNamed(name: string, definition: unknown): SteelSection | null {
+  return statedSectionNamed(name, definition) ?? sectionById(name);
+}
+
+/** The steel or precast section a name is, with the definition stored beside it. */
+export function memberSectionNamed(name: string, definition: unknown): MemberSection | null {
+  return steelSectionNamed(name, definition) ?? precastSectionById(name);
+}
+
+/** A definition as stored, or why it can't be: a shape that isn't one, or a name the catalogues already have. */
+export function sectionDefinitionText(def: WideFlangeDefinition, units?: UnitSystem): { readonly text: string } | { readonly problem: string } {
+  const problem = sectionDefinitionProblem(def, units);
+  if (problem) return { problem };
+  const row = memberSectionById(def.name);
+  if (row) return { problem: takenName(row.id) };
+  const text = encodeSectionDefinition(def);
+  if (text.length > SECTION_DEFINITION_MAX_LENGTH) return { problem: `"${def.name.trim()}"'s name and source are too long together; shorten the source` };
+  return { text };
+}
+
+function takenName(id: string): string {
+  return `${id} is already in the Structural catalogue. Give ${id} alone to use that row, or give a shape with other dimensions a name of its own (such as "${id} (1953)")`;
 }
 
 /**
  * Why a section name can't be used for a member, in words listing the
  * families available; null when it can. `member` narrows the precast
  * families to the ones that type that kind (a double tee is no column).
+ * `definition` is the member's stored `struct.section_definition`, if any.
  */
-export function sectionProblem(name: string, member: "beam" | "column"): string | null {
-  const found = memberSectionById(name);
-  if (found && (!isPrecastSection(found) || found.member === member)) return null;
+export function sectionProblem(name: string, member: "beam" | "column", definition?: unknown): string | null {
+  const row = memberSectionById(name);
+  if (statedSectionNamed(name, definition)) return row ? `${takenName(row.id)}.` : null;
+  if (row && (!isPrecastSection(row) || row.member === member)) return null;
   const steel = WIDE_FLANGE_SECTIONS.map((s) => s.id).join(", ");
-  const what = found ? `"${sectionKey(name)}" is a precast ${found.member} section, not a ${member} section` : `"${name}" isn't a section in the Structural catalogue`;
-  return `${what}. A ${member} takes a wide-flange steel section (${steel}) or ${precastFamiliesText(member)}.`;
+  const what = row ? `"${sectionKey(name)}" is a precast ${row.member} section, not a ${member} section` : `"${name}" isn't a section in the Structural catalogue`;
+  const read = row ? null : readSectionDefinition(definition);
+  const stored = !read ? "" : "problem" in read ? ` The dimensions stored with it can't be used: ${read.problem}.` : ` The dimensions stored with it are for ${read.section.id}.`;
+  return `${what}.${stored} A ${member} takes a wide-flange steel section (${steel}) or ${precastFamiliesText(member)}. For any other wide flange, give its name with its own published dimensions, weight and source (building.${member} and building.setSection take them as section).`;
 }

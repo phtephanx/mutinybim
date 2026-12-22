@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { activeLintRules, lintConfigSchema, LintDeadline, rulesTurnedOff, RULESETS, SNAPSHOT_MODES, blockFinding, type Finding, type LintConfig, type LintEngine } from "@permitzip/bim-lint";
+import { activeLintRules, lintConfigSchema, LintDeadline, rulesTurnedOff, RULESETS, SNAPSHOT_MODES, blockFinding, notCheckedWords, type Finding, type LintConfig, type LintEngine } from "@permitzip/bim-lint";
 import { checkRuleOverridesSchema, elementsOfKind, type ModelState } from "@permitzip/bim-kernel";
 import { summarizeModel } from "@permitzip/bim-sync";
 import { withPinnedPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
@@ -205,9 +205,10 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
           const page = findings.slice(offset, offset + PAGE);
           const scope = args.ids ? `around ${args.ids.length} element(s)` : levelName ? `on ${levelName}` : "on the whole model";
           const coverage = linkedCoverage(linked, cfg.include_linked);
+          const failed = notCheckedWords(findings);
           return text({
-            status: partial || coverage.short ? "partial" : "checked",
-            message: `${findings.length === 0 ? "No findings" : `${summary(findings).errors} errors, ${summary(findings).warnings} warnings`} ${scope} at Rev ${model.revision}, ruleset ${cfg.ruleset}, ${cfg.tolerance_in} in. tolerance, ${coverage.words}.${partial ? " The whole-model check ran past its time; narrow it by level or ids." : ""}`,
+            status: partial || coverage.short || failed ? "partial" : "checked",
+            message: `${findings.length === 0 ? "No findings" : `${summary(findings).errors} errors, ${summary(findings).warnings} warnings`} ${scope} at Rev ${model.revision}, ruleset ${cfg.ruleset}, ${cfg.tolerance_in} in. tolerance, ${coverage.words}.${partial ? " The whole-model check ran past its time; narrow it by level or ids." : ""}${failed ? ` ${failed}` : ""}`,
             revision: model.revision,
             ruleset: cfg.ruleset,
             tolerance_in: cfg.tolerance_in,
@@ -269,6 +270,7 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
           return { model, findings, partial, pictures };
         });
         const sum = summary(out.findings);
+        const failed = notCheckedWords(out.findings);
         const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
           {
             type: "text",
@@ -279,7 +281,7 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
                 counts: summarizeModel(out.model),
                 findings: out.partial
                   ? { status: "partial", message: "The whole-model check ran past its time; use bim_lint_check by level", ...coverage.fields }
-                  : { ...sum, ruleset: config.ruleset, tolerance_in: config.tolerance_in, accepted_hidden: accepted.size, ...coverage.fields, ...(coverage.short ? { status: "partial", message: `Counts ${coverage.words}.` } : {}) },
+                  : { ...sum, ruleset: config.ruleset, tolerance_in: config.tolerance_in, accepted_hidden: accepted.size, ...coverage.fields, ...(coverage.short || failed ? { status: "partial", message: [coverage.short ? `Counts ${coverage.words}.` : null, failed].filter(Boolean).join(" ") } : {}) },
                 last_edits: edits.slice(-10).map((e) => ({ tool: e.tool, rev: e.revision, changed: e.changed.slice(0, 8), at: e.at })),
                 pictures: out.pictures.map((p) => p.meta),
               },

@@ -72,6 +72,8 @@ export interface BuildOptions {
   readonly tsconfig?: string
   /** The page script to bundle in place of this demo's entry.tsx (another app hosting the editor). */
   readonly entry?: string
+  /** Bundle the shared file worker for a custom host entry. The local demo always uses it. */
+  readonly fileWorker?: boolean
   /** Other host UI sources with Tailwind classes, relative to the build's working directory or absolute. */
   readonly cssSources?: readonly string[]
   /**
@@ -169,6 +171,7 @@ export async function freshBuild(outDir: string = defaultOutDir(), expectedOptIn
   if (!sameList(report.optInAddOns, expectedOptIn)) return null
   const builtAt = Date.parse(report.builtAt)
   for (const out of ['app.js', 'styles.css']) if ((await mtimeMs(path.join(outDir, out))) === null) return null
+  if (report.inputs.includes(path.join(DEMO_DIR, 'file-worker.ts')) && (await mtimeMs(path.join(outDir, 'file-worker.js'))) === null) return null
   // A large editor has thousands of inputs. Check a bounded batch per turn
   // instead of serialising every stat or queuing the entire tree at once.
   const files = [...BUILD_FILES, ...report.inputs]
@@ -190,7 +193,10 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
   await rm(outDir, { recursive: true, force: true })
   await mkdir(outDir, { recursive: true })
   const result = await build({
-    entryPoints: { app: options.entry ?? ENTRY },
+    entryPoints: {
+      app: options.entry ?? ENTRY,
+      ...(!options.entry || options.fileWorker ? { 'file-worker': path.join(DEMO_DIR, 'file-worker.ts') } : {}),
+    },
     absWorkingDir: REPO_ROOT,
     bundle: true,
     splitting: true,

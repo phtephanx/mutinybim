@@ -60,15 +60,19 @@ function hPlan(b: number, d: number, tw: number, tf: number) {
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "column", "view", "element_type", "opening", "room"] },
+  reads: { levels: true, kinds: ["beam", "column", "view", "element_type", "opening", "room", "organization"] },
   run(ctx) {
     const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
     const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
-    building.beam(ctx, { level: l1, from: at(0, 0), to: at(12, 0), baseOffset: ft(10), outline: ANGLE, label: "L4X3X3/8", classId: "struct.beam_steel", mark: "OS-L1" });
-    building.beam(ctx, { level: l1, from: at(0, 6), to: at(20, 6), baseOffset: ft(10), outline: iSection(6.49, 12.2, 0.23, 0.38), section: "W12X26", mark: "OS-B1" });
-    building.column(ctx, { level: l1, at: at(24, 0), height: ft(10), rotationDeg: 30, outline: hPlan(10, 10, 0.5, 0.75), classId: "struct.column_steel", mark: "OS-C1" });
+    const angle = building.beam(ctx, { level: l1, from: at(0, 0), to: at(12, 0), baseOffset: ft(10), outline: ANGLE, label: "L4X3X3/8", classId: "struct.beam_steel", mark: "OS-L1" });
+    const flange = building.beam(ctx, { level: l1, from: at(0, 6), to: at(20, 6), baseOffset: ft(10), outline: iSection(6.49, 12.2, 0.23, 0.38), section: "W12X26", mark: "OS-B1" });
+    const column = building.column(ctx, { level: l1, at: at(24, 0), height: ft(10), rotationDeg: 30, outline: hPlan(10, 10, 0.5, 0.75), classId: "struct.column_steel", mark: "OS-C1" });
 
+    // Marks are editable and may already exist on another sheet.
+    const groupId = ctx.id("section-outlines");
+    ctx.edit({ type: "create_group", groupId, name: SCHEDULE });
+    ctx.edit({ type: "assign_elements_to_group", groupId, ids: [angle, flange, column] });
     documents.schedule(ctx, {
       name: SCHEDULE,
       classes: ["struct.beam", "struct.column"],
@@ -79,7 +83,7 @@ export default defineScript({
         { id: "qto.mass", kind: "field", path: "qto.mass", heading: "WEIGHT", unit: "lb" },
         { id: "qto.measured_from", kind: "field", path: "qto.measured_from", heading: "MEASURED FROM" },
       ],
-      filters: [{ path: "mark", op: "contains", value: "OS-" }],
+      filters: [{ path: "group_id", op: "equals", value: groupId }],
       sort: ["mark"],
       totals: true,
     });

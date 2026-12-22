@@ -33,7 +33,7 @@ const BEAM_DEPTH = 240;
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "column", "component", "construction_stage", "wall", "slab"] },
+  reads: { levels: true, kinds: ["beam", "column", "component", "construction_stage", "wall", "slab", "element_type"] },
   parameters: {},
   notes: { publicNote: "A two-storey timber frame in four stages, with a list of what each upper post stands on." },
   run(ctx) {

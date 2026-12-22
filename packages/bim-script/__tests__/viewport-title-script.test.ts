@@ -6,10 +6,10 @@
  * run end-to-end through `runScript` + `checkScriptOutput` and type-check cleanly
  * against `kitDeclarations()`.
  */
-import ts from "typescript";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type Revision, type Viewport } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { KIT_ENTRIES, checkScriptOutput, defineScript, documents, kitDeclarations, runScript, sliceModel, units } from "../src";
+import { typeCheck } from "./support/type-check";
 
 const ALL_FEATURES: readonly string[] = Object.values(PROTOCOL_FEATURES);
 
@@ -25,29 +25,7 @@ function baseModel(): ModelState {
   };
 }
 
-function typeCheckAgainstKit(code: string): string[] {
-  const files = new Map<string, string>([
-    ["/kit/bim-script.d.ts", kitDeclarations()],
-    ["/script.ts", code],
-  ]);
-  const options: ts.CompilerOptions = {
-    strict: true,
-    noEmit: true,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    lib: ["lib.es2022.d.ts"],
-    types: [],
-    skipLibCheck: true,
-  };
-  const host = ts.createCompilerHost(options);
-  const read = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, version) => (files.has(name) ? ts.createSourceFile(name, files.get(name) ?? "", version) : read(name, version));
-  host.fileExists = ((exists) => (name: string) => files.has(name) || exists(name))(host.fileExists.bind(host));
-  host.readFile = ((readFile) => (name: string) => files.get(name) ?? readFile(name))(host.readFile.bind(host));
-  const program = ts.createProgram([...files.keys()], options, host);
-  return ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
-}
+const typeCheckAgainstKit = (code: string) => typeCheck(new Map([["/kit/bim-script.d.ts", kitDeclarations()], ["/script.ts", code]]));
 
 describe("@permitzip/bim-script viewport title unification", () => {
   it("wires title through both documents.place (shorthand and object) and documents.setViewportTitle", async () => {

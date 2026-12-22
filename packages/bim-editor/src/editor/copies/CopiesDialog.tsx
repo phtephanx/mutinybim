@@ -286,7 +286,7 @@ function PeopleTab({ projectId, copyId }: { readonly projectId: string; readonly
               </SelectContent>
             </Select>
           </Field>
-          <Button size="sm" disabled={!who} title={who ? undefined : 'Pick someone first'} onClick={() => act(() => port.name({ projectId, copyId, userId: who, capability }), `${whoLabel} is named on this copy (${CAPABILITY_WORDS[capability]}).`)} data-testid="copies-name">
+          <Button size="sm" disabled={!who} title={who ? undefined : 'Pick someone first'} onClick={() => void act(() => port.name({ projectId, copyId, userId: who, capability }), `${whoLabel} is named on this copy (${CAPABILITY_WORDS[capability]}).`)} data-testid="copies-name">
             Name on this copy
           </Button>
         </div>

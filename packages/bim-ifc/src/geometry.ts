@@ -607,13 +607,16 @@ export class GeometryWriter {
    * `start` (the top of the section, on its line) to `end`, with plumb ends, as a beam is. `name`: the section's
    * designation, written as the profile's name. Null when it has no length.
    */
-  sweepOutline(start: Vec3, end: Vec3, outline: readonly Vec2[], name?: string): StepRef | null {
+  sweepOutline(start: Vec3, end: Vec3, outline: readonly Vec2[], name?: string, hole?: readonly Vec2[]): StepRef | null {
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const run = Math.hypot(dx, dy);
     if (!(run > EPS) || outline.length < 3) return null;
     const length = Math.hypot(run, dz);
     const frame = this.axis(start, { x: dx / run, y: dy / run, z: 0 }, { x: -dy / run, y: dx / run, z: 0 });
-    const profile = this.g.add("IFCARBITRARYCLOSEDPROFILEDEF", [en("AREA"), name ? str(name) : $, this.closedPolyline(outline)]);
+    // A void is the profile's one inner curve, in the same frame as the outline.
+    const profile = hole && hole.length >= 3
+      ? this.g.add("IFCARBITRARYPROFILEDEFWITHVOIDS", [en("AREA"), name ? str(name) : $, this.closedPolyline(outline), list([this.closedPolyline(hole)])])
+      : this.g.add("IFCARBITRARYCLOSEDPROFILEDEF", [en("AREA"), name ? str(name) : $, this.closedPolyline(outline)]);
     return this.shape(this.extrude(profile, frame, length, { x: 0, y: dz / length, z: run / length }));
   }
 

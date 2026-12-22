@@ -52,8 +52,10 @@ export function requiredFixturesOf(m: ModelState, spec: RequiredFixturesSpec): R
   const table = spec.table;
   if (!table || typeof table.source !== "string" || table.source.trim() === "") throw new RangeError("plumbing.requiredFixtures: say where the fixture table comes from (table.source), e.g. the code section and edition you read it from.");
   if (!Array.isArray(table.rows) || table.rows.length === 0) throw new RangeError("plumbing.requiredFixtures: the fixture table has no rows (table.rows). Give one row per occupant-load step: { fromOccupants, required: { wc, lavatory } }.");
+  // Array.isArray narrows readonly arrays to any[]. Keep the declared row type.
+  const rows: readonly FixtureTableRow[] = table.rows;
   const thresholds = new Set<number>();
-  for (const r of table.rows) {
+  for (const r of rows) {
     if (typeof r?.fromOccupants !== "number" || !Number.isFinite(r.fromOccupants) || r.fromOccupants < 0) throw new RangeError(`plumbing.requiredFixtures: a table row's fromOccupants must be a number of 0 or more, got ${JSON.stringify(r?.fromOccupants)}.`);
     if (thresholds.has(r.fromOccupants)) throw new RangeError("plumbing.requiredFixtures: use one row per occupant threshold.");
     thresholds.add(r.fromOccupants);
@@ -97,8 +99,8 @@ export function requiredFixturesOf(m: ModelState, spec: RequiredFixturesSpec): R
   // The row: the largest "from occupants" at or below the load, compared exactly (counts are typed, not computed).
   let row: FixtureTableRow | null = null;
   if (load !== null) {
-    for (const r of table.rows) if (r.fromOccupants <= load && (!row || r.fromOccupants > row.fromOccupants)) row = r;
-    if (!row) findings.push(`The fixture table has no row for an occupant load of ${load} (its lowest row starts at ${Math.min(...table.rows.map((r) => r.fromOccupants))}).`);
+    for (const r of rows) if (r.fromOccupants <= load && (!row || r.fromOccupants > row.fromOccupants)) row = r;
+    if (!row) findings.push(`The fixture table has no row for an occupant load of ${load} (its lowest row starts at ${Math.min(...rows.map((r) => r.fromOccupants))}).`);
   }
 
   // What is modelled: placed plumbing fixtures (not planned ghosts), by their type's starter connection type.

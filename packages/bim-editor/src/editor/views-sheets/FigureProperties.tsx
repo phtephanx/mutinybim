@@ -7,7 +7,7 @@ import { FULL_PDF_PAGE, pdfAspect, pdfCropSchema, type SheetPdf, SHEET_IMAGE_MIM
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
-import type { SheetImages } from './use-sheet-images'
+import { usePictureTarget, type SheetImages } from './use-sheet-images'
 
 const IN = 25.4
 const inches = (mm: number) => String(Math.round((mm / IN) * 100) / 100)
@@ -41,6 +41,7 @@ export function FigureProperties({ item, canEdit, blockedReason, images, send, o
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<{ pdf: SheetPdf; crop: SheetPdf['crop'] } | null>(null)
+  const stillOpen = usePictureTarget(images, item.id, canEdit)
   const frame = figureFrame(item.points)
   const figure = item.figure
   if (!frame || !figure) return null
@@ -71,7 +72,7 @@ export function FigureProperties({ item, canEdit, blockedReason, images, send, o
   }
   const resize = (nw: number, nh: number) => send({ type: 'update_drawing_item', itemId: item.id, points: [frame.min, { x: Math.round((frame.min.x + nw) * 10) / 10, y: Math.round((frame.min.y + nh) * 10) / 10 }] }, `resize ${figure.kind === 'image' ? 'picture' : 'chart'}`)
   const replace = async (file: File | undefined) => {
-    if (!file || !images) return
+    if (!file || !images || busy || !stillOpen()) return
     if (!isMime(file.type)) {
       setError(`${file.name} is not a PNG or JPEG picture; sheets print those two.`)
       return
@@ -79,6 +80,7 @@ export function FigureProperties({ item, canEdit, blockedReason, images, send, o
     setBusy(true)
     const uploaded = await images.upload(file)
     setBusy(false)
+    if (!stillOpen()) return
     if ('error' in uploaded) {
       setError(uploaded.error)
       return
@@ -94,7 +96,7 @@ export function FigureProperties({ item, canEdit, blockedReason, images, send, o
       <span className="text-sm font-medium">{figure.kind === 'chart' ? (chartKind(figure.chart)?.label ?? figure.chart) : figure.image.name}</span>
       {pictureError && (
         <FieldDescription className="text-danger-600" role="alert">
-          {pictureError}. Replace it, or the sheet can&apos;t print.
+          {pictureError}. {canEdit ? 'Replace the picture before printing.' : 'Ask a project editor to check the picture before printing.'}
         </FieldDescription>
       )}
       <div className="flex gap-2">
@@ -124,7 +126,12 @@ export function FigureProperties({ item, canEdit, blockedReason, images, send, o
       ) : (
         <Field>
           <FieldLabel htmlFor="figure-replace">Replace picture</FieldLabel>
-          <Input id="figure-replace" type="file" accept={SHEET_IMAGE_MIMES.join(',')} disabled={disabled || !images} onChange={(e) => void replace(e.target.files?.[0])} />
+          <Input id="figure-replace" type="file" accept={SHEET_IMAGE_MIMES.join(',')} disabled={disabled || !images} onChange={(e) => {
+            const file = e.target.files?.[0]
+            // Cleared so that picking the same file again after a failed upload counts as a change.
+            e.target.value = ''
+            void replace(file)
+          }} />
         </Field>
       )}
       {error && (

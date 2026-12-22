@@ -1,4 +1,4 @@
-import { elementTypeValue, openingSillMm, hostLineOf, wallBaseAtMm, elementLevel, OPENING_KEEP_OUT_RULE, type DerivedZoneRuleDef, type DerivedZoneRegion, type ModelState, type Opening, type Vec2 } from "@permitzip/bim-kernel";
+import { elementTypeValue, openingBottomOffsetMm, hostLineOf, elementLevel, OPENING_KEEP_OUT_RULE, type DerivedZoneRuleDef, type DerivedZoneRegion, type ModelState, type Opening, type Vec2 } from "@permitzip/bim-kernel";
 
 /** Fixed keep-out dimensions used by classes that define space around an opening. Values are millimetres. */
 export const OPENING_KEEP_OUT_KEYS = {
@@ -52,11 +52,9 @@ function regions(model: ModelState, opening: Opening): DerivedZoneRegion[] {
   const center = opening.offset;
   const a = center - opening.width / 2;
   const b = center + opening.width / 2;
-  const sill = openingSillMm(opening, model.elements);
-  const hostBase = wallBaseAtMm(host, center);
   const level = elementLevel(model.elements, host);
   if (!level) return [];
-  const bottomMm = level.elevationMm + hostBase + sill;
+  const bottomMm = level.elevationMm + openingBottomOffsetMm(opening, model.elements);
   const topMm = bottomMm + opening.height;
   const point = (along: number, depth: number): Vec2 => ({
     x: line.start.x + u.x * along + n.x * depth,

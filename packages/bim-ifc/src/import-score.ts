@@ -10,6 +10,7 @@ import {
   listDisciplines,
   OPENING_VOID_ROW,
   openingCutOf,
+  openingFillOffsetMm,
   planIfcImport,
   wallBaseAtMm,
   withUpgradePolicy,
@@ -393,6 +394,7 @@ interface DoorHole {
    */
   readonly door: { readonly along: readonly [number, number]; readonly z: readonly [number, number] };
   readonly wallMm: number;
+  readonly fillAcrossMm: number | null;
   /** Whether the file states an overall width and height. */
   readonly statesWidth: boolean;
   readonly statesHeight: boolean;
@@ -452,6 +454,7 @@ function doorHoles(
       bottom: base + Math.min(...ys) + cut.below,
       door: { along: [a + cut.start - mid, b - cut.end - mid], z: [base + Math.min(...ys) + cut.below, base + Math.max(...ys) - cut.above] },
       wallMm: line.widthMm,
+      fillAcrossMm: openingFillOffsetMm(el),
       statesWidth,
       statesHeight,
       statedWidthMm: statesWidth ? round(Math.abs(says!.width! - el.width)) : null,
@@ -538,7 +541,7 @@ function judgeDoor(h: DoorHole, a: IfcShapeMeasure, n: IfcShapeMeasure): { reado
   const nc = rel(n);
   const own = Math.max(
     nAlong ? Math.max(Math.abs(nAlong[0] - h.along[0]), Math.abs(nAlong[1] - h.along[1])) : Math.abs(nc[0]),
-    Math.abs(n.minMm[2] - h.bottom), Math.abs(n.maxMm[2] - h.z[1]), Math.abs(nc[1]),
+    Math.abs(n.minMm[2] - h.bottom), Math.abs(n.maxMm[2] - h.z[1]), Math.abs(nc[1] - (h.fillAcrossMm ?? 0)),
   );
   const fields: { -readonly [K in keyof DoorFields]: DoorFields[K] } = { judgedBy: "stated", statedWidthMm: h.statedWidthMm, statedHeightMm: h.statedHeightMm, ownBodyOffMm: round(own) };
   let off = Math.max(h.statedWidthMm ?? 0, h.statedHeightMm ?? 0, fields.ownBodyOffMm!) > limit;
@@ -565,7 +568,7 @@ function judgeDoor(h: DoorHole, a: IfcShapeMeasure, n: IfcShapeMeasure): { reado
   const doorMid = (h.door.along[0] + h.door.along[1]) / 2;
   const sides = aAlong ? [Math.abs(aAlong[0] - h.door.along[0]), Math.abs(aAlong[1] - h.door.along[1])] : null;
   const ends = [Math.abs(a.minMm[2] - h.door.z[0]), Math.abs(a.maxMm[2] - h.door.z[1])];
-  const beyond = (sides ? Math.max(...sides) : Math.abs(ac[0] - doorMid)) > trimMm || Math.max(...ends) > trimMm || Math.abs(ac[1]) > h.wallMm / 2 + limit;
+  const beyond = (sides ? Math.max(...sides) : Math.abs(ac[0] - doorMid)) > trimMm || Math.max(...ends) > trimMm || Math.abs(ac[1] - (h.fillAcrossMm ?? 0)) > (h.fillAcrossMm !== null ? limit : h.wallMm / 2 + limit);
   const gap = Math.max(...(sides ?? [Math.abs(ac[0] - doorMid)]), ...ends);
   if (beyond) {
     fields.bodyBeyondTrim = true;

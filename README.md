@@ -24,7 +24,7 @@ cd mutinybim
 or keys):
 
 ```bash
-npm install
+npm ci
 npm run demo
 ```
 
@@ -135,7 +135,7 @@ See [ROADMAP.md](ROADMAP.md).
 You need Node 22.13 or newer.
 
 ```bash
-npm install
+npm ci
 npm run demo
 ```
 
@@ -227,7 +227,7 @@ Other root commands:
 
 ```bash
 npm test           # unit tests (Jest)
-npm run typecheck  # TypeScript across the packages
+npm run typecheck  # TypeScript for everything (first run: npm ci --prefix services/bim-authority)
 npm run lint       # ESLint, including the boundary and license rules
 npm run example -- rooftop-unit   # run an example script against a fresh model (packages/bim-script/examples)
 npm run mutinybim-script -- run script.json --slice slice.json   # run a script against a model slice
@@ -338,6 +338,7 @@ change the code, work in this workspace.
 | `packages/bim-editor` | The Building Model editor: its screens, vendored shadcn/ui primitives, the host provider and a standalone host for this computer. |
 | `packages/bim-editor-host` | The host contract the editor runs on (model server address, identity, storage, optional services) and its conformance check. |
 | `packages/bim-object-store` | Where a host keeps stored files (sets, exports, pictures): one small `ObjectStore` interface, an in-memory store and a disk store (`/disk`). Bucket backends plug in behind it. No dependencies. |
+| `packages/bim-site-context` | The server half of the editor's site context: one `POST /api/site-context` handler for every host (buildings, terrain and aerial imagery around a site, simulated offline or fetched live) and the `DemSource` interface for choosing where elevations come from. |
 | `packages/bim-devserver` | The dev server and demo editor: an in-memory sequencer behind the real sync protocol, seeded working copies, and local Agent Review Queue. Not a production service. |
 | `packages/bim-cli` | Local command-line interface (`mutinybim`) for model workflows, script execution, and author PDF plot verification. |
 | `apps/mutinybim-web` | The free hosted web application ([app.mutinybim.com](https://app.mutinybim.com)): accounts, saved models, sharing, editor, bring-your-own AI, and hosted `/mcp` endpoint. |

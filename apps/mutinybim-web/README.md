@@ -14,7 +14,7 @@ Every page is drawn with the MutinyBIM primitives and theme the editor uses
 (`packages/bim-ui`), light, dark or the computer's setting.
 
 ```bash
-npm install
+npm ci
 npm run web          # http://127.0.0.1:3100
 ```
 
@@ -1003,6 +1003,53 @@ ending at that timestamp with failed health checks and request timeouts.
 Check machine CPU and memory charts alongside those readings. A delayed tick alone
 cannot identify a slow request or prove memory exhaustion. A process that never
 resumes cannot write this warning. Check machine exits and proxy errors too.
+
+### Sheet and view pictures, and PDFs
+
+`documents.renderView` and `documents.renderSheet` pictures, the PDFs of
+`documents.exportModel` and everything the opt-in drawing tools draw (pictures,
+view and sheet PDFs, whole sets to print or issue) are drawn on this machine, in a process of their own (`packages/bim-mcp/src/render/views.ts`),
+never in the web process. Drawing a busy 3D view is seconds of solid work, and
+the rasterizer is native code: in the web process it would stop every editor,
+fail the health check, and take the whole app down if it crashed or ran out of
+memory.
+
+- **Limits** (`VIEW_RENDER_LIMITS`): 30 s for one run's pictures, waiting
+  included; 1.5 GB of JavaScript heap and 2 GB in all per process; two runs
+  drawing at once and six waiting. Past a limit the process is ended, the
+  finished pictures and the script's other results still come back, and
+  `render_note` says in words what wasn't drawn and what to try.
+- **PDFs** share those processes and that memory, with 120 s for one run's
+  PDFs (32 sheets at most) and one print drawing at a time, so pictures always
+  have a turn. The heaviest 32 Showcase sheets take 12 to 19 s and 1.2 GB; in
+  the web process they held up every request for 6 s, past the 5 s health
+  check. A print past a limit writes no file, and `export_note` says so in
+  words. A run still printing after 35 s answers `pending`, as a render does.
+- **Whole sets** (`bim_print_set_pdf`, `bim_issue_set` and the print check in
+  `bim_set_issue_status`) have no sheet cap, so past 32 sheets each one adds 2
+  s, up to 10 minutes. All 175 Showcase sheets take 34 to 67 s to print and 1.4
+  GB, and get 406 s. In the web process the print check alone held up every
+  request for 14 to 23 s. They are prints too: one draws at a time, so another
+  print can run out of time waiting for a long set, and says so. MCP clients
+  often give up after 60 s, and a print whose caller has gone stops: a long set
+  needs a client with more time, or fewer sheets at once. Past a limit nothing
+  is stored or recorded and the tool says so in words. An approved issue isn't
+  refused because others are drawing, and its wait for them doesn't count. Its
+  revision row is saved before the sheets that print it are drawn: if the
+  drawing is then stopped, the answer says the row is saved, and issuing again
+  with the same details finishes it.
+- **Pictures placed on sheets** are read here, as the caller, when the drawing
+  meets them, and handed to its process.
+- **Access** is checked here, in the web process: before linked plans are
+  read, and again before each file is stored. A cancelled run stops its
+  drawing. An export the person approved carries on.
+- **Memory.** At most 4 GB for drawings beside the web process's own 3 GB
+  heap on the 8 GB machine, and only while two heavy runs draw at once (the
+  whole Showcase campus in 3D takes about 0.9 GB). If the machine still runs
+  short, Linux ends a drawing's process before the web process.
+- **Between runs** a process stays loaded for two minutes, because loading
+  takes about 3 s. It is given the model for one job and none of the app's
+  secrets.
 
 ### Render machine
 

@@ -3,6 +3,7 @@ import { guardKitNamespaces } from "./kit-ctx";
 export * from "./define";
 export * from "./determinism";
 export { scriptRefusalOf, scriptRefusalSchema, type ScriptRefusal, type ScriptRepairHint } from "./refusal";
+export * from "./next-step";
 export {
   SLICE_FORMAT,
   MAX_SLICE_LIBRARY_PARTS,
@@ -33,6 +34,7 @@ export {
   type ScriptUndoHistory,
 } from "./slice";
 export * from "./output";
+export * from "./consequences";
 export { scriptPullRequestSchema, scriptPullConflictSchema, type ScriptPullRequest, type ScriptPullAnchor, type ScriptPullComment, type ScriptPullConflict } from "./pull-requests";
 export * from "./render-job";
 // Automated checks on a merge proposal (the host runs them when a branch is proposed; `branches.list` carries them on the branch).
@@ -53,6 +55,7 @@ export type { StoreyWallFacePartCopyBasis, StoreyWallFacePartCopySpec, StoreyWal
 export type { PathOfTravelFrom, PathOfTravelKeepOut, PathOfTravelNarrowest, PathOfTravelPlace, PathOfTravelResult, PathOfTravelRoute, PathOfTravelSpec } from "./kit-path-of-travel";
 export type { MaterialFlowZone, MaterialFlowRoute, MaterialFlowEquipment, MaterialFlowFootprints, MaterialFlowSpec, MaterialFlowReport } from "./kit-material-flow";
 export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion, ConnectorDisposition, ConnectorDispositionStatus, ConnectorRole, OpenEnd, OpenEndDisposition, OpenEndKind } from "@permitzip/bim-kernel";
+export type { ZoneAssemblyComparison, ZoneAssemblyFact, ZoneAssemblySource, ZoneCeilingAssemblyReport, ZoneCeilingAssemblyRoom, ZoneCeilingAssemblySpec } from "./zone-ceiling-assembly";
 export type { SpaceRejoinEffect, SpaceRejoinList, SpaceRejoinReference, SpaceRejoinReview, SpaceRejoinSnapshot, SpaceRejoinSpec } from "./space-rejoin-review";
 export * from "./kit-documents";
 export type { BodySpot, Model3dTarget, ModelPoint3 } from "./view3d-targets";
@@ -67,15 +70,19 @@ export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export type { BlockedResultInput, BlockingInput, BlockingInputsReport } from "@permitzip/bim-kernel";
+export type { ClearDuctSize, DuctAcousticsResult, DuctAcousticsSpec, OctaveBandHz, OctaveBandLevels, OctaveBandValues, RoomCrosstalkResult, RoomCrosstalkSpec, SoundAbsorption, SoundIssue, SoundPathPiece, SoundPathResult, SoundRoomSpec, SoundSurfaceSpec } from "./kit-duct-acoustics";
 export type { ScheduledFlowSource, UnitFlowLoadPoint, UnitFlowRow, UnitFlowTerminal, UnitFlowsOptions, UnitFlowsReport } from "./kit-unit-flow";
 export type { WhichChangedGroup, WhichChangedReport, WhichChangedSpec } from "./which-changed";
 export * from "./kit-cost";
 export * from "./kit-schedule";
 export * from "./kit-electrical";
+export * from "./kit-fire-alarm";
 export * from "./kit-plumbing";
 export * from "./kit-structural";
+export { PAD_DESIGN_KEYS, type PadFootingAssemblyInputSpec, type PadFootingAssemblyDetail, type PadFootingAssemblyResult, type PadFootingFromModelSpec, type PadFootingFromModelResult, type PadFootingApplySpec, type PadFootingApplyResult, type PadFootingStaleResult } from "./kit-pad-footing";
 export type { ServiceAmenityKind, ServiceAmenitySpec, ServiceDemandReport, ServiceDemandRow, ServiceDemandSpec, ServiceSewerRatesSpec, ServiceUnitTypeSpec, SewerRateBasis } from "./kit-service-demand";
 export * from "./kit-mechanical";
+export * from "./kit-controls";
 export * from "./kit-thermal";
 export * from "./kit-civil";
 export * from "./kit-rendering";

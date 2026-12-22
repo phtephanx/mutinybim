@@ -1,4 +1,4 @@
-import { Building, Columns3, DoorOpen, Fence, Footprints, Frame, Grid3x3, House, Layers, Minus, PanelTop, RectangleHorizontal, Ruler, Square, SquareDashed, Triangle } from 'lucide-react'
+import { AudioLines, Building, Columns3, DoorOpen, Fence, Footprints, Frame, Grid3x3, House, Layers, Minus, PanelTop, RectangleHorizontal, Ruler, Square, SquareDashed, Triangle } from 'lucide-react'
 import type { ComponentType } from 'react'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from '../ribbon/types'
 import { tradeTab } from '../ribbon/trade-tab'
@@ -6,6 +6,7 @@ import { BUILD_TOOLS, DATUM_TOOLS, type ArchitectureTool, type ArchitectureToolI
 
 /** What the Architecture tab reads from its workflow: the armed tool, how to arm one, and why it can't. */
 export interface ArchitectureRibbon {
+  readonly reflections?: { pressed: boolean; toggle: () => void; blocked: string | null }
   readonly tool: ArchitectureToolId | null
   readonly setTool: (id: ArchitectureToolId | null) => void
   /** Why nothing can be drawn (editing off, no plan open); null when it can. */
@@ -74,7 +75,14 @@ function architectureTab(r: ArchitectureRibbon, select: RibbonGroup): RibbonTab 
     label: 'Types',
     commands: [{ id: 'architecture.edit_type', label: 'Edit type…', icon: Ruler, description: "Change the selection's type: layers, thickness, ratings", disabledReason: r.editType ? null : (r.editTypeWhy ?? r.blocked ?? 'Select one wall, door or window that has a type'), ...(r.editType ? { run: r.editType } : {}), testId: 'architecture-edit-type' }],
   }
-  return tradeTab({ id: 'architecture', label: 'Architecture', select, create: [datums, build], design: types })
+  const analyze: RibbonGroup = {
+    id: 'architecture.analyze', label: 'Analyze',
+    commands: [{ id: 'architecture.reflections', label: 'Reflection paths', icon: AudioLines, testId: 'architecture-reflections',
+      description: 'Follow a direct path and first reflections off the selected treatment panels between two seats.',
+      disabledReason: r.reflections ? r.reflections.blocked : r.blocked,
+      ...(r.reflections ? { pressed: r.reflections.pressed, run: r.reflections.toggle } : {}) }],
+  }
+  return tradeTab({ id: 'architecture', label: 'Architecture', select, create: [datums, build], analyze, design: types })
 }
 
 const NOTHING = (): void => {}

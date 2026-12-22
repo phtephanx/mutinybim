@@ -49,22 +49,24 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     const room219 = splitRooms.find((r) => r.spaceId === "sp-219");
     expect(room219?.zoneNames.map((z) => roomOfZone.get(z))).toEqual(["219A OPS OFFICE & BREAK", "219B OPS OFFICE & BREAK"]);
     expect([...roomOfZone.values()]).not.toContain("219 OPS OFFICE & BREAK");
-    expect(zoneCount).toBe(roomOfZone.size);
+    expect(roomOfZone.size).toBe(20);
+    expect(zoneCount).toBe(roomOfZone.size + 1); // PL-1 is a zone but has no room load.
+    expect([...roomOfZone.values()]).not.toContain("PL-1 RETURN PLENUM");
     const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
     expect(note).toContain(`ROOMS SPLIT INTO SUB-ROOMS (${splitRooms.length})`);
     expect(note).toContain("219 OPS OFFICE & BREAK: zones of 219A OPS OFFICE & BREAK and 219B OPS OFFICE & BREAK; not a zone of its own.");
-    expect(note).toContain(`${zoneCount} zones, one per room or sub-room`);
+    expect(note).toContain(`${zoneCount} zones. Of these, ${roomOfZone.size} represent rooms or sub-rooms`);
   });
 
   it("states the outdoor air the export carries and what a native run's loads cover", () => {
-    const { outdoorAir, zoneCount } = showcaseHvacZones(model);
+    const { outdoorAir, roomOfZone } = showcaseHvacZones(model);
     // Nearly every Showcase room has a governing ventilation rate, and the export writes it.
-    expect(outdoorAir.fromVentilationCalc).toBeGreaterThan(zoneCount / 2);
-    expect(outdoorAir.fromVentilationCalc).toBeLessThanOrEqual(zoneCount);
+    expect(outdoorAir.fromVentilationCalc).toBeGreaterThan(roomOfZone.size / 2);
+    expect(outdoorAir.fromVentilationCalc).toBeLessThanOrEqual(roomOfZone.size);
     expect(outdoorAir.totalCfm).toBeGreaterThan(0);
     const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
     expect(note).toContain("LOADS FROM A NATIVE ENERGYPLUS RUN");
-    expect(note).toContain(`Outdoor air: ${outdoorAir.fromVentilationCalc} of ${zoneCount} zones take the governing ventilation result (Voz)`);
+    expect(note).toContain(`Outdoor air: ${outdoorAir.fromVentilationCalc} of ${roomOfZone.size} room zones take the governing ventilation result (Voz)`);
     expect(note).toContain(`${outdoorAir.totalCfm.toLocaleString("en-US")} cfm in all`);
     expect(note).toContain("loadBasis coil_with_ventilation");
     expect(note).toContain("never estimated");

@@ -5,8 +5,8 @@
  * only forgives how a straight member's triangles were cut. A mesh too big to read leaves
  * its product linked and the rest of the file converts. Synthetic STEP only.
  */
-import type { Beam, Column } from "@permitzip/bim-kernel";
-import { importIfc } from "../src";
+import { landImport, measureElement, sectionProperties, type Beam, type Column } from "@permitzip/bim-kernel";
+import { exportIfc, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 const opts = { model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Sections", disciplines: ["architecture", "structure"] };
@@ -171,11 +171,77 @@ describe("a member whose section isn't a rectangle", () => {
     expect(linkedReasons(plan)).toEqual(["its section isn't a solid rectangle or circle"]);
   });
 
-  it("keeps parametric rolled, hollow and rounded sections linked even when their bounds fit", () => {
+  it("lands exact I and H sections and keeps the steel volume on export and reimport", () => {
+    const f = start();
+    const profile = (axis: number) => f.add("IFCISHAPEPROFILEDEF", `.AREA.,'W',#${axis},200.,400.,10.,16.,$,$,$`);
+    const beam = f.extrude(profile(f.axis2([0, 0])), 6000, f.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]));
+    const post = f.extrude(profile(f.axis2([40, 0], [0, 1])), 3000, f.axis3([0, 0, 0]));
+    f.product("Level 1", "IFCBEAM", "I", [0, 0, 2800], f.body([beam]), ".BEAM.");
+    f.product("Level 1", "IFCCOLUMN", "H", [0, 1000, 0], f.body([post]), ".COLUMN.");
+    const read = (text: string) => {
+      const plan = importIfc(text, opts);
+      expect(linkedReasons(plan)).toEqual([]);
+      const { model } = landImport(opts.model, plan.records);
+      const members = Object.values(model.elements).filter((el) => el.kind === "beam" || el.kind === "column");
+      expect(members.map((el) => el.kind).sort()).toEqual(["beam", "column"]);
+      for (const el of members) {
+        if (el.kind !== "beam" && el.kind !== "column") throw new Error("missing member");
+        const outline = el.sectionOutline;
+        if (!outline) throw new Error("missing I section");
+        expect(outline).toHaveLength(12);
+        const area = 2 * 200 * 16 + (400 - 2 * 16) * 10;
+        expect(sectionProperties(outline).areaMm2).toBeCloseTo(area, 6);
+        const values = measureElement(model.elements, el)?.values;
+        expect(values?.["qto.volume"]).toBeCloseTo(area * (el.kind === "beam" ? 6 : 3) / 1e6, 8);
+        expect(values?.["qto.mass"]).toBeUndefined();
+        if (el.kind === "column") {
+          expect(el.size).toEqual({ x: 400, y: 200 });
+          expect(Math.min(...outline.map((p) => p.x))).toBeCloseTo(-160);
+          expect(Math.max(...outline.map((p) => p.x))).toBeCloseTo(240);
+        }
+      }
+      return model;
+    };
+    const model = read(f.text());
+    const out = exportIfc({ model, project: { id: "2b7e3c10-4f1a-4d8e-9b55-0c6f7a8e9d21", name: "Sharp I sections" }, timeStamp: "2026-12-01T00:00:00" });
+    read(out.text);
+  });
+
+  it.each(["IFC2X3", "IFC4", "IFC4X3_ADD2"])("reads a sharp %s section in file units", (schema) => {
+    const f = IfcText.start("ft");
+    f.storey("Level 1", 0);
+    const legacy = schema === "IFC2X3";
+    const position = legacy ? `#${f.axis2([0, 0])}` : "$";
+    const profile = f.add("IFCISHAPEPROFILEDEF", `.AREA.,$,${position},1.,2.,0.1,0.2,${legacy ? "$" : "$,$,0."}`);
+    const beam = f.extrude(profile, 20, f.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]));
+    f.product("Level 1", "IFCBEAM", "I", [0, 0, 10], f.body([beam]), legacy ? "" : ".BEAM.");
+    const plan = importIfc(f.text().replace("'IFC4'", `'${schema}'`), opts);
+    const member = plan.records.find((r) => r.kind === "beam");
+    expect(member).toMatchObject({ widthMm: 304.8, depthMm: 609.6 });
+    expect(sectionProperties(member?.sectionOutline ?? []).areaMm2).toBeCloseTo((2 * 1 * 0.2 + 1.6 * 0.1) * 304.8 ** 2, 4);
+  });
+
+  it("leaves a separately cut I section linked", () => {
+    const f = start();
+    const profile = f.add("IFCISHAPEPROFILEDEF", ".AREA.,$,$,200.,400.,10.,16.,$,$,$");
+    const shape = f.body([f.extrude(profile, 6000, f.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]))]);
+    const beam = f.product("Level 1", "IFCBEAM", "Cut", [0, 0, 2800], shape, ".BEAM.");
+    const at = f.place(null, f.axis3([1500, 0, 2500]));
+    const cut = f.body([f.extrude(f.rect(100, 100), 600)]);
+    const opening = f.add("IFCOPENINGELEMENT", `${f.guid()},$,'Opening',$,$,#${at},#${cut},$,.OPENING.`);
+    f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${beam},#${opening}`);
+    const plan = importIfc(f.text(), opts);
+    expect(plan.records.some((r) => r.kind === "beam")).toBe(false);
+    expect(linkedReasons(plan)).toContain("the file cuts openings in it separately, and a beam or column here can't have those cuts");
+  });
+
+  it("keeps profiled members linked when the section has curves, slopes or unusable dimensions", () => {
     const f = start();
     const axis = f.axis2([0, 0]);
     const profiles = [
-      f.add("IFCISHAPEPROFILEDEF", `.AREA.,'W',#${axis},200.,400.,10.,16.,$,$,$`),
+      f.add("IFCISHAPEPROFILEDEF", `.AREA.,$,#${f.axis2([0, 0], [0, 0])},200.,400.,10.,16.,$,$,$`),
+      ...["10.,16.,5.,$,$", "10.,16.,$,3.,$", "10.,16.,$,$,0.1", "10.,16.,'bad',$,$", "200.,16.,$,$,$", "10.,200.,$,$,$", "0.,16.,$,$,$", "$,16.,$,$,$"]
+        .map((params) => f.add("IFCISHAPEPROFILEDEF", `.AREA.,'W',#${axis},200.,400.,${params}`)),
       f.add("IFCRECTANGLEHOLLOWPROFILEDEF", `.AREA.,$,#${axis},200.,400.,10.,$,$`),
       f.add("IFCROUNDEDRECTANGLEPROFILEDEF", `.AREA.,$,#${axis},200.,400.,20.`),
       f.add("IFCCIRCLEHOLLOWPROFILEDEF", `.AREA.,$,#${axis},200.,10.`),

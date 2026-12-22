@@ -11,7 +11,7 @@ export interface ActiveCodeAdoption {
   readonly status: "confirmed";
 }
 
-/** Active model-level `jurisdiction` and `code_of_record.<domain>` determinations (ignoring superseded/rejected records). */
+/** Active model-level `jurisdiction` and `code_of_record.<domain>` determinations in force. */
 export interface ModelCodeAdoptionRecords {
   readonly jurisdiction: string | null;
   readonly byDomain: Readonly<Record<string, ActiveCodeAdoption>>;
@@ -20,8 +20,8 @@ export interface ModelCodeAdoptionRecords {
 const CODE_OF_RECORD_PREFIX = "code_of_record.";
 
 /**
- * Reads active model-level `jurisdiction` and `code_of_record.<domain>`
- * determinations (skipping superseded and rejected records). Uses `edition`
+ * Reads only recorded model-level `jurisdiction` and `code_of_record.<domain>`
+ * determinations, matching the Codes of Record form. Uses `edition`
  * when present, falling back to `value` when an adoption stores its edition
  * string in `value`. Callers may supply per-domain default code names for
  * records that omit `value`.
@@ -35,7 +35,7 @@ export function readActiveCodeAdoptions(
 
   for (const el of elementsOfKind(model.elements, "determination")) {
     const det = el.determination;
-    if (!det || det.status === "superseded" || det.status === "rejected") continue;
+    if (det?.status !== "recorded" || det.subject?.kind !== "model") continue;
     if (typeof det.key !== "string") continue;
 
     if (det.key === "jurisdiction") {

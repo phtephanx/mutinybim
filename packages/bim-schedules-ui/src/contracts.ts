@@ -55,13 +55,20 @@ export type ScheduleSource =
       readonly rows: readonly Readonly<Record<string, string | number | boolean | LengthLabel | null>>[];
     };
 
-export type FilterOp = "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
-
-export interface ScheduleFilter {
+export interface ScheduleValueFilter {
   readonly path: string;
-  readonly op: FilterOp;
+  readonly op: "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
   readonly value?: string;
 }
+
+export interface ScheduleListFilter {
+  readonly path: string;
+  readonly op: "in" | "not_in";
+  readonly value: readonly string[];
+}
+
+export type ScheduleFilter = ScheduleValueFilter | ScheduleListFilter;
+export type FilterOp = ScheduleFilter["op"];
 
 export interface ScheduleSort {
   readonly path: string;

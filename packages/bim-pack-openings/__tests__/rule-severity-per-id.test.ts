@@ -17,6 +17,7 @@ import { PackSet, withPackSet } from "@permitzip/bim-pack";
 import { addOnPack as openingsPack } from "../src";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { apply, emptyModel, level } from "./helpers/model";
 
 /**
  * Rules that emit two severities under one finding id today. Each needs a
@@ -109,13 +110,15 @@ describe("one severity per lint rule id", () => {
     const seen: Seen[] = [];
     const base = rules.find((r) => r.id === "clash-hard")!;
     const softening: RuleDef = { ...base, id: "zz-softens", run: (ctx, el) => ctx.emit({ rule: "zz-softens", severity: "warning", elementIds: [el.id], at: { level: "L1", x_ft: 0, y_ft: 0, z_ft: 0 }, message: "softer claim" }) };
-    withPackSet(set, () => {
-      const model = createShowcaseDemoModel("severity-per-id-probe");
+    // One duct is enough: the made-up rule speaks once for each element of its kinds, so a second Showcase would only cost time.
+    const duct = { type: "route_run", idPrefix: "duct", levelId: "L1", domain: "duct", size: { shape: "rect", width: 500, height: 300 }, elevationMm: 2700, system: { id: "sys-sa", kind: "supply_air", name: "Supply Air 1" }, points: [{ x: 0, y: 0 }, { x: 3000, y: 0 }] };
+    const model = apply(set, emptyModel("severity-per-id-probe"), [level, duct]);
+    const findings = withPackSet(set, () => {
       const engine = new LintEngine(watched([softening], seen));
       engine.build(model);
-      engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } });
+      return engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } });
     });
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen[0]).toMatchObject({ rule: "zz-softens", declared: "error", emitted: "warning" });
+    expect(findings.map((f) => [f.rule, f.severity])).toEqual([["zz-softens", "warning"]]);
+    expect(seen).toEqual([expect.objectContaining({ rule: "zz-softens", declared: "error", emitted: "warning" })]);
   });
 });

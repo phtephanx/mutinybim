@@ -37,8 +37,9 @@ import type { ObjectClass, Registry, RelationshipDef } from "../../registry/type
 import { elementOrder, elementsOfKind } from "../../store";
 import { connectorEndsTable } from "../../kinds/ends";
 import type { BimElement, ElementKind, ModelState } from "../../types";
-import { scheduleColumnPin, type ScheduleColumnDef, type ScheduleDefinitionV2, type ScheduleFilter, type SchedulePin } from "../definition";
-import { planFieldEdit, type CellEditPlan, type ScheduleCellEdit } from "./edit";
+import { scheduleColumnPin, type ScheduleColumnDef, type ScheduleDefinitionV2, type SchedulePin } from "../definition";
+import { compileScheduleFilter, filterValueProblem, type CellPredicate } from "../filter-list";
+import { planFieldEdit, type CellEditPlan, type ScheduleCellEdit, type TypeEditDraft } from "./edit";
 import { V1_SCHEDULE_PROFILE_ID } from "./v1";
 import { FieldReaders, resolveStep, type Elements, type FieldType, type PathReader } from "./fields";
 import { isStaticScheduleDefinition, openStaticSchedule, validateStaticScheduleDefinition } from "./static-rows";
@@ -167,7 +168,7 @@ export interface ScheduleSession {
   /** The substituted expression behind a formula or aggregate cell ("199 MBH × 1000 = 199,000 Btu/h"), null when it has none. */
   explain(rowKey: RowKey, columnId: ColumnId): string | null;
   /** The model commands a cell edit becomes (through the field's writer), and what to ask first for a type-scope edit. Commits nothing. */
-  planEdit(edit: ScheduleCellEdit): CellEditPlan;
+  planEdit(edit: ScheduleCellEdit, draft?: TypeEditDraft): CellEditPlan;
 }
 
 // ---------------------------------------------------------------- plan
@@ -690,7 +691,7 @@ class Session implements ScheduleSession {
   private readonly plans: readonly ColumnPlan[];
   private readonly sortSpecs: readonly { readonly path: string; readonly reader: PathReader | null; readonly desc: boolean }[];
   private readonly groupReaders: readonly (PathReader | null)[];
-  private readonly filterReaders: readonly (PathReader | null)[];
+  private readonly filters: readonly { reader: PathReader; passes: CellPredicate }[];
   private readonly levelReader: PathReader | null;
   private readonly candidateClasses: readonly ObjectClass[];
   /** The candidate classes by id: an element that names one of them (`classId`) belongs even when no rule recognises it. */
@@ -720,7 +721,12 @@ class Session implements ScheduleSession {
     this.registry = registry;
     this.elements = model.elements;
     this.revision = revision;
-    this.readers = new FieldReaders(registry, () => this.elements, model.settings?.unitSystem === "metric" ? "metric" : model.settings?.unitSystem === "imperial" ? "imperial" : undefined);
+    this.readers = new FieldReaders(
+      registry,
+      () => this.elements,
+      model.settings?.unitSystem === "metric" ? "metric" : model.settings?.unitSystem === "imperial" ? "imperial" : undefined,
+      model.settings?.connectorToleranceMm,
+    );
     this.profile = scheduleProfile(definition, model.settings?.unitSystem);
 
     const problems: ScheduleProblem[] = [];
@@ -782,10 +788,21 @@ class Session implements ScheduleSession {
     const parameterPaths = new Set(definition.columns.flatMap((c) => (c.kind === "parameter" ? [c.path] : [])));
     this.sortSpecs = sortSpecs.map((s) => ({ path: s.path, reader: planner.reader(s.path, undefined, parameterPaths.has(s.path)), desc: s.direction === "desc" }));
     this.groupReaders = groupPaths.map((p) => planner.reader(p, undefined, parameterPaths.has(p)));
-    this.filterReaders = definition.filters.map((f) => planner.reader(f.path, undefined, parameterPaths.has(f.path)));
+    const filterReaders = definition.filters.map((f) => planner.reader(f.path, undefined, parameterPaths.has(f.path)));
     this.levelReader = src.kind === "classes" && src.scope?.levels?.length ? planner.reader("level") : null;
     problems.push(...planner.problems);
+    for (const f of definition.filters) {
+      const why = filterValueProblem(f);
+      if (why) problems.push({ code: "filter_value", message: why });
+    }
     if (problems.length > 0) throw new ScheduleDefinitionError(problems);
+    this.filters = definition.filters.flatMap((filter, i) => {
+      const reader = filterReaders[i];
+      if (!reader) return [];
+      const { kind, unit } = reader.type;
+      const passes = compileScheduleFilter(filter, (cell) => cellText(cell, kind, this.profile), unit ? (n) => toSI(n, unit) : null);
+      return [{ reader, passes }];
+    });
 
     this.plans = plans;
     this.classes = classes;
@@ -943,11 +960,8 @@ class Session implements ScheduleSession {
       const level = this.levelReader.read(row.el, this.elements, reads);
       if (!wanted.includes(String(level ?? "").trim().toLowerCase())) return false;
     }
-    for (let i = 0; i < this.definition.filters.length; i++) {
-      const f = this.definition.filters[i];
-      const r = this.filterReaders[i];
-      if (!f || !r) continue;
-      if (!passesFilter(r.read(row.el, this.elements, reads), r.type, f, this.profile)) return false;
+    for (const filter of this.filters) {
+      if (!filter.passes(filter.reader.read(row.el, this.elements, reads))) return false;
     }
     return true;
   }
@@ -1459,7 +1473,7 @@ class Session implements ScheduleSession {
     };
   }
 
-  planEdit(edit: ScheduleCellEdit): CellEditPlan {
+  planEdit(edit: ScheduleCellEdit, draft?: TypeEditDraft): CellEditPlan {
     const out = this.outByKey.get(edit.rowKey);
     if (!out) return { ok: false, reason: "That row isn't in the schedule any more; it may have just changed." };
     const plan = this.plans.find((p) => p.def.id === edit.columnId);
@@ -1483,7 +1497,7 @@ class Session implements ScheduleSession {
         break;
       }
     }
-    return planFieldEdit(this.elements, rows.map((r) => r.el), fieldType, edit.value);
+    return planFieldEdit(this.elements, rows.map((r) => r.el), fieldType, edit.value, draft);
   }
 
   explain(rowKey: RowKey, columnId: ColumnId): string | null {
@@ -1504,36 +1518,6 @@ function sameTotals(a: ReadonlyMap<ColumnId, Measure | null>, b: ReadonlyMap<Col
     } else if (v.value !== o.value || v.kind !== o.kind) return false;
   }
   return true;
-}
-
-function passesFilter(v: CellValue, type: FieldType, f: ScheduleFilter, profile: DisplayProfile): boolean {
-  if (f.op === "present") return v !== null && v !== "";
-  if (f.op === "absent") return v === null || v === "";
-  const want = (f.value ?? "").trim();
-  if (typeof v === "number" && type.unit) {
-    const n = Number(want);
-    if (Number.isFinite(n)) {
-      const target = toSI(n, type.unit);
-      if (f.op === "greater_than") return v > target;
-      if (f.op === "less_than") return v < target;
-      if (f.op === "equals") return Math.abs(v - target) <= 1e-9 * Math.max(1, Math.abs(target));
-      if (f.op === "not_equals") return Math.abs(v - target) > 1e-9 * Math.max(1, Math.abs(target));
-    }
-  }
-  const text = cellText(v, type.kind, profile).toLowerCase();
-  const w = want.toLowerCase();
-  switch (f.op) {
-    case "equals":
-      return text === w;
-    case "not_equals":
-      return text !== w;
-    case "contains":
-      return text.includes(w);
-    case "greater_than":
-      return COLLATOR.compare(text, w) > 0;
-    case "less_than":
-      return COLLATOR.compare(text, w) < 0;
-  }
 }
 
 /** Catalog sources: rows that are definitions, not placed elements. */

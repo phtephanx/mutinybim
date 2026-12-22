@@ -4,6 +4,7 @@ import type { Discipline } from "../types";
 import { defaultPipeSpec } from "./pipe/specs";
 import { pipeMaterialOf } from "./pipe/material-rows";
 import { nominalText } from "./pipe/nominal-size";
+import type { PipeFamilyInfo } from "./pipe/families";
 import type { FittingType, RunDomain, RunSize } from "./types";
 
 /**
@@ -261,12 +262,33 @@ export function sizeLabel(size: RunSize, unitSystem?: "imperial" | "metric"): st
 }
 
 /**
- * Can one fitting change `from` into `to`? One size change per fitting:
- * any duct shape to any duct shape; a pipe reducer keeps the material.
+ * Can one fitting change `from` into `to`? One change per fitting: any duct
+ * shape to any duct shape; a pipe reducer keeps the material. A pipe changes
+ * material only through a transition fitting made for that pair of materials
+ * (`via`, named by the person), at one nominal size: the router never picks
+ * one, so a material is never changed by default.
  */
-export function transitionReason(from: RunSize, to: RunSize): string | null {
-  if (from.shape === "pipe" && to.shape === "pipe" && from.material !== to.material) {
-    return `A ${sizeLabel(from)} pipe can't join ${sizeLabel(to)} pipe with a reducer; changing material needs an adapter, which routing doesn't place yet`;
+export function transitionReason(from: RunSize, to: RunSize, via?: { readonly name: string; readonly pipe?: PipeFamilyInfo } | null): string | null {
+  if (from.shape === "pipe" && to.shape === "pipe") {
+    // Ordinary reducers retain the product table's fallback compatibility across nominal sizes.
+    // A material-changing coupling must list the actual material IDs, not their reader fallbacks.
+    if (from.material === to.material && !via?.pipe?.joinsMaterials) return null;
+    const left = from.materialId ?? from.material;
+    const right = to.materialId ?? to.material;
+    const a = MATERIAL_LABEL[left] ?? pipeMaterialOf(from).label;
+    const b = MATERIAL_LABEL[right] ?? pipeMaterialOf(to).label;
+    if (left === right && via) return `${via.name} changes the material; both ends are ${a}`;
+    if (!via) {
+      return `A ${sizeLabel(from)} pipe can't join ${sizeLabel(to)} pipe with a reducer; changing material needs a transition fitting made for ${a} to ${b}. Name one when you resize or change the material`;
+    }
+    const pairs = via.pipe?.joinsMaterials ?? [];
+    if (!pairs.some(([x, y]) => (x === left && y === right) || (x === right && y === left))) {
+      return `${via.name} doesn't join ${a} to ${b} pipe; pick a transition fitting made for that pair`;
+    }
+    if (Math.abs(from.nominalMm - to.nominalMm) >= 0.5) {
+      return `${via.name} changes the material at one size, but this joins ${sizeLabel(from)} to ${sizeLabel(to)}; change the size with a reducer first`;
+    }
+    return null;
   }
   if (from.shape === "conduit" || to.shape === "conduit") return "Conduit can't change size inside a run yet";
   return null;

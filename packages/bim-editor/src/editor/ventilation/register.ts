@@ -90,6 +90,14 @@ export const SCREENS = contributionsFrom(ADDON_UI, {
         }
         return AirSideSection
       }),
+    'part-control-points': () =>
+      import('./ControlPointsFields').then((m) => {
+        function ControlPointsSection({ model, part, type, canEdit, onCommand }: PartSectionProps) {
+          return model ? createElement(m.ControlPointsFields, { key: part.id, model, part, type, canEdit, onCommand }) : null
+        }
+        return ControlPointsSection
+      }),
+    'control-point': () => import('./ControlPointsFields').then((m) => m.ControlPointSection),
     [THERMAL_LOADS_RAIL_ID]: () =>
       import('./ThermalLoadsPanel').then((m) => {
         function ThermalLoadsSection(props: RailSectionProps) {

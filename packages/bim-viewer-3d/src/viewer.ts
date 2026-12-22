@@ -12,6 +12,7 @@ import CameraControls from "camera-controls";
 import { FragmentsModels, type FragmentsModel } from "@thatopen/fragments";
 import { asElementId, cameraPoseHeightMm, type BimElement, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
 import { atmosphereStateFromView, viewAtmosphereFromState } from "./view-atmosphere-sync";
+import { announceCalls, IdlePace } from "./idle-pace";
 import { captureViewerStill, type StillCaptureProgress, type StillCaptureResult } from "./still-capture";
 import { recordCameraFlythrough, type FlythroughFrame, type FlythroughHost, type FlythroughProgress, type FlythroughResult } from "./camera-path";
 import { recordFlythroughStoryboard, type FlythroughStoryboardResult } from "./flythrough-storyboard";
@@ -48,10 +49,11 @@ import { placeReference } from "./reference-placement";
 import { robustCore } from "./framing";
 import { solidsTopMm } from "./live-view";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
+import { DrawMeshes } from "./draw-meshes";
 import { batchMeshSolids, batchOwnerAt, type MeshBatch } from "./mesh-batches";
 import { applyCeilingGridUVs, applyMaterialUvTransform, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals } from "./procedural-textures";
 import { isProjectAssetRef, materialFingerprint, materialIn, parseHexColor } from "@permitzip/bim-kernel";
-import { readReferenceItem, type ReferenceItemProperties } from "./item-properties";
+import { readAuthoringTool, readReferenceItem, type ReferenceItemProperties } from "./item-properties";
 import { nearestTurn, type Orientation, type PlanRectMm } from "./orientation";
 import { screenBoxes, type ScreenRect } from "./box-select";
 import {
@@ -120,6 +122,8 @@ interface LoadedEntry {
   replacedIds?: number[];
   /** Every version of this link (absent: the host didn't say), so a converted element hides only in the link it came from. */
   readonly versionIds?: readonly string[];
+  /** The program that wrote the file, read once on first ask (`readAuthoringTool`). */
+  authoringTool?: Promise<string | null>;
 }
 export type ReferenceDiscipline = "architecture" | "mep";
 
@@ -434,7 +438,11 @@ export class ModelViewer3D {
   private readonly atmosphereListeners = new Set<(state: AtmosphereState) => void>();
   private readonly lastRenderedCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
   private readonly lastRenderedCamQuat = new THREE.Quaternion();
+  private lastRenderedZoom = Number.NaN;
   private renderDirty = true;
+  /** Something the picture shows may have changed since the last drawing (`announceCalls` below). */
+  private redrawAsked = true;
+  private readonly pace = new IdlePace(typeof window === "undefined" ? undefined : window);
   /** Grounded first-person walkthrough controller (gravity, stair-stepping, wall collision, pointer lock). */
   private gameWalk = new GameWalkController();
   private gameWalkOn = false;
@@ -578,6 +586,7 @@ export class ModelViewer3D {
   private readonly overlayScene = new THREE.Scene();
   private readonly cropOutline: CropBoxOutline;
   private readonly cameraListeners = new Set<() => void>();
+  private readonly resizeListeners = new Set<() => void>();
   private readonly cameraSettledListeners = new Set<() => void>();
   private fovDirty = false;
   private readonly pointerClaims = new Set<symbol>();
@@ -834,6 +843,7 @@ export class ModelViewer3D {
     this.orthoView.right = viewHalf * (width / height);
     this.orthoView.updateProjectionMatrix();
     this.activeBackend?.resize(width, height, this.renderer.getPixelRatio());
+    for (const listener of this.resizeListeners) listener();
     this.renderDirty = true;
     void this.fragments.update(true);
   }
@@ -866,6 +876,7 @@ export class ModelViewer3D {
       this.renderer.setAnimationLoop(null);
     } else {
       this.lastFrameMs = performance.now();
+      this.pace.wake();
       this.renderer.setAnimationLoop(() => this.tick());
     }
   }
@@ -882,8 +893,22 @@ export class ModelViewer3D {
       this.stepWalk(delta);
       this.controls.update(delta);
     }
-    this.renderer.info.reset();
     const cam = this.camera();
+    const camMoved =
+      cam.position.distanceToSquared(this.lastRenderedCamPos) > 1e-8 ||
+      Math.abs(cam.quaternion.dot(this.lastRenderedCamQuat)) < 0.9999995 ||
+      cam.zoom !== this.lastRenderedZoom;
+    const realisticFrame = this.mode === "3d" && this.visualStyle === "realistic" && this.activeBackend && this.realisticStyle;
+    // A realistic view gets better with every frame, walking never rests, and a new link is toned over several frames.
+    const changing = this.renderDirty || this.redrawAsked || camMoved || Boolean(realisticFrame) || this.gameWalkOn || this.referenceMaterialFrames > 0;
+    this.redrawAsked = false;
+    if (!this.pace.draws(changing)) return;
+    if (camMoved) {
+      this.lastRenderedCamPos.copy(cam.position);
+      this.lastRenderedCamQuat.copy(cam.quaternion);
+      this.lastRenderedZoom = cam.zoom;
+    }
+    this.renderer.info.reset();
     const { width, height: hPx } = this.size();
     if (this.origin.visible) this.origin.scale.setScalar(ARROW_PX * metresPerPixel(cam, this.origin.position, hPx));
     const show3dAxes = this.origin.visible && this.mode === "3d";
@@ -901,16 +926,8 @@ export class ModelViewer3D {
       this.lightingController.updateCameraFocus(cam, this.lightFocusScratch);
     }
     this.toneNewReferenceMaterials();
-    const camMoved =
-      cam.position.distanceToSquared(this.lastRenderedCamPos) > 1e-8 ||
-      Math.abs(cam.quaternion.dot(this.lastRenderedCamQuat)) < 0.9999995;
-    if (camMoved) {
-      this.lastRenderedCamPos.copy(cam.position);
-      this.lastRenderedCamQuat.copy(cam.quaternion);
-    }
     const frameDirty = this.renderDirty || camMoved;
     this.renderDirty = false;
-    const realisticFrame = this.mode === "3d" && this.visualStyle === "realistic" && this.activeBackend && this.realisticStyle;
     // Before any pass draws the scene (reflections included): CSM re-suppresses the sun if a re-apply this frame lit it.
     if (realisticFrame && this.sunCsm?.isActive()) {
       this.sunCsm.update();
@@ -944,10 +961,14 @@ export class ModelViewer3D {
       this.renderer.autoClear = true;
       this.renderer.clippingPlanes = planes;
     }
+    this.pace.drew();
     this.fpsWindow.push(delta);
     if (this.fpsWindow.length > 60) this.fpsWindow.shift();
     if (++this.frameCount % 30 === 0 && this.options.onStats) this.options.onStats(this.stats());
   }
+
+  /** For what draws into `scene` itself: it changed, so draw it. */
+  requestRedraw(): void { this.redrawAsked = true; }
 
   stats(): ViewerStats {
     const avg = this.fpsWindow.reduce((a, b) => a + b, 0) / Math.max(1, this.fpsWindow.length);
@@ -980,6 +1001,8 @@ export class ModelViewer3D {
     this.styleReferences(model.object);
     // Lets Fragments skip clipped geometry when streaming and when picking.
     model.getClippingPlanesEvent = () => this.renderer.clippingPlanes;
+    // Its pieces arrive from a worker long after the camera has stopped.
+    for (const event of [model.tiles.onItemSet, model.tiles.onItemUpdated, model.tiles.onItemDeleted, model.onViewUpdated]) event.add(() => this.requestRedraw());
     // Rooms and annotation are bookkeeping, not geometry anyone wants to look at.
     const hidden = await model.getItemsOfCategories([/^IFCSPACE$/, /^IFCANNOTATION$/, /^IFCOPENINGELEMENT$/]);
     const hiddenIds = Object.values(hidden).flat();
@@ -1367,6 +1390,17 @@ export class ModelViewer3D {
     return readReferenceItem((ids, config) => ref.model.getItemsData(ids, config), localId);
   }
 
+  /** The program that wrote a linked file, as the file names it; null when it doesn't say or the link isn't loaded. */
+  referenceAuthoringTool(referenceId: string): Promise<string | null> {
+    const ref = this.references.get(referenceId);
+    if (!ref) return Promise.resolve(null);
+    ref.authoringTool ??= readAuthoringTool(ref.model).catch((err: unknown) => {
+      console.warn("[Viewer] reading the linked file's authoring program failed", { referenceId, err });
+      return null;
+    });
+    return ref.authoringTool;
+  }
+
   // ---------------------------------------------------------------- authored
 
   /**
@@ -1381,9 +1415,10 @@ export class ModelViewer3D {
     this.clearTravelGhost();
     this.clearPositionPreview(false);
     this.lastAuthored = { accepted, view };
+    const disposed = new Set<THREE.BufferGeometry>();
     for (const entry of this.nativeEntries) {
       this.nativeRoot.remove(entry.object);
-      disposeObject(entry.object);
+      disposeObject(entry.object, disposed);
     }
     if (this.visualAssetRoot) {
       for (const child of [...this.visualAssetRoot.children]) {
@@ -1471,14 +1506,15 @@ export class ModelViewer3D {
     const instance = rest.length + batchedBeams > INSTANCE_THRESHOLD;
     for (const b of batches) this.drawBatch(b, b.group === "wall" || !instance);
 
+    const meshes = new DrawMeshes();
     if (instance) {
       this.drawInstanced(rest.filter((s) => !provisional.has(s.elementId) && !skip(s) && s.shape !== "mesh" && !needsIndividualSolid(s)), (s) => tones.get(s.elementId) ?? "normal", materialFor);
-      for (const s of rest) if ((s.shape === "mesh" || needsIndividualSolid(s)) && !provisional.has(s.elementId) && !skip(s)) this.drawSolid(s, materialFor(s), true, tones.get(s.elementId) === "dashed");
+      for (const s of rest) if ((s.shape === "mesh" || needsIndividualSolid(s)) && !provisional.has(s.elementId) && !skip(s)) this.drawSolid(s, materialFor(s), true, tones.get(s.elementId) === "dashed", meshes);
       for (const s of rest) if (provisional.has(s.elementId) && !skip(s)) this.drawSolid(s, this.palette.provisional, false);
     } else {
       for (const s of rest) {
         if (skip(s)) continue;
-        this.drawSolid(s, provisional.has(s.elementId) ? this.palette.provisional : materialFor(s), true, tones.get(s.elementId) === "dashed");
+        this.drawSolid(s, provisional.has(s.elementId) ? this.palette.provisional : materialFor(s), true, tones.get(s.elementId) === "dashed", meshes);
       }
     }
     if (preview && view.elements[preview.part.id] === preview.part && view.elements[preview.part.typeId] === previousView?.elements[preview.part.typeId]) {
@@ -1942,7 +1978,7 @@ export class ModelViewer3D {
     for (const entry of this.materials.values()) dimMat(entry.material);
     for (const entry of this.toneMaterials.values()) dimMat(entry.material);
     this.referenceRoot.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
+      if (!isMesh(o)) return;
       for (const mat of Array.isArray(o.material) ? o.material : [o.material]) {
         if (mat) dimMat(mat);
       }
@@ -2456,7 +2492,11 @@ export class ModelViewer3D {
 
   private loadRealisticModule(): Promise<typeof import("./realistic-pipeline")> {
     if (!this.realisticModulePromise) {
-      this.realisticModulePromise = import("./realistic-pipeline");
+      this.realisticModulePromise = import("./realistic-pipeline").catch((err: unknown) => {
+        // Kept, one dropped download would fail every later export and render until a reload.
+        this.realisticModulePromise = null;
+        throw err;
+      });
     }
     return this.realisticModulePromise;
   }
@@ -2500,12 +2540,12 @@ export class ModelViewer3D {
     if (!csm || !csm.isActive()) return;
     for (const entry of this.materials.values()) csm.setupMaterial(entry.material);
     this.visualAssetRoot.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
+      if (!isMesh(obj)) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) csm.setupMaterial(m);
     });
     this.siteContextRenderer?.group.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
+      if (!isMesh(obj)) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) csm.setupMaterial(m);
     });
@@ -2673,7 +2713,7 @@ export class ModelViewer3D {
   private styleReferences(root: THREE.Object3D) {
     const wire = this.visualStyle === "wireframe";
     root.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
+      if (!isMesh(o)) return;
       for (const mat of Array.isArray(o.material) ? o.material : [o.material]) {
         if ("wireframe" in mat && typeof mat.wireframe === "boolean" && mat.wireframe !== wire) {
           mat.wireframe = wire;
@@ -2683,9 +2723,14 @@ export class ModelViewer3D {
     });
   }
 
-  private drawSolid(s: Solid, material: THREE.Material, outline: boolean, dashedEdges = false) {
-    const geometry = solidGeometry(s);
+  private drawSolid(s: Solid, material: THREE.Material, outline: boolean, dashedEdges = false, meshes?: DrawMeshes) {
     const modelEl = this.lastAuthored?.view.elements[s.elementId];
+    const uv = modelEl && this.lastAuthored ? resolveElementMaterialUvTransform(this.lastAuthored.view, modelEl) : undefined;
+    // Grid UVs depend on placement and transformed textures are edited in place.
+    const shared = s.shape === "mesh" && s.mesh && modelEl?.kind !== "ceiling" && (!uv || isIdentityMaterialUvTransform(uv))
+      ? meshes?.body(s.mesh, () => solidGeometry(s))
+      : undefined;
+    const geometry = shared ?? solidGeometry(s);
     if (modelEl?.kind === "ceiling") {
       const grid = modelEl.grid ?? { spacingXMm: 1219.2, spacingYMm: 609.6 };
       // Mesh vertices are local to `s.center` (Three.js metres where kernelX = x*1000, kernelY = -z*1000);
@@ -2698,12 +2743,7 @@ export class ModelViewer3D {
     } else {
       ensureBoxUVs(geometry);
     }
-    if (modelEl && this.lastAuthored?.view) {
-      const uv = resolveElementMaterialUvTransform(this.lastAuthored.view, modelEl);
-      if (!isIdentityMaterialUvTransform(uv)) {
-        applyMaterialUvTransform(geometry, uv);
-      }
-    }
+    if (uv && !isIdentityMaterialUvTransform(uv)) applyMaterialUvTransform(geometry, uv);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = s.group !== "glazing" && s.group !== "mounting_plane";
     mesh.receiveShadow = true;
@@ -2721,7 +2761,10 @@ export class ModelViewer3D {
       const edges = new THREE.LineSegments(cleanEdgesGeometry(geometry, 30), this.dashedEdgeMaterial());
       edges.computeLineDistances();
       mesh.add(edges);
-    } else if (outline) mesh.add(new THREE.LineSegments(cleanEdgesGeometry(geometry, 30), this.palette.edge));
+    } else if (outline) {
+      const edges = shared && meshes ? meshes.outline(shared) : cleanEdgesGeometry(geometry, 30);
+      mesh.add(new THREE.LineSegments(edges, this.palette.edge));
+    }
     this.nativeRoot.add(mesh);
     const entry = { object: mesh, elementId: s.elementId, solids: [s] };
     this.nativeEntries.push(entry);
@@ -2791,7 +2834,7 @@ export class ModelViewer3D {
 
   /** The element a native hit belongs to: an instance's, a batch triangle's owner, or the mesh's own. */
   private hitElementId(h: THREE.Intersection): string | null {
-    if (h.object instanceof THREE.InstancedMesh) return this.instanceLookup.get(h.object)?.[h.instanceId ?? -1] ?? null;
+    if (isInstancedMesh(h.object)) return this.instanceLookup.get(h.object)?.[h.instanceId ?? -1] ?? null;
     if (h.object.userData.positionPreview === true) {
       const previewId: unknown = h.object.userData.elementId;
       return typeof previewId === "string" ? previewId : null;
@@ -2887,7 +2930,7 @@ export class ModelViewer3D {
       this.ortho.lookAt(target.x, 0, target.z);
       this.controls = this.makeControls(this.ortho);
       const eye = this.planEye(target);
-      this.controls.setLookAt(eye.x, 200, eye.z, target.x, 0, target.z, false);
+      void this.controls.setLookAt(eye.x, 200, eye.z, target.x, 0, target.z, false);
       this.controls.mouseButtons.left = CameraControls.ACTION.TRUCK;
       this.controls.touches.one = CameraControls.ACTION.TOUCH_TRUCK;
       this.controls.minPolarAngle = 0;
@@ -2918,7 +2961,7 @@ export class ModelViewer3D {
         camera.updateMatrixWorld();
         pinOrbitPoint(this.controls, this.last3dTarget);
       } else {
-        this.controls.setTarget(target.x, target.y, target.z, false);
+        void this.controls.setTarget(target.x, target.y, target.z, false);
       }
       this.carryControlState(enabled);
       void this.refreshOrbitFallback();
@@ -2940,7 +2983,7 @@ export class ModelViewer3D {
   private drawPlanSymbols() {
     for (const child of [...this.planSymbolRoot.children]) {
       this.planSymbolRoot.remove(child);
-      if (child instanceof THREE.LineSegments) child.geometry.dispose();
+      if (isLineSegments(child)) child.geometry.dispose();
       // The text textures stay in `planTextTextures` (the same tags come back on the next redraw).
       if (child instanceof THREE.Sprite) child.material.dispose();
     }
@@ -3492,6 +3535,17 @@ export class ModelViewer3D {
     return () => this.cameraListeners.delete(listener);
   }
 
+  /** Overlay coordinates change on camera motion and canvas resize. Resizing alone does not move or settle the camera. */
+  onProjectionChange(listener: () => void): () => void {
+    const repaint = () => listener();
+    const off = this.onCameraChange(repaint);
+    this.resizeListeners.add(repaint);
+    return () => {
+      this.resizeListeners.delete(repaint);
+      off();
+    };
+  }
+
   /** Hear when the camera has stopped moving (every change ends with one). */
   onCameraSettled(listener: () => void): () => void {
     this.cameraSettledListeners.add(listener);
@@ -4019,7 +4073,7 @@ export class ModelViewer3D {
     controls.clearFallbackPivot();
     controls.clearPassThrough();
     this.emitPassThrough(false);
-    controls.setFocalOffset(0, 0, 0, false);
+    void controls.setFocalOffset(0, 0, 0, false);
     const releasePointer = this.claimPointer("Camera tools");
     const guide = route?.length ? cameraRouteGuide(this.scene, route, this.palette.css("selection")) : null;
     let lastPose: { eye: Point3; target: Point3 } | null = null;
@@ -4099,7 +4153,7 @@ export class ModelViewer3D {
     // target and read as a small turn. Clear it and let it apply before re-pinning, because
     // setOrbitPoint keeps the point where it currently sits on screen. The saved camera is
     // the truth; the pin follows it.
-    this.controls.setFocalOffset(0, 0, 0, false);
+    void this.controls.setFocalOffset(0, 0, 0, false);
     this.controls.update(0);
     if (this.orbitPointPinned) {
       pinOrbitPoint(this.controls, target);
@@ -4121,7 +4175,8 @@ export class ModelViewer3D {
 
   /** The visible references' combined box (outliers trimmed), cached until a reference is added, removed, shown or hidden. */
   private referencesBox(): Promise<THREE.Box3> {
-    this.referencesBoxCache ??= (async () => {
+    if (this.referencesBoxCache) return this.referencesBoxCache;
+    const measuring = (async () => {
       const box = new THREE.Box3();
       const items: THREE.Box3[] = [];
       for (const { model } of this.references.values()) {
@@ -4132,7 +4187,12 @@ export class ModelViewer3D {
       for (const b of robustCore(items)) box.union(b);
       return box;
     })();
-    return this.referencesBoxCache;
+    this.referencesBoxCache = measuring;
+    // A failure isn't an answer: the next caller measures again.
+    measuring.catch(() => {
+      if (this.referencesBoxCache === measuring) this.referencesBoxCache = null;
+    });
+    return measuring;
   }
 
   /**
@@ -4426,7 +4486,7 @@ export class ModelViewer3D {
     this.ortho.up.copy(planUpVector(deg));
     this.controls = this.makeControls(this.ortho);
     const eye = this.planEye(target);
-    this.controls.setLookAt(eye.x, 200, eye.z, target.x, 0, target.z, false);
+    void this.controls.setLookAt(eye.x, 200, eye.z, target.x, 0, target.z, false);
     this.controls.mouseButtons.left = CameraControls.ACTION.TRUCK;
     this.controls.touches.one = CameraControls.ACTION.TOUCH_TRUCK;
     this.controls.minPolarAngle = 0;
@@ -4784,6 +4844,8 @@ export class ModelViewer3D {
     for (const id of touched) {
       const entry = this.references.get(id);
       if (entry) await this.paintReference(id, entry);
+      // A newer pick may have repainted while the linked worker answered.
+      if (this.selected !== pick) return;
     }
     if (this.markerMaterials) {
       const { normal, selected } = this.markerMaterials;
@@ -4902,7 +4964,8 @@ export class ModelViewer3D {
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
     this.controls.dispose();
-    for (const entry of this.nativeEntries) disposeObject(entry.object);
+    const disposed = new Set<THREE.BufferGeometry>();
+    for (const entry of this.nativeEntries) disposeObject(entry.object, disposed);
     disposeObject(this.ghostRoot);
     this.clearPositionPreview();
     this.clearTravelGhost();
@@ -4956,6 +5019,7 @@ export class ModelViewer3D {
       .then(() => this.fragments.dispose())
       .catch(() => undefined);
     const canvasEl = this.renderer.domElement;
+    this.pace.dispose();
     canvasEl.removeEventListener("webglcontextlost", this.onContextLostHandler);
     canvasEl.removeEventListener("webglcontextrestored", this.onContextRestoredHandler);
     if (typeof document !== "undefined") {
@@ -4976,7 +5040,7 @@ function solidGeometry(s: Solid): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(s.mesh.positions, 3));
     if (s.mesh.uvs && s.mesh.uvs.length === (s.mesh.positions.length / 3) * 2) {
-      g.setAttribute("uv", new THREE.BufferAttribute(s.mesh.uvs, 2));
+      g.setAttribute("uv", new THREE.BufferAttribute(s.mesh.uvs.slice(), 2));
     }
     g.setIndex(new THREE.BufferAttribute(s.mesh.indices, 1));
     g.computeVertexNormals();
@@ -4993,9 +5057,25 @@ function placeSolid(object: THREE.Object3D, s: Solid) {
   object.rotation.set(rx, ry, rz, "YXZ");
 }
 
-function disposeObject(object: THREE.Object3D) {
+// Three generic constructors narrow to untyped materials and buffers with a
+// bare instanceof check. Keep the library's default types at traversal boundaries.
+function isMesh(object: THREE.Object3D): object is THREE.Mesh {
+  return object instanceof THREE.Mesh;
+}
+
+function isInstancedMesh(object: THREE.Object3D): object is THREE.InstancedMesh {
+  return object instanceof THREE.InstancedMesh;
+}
+
+function isLineSegments(object: THREE.Object3D): object is THREE.LineSegments {
+  return object instanceof THREE.LineSegments;
+}
+
+function disposeObject(object: THREE.Object3D, disposed?: Set<THREE.BufferGeometry>) {
   object.traverse((child) => {
-    if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) child.geometry.dispose();
+    if ((!isMesh(child) && !isLineSegments(child)) || disposed?.has(child.geometry)) return;
+    disposed?.add(child.geometry);
+    child.geometry.dispose();
   });
 }
 
@@ -5065,6 +5145,25 @@ function shownInScene(object: THREE.Object3D): boolean {
   for (let o: THREE.Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
   return true;
 }
+
+/** What only reads the viewer, or runs inside every frame. A call to anything else draws the picture again. */
+export const READS: ReadonlySet<string> = new Set([
+  "requestRedraw", "tick", "nextFrameDelta", "stepWalk", "toneNewReferenceMaterials", "size", "camera", "camera3d", "stats",
+  "hasReference", "referenceShown", "referenceToneOf", "categoryItems", "referenceProperties", "hiddenElementCount", "hasTravelGhost",
+  "authoredScreenBoxes", "elementScreenBox", "getVisualStyle", "getRenderStyle", "progressiveStudio", "renderProgress", "exportGlb",
+  "hitElementId", "batchOf", "planSymbolCount", "cadUnderlaySegmentCount", "getMode", "getProjection", "getFovDeg", "getOrthoHeightMm",
+  "getRenderQuality", "getLightingPreset", "getAtmosphere", "getCameraEnclosure", "levelElevationMm", "canvasPointOf", "workRectMm",
+  "onAtmosphereChange", "onCameraChange", "onCameraSettled", "onCameraModeChange", "onWalkChange", "onWalkSpeedChange", "onGameWalkChange",
+  "onPassThroughChange", "onSurfaceHit", "cameraMode", "walking", "walkSpeed", "gameWalking", "isCameraAerial", "pickWalkDropPoint",
+  "cropGrips", "sceneExtentMm", "camera3dState", "planCameraState", "sceneBox", "referencesBox", "orbitsAboutModel", "hasOrbitPoint",
+  "orbitPointScreen", "orbiting", "nativeAlong", "linkedAlong", "castLinked", "authoredBox", "workBox", "planFitHolds", "orientation",
+  "sceneRectMm", "usesDepthAwareOriginAxes", "originGizmoScreen", "originHandleAt", "screenPointOf", "clientPointOf", "orbitPoint",
+  "getPlanUp", "planEye", "ndc", "pickNative", "isSeeThroughPick", "markPlanFootprintsStale", "syncPlanFootprints", "pickPlanNearMiss",
+  "pickNativeInFront", "pickPlanOverlaps", "pickNativeExact", "pick", "pickMarker", "verticalPointAt", "pickSurface", "pickSurfaceAsync",
+  "surfaceSettledAt", "surfaceQuery", "nativeSurfaceAlong", "linkedSurfaceAlong", "viewPitchDeg", "facingPointAt", "planPointAt",
+  "selectedBoxMm", "pickBoxMm", "pointerClaimed",
+]);
+announceCalls(ModelViewer3D, READS, viewer => viewer.requestRedraw());
 
 /** `point` is ahead on `ray` (within about a pixel's angle): a cached hit still under the pointer. */
 function liesOnRay(ray: THREE.Ray, point: THREE.Vector3): boolean {

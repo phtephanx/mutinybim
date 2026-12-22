@@ -1,11 +1,11 @@
-import { componentPlanOutline, columnSectionPlan, lengthText, paperTextWidth, memberSectionOutline, sectionOutlineBox, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
+import { rectangularTube } from "./hss-designation";
+import { componentPlanOutline, columnSectionHolePlan, columnSectionPlan, lengthText, paperTextWidth, memberSectionOutline, sectionOutlineBox, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
 import { to } from "@permitzip/bim-units";
-import { sectionNameOf, STRUCT_KEYS } from "./frame";
+import { sectionNameOf, steelSectionOf, STRUCT_KEYS } from "./frame";
 import { liveLoadRate } from "./live-loads";
 import { outlineExtent } from "./footing-outline";
 import { drawnFootingThicknessMm, footingPlanFootprint, pedestalHeightMm, pedestalIsRound, pedestalOutline, precastBlockoutsOf, precastSectionOf } from "./bodies";
 import { blockedOutPlanOutline, keptAlong } from "./blockouts";
-import { sectionById } from "./sections";
 import { structuralAnnotationOf, relativeOffsetText, tosOffsetFor, type StructuralAnnotationViewProps, type TosReference } from "./annotation-model";
 import { beamCamberInches, camberInchesText, kipsText } from "./tag-fields";
 import { foundationCallout } from "./foundation-annotation";
@@ -87,9 +87,10 @@ export const STEEL_COLUMN_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
     const secName = sectionNameOf(ctx.elements, el);
-    const sec = secName ? sectionById(secName) : null;
-    const dMm = sec ? to(sec.depth, "mm") : el.size.y;
-    const bfMm = sec ? to(sec.flangeWidth, "mm") : el.size.x;
+    const sec = steelSectionOf(ctx.elements, el);
+    const tube = rectangularTube(secName);
+    const dMm = sec ? to(sec.depth, "mm") : tube?.depthMm ?? el.size.y;
+    const bfMm = sec ? to(sec.flangeWidth, "mm") : tube?.widthMm ?? el.size.x;
     // Keep thin flanges legible at 1/8" and 3/16" framing scales while staying inside the column footprint.
     const tfMm = Math.min(dMm * 0.24, Math.max(sec ? to(sec.flangeThickness, "mm") : 18, 22));
     const twMm = Math.min(bfMm * 0.22, Math.max(sec ? to(sec.webThickness, "mm") : 14, 18));
@@ -97,13 +98,19 @@ export const STEEL_COLUMN_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const hy = dMm / 2;
     // A column with its own outline (from an IFC file) is cut as that outline, whatever section it names.
     const own = columnSectionPlan(el);
+    const hole = own && columnSectionHolePlan(el);
     const ownBox = own ? sectionOutlineBox(memberSectionOutline(el) ?? []) : null;
     const out: PlanGraphic[] = own && ownBox
       ? [
         { form: "polyline", points: rectPoly(c, ownBox.minX - 12, ownBox.maxX + 12, ownBox.minY - 12, ownBox.maxY + 12, cos, sin), closed: true, pen: "none", fill: "#ffffff" },
         { form: "polyline", points: own, closed: true, pen: "cut", fill: "#222222" },
+        // A hollow column's void is the sheet showing through, outlined as the cut is.
+        ...(hole ? [{ form: "polyline" as const, points: hole, closed: true, pen: "cut" as const, fill: "#ffffff" }] : []),
       ]
-      : [
+      : tube ? [
+        { form: "polyline", points: rectPoly(c, -hx, hx, -hy, hy, cos, sin), closed: true, pen: "cut", fill: "#222222" },
+        { form: "polyline", points: rectPoly(c, -hx + tube.wallMm, hx - tube.wallMm, -hy + tube.wallMm, hy - tube.wallMm, cos, sin), closed: true, pen: "cut", fill: "#ffffff" },
+      ] : [
         // White background mask under the column section so grid lines break cleanly behind the steel profile.
         { form: "polyline", points: rectPoly(c, -hx - 12, hx + 12, -hy - 12, hy + 12, cos, sin), closed: true, pen: "none", fill: "#ffffff" },
         // Wide-flange I-section: top flange, web, bottom flange filled solid dark steel.
@@ -316,18 +323,18 @@ export const STEEL_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const a = add(el.start, mul(u, setback));
     const b = add(el.end, mul(u, -setback));
     const secName = sectionNameOf(ctx.elements, el);
-    const sec = secName ? sectionById(secName) : null;
+    const sec = steelSectionOf(ctx.elements, el);
     const out: PlanGraphic[] = [{ form: "line", a, b, pen: "wide" }];
     if (ctx.detail === "fine") {
       // Its own outline's sides (from an IFC file, maybe off the line), else the named section's flange.
       const own = memberSectionOutline(el);
       const box = own ? sectionOutlineBox(own) : null;
-      const halfBf = (sec ? to(sec.flangeWidth, "mm") : 150) / 2;
-      const [left, right] = box ? [box.maxX, box.minX] : [halfBf, -halfBf];
-      out.push(
-        { form: "line", a: add(a, mul(n, left)), b: add(b, mul(n, left)), pen: "thin", dash: "dashed" },
-        { form: "line", a: add(a, mul(n, right)), b: add(b, mul(n, right)), pen: "thin", dash: "dashed" },
-      );
+      // Unknown widths retain the framing stick and label only.
+      const halfBf = sec ? to(sec.flangeWidth, "mm") / 2 : null;
+      const sides = box ? [box.maxX, box.minX] : halfBf === null ? [] : [halfBf, -halfBf];
+      for (const side of sides) {
+        out.push({ form: "line", a: add(a, mul(n, side)), b: add(b, mul(n, side)), pen: "thin", dash: "dashed" });
+      }
     }
     // A moment end the engineer classified draws the filled triangle against its column, sized on paper so it scales with the sheet.
     // Only an explicit "moment" draws; a shear end, an unset end and a beam that merely meets a column draw nothing.

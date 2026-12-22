@@ -30,7 +30,7 @@ export interface AgentTools {
   /** The tools offered to the model (the core pack, without the legacy pack switch). */
   list(): Promise<readonly ToolSpec[]>;
   /** One call. `meta` goes in the request's `_meta`, where the host's decisions see it as `extra._meta`. */
-  call(name: string, args: Record<string, unknown>, meta?: Record<string, unknown>): Promise<ToolAnswer>;
+  call(name: string, args: Record<string, unknown>, meta?: Record<string, unknown>, signal?: AbortSignal): Promise<ToolAnswer>;
   close(): Promise<void>;
 }
 
@@ -69,8 +69,8 @@ export function mcpClientTools(client: Client, onClose?: () => Promise<void>): A
       }));
       return specs;
     },
-    async call(name, args, meta) {
-      const result = await client.callTool({ name, arguments: args, ...(meta ? { _meta: meta } : {}) });
+    async call(name, args, meta, signal) {
+      const result = await client.callTool({ name, arguments: args, ...(meta ? { _meta: meta } : {}) }, undefined, signal ? { signal } : undefined);
       return answerOf(result);
     },
     async close() {

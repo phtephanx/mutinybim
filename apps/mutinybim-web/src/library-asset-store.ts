@@ -17,6 +17,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import {
   MATERIAL_PATTERNS,
+  MATERIAL_RIPPLES,
   materialRowProblems,
   visualAssetRowProblems,
   type MaterialCutHatch,
@@ -460,6 +461,7 @@ export function toMaterialDef(material: StoredLibraryMaterial): MaterialDef {
   const meta = material.metadata;
   const num = (key: string): number | undefined => (typeof meta[key] === "number" ? (meta[key] as number) : undefined);
   const str = (key: string): string | undefined => (typeof meta[key] === "string" ? (meta[key] as string) : undefined);
+  const ripples = MATERIAL_RIPPLES.find((r) => r === meta.ripples);
   const planCutFill =
     typeof meta.planCutFill === "string" || typeof meta.planCutFill === "number" ? meta.planCutFill : undefined;
   const planCutHatch = typeof meta.planCutHatch === "string" ? (meta.planCutHatch as MaterialCutHatch) : undefined;
@@ -474,6 +476,11 @@ export function toMaterialDef(material: StoredLibraryMaterial): MaterialDef {
     roughness: material.roughness,
     metalness: material.metalness,
     pattern: material.pattern,
+    ...(ripples !== undefined ? { ripples } : {}),
+    ...(typeof meta.supportsPlacement === "boolean" ? { supportsPlacement: meta.supportsPlacement } : {}),
+    ...(typeof meta.planarReflection === "boolean" ? { planarReflection: meta.planarReflection } : {}),
+    ...(num("planarReflectionOpacity") !== undefined ? { planarReflectionOpacity: num("planarReflectionOpacity") } : {}),
+    ...(meta.displayColorOnly === true ? { displayColorOnly: true as const } : {}),
     ...(num("opacity") !== undefined ? { opacity: num("opacity") } : {}),
     ...(planCutFill !== undefined ? { planCutFill } : {}),
     ...(planCutHatch !== undefined ? { planCutHatch } : {}),
@@ -497,6 +504,35 @@ export function toMaterialDef(material: StoredLibraryMaterial): MaterialDef {
     ...(str("emissive") !== undefined ? { emissive: str("emissive") } : {}),
     ...(num("emissiveIntensity") !== undefined ? { emissiveIntensity: num("emissiveIntensity") } : {}),
     ...(textures !== undefined ? { textures } : {}),
+  };
+}
+
+/** A row as the API lists it: what is stored, plus the definition the editor draws from it (`color`, `format`, `textures`, …). */
+const visualAssetView = (asset: StoredLibraryVisualAsset) => ({ ...asset, ...toVisualAssetDef(asset) });
+const materialView = (material: StoredLibraryMaterial) => ({ ...material, ...toMaterialDef(material) });
+
+/** Fields a row has a column for, or that the server decides. The rest of a definition goes in `metadata`. */
+const ROW_FIELDS = new Set([
+  "id", "scope", "ownerUserId", "teamId", "name", "category", "tags", "license", "author", "metadata", "downloadCount", "createdAt", "updatedAt",
+  "domain", "blobSha256", "uri", "source", "baseColor", "color", "pattern", "roughness", "metalness",
+]);
+
+/**
+ * The definition in a `{ scope, material }` or `{ scope, asset }` body, which
+ * the editor's Library panel sends and the dev server also takes, as the
+ * fields of the flat form. Null for a flat body: "Save to my library" sends
+ * both, and its fields at the top count.
+ */
+function wrappedDefinition(body: Record<string, unknown>, kind: "asset" | "material"): Record<string, unknown> | null {
+  const definition = body[kind];
+  if (body.name !== undefined || !isRecord(definition)) return null;
+  const extra = Object.entries(definition).filter(([key]) => !ROW_FIELDS.has(key));
+  return {
+    ...definition,
+    // A row read back holds both names for its color. `color` is the definition's own.
+    baseColor: definition.color ?? definition.baseColor,
+    blobSha256: body.blobSha256 ?? definition.blobSha256,
+    metadata: { ...(isRecord(definition.metadata) ? definition.metadata : {}), ...Object.fromEntries(extra) },
   };
 }
 
@@ -1117,18 +1153,23 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
     return opts.repo.listVisualAssets(filter);
   }
 
-  // Trusted imports may assign stable IDs. HTTP creates always generate one.
-  type SaveMode = "internal" | "create" | "update";
+  // Trusted imports may assign stable IDs. HTTP creates always generate one, and
+  // a "put" makes the row or replaces the person's own of the same name.
+  type SaveMode = "internal" | "create" | "update" | "put";
   function checkSave(
     mode: SaveMode,
     existing: StoredLibraryVisualAsset | StoredLibraryMaterial | null,
     input: SaveLibraryVisualAssetInput | SaveLibraryMaterialInput,
   ): void {
     if (mode === "create" && existing) throw new LibraryValidationError("Library ID conflict.", 409);
-    if (mode === "update" && (!existing || existing.ownerUserId !== input.ownerUserId ||
+    if (mode === "put" && !existing) return;
+    if ((mode === "update" || mode === "put") && (!existing || existing.ownerUserId !== input.ownerUserId ||
       existing.scope !== input.scope || (existing.scope === "firm" && existing.teamId !== input.teamId))) {
       // Missing and inaccessible IDs are indistinguishable.
       throw new LibraryValidationError("Library entry not found.", 404);
+    }
+    if (mode === "put" && existing?.name !== input.name.trim()) {
+      throw new LibraryValidationError("Library entry changed. Reload and try again.", 409);
     }
   }
 
@@ -1298,9 +1339,9 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       if (!auth.ok) throw new LibraryValidationError(auth.error, auth.status);
     }
 
-    async function catalogWrite(body: Record<string, unknown>): Promise<{
-      id?: string; scope: LibraryScope; ownerUserId: string; teamId: string | null;
-    }> {
+    interface Identity { id?: string; scope: LibraryScope; ownerUserId: string; teamId: string | null }
+
+    async function catalogWrite(body: Record<string, unknown>): Promise<Identity> {
       const scope = body.scope === undefined ? "personal" : body.scope;
       if (!isLibraryScope(scope)) throw new LibraryValidationError("Invalid library scope.");
       await authorize(scope);
@@ -1314,6 +1355,42 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
         throw new LibraryValidationError("Invalid library ID.");
       }
       return { id: body.id?.trim(), scope, ownerUserId: actor, teamId };
+    }
+
+    /**
+     * Save a wrapped definition so that sending it again updates the same row.
+     * The panel makes its IDs from names, so two people's "Oak" are both
+     * `custom.oak`, and every name without a Latin letter is `custom.material`.
+     * Row IDs are shared by all accounts, so the row gets one made from the
+     * account and the name too. The panel's ID never picks a row by itself: to
+     * change a row, send its ID at the top of the body.
+     */
+    async function putDefinition<T>(
+      prefix: "asset" | "mat",
+      definition: Record<string, unknown>,
+      identity: Identity,
+      find: (id: string) => Promise<StoredLibraryVisualAsset | StoredLibraryMaterial | null>,
+      save: (id: string) => Promise<T>,
+    ): Promise<T> {
+      const { scope, ownerUserId, teamId } = identity;
+      const sent = typeof definition.id === "string" ? definition.id.trim() : "";
+      if (!sent) throw new LibraryValidationError("Invalid library ID.");
+      const name = typeof definition.name === "string" ? definition.name.trim() : "";
+      const saveRow = async (): Promise<T> => {
+        for (let n = 0; ; n++) {
+          const id = `${prefix}-${createHash("sha256").update(JSON.stringify([ownerUserId, scope, teamId, sent, name, n])).digest("hex")}`;
+          const taken = await find(id);
+          // A row renamed since then is another item now, so leave it alone.
+          if (!taken || taken.name === name) return save(id);
+        }
+      };
+      try {
+        return await saveRow();
+      } catch (err) {
+        // A browser can send one save twice at the same moment. The later one then finds a row it didn't expect, as does one that meets a rename.
+        if (!(err instanceof LibraryValidationError) || err.statusCode !== 409) throw err;
+        return saveRow();
+      }
     }
 
     try {
@@ -1358,7 +1435,8 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
             filename,
             uploadedBy: actor,
           });
-          sendJson(res, uploaded.deduplicated ? 200 : 201, uploaded);
+          // The dev server gives the hash here too, and the Library panel reads it from here.
+          sendJson(res, uploaded.deduplicated ? 200 : 201, { ...uploaded, sha256: uploaded.blob.sha256 });
         } finally {
           receiving--;
         }
@@ -1423,25 +1501,30 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
             limit: parseLimitParam(sp.get("limit")),
             viewer,
           });
-          sendJson(res, 200, { assets });
+          sendJson(res, 200, { assets: assets.map(visualAssetView) });
           return true;
         }
         if (method === "POST") {
           const body = await readJsonBody(req);
           const identity = await catalogWrite(body);
-          const asset = await saveVisualAsset({
+          const definition = wrappedDefinition(body, "asset");
+          const fields = definition ?? body;
+          const input = {
             ...identity,
-            name: typeof body.name === "string" ? body.name : "",
-            domain: typeof body.domain === "string" ? body.domain : undefined,
-            category: typeof body.category === "string" ? body.category : undefined,
-            tags: Array.isArray(body.tags) ? body.tags.filter((x): x is string => typeof x === "string") : undefined,
-            license: typeof body.license === "string" ? body.license : undefined,
-            author: typeof body.author === "string" ? body.author : null,
-            blobSha256: typeof body.blobSha256 === "string" ? body.blobSha256 : null,
-            uri: typeof body.uri === "string" ? body.uri : undefined,
-            metadata: isRecord(body.metadata) ? body.metadata : undefined,
-          }, identity.id ? "update" : "create");
-          sendJson(res, identity.id ? 200 : 201, { asset });
+            name: typeof fields.name === "string" ? fields.name : "",
+            domain: typeof fields.domain === "string" ? fields.domain : undefined,
+            category: typeof fields.category === "string" ? fields.category : undefined,
+            tags: Array.isArray(fields.tags) ? fields.tags.filter((x): x is string => typeof x === "string") : undefined,
+            license: typeof fields.license === "string" ? fields.license : undefined,
+            author: typeof fields.author === "string" ? fields.author : null,
+            blobSha256: typeof fields.blobSha256 === "string" ? fields.blobSha256 : null,
+            uri: typeof fields.uri === "string" ? fields.uri : undefined,
+            metadata: isRecord(fields.metadata) ? fields.metadata : undefined,
+          };
+          const asset = definition && !identity.id
+            ? await putDefinition("asset", definition, identity, (id) => opts.repo.getVisualAsset(id), (id) => saveVisualAsset({ ...input, id }, "put"))
+            : await saveVisualAsset(input, identity.id ? "update" : "create");
+          sendJson(res, identity.id ? 200 : 201, { asset: visualAssetView(asset) });
           return true;
         }
         sendJson(res, 405, { error: "Method not allowed." });
@@ -1494,27 +1577,32 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
             limit: parseLimitParam(sp.get("limit")),
             viewer,
           });
-          sendJson(res, 200, { materials });
+          sendJson(res, 200, { materials: materials.map(materialView) });
           return true;
         }
         if (method === "POST") {
           const body = await readJsonBody(req);
           const identity = await catalogWrite(body);
-          const material = await saveMaterial({
+          const definition = wrappedDefinition(body, "material");
+          const fields = definition ?? body;
+          const input = {
             ...identity,
-            name: typeof body.name === "string" ? body.name : "",
-            category: typeof body.category === "string" ? body.category : undefined,
-            baseColor: typeof body.baseColor === "string" ? body.baseColor : undefined,
-            color: typeof body.color === "string" ? body.color : undefined,
-            pattern: typeof body.pattern === "string" ? (body.pattern as MaterialPattern) : undefined,
-            roughness: typeof body.roughness === "number" ? body.roughness : undefined,
-            metalness: typeof body.metalness === "number" ? body.metalness : undefined,
-            tags: Array.isArray(body.tags) ? body.tags.filter((x): x is string => typeof x === "string") : undefined,
-            license: typeof body.license === "string" ? body.license : undefined,
-            author: typeof body.author === "string" ? body.author : null,
-            metadata: isRecord(body.metadata) ? body.metadata : undefined,
-          }, identity.id ? "update" : "create");
-          sendJson(res, identity.id ? 200 : 201, { material });
+            name: typeof fields.name === "string" ? fields.name : "",
+            category: typeof fields.category === "string" ? fields.category : undefined,
+            baseColor: typeof fields.baseColor === "string" ? fields.baseColor : undefined,
+            color: typeof fields.color === "string" ? fields.color : undefined,
+            pattern: typeof fields.pattern === "string" ? (fields.pattern as MaterialPattern) : undefined,
+            roughness: typeof fields.roughness === "number" ? fields.roughness : undefined,
+            metalness: typeof fields.metalness === "number" ? fields.metalness : undefined,
+            tags: Array.isArray(fields.tags) ? fields.tags.filter((x): x is string => typeof x === "string") : undefined,
+            license: typeof fields.license === "string" ? fields.license : undefined,
+            author: typeof fields.author === "string" ? fields.author : null,
+            metadata: isRecord(fields.metadata) ? fields.metadata : undefined,
+          };
+          const material = definition && !identity.id
+            ? await putDefinition("mat", definition, identity, (id) => opts.repo.getMaterial(id), (id) => saveMaterial({ ...input, id }, "put"))
+            : await saveMaterial(input, identity.id ? "update" : "create");
+          sendJson(res, identity.id ? 200 : 201, { material: materialView(material) });
           return true;
         }
         sendJson(res, 405, { error: "Method not allowed." });

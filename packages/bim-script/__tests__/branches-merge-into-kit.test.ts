@@ -42,7 +42,7 @@ describe("branches kit: branch to branch (#1339)", () => {
       ctx.report("list", branches.list(ctx));
     });
     expect(out.report).toEqual([
-      { label: "current", value: KNOWN[1] },
+      { label: "current", value: { ...KNOWN[1], revision: 7 } },
       { label: "list", value: KNOWN },
     ]);
   });

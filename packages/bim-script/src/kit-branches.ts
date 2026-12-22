@@ -159,8 +159,9 @@ function validateResolutions(raw: readonly BranchRebaseResolution[] | undefined)
 
 export const branches = {
   /** Returns the current hosted branch metadata for this script run (with its open merge `proposal` and that proposal's automated `checks`), or `null` when on Main. */
-  current(ctx: ScriptContext): SliceBranchInfo | null {
-    return workingSlice(ctx, "branches.current")?.branch ?? null;
+  current(ctx: ScriptContext): (SliceBranchInfo & { readonly revision: number }) | null {
+    const slice = workingSlice(ctx, "branches.current");
+    return slice?.branch ? { ...slice.branch, revision: slice.revision } : null;
   },
 
   /**
@@ -273,7 +274,8 @@ export const branches = {
    * (Main), the proposal goes there, compared from where this branch started: the parent's work is already there.
    * The author or owner can refresh a stale open pull request.
    * The person approves each apply; it never applies the merge.
-   * Read available checks on the branch proposal in `branches.list`. The target branch can require complete checks with no errors on the latest revision.
+   * Read hosted preview findings in `proposal.check_results`. The checks saved on
+   * `branches.current(ctx)?.proposal` may cover an older source revision.
    */
   proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void {
     let summary: string | undefined;

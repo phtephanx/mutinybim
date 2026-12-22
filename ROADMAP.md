@@ -25,7 +25,7 @@ In this repository today:
   local script runner in `packages/bim-script-runner`. Legacy single-purpose
   MCP servers and tool packs in `packages/bim-mcp-packs` (`--packs`) are
   **deprecated** in favor of the core server + `@permitzip/bim-script`.
-- **Demo.** `npm install && npm run demo`: the editor on an in-memory dev
+- **Demo.** `npm ci && npm run demo`: the editor on an in-memory dev
   server. No database, no Docker.
 - **The hosted app.** [app.mutinybim.com](https://app.mutinybim.com) offers
   separate accounts, usage limits, and support for bringing your own AI

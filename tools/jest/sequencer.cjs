@@ -1,6 +1,7 @@
 const path = require("node:path");
 const JestSequencer = require("@jest/test-sequencer").default;
 const DURATIONS = require("./durations.json");
+const { complete, partOf, wholeOf } = require("./parts.cjs").default;
 
 // Seconds a suite missing from durations.json is counted as: about the mean CI time of the
 // suites under 5 s, which the file leaves out. New suites land here until the file is refreshed,
@@ -37,6 +38,30 @@ module.exports = class TestSequencer extends JestSequencer {
       if (least === shardIndex - 1) mine.push(suite.test);
     }
     return mine;
+  }
+
+  // --onlyFailures must follow a test even if it moved to another part, or
+  // someone switched between running all parts and naming the original file.
+  hasFailed(test) {
+    return super.hasFailed(partOf(test.path) ? { ...test, path: wholeOf(test.path) } : test);
+  }
+
+  cacheResults(tests, results) {
+    // Keep individual timings, but also record one failure state at the whole
+    // path. Any failed part sets it. A single passing part cannot clear it.
+    const parts = tests.filter(test => partOf(test.path));
+    if (!parts.length) return super.cacheResults(tests, results);
+    const byPath = new Map(results.testResults.map(result => [result.testFilePath, result]));
+    const families = [], outcomes = [];
+    for (const [whole, group] of Map.groupBy(parts, test => wholeOf(test.path))) {
+      const ran = group.map(test => byPath.get(test.path)).filter(result => result && !result.skipped);
+      const failure = ran.find(result => result.numFailingTests || result.testExecError);
+      if (!failure && (!ran.length || !complete(ran.map(result => result.testFilePath)))) continue;
+      families.push({ ...group[0], path: whole });
+      const runtime = ran.reduce((total, result) => total + (result.perfStats.runtime ?? 0), 0);
+      outcomes.push({ ...(failure ?? ran[0]), testFilePath: whole, perfStats: { runtime } });
+    }
+    return super.cacheResults([...tests, ...families], { ...results, testResults: [...results.testResults, ...outcomes] });
   }
 
   // Jest's order (suites that failed last time first), except that long suites start right after those.

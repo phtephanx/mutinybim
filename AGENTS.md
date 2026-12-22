@@ -3,8 +3,10 @@
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first: sign-off, setup, tests and the
 bedrock rule apply to agents exactly as to people.
 
-After changing TypeScript, run `npm run typecheck:fast` (see
-[Test](CONTRIBUTING.md#test)). It is much faster than the TypeScript 5.9 checks.
+After changing TypeScript, run `npm run typecheck` (see
+[Test](CONTRIBUTING.md#test)). It checks everything and is quick enough to run
+after every change. If the model server reports missing modules, run
+`npm ci --prefix services/bim-authority`.
 
 ## Developer workflows
 
@@ -83,6 +85,30 @@ Every feature or user-facing fix pull request in MutinyBIM must ship as one cohe
 1. **In the Showcase project (mandatory):** Demonstrate the feature or fixed capability live on a Showcase sheet in `packages/bim-first-party/src/seed/showcase.ts` (served by `npm run demo`) so anyone reviewing the product demo on localhost sees it working immediately. After adding, renaming or removing a Showcase sheet or level, run `npm run showcase:outline` and commit the regenerated `showcase-outline.generated.ts`: hosts draw the sample starter card from it instead of building the Showcase in a request, and `showcase-outline.test.ts` fails while it is stale.
 2. **Unified with `@permitzip/bim-script`:** Expose every user-facing capability through `@permitzip/bim-script` (`kit-*.ts`, `reference.ts`, `reference-entries.ts`, runnable examples under `packages/bim-script/examples/`, and regenerated `docs/reference/` + `llms.txt` via `npm run docs`), keeping the core MCP pack at ≤ 10 tools.
 3. **Verified live via dev server + live dev MCP:** Follow the [local runbook](.agents/skills/feature-qc/references/mutiny-bim.md) on disposable Showcase. Search `bim_script_reference`, check the script with `bim_check_output`, inspect the `bim_run_script` preview, then use `bim_apply_output` only with the required approval. Read back independently from a fresh client.
+
+## Data from outside
+
+A server reply, a file, stored JSON or a child process can hold anything.
+Check it once, where it comes in, before giving it a type. A cast such as
+`body as Thing` checks nothing, and neither does a generic `readJson<Thing>()`
+that casts inside.
+
+- Write a Zod schema beside the type (`const thing: z.ZodType<Thing> = …`), so
+  the compiler tells you when a required field of the type changes.
+- In the editor and web client, read a reply with
+  `readAnswer(res, schema, "load the approvals")` from
+  `@permitzip/bim-editor/contracts/read-answer`. Everywhere else, use
+  `schema.safeParse(value)` and say which file or request was wrong. Copy
+  `contracts/bim/signing/schemas.ts`.
+- Use `z.looseObject`, and plain strings for open value lists, so a newer
+  server doesn't break an older page. `z.object` silently drops the fields it
+  doesn't list.
+- Never turn a damaged file into an empty one: the next save overwrites it.
+- For a whole model, check the envelope (id, revision, that the lists are
+  lists), never each element.
+
+Data the same code just wrote needs no schema. The lint rule
+`permitzip-mutinybim-data/no-unchecked-json` reports the casts.
 
 ## Every screen uses the shared theme and components
 

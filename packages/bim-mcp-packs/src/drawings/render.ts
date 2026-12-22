@@ -1,18 +1,13 @@
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { buildSheetSceneFor, buildViewScene, canonicalJson, modelToPaper, sheetViewports, titleBlockValues, withCategoryRegistry, type ModelState, type SheetScene } from "@permitzip/bim-kernel";
-import { nodeNoteFonts, renderSheetPdf } from "@permitzip/bim-sheets";
+import { sheetViewports, titleBlockValues, type ModelState } from "@permitzip/bim-kernel";
+import { savedDrawingsHere } from "@permitzip/bim-mcp";
 import {
   RENDER_DEFAULT_DPI,
   RENDER_DEFAULT_MAX_PX,
   RENDER_MAX_DPI,
   RENDER_MAX_PX,
-  highlightInView,
-  highlightOnSheet,
-  padBox,
-  renderSceneImage,
-  unionBoxes,
   type PaperBox,
   type RenderedImage,
 } from "../support/render-image";
@@ -24,10 +19,10 @@ import type { RenderToolsHost, StoreProjectFile } from "./capabilities";
 /**
  * Look at the drawings: a PNG of any view or sheet as it prints, returned as
  * an image the model can see (plus the numbers), and a vector PDF of one view.
- * Reads only, from the last saved revision; no approval.
+ * Reads only, from the last saved revision; no approval. The host says who
+ * draws (`RenderToolsHost.drawings`): a server draws in a process apart.
  */
 
-const FT = 304.8;
 const IN = 25.4;
 
 const pt = z.object({ x: z.number().finite(), y: z.number().finite() });
@@ -57,18 +52,7 @@ export function scaledWords(image: Pick<RenderedImage, "dpi">, askedDpi: number)
   return image.dpi < askedDpi ? ` Scaled down to fit max_px (${image.dpi} dpi, not ${askedDpi}): to read small text, zoom with a region or raise max_px.` : "";
 }
 
-/** Grow a box about its centre to at least `mm` each way, so a zoom keeps some context. */
-function atLeast(b: PaperBox, mm: number): PaperBox {
-  const cx = (b.min.x + b.max.x) / 2;
-  const cy = (b.min.y + b.max.y) / 2;
-  const hw = Math.max(mm, b.max.x - b.min.x) / 2;
-  const hh = Math.max(mm, b.max.y - b.min.y) / 2;
-  return { min: { x: cx - hw, y: cy - hh }, max: { x: cx + hw, y: cy + hh } };
-}
-
-function overlaps(a: PaperBox, b: PaperBox): boolean {
-  return a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y;
-}
+const paperMm = (b: PaperBox): PaperBox => ({ min: { x: b.min.x * IN, y: b.min.y * IN }, max: { x: b.max.x * IN, y: b.max.y * IN } });
 
 function inches(b: PaperBox) {
   const r = (v: number) => Math.round((v / IN) * 100) / 100;
@@ -85,6 +69,7 @@ async function keep(store: StoreProjectFile, extra: Extra, projectId: string, ki
 export function registerBimRenderTools(server: McpServer, caller: ResolveBimCaller, stores: RenderToolsHost) {
   const linkedBackgrounds = stores.backgrounds;
   const resolveSheetTitle = stores.sheetTitle;
+  const drawings = stores.drawings ?? savedDrawingsHere;
   server.registerTool(
     "bim_render_view_image",
     {
@@ -111,39 +96,32 @@ export function registerBimRenderTools(server: McpServer, caller: ResolveBimCall
           if (!view || view.kind !== "view") return `No view "${args.view}". List views and sheets first.`;
           const linked = await linkedBackgrounds(extra, args.project_id, model, [view]);
           const graphics = await drawingCategoriesFor(extra, [view], stores.firmClasses);
-          const { scene, frame } = withCategoryRegistry(graphics.categories, () => buildViewScene(model, viewId, linked.backgrounds[viewId] ?? []));
-          const highlight = highlightInView(model, view, frame, args.highlight_ids ?? []);
-          const focus = args.focus_ids?.length ? highlightInView(model, view, frame, args.focus_ids) : null;
-          let region: PaperBox | null = null;
-          if (args.region_ft) {
-            const a = modelToPaper(frame, { x: args.region_ft.min.x * FT, y: args.region_ft.min.y * FT });
-            const b = modelToPaper(frame, { x: args.region_ft.max.x * FT, y: args.region_ft.max.y * FT });
-            region = unionBoxes([{ min: a, max: a }, { min: b, max: b }]);
-          } else if (args.region_in) {
-            region = { min: { x: args.region_in.min.x * IN, y: args.region_in.min.y * IN }, max: { x: args.region_in.max.x * IN, y: args.region_in.max.y * IN } };
-          } else if (focus) {
-            const u = unionBoxes(focus.boxes);
-            region = u ? atLeast(padBox(u, 12), 60) : null;
-          }
-          const image = renderSceneImage(scene, { dpi: args.dpi ?? RENDER_DEFAULT_DPI, maxPx: args.max_px ?? RENDER_DEFAULT_MAX_PX, region, highlights: highlight.boxes, fontDir: NOTE_FONTS_DIR });
-          // A region given with focus ids wins; say which focus elements it leaves out instead of drawing them silently away.
-          const outside = focus && region && (args.region_ft || args.region_in) ? focus.found.filter((_, i) => { const b = focus.boxes[i]; return b !== undefined && !overlaps(b, region); }) : [];
-          return { model, view, scene, image, highlight, focusMissing: focus?.missing ?? [], outside, linkedMissing: linked.missing, graphicsNote: graphics.note };
+          const picture = await drawings.image(model, {
+            kind: "view", viewId, backgrounds: linked.backgrounds[viewId] ?? [],
+            dpi: args.dpi ?? RENDER_DEFAULT_DPI, maxPx: args.max_px ?? RENDER_DEFAULT_MAX_PX, fontDir: NOTE_FONTS_DIR,
+            highlightIds: args.highlight_ids ?? [], focusIds: args.focus_ids ?? [],
+            ...(args.region_ft ? { regionFt: args.region_ft } : {}),
+            ...(args.region_in ? { regionMm: paperMm(args.region_in) } : {}),
+          }, { categories: graphics.categories, signal: extra.signal });
+          s.requireOpen();
+          return { view, picture, linkedMissing: linked.missing, graphicsNote: graphics.note };
         });
         if (typeof drawn === "string") return failure(drawn);
-        const { view, scene, image, highlight, focusMissing, outside, linkedMissing, graphicsNote } = drawn;
+        const { view, picture, linkedMissing, graphicsNote } = drawn;
+        const { image, revision, paper, highlighted, focusOutside: outside } = picture;
+        const notInView = [...new Set([...picture.notHighlighted, ...picture.focusMissing])];
         const regionName = args.region_ft ? "region_ft" : "region_in";
-        const kept = args.keep_copy ? await keep(stores.storeProjectFile, extra, args.project_id, "view", view.name, scene.revision, image.png) : null;
+        const kept = args.keep_copy ? await keep(stores.storeProjectFile, extra, args.project_id, "view", view.name, revision, image.png) : null;
         return imageResult(
           {
             status: "drawn",
-            message: `${view.name} from saved Rev ${scene.revision}, ${image.widthPx} × ${image.heightPx} px at ${image.dpi} dpi.${scaledWords(image, args.dpi ?? RENDER_DEFAULT_DPI)}${outside.length ? ` ${outside.length} of the focus elements are in the view but outside ${regionName}, so they aren't in the picture (${outside.join(", ")}); leave out ${regionName} to frame them, or widen it.` : ""}`,
+            message: `${view.name} from saved Rev ${revision}, ${image.widthPx} × ${image.heightPx} px at ${image.dpi} dpi.${scaledWords(image, args.dpi ?? RENDER_DEFAULT_DPI)}${outside.length ? ` ${outside.length} of the focus elements are in the view but outside ${regionName}, so they aren't in the picture (${outside.join(", ")}); leave out ${regionName} to frame them, or widen it.` : ""}`,
             view: { id: view.id, name: view.name, type: view.viewType },
-            revision: scene.revision,
-            paper_in: inches({ min: { x: 0, y: 0 }, max: scene.paper }).max,
+            revision,
+            paper_in: inches({ min: { x: 0, y: 0 }, max: paper }).max,
             region_in: inches(image.region),
-            ...(highlight.found.length ? { highlighted: highlight.found } : {}),
-            ...(highlight.missing.length || focusMissing.length ? { not_in_view: [...new Set([...highlight.missing, ...focusMissing])] } : {}),
+            ...(highlighted.length ? { highlighted } : {}),
+            ...(notInView.length ? { not_in_view: notInView } : {}),
             ...(outside.length ? { outside_region: outside } : {}),
             ...(linkedMissing.length ? { linked_models_missing: linkedMissing } : {}),
             ...(graphicsNote ? { graphics_note: graphicsNote } : {}),
@@ -184,26 +162,31 @@ export function registerBimRenderTools(server: McpServer, caller: ResolveBimCall
           const views = sheetViewports(model, sheet).map((v) => v.view);
           const linked = await linkedBackgrounds(extra, args.project_id, model, views);
           const graphics = await drawingCategoriesFor(extra, views, stores.firmClasses);
-          const scene: SheetScene = withCategoryRegistry(graphics.categories, () => buildSheetSceneFor(model, sheetId, { projectName: titleBlock.projectName, projectNumber: titleBlock.projectNumber, firmName: titleBlock.firmName, backgrounds: linked.backgrounds, includeMarkups: args.include_markups ?? true }));
-          const highlight = highlightOnSheet(model, sheetId, args.highlight_ids ?? []);
-          const region = args.region_in ? { min: { x: args.region_in.min.x * IN, y: args.region_in.min.y * IN }, max: { x: args.region_in.max.x * IN, y: args.region_in.max.y * IN } } : null;
-          const image = renderSceneImage(scene, { dpi: args.dpi ?? RENDER_DEFAULT_DPI, maxPx: args.max_px ?? RENDER_DEFAULT_MAX_PX, region, highlights: highlight.boxes, fontDir: NOTE_FONTS_DIR, monochrome: args.monochrome });
-          return { number: sheet.number, title: sheet.title, scene, image, highlight, linkedMissing: linked.missing, printedTitle: titleBlockValues(sheet, titleBlock), graphicsNote: graphics.note };
+          const picture = await drawings.image(model, {
+            kind: "sheet", sheetId,
+            sheet: { projectName: titleBlock.projectName, projectNumber: titleBlock.projectNumber, firmName: titleBlock.firmName, backgrounds: linked.backgrounds, includeMarkups: args.include_markups ?? true },
+            dpi: args.dpi ?? RENDER_DEFAULT_DPI, maxPx: args.max_px ?? RENDER_DEFAULT_MAX_PX, fontDir: NOTE_FONTS_DIR,
+            highlightIds: args.highlight_ids ?? [], monochrome: args.monochrome,
+            ...(args.region_in ? { regionMm: paperMm(args.region_in) } : {}),
+          }, { categories: graphics.categories, signal: extra.signal });
+          s.requireOpen();
+          return { number: sheet.number, title: sheet.title, picture, linkedMissing: linked.missing, printedTitle: titleBlockValues(sheet, titleBlock), graphicsNote: graphics.note };
         });
         if (typeof drawn === "string") return failure(drawn);
-        const { number, title, scene, image, highlight, linkedMissing, printedTitle, graphicsNote } = drawn;
-        const kept = args.keep_copy ? await keep(stores.storeProjectFile, extra, args.project_id, "sheet", number, scene.revision, image.png) : null;
+        const { number, title, picture, linkedMissing, printedTitle, graphicsNote } = drawn;
+        const { image, revision, paper, highlighted, notHighlighted } = picture;
+        const kept = args.keep_copy ? await keep(stores.storeProjectFile, extra, args.project_id, "sheet", number, revision, image.png) : null;
         return imageResult(
           {
             status: "drawn",
-            message: `Sheet ${number} from saved Rev ${scene.revision}, ${image.widthPx} × ${image.heightPx} px at ${image.dpi} dpi.${scaledWords(image, args.dpi ?? RENDER_DEFAULT_DPI)}`,
+            message: `Sheet ${number} from saved Rev ${revision}, ${image.widthPx} × ${image.heightPx} px at ${image.dpi} dpi.${scaledWords(image, args.dpi ?? RENDER_DEFAULT_DPI)}`,
             sheet: { number, name: title },
             title_block: { firm: printedTitle.firm, project: printedTitle.project, project_number: printedTitle.projectNumber },
-            revision: scene.revision,
-            paper_in: inches({ min: { x: 0, y: 0 }, max: scene.paper }).max,
+            revision,
+            paper_in: inches({ min: { x: 0, y: 0 }, max: paper }).max,
             region_in: inches(image.region),
-            ...(highlight.found.length ? { highlighted: highlight.found } : {}),
-            ...(highlight.missing.length ? { not_on_sheet: highlight.missing } : {}),
+            ...(highlighted.length ? { highlighted } : {}),
+            ...(notHighlighted.length ? { not_on_sheet: notHighlighted } : {}),
             ...(linkedMissing.length ? { linked_models_missing: linkedMissing } : {}),
             ...(graphicsNote ? { graphics_note: graphicsNote } : {}),
             ...(titleBlock.note ? { title_block_note: titleBlock.note } : {}),
@@ -235,10 +218,9 @@ export function registerBimRenderTools(server: McpServer, caller: ResolveBimCall
           if (!viewId || !view || view.kind !== "view") return null;
           const linked = await linkedBackgrounds(extra, args.project_id, model, [view]);
           const graphics = await drawingCategoriesFor(extra, [view], stores.firmClasses);
-          const { scene } = withCategoryRegistry(graphics.categories, () => buildViewScene(model, viewId, linked.backgrounds[viewId] ?? []));
-          const snapshotSha256 = createHash("sha256").update(canonicalJson({ modelId: model.modelId, revision: model.revision, viewId })).digest("hex");
-          const pdf = await renderSheetPdf(scene, { title: view.name, modelRevision: model.revision, snapshotSha256, renderer: "mutinybim-mcp" }, nodeNoteFonts(NOTE_FONTS_DIR));
-          return { name: view.name, revision: model.revision, bytes: pdf.bytes, paper: scene.paper, linkedMissing: linked.missing, graphicsNote: graphics.note };
+          const pdf = await drawings.viewPdf(model, { viewId, title: view.name, backgrounds: linked.backgrounds[viewId] ?? [], fontDir: NOTE_FONTS_DIR }, { categories: graphics.categories, signal: extra.signal });
+          s.requireOpen();
+          return { name: view.name, revision: model.revision, bytes: pdf.bytes, paper: pdf.paper, linkedMissing: linked.missing, graphicsNote: graphics.note };
         });
         if (!printed) return failure(`No view "${args.view}". List views and sheets first.`);
         const sha256 = createHash("sha256").update(printed.bytes).digest("hex");

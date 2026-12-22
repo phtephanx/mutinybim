@@ -22,7 +22,7 @@ import { fieldPaths, fieldText, isListedFieldPath, isRelationshipField, isResolv
 import { fillTemplate, parseFieldTemplate, type TemplatePart } from "../fields/template";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
-import { openingSillMm } from "../hosting/rows";
+import { openingBottomOffsetMm } from "../hosting/voids";
 import { localBounds, paramNamed, partToWorld } from "../parts";
 import { placedGeometry } from "../part-placed";
 import { drawingHull, outlineRim } from "../view-mapping/outline";
@@ -33,7 +33,6 @@ import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geom
 import { designOccupants } from "../spaces/space-use";
 import { ceilingHeightAtPoint, ceilingRole, isOpenToStructure } from "../ceilings/read";
 import { columnVerticalSpan } from "../placement/top-tie";
-import { wallBaseAtMm } from "../placement/surface-bind";
 import { partPlanOutline, type PlanOutline } from "../drawing/part-outline";
 import { verticalRunDirection } from "../routing/run-direction";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
@@ -451,9 +450,7 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
         host?.kind === "wall" && host.placement?.kind === "line"
           ? levelZ(model, host.placement.levelId)
           : (viewModelLevel(model, host?.partition?.level ?? el.partition?.level)?.elevationMm ?? 0);
-      const hostBase = host ? wallBaseAtMm(host, el.offset) : 0;
-      const sillMm = openingSillMm(el, model.elements);
-      return { ...el.position, z: hostZ + hostBase + sillMm + el.height / 2 };
+      return { ...el.position, z: hostZ + openingBottomOffsetMm(el, model.elements) + el.height / 2 };
     }
     case "run_fitting":
       return el.position;

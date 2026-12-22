@@ -117,7 +117,7 @@ describe('Structural Code of Record slots', () => {
     fireEvent.change(screen.getByLabelText('Source or project reference'), { target: { value: SOURCE } })
     await chooseSelectOption('codes-structural-confirmation', 'Confirmed and recorded')
     fireEvent.click(screen.getByTestId('codes-save'))
-    await screen.findByText('Saved.')
+    await screen.findByText(/^Saved\. Nobody was notified/)
     expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({
       type: 'record_determination',
       key: 'code_of_record.structural',

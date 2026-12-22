@@ -10,6 +10,7 @@ import type {
   EditorPreferenceValue,
   EditorRouter,
   EditorResponsibilitiesPort,
+  EditorIfcExportPort,
   EditorIfcImportPort,
   EditorLinkedModelsPort,
   EditorReferenceInfo,
@@ -23,6 +24,7 @@ import { sonnerNotifier } from './sonner-notifier'
 // The standalone host's whole surface. It imports the kernel, so it is its own entry
 // (`@permitzip/bim-editor/host/local`), never part of `@permitzip/bim-editor/host`.
 export { createLocalDataHost, jsonAnswer, type LocalDataHostOptions, type LocalFirmPartsPort } from './local-data'
+export { createBrowserIfcExport, type BrowserIfcExportOptions } from './browser-ifc-export'
 export { CONNECT_AGENT_DOC_HREF, MUTINYBIM_REPOSITORY_URL, createLocalShellHost, type LocalShellHostOptions } from './local-shell'
 export { sonnerNotifier }
 
@@ -52,6 +54,8 @@ export interface LocalEditorHostOptions {
   readonly firmParts?: LocalFirmPartsPort
   /** Print and issue to local files, when the standalone server supplies storage. */
   readonly drawingSets?: EditorDrawingSetsPort
+  /** Export IFC, when the app offers it: `createBrowserIfcExport()` writes the file in this browser from the saved model. */
+  readonly ifcExport?: EditorIfcExportPort
   readonly underlays?: EditorUnderlaysPort
   /** Link IFC files from this computer, when the standalone server keeps them: the panel's port, the 3D files, and what a session loads. */
   readonly linked?: {
@@ -61,7 +65,7 @@ export interface LocalEditorHostOptions {
     readonly ifcImport?: EditorIfcImportPort
     sessionReferences(projectId: string, signal?: AbortSignal): Promise<readonly EditorReferenceInfo[]>
   }
-  /** Where this app tells people to connect storage or an AI, in words; null when it has no such place. */
+  /** Where to connect missing services (for example, "Settings › Integrations"). Leave null if only an AI assistant can be connected. */
   readonly connectHint?: string | null
 }
 
@@ -183,7 +187,7 @@ export function createLocalEditorHost(options: LocalEditorHostOptions): EditorHo
         return result
       },
     } : {}),
-    data: { ...data, ...merges, ...(options.underlays ? { underlays: options.underlays } : {}),
+    data: { ...data, ...merges, ...(options.underlays ? { underlays: options.underlays } : {}), ...(options.ifcExport ? { ifcExport: options.ifcExport } : {}),
       ...(options.linked ? { linkedModels: options.linked.linkedModels, references: options.linked.references, ...(options.linked.ifcImport ? { ifcImport: options.linked.ifcImport } : {}) } : {}), ...(options.nativeMembership && options.token
       ? { modelMembers: nativeModelMembers(options.authorityUrl, options.token) } : {}) },
     shell: createLocalShellHost({ visualAssetDecoderConfig: options.visualAssetDecoderConfig }),

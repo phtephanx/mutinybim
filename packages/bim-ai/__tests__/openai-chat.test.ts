@@ -25,6 +25,13 @@ describe("SSE reader", () => {
 });
 
 describe("openai-chat stream", () => {
+  it.each(["length", "max_tokens", "max_output_tokens"])("normalizes an output limit reported as %s", async (finish_reason) => {
+    const events = await collect(openAiChatAdapter.parse(chatSse([
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "one", function: { name: "lookup", arguments: "{}" } }] }, finish_reason }] },
+    ]), ctxFor("openai-compatible", "example")));
+    expect(events.at(-1)).toEqual({ type: "done", reason: "length" });
+  });
+
   it("assembles tool calls by index and keeps vendor fields and signed thinking blocks", async () => {
     const events = await collect(openAiChatAdapter.parse(chatSse([
       { model: "claude-opus-5-5", choices: [{ index: 0, delta: { role: "assistant", thinking_blocks: [{ type: "thinking", thinking: "hm" }] } }] },

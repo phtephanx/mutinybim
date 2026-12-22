@@ -618,6 +618,33 @@ export function TitleBlockGraphicDialog({
                 </Field>
 
                 <fieldset className="flex flex-col gap-2">
+                  <legend className="text-sm font-medium">Printed borders</legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['left', 'top', 'right', 'bottom', 'strip'] as const).map(edge => (
+                      <Field key={edge}>
+                        <Label htmlFor={'tb-border-' + edge}>{edge === 'strip' ? 'Title strip' : edge.charAt(0).toUpperCase() + edge.slice(1)}</Label>
+                        <NativeSelect id={'tb-border-' + edge} value={draft.borderStyles?.[edge] ?? 'solid'}
+                          onChange={event => {
+                            const style = event.target.value
+                            if (style !== 'solid' && style !== 'dashed' && style !== 'hidden') return
+                            setDraft(prev => {
+                              const borderStyles = { ...prev.borderStyles }
+                              if (style === 'solid') delete borderStyles[edge]
+                              else borderStyles[edge] = style
+                              const { borderStyles: _previous, ...rest } = prev
+                              return Object.keys(borderStyles).length ? { ...rest, borderStyles } : rest
+                            })
+                          }}>
+                          <option value="solid">Solid</option>
+                          <option value="dashed">Dashed</option>
+                          <option value="hidden">Hidden</option>
+                        </NativeSelect>
+                      </Field>
+                    ))}
+                  </div>
+                </fieldset>
+
+                <fieldset className="flex flex-col gap-2">
                   <legend className="text-sm font-medium">Alignment guides</legend>
                   <div className="grid grid-cols-2 gap-2">
                     {(['columns', 'rows'] as const).map(axis => (

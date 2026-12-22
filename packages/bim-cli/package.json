@@ -29,8 +29,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
-    "@napi-rs/keyring": "2.1.2",
-    "fflate": "0.8.3"
+    "@napi-rs/keyring": "2.1.3",
+    "fflate": "0.8.4"
   },
   "peerDependencies": {
     "@permitzip/bim-agent": "*",

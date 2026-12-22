@@ -159,7 +159,7 @@ describe("two tees flange edge to flange edge", () => {
       },
     });
     const { output } = await exec(empty(), script);
-    const free = (m: string) => [`struct.beam_end_unsupported: ${m} bears on nothing at its end: no seat, no member it frames into, no column under it`, `struct.beam_end_unsupported: ${m} bears on nothing at its start: no seat, no member it frames into, no column under it`];
+    const free = (m: string) => [`struct.beam_end_unsupported: ${m} has no verified support at its end. Check for a missing seat, connection or cantilever.`, `struct.beam_end_unsupported: ${m} has no verified support at its start. Check for a missing seat, connection or cantilever.`];
     expect(report<string[]>(output, "structure")).toEqual([...free("DT-1"), ...free("DT-2")].sort());
   });
 });

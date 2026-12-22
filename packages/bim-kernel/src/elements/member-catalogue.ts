@@ -25,10 +25,12 @@ function signature(points: readonly SectionPoint[]) {
  * centroid within 5% of the box, both centroidal moments per unit area within
  * 10%. A block, channel, cross or Z cannot stand in for an I of the same size. */
 function matches(outline: readonly SectionPoint[], profile: CatalogueProfile): boolean {
+  // A single stored outline cannot represent any interior opening.
+  if (profile.holes?.length) return false;
   const own = signature(outline);
   const ref = signature(profile.outline);
   return Math.abs(own.width - ref.width) <= 2 && Math.abs(own.depth - ref.depth) <= 2
-    && Math.abs(own.area - profile.areaMm2) <= own.area * 0.05
+    && Math.abs(own.area - (profile.areaMm2 ?? ref.area)) <= own.area * 0.05
     && Math.abs(own.cx - ref.cx) <= 0.05 && Math.abs(own.cy - ref.cy) <= 0.05
     && Math.abs(own.rx2 - ref.rx2) <= own.rx2 * 0.1 && Math.abs(own.ry2 - ref.ry2) <= own.ry2 * 0.1;
 }
@@ -50,6 +52,11 @@ export function hasSectionCatalogue(el: Beam | Column): boolean {
   return memberCatalogues().some((row) => row.kind === el.kind && row.classId === el.classId);
 }
 
+/** Whether an active catalogue has the section a stated value names, given the other values stated with it. */
+export function namesCatalogueSection(field: string, name: string, values: Readonly<Record<string, unknown>>): boolean {
+  return memberCatalogues().some((row) => row.field === field && row.lookup(name, (key) => values[key]) !== null);
+}
+
 /** The nominal profile in member coordinates. Never pick a winner between conflicting add-ons. */
 export function catalogueSectionOf(el: Beam | Column, elements: Readonly<Record<string, BimElement>> = {}): (CatalogueProfile & { readonly name: string }) | null {
   let found: (CatalogueProfile & { readonly name: string }) | null = null;
@@ -58,7 +65,7 @@ export function catalogueSectionOf(el: Beam | Column, elements: Readonly<Record<
     // A plain beam can have an arbitrary drawing label. It only acquires a catalogue body from an
     // explicit field on the member or its type. Legacy labels belong to the catalogue's own class.
     const name = catalogueName(el, elements, catalogue.field, el.classId === catalogue.classId);
-    const profile = name ? catalogue.lookup(name) : null;
+    const profile = name ? catalogue.lookup(name, (key) => elementTypeValue(elements, el, key)) : null;
     if (!profile) continue;
     if (found) return null;
     found = { ...profile, name };
@@ -78,8 +85,9 @@ export function incompatibleSection(el: Beam | Column, elements: Readonly<Record
     const field = catalogue.field;
     const name = catalogueName(el, elements, field);
     if (!name) continue;
-    const profile = catalogue.lookup(name);
-    if (profile && !matches(el.sectionOutline, profile)) return { field, name };
+    const profile = catalogue.lookup(name, (key) => elementTypeValue(elements, el, key));
+    // A void cannot inherit a solid catalogue profile's section properties or mass.
+    if (profile && (el.sectionHole || !matches(el.sectionOutline, profile))) return { field, name };
   }
   return null;
 }

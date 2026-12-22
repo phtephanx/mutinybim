@@ -19,6 +19,7 @@ import {
   detectRoomsFromWalls,
   dimensionPoints,
   lineLikeOf,
+  linkedCopyLine,
   linkedAnchorPoint,
   linkedBoundarySegments,
   linkedElementKey,
@@ -254,4 +255,13 @@ describe("d16 speed (pointer-move hot path)", () => {
     // A pointer move offers the walls of the cells round it, never the building (each wall gives a few lines).
     expect(most).toBeLessThan(400);
   });
+});
+
+it("snaps a linked copy axis and width independently of its two faces", () => {
+  const shape = lineLikeOf([{ x: -59.51, y: -0.7 }, { x: 60.25, y: -0.7 }, { x: 60.25, y: 4000.4 }, { x: -59.51, y: 4000.4 }]);
+  if (!shape) throw new Error("Expected a straight reference");
+  const copy = linkedCopyLine(shape);
+  expect(copy.widthMm).toBe(120);
+  expect([copy.axis.start, copy.axis.end]).toEqual(expect.arrayContaining([{ x: 0, y: -1 }, { x: 0, y: 4000 }]));
+  expect(linkedCopyLine({ ...shape, widthMm: 0.4 }).widthMm).toBe(1);
 });

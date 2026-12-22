@@ -38,6 +38,7 @@ import {
   mergeEpJsonFragments,
 } from "./curves-and-schedules";
 import {
+  BTUH_TO_W,
   W_PER_TON,
   CFM_TO_M3S,
   HEATING_TYPE_HOW_TO,
@@ -54,7 +55,22 @@ import {
   type HvacRatingConfiguration,
   type Sourced,
 } from "./hvac-product-data";
+import {
+  COOLING_MODE_LABELS,
+  DEHUMIDIFICATION_MODES,
+  DEHUMIDIFICATION_SETPOINT_PARAM,
+  fitCoolingStage,
+  readCoolingCapacityTables,
+  topCoolingStage,
+  type CoilFitStage,
+  type CoolingCapacityTables,
+  type DehumidificationMode,
+} from "./cooling-capacity-table";
+import { known } from "./known";
+import type { HvacReportSystem } from "./hvac-report";
+import { createReturnPathWriter, type CompiledReturnPlenum, type ReturnPlenumInput, type ReturnZone } from "./return-plenum";
 import { measureIn } from "@permitzip/bim-units";
+import { sectionEconomizer, sectionFanPosition, unitSections } from "./unit-sections";
 
 /**
  * Real EnergyPlus 26.1.0 `AirLoopHVAC`, `PlantLoop` (CHW, HW, CW, storage/buffer
@@ -102,6 +118,10 @@ export interface HvacTopologyOptions {
 /** What the surrounding compile covers. `levelId`: one level only, so a unit on another level that serves none of its zones is out of scope, not unmapped. */
 export interface HvacTopologyScope {
   readonly levelId?: ElementId;
+  /** The room humidity the run was asked for, a fraction: the dehumidification setpoint of a unit that states none. */
+  readonly indoorRelativeHumidity?: number;
+  /** Ceiling return plenums and the rooms under each. */
+  readonly returnPlenums?: readonly ReturnPlenumInput[];
 }
 
 export type AirLoopKind = "ahu" | "rtu" | "doas" | "vav_ahu";
@@ -121,7 +141,8 @@ export interface HvacTopologyAirLoopSummary {
   readonly kind: AirLoopKind;
   readonly servedZoneNames: readonly string[];
   readonly cascadeFromAirLoop?: string;
-  readonly coolingCoilType?: "Coil:Cooling:Water" | "Coil:Cooling:DX:TwoSpeed" | "Coil:Cooling:DX:SingleSpeed";
+  /** `Coil:Cooling:DX` holds a unit whose part type carries published capacity tables, one `CurveFit` speed per stage. */
+  readonly coolingCoilType?: "Coil:Cooling:Water" | "Coil:Cooling:DX" | "Coil:Cooling:DX:TwoSpeed" | "Coil:Cooling:DX:SingleSpeed";
   readonly heatingCoilType?: "Coil:Heating:Water" | "Coil:Heating:Electric" | "Coil:Heating:Fuel" | "Coil:Heating:DX:SingleSpeed";
   /** A heat pump's supplemental (strip) heater. */
   readonly supplementalHeatingCoilType?: "Coil:Heating:Electric";
@@ -185,6 +206,27 @@ export interface HvacUnitSizing {
   readonly heatingEfficiency?: HvacSizingRow;
 }
 
+/** How a unit's published capacity table reached its EnergyPlus DX coil, and how closely the coil follows it. */
+export interface HvacCoolingTableSummary {
+  readonly source: string;
+  readonly basis: "gross" | "net";
+  /** Normal cooling, then each dehumidification mode published for the stage. */
+  readonly stages: readonly Omit<CoilFitStage, "curves">[];
+  /** Present when the part type publishes subcooling or hot gas reheat capacity. */
+  readonly dehumidification?: HvacDehumidificationSummary;
+}
+
+export interface HvacDehumidificationSummary {
+  readonly modes: readonly DehumidificationMode[];
+  /** Whether the run simulates the modes. `limits` says why not, or what the simulation leaves out. */
+  readonly simulated: boolean;
+  /** Room relative humidity that calls for the modes, %, and where it is stated. Null when none is stated. */
+  readonly setpointRhPct: number | null;
+  readonly setpointFrom: string;
+  /** What EnergyPlus's reheat coil does not do that the unit does. */
+  readonly limits: readonly string[];
+}
+
 /** One zone's terminal on a shared air loop. */
 export interface HvacTerminalSummary {
   readonly zoneName: string;
@@ -224,8 +266,18 @@ export interface HvacTopologyEquipmentSummary {
   /** The heating the product data states, and where it says so. */
   readonly heating?: { readonly type: HvacHeatingType; readonly from: string };
   readonly sizing?: HvacUnitSizing;
+  /** Present when the coil runs from the part type's published capacity tables. */
+  readonly coolingTable?: HvacCoolingTableSummary;
   /** How outdoor air reaches it, or that it is not modelled and why. */
   readonly outdoorAir?: string;
+}
+
+/** A ceiling plenum in a unit's return path. */
+export interface HvacReturnPlenumSummary {
+  readonly spaceId: ElementId;
+  readonly zoneName: string;
+  readonly airLoopName: string;
+  readonly roomZoneNames: readonly string[];
 }
 
 export interface HvacTopologySummary {
@@ -236,6 +288,8 @@ export interface HvacTopologySummary {
   /** Every air handler and zone unit the compiler recognised, with its zones; a unit it could not map is listed with the reason, never left out. */
   readonly equipment: readonly HvacTopologyEquipmentSummary[];
   readonly idealLoadsFallbackZones: readonly string[];
+  /** Ceiling plenums that return air passes through on its way to a unit, with the rooms it comes from. */
+  readonly returnPlenums: readonly HvacReturnPlenumSummary[];
   readonly compiledScheduleNames: readonly string[];
   readonly compiledCurveNames: readonly string[];
   readonly simulationControlOverrides: {
@@ -248,6 +302,8 @@ export interface HvacTopologySummary {
 export interface HvacTopologyCompileResult {
   readonly objects: Record<string, Record<string, Record<string, unknown>>>;
   readonly summary: HvacTopologySummary;
+  /** The packaged units whose coils, airflows and nodes a run can report. */
+  readonly reportSystems: readonly HvacReportSystem[];
   readonly warnings: readonly string[];
   /** Element ids read while compiling HVAC topology (parts, part types, links, zones, runs, org curves/schedules). */
   readonly watchedElementIds: readonly ElementId[];
@@ -967,6 +1023,7 @@ export function compileHvacTopologyToEpJson(
         zoneEquipments,
         equipment: [],
         idealLoadsFallbackZones: fallbackZones,
+        returnPlenums: [],
         compiledScheduleNames: [],
         compiledCurveNames: [],
         simulationControlOverrides: {
@@ -976,6 +1033,7 @@ export function compileHvacTopologyToEpJson(
         },
       },
       warnings,
+      reportSystems: [],
       watchedElementIds: [],
     };
   }
@@ -1422,6 +1480,9 @@ export function compileHvacTopologyToEpJson(
 
   // 3. Emit AirLoopHVAC systems (DOAS first, then primary AHUs/RTUs)
   const airLoopSummaries: HvacTopologyAirLoopSummary[] = [];
+  const reportSystems: HvacReportSystem[] = [];
+  const returnPlenums: CompiledReturnPlenum[] = [];
+  const returnPath = createReturnPathWriter(model, scope.returnPlenums ?? [], (type, name, body) => putObj(objects, type, name, body), (m) => warnings.push(m));
   const airLoopNameByPartId = new Map<ElementId, string>();
   const primaryAirLoopServedSpaces = new Set<ElementId>();
 
@@ -1554,6 +1615,41 @@ export function compileHvacTopologyToEpJson(
     readonly heatCop?: number;
     readonly rows: HvacUnitSizing;
   }
+  /** A unit's dehumidification modes and the humidity that calls for them. A string is why the unit can't be compiled. */
+  const dehumidificationOf = (rp: ResolvedPart, stages: readonly CoilFitStage[], fits: readonly CoilFitStage[]): HvacDehumidificationSummary | string | undefined => {
+    const modes = DEHUMIDIFICATION_MODES.filter((m) => fits.some((f) => f.mode === m));
+    if (modes.length === 0) return undefined;
+    const own = paramValue(rp.def, rp.part.values, DEHUMIDIFICATION_SETPOINT_PARAM);
+    const stated = own !== undefined && own !== null && own !== "";
+    if (stated && !(typeof own === "number" && own > 0 && own < 100)) return `${DEHUMIDIFICATION_SETPOINT_PARAM} must be a relative humidity between 0 and 100 %`;
+    const setpointRhPct = stated ? (own as number) : scope.indoorRelativeHumidity !== undefined ? scope.indoorRelativeHumidity * 100 : null;
+    const names = modes.map((m) => COOLING_MODE_LABELS[m]).join(" and ");
+    const top = Math.max(...stages.map((s) => s.stage));
+    const atTop = fits.filter((f) => f.stage === top);
+    const missing =
+      setpointRhPct === null
+        ? `no humidity setpoint is stated. Set ${DEHUMIDIFICATION_SETPOINT_PARAM} on the unit, or indoorRelativeHumidity on the run`
+        : atTop.length === 0
+          ? `the part type publishes them only below stage ${top}, and EnergyPlus runs this coil at one stage`
+          : undefined;
+    if (missing) warnings.push(`${rp.part.mark || rp.part.id}: ${names} left out of the simulation because ${missing}.`);
+    const below = atTop.reduce((sum, f) => sum + f.pointsBelowZeroSensible, 0);
+    return {
+      modes: missing ? modes : modes.filter((m) => atTop.some((f) => f.mode === m)),
+      simulated: missing === undefined,
+      setpointRhPct,
+      setpointFrom: stated ? DEHUMIDIFICATION_SETPOINT_PARAM : setpointRhPct === null ? "not stated" : "the run's indoorRelativeHumidity",
+      limits: missing ? [`Not simulated: ${missing}.`] : [
+        ...(stages.length > 1 ? [`The coil runs at stage ${top} only. EnergyPlus 26.1 does not converge a reheat coil with more than one stage, so the drier part load of the lower stage${stages.length > 2 ? "s" : ""} is left out.`] : []),
+        "EnergyPlus runs the reheat coil only while the control zone calls for cooling. A humid hour with the thermostat satisfied is not dried in the simulation, though the unit would run hot gas reheat.",
+        "Within a timestep EnergyPlus blends normal cooling with one dehumidification mode in the share that meets the zone's sensible and latent load. The unit's controls switch between whole modes.",
+        "When the unit can't hold both the thermostat and the humidity setpoint, EnergyPlus keeps drying and the room drifts warmer. Read the zone temperatures and unmet hours with the coil results.",
+        "In EnergyPlus 26.1 this coil keeps reporting its last compressor power after it stops, so compressor energy totals are too high. Loads, capacities and air states are not affected.",
+        ...(below > 0 ? [`${below} published points have sensible capacity below zero, where the unit heats the air. EnergyPlus holds this coil's sensible heat ratio at zero or more, so it leaves that heating out.`] : []),
+      ],
+    };
+  };
+
   const dxSizing = (
     rp: ResolvedPart,
     opts: {
@@ -1565,19 +1661,24 @@ export function compileHvacTopologyToEpJson(
       readonly defaultHeatCop: number;
       /** The airflow the model's design states when the product data does not (diffusers on its ducts). */
       readonly designAirflow?: { readonly m3s: number; readonly detail: string };
+      /** The published capacity table's top stage: it replaces the single cooling rating and the rated airflow. */
+      readonly table?: { readonly tables: CoolingCapacityTables; readonly top: CoilFitStage };
       /** Hard-sizing off: the unit is modelled in several zones, so the product's single rating can't be applied to each. */
       readonly autosizeOnly?: string;
     },
   ): DxSizing | string => {
     const data = productDataOf(rp);
     const auto = (what: string): HvacSizingRow => ({ source: "autosized", detail: opts.autosizeOnly ? `${what}: autosized; ${opts.autosizeOnly}` : `${what}: no rating in the product data; EnergyPlus autosizes it` });
-    const netCool = opts.autosizeOnly ? undefined : data.coolingCapacityW;
+    const netCool = opts.autosizeOnly || opts.table ? undefined : data.coolingCapacityW;
     const heatData = data.heatingCapacityW && !/kw/.test(data.heatingCapacityW.from) ? data.heatingCapacityW : undefined;
     const netHeat = opts.autosizeOnly || !opts.heatPump ? undefined : heatData;
     let airflow: number | undefined;
     let airflowRow: HvacSizingRow;
     if (opts.autosizeOnly) airflowRow = auto("Supply airflow");
-    else if (data.airflowM3s) {
+    else if (opts.table) {
+      airflow = opts.table.top.airflowCfm * CFM_TO_M3S;
+      airflowRow = { source: "product_data", detail: `${cfmText(airflow)}, stage ${opts.table.top.stage} of the published capacity table` };
+    } else if (data.airflowM3s) {
       airflow = data.airflowM3s.value;
       airflowRow = { source: "product_data", detail: `${cfmText(airflow)} (${data.airflowM3s.from})` };
     } else if (opts.designAirflow) {
@@ -1585,7 +1686,7 @@ export function compileHvacTopologyToEpJson(
       airflowRow = { source: "design_data", detail: `${cfmText(airflow)}, ${opts.designAirflow.detail}` };
     } else airflowRow = auto("Supply airflow");
     // Check the stated pair before DX range checks can replace the supply with Autosize.
-    const supply = data.airflowM3s?.value ?? airflow;
+    const supply = opts.table ? airflow : (data.airflowM3s?.value ?? airflow);
     if (supply !== undefined && opts.outdoorAirM3s !== undefined && opts.outdoorAirM3s > supply) {
       return `outdoor air (${cfmText(opts.outdoorAirM3s)}) exceeds the supply airflow (${cfmText(supply)}). Check the outdoor and supply airflow ratings`;
     }
@@ -1593,7 +1694,7 @@ export function compileHvacTopologyToEpJson(
     const nominalFlow = airflow ?? (netCool ? (netCool.value / W_PER_TON) * 400 * CFM_TO_M3S : undefined);
     const fanW = nominalFlow !== undefined ? fanPowerW(nominalFlow, opts.fanPressurePa, opts.fanEfficiency) : 0;
     const fanBasis = airflow !== undefined ? "at rated airflow" : "at 400 cfm/ton";
-    let coolGrossW = netCool ? netCool.value + fanW : undefined;
+    const coolGrossW = opts.table ? opts.table.top.referenceGrossTotalBtuh * BTUH_TO_W : netCool ? netCool.value + fanW : undefined;
     let heatGrossW = netHeat ? Math.max(0, netHeat.value - fanW) : undefined;
     // A hard-sized DX coil outside EnergyPlus's 300–450 cfm/ton stops the run: autosize the airflow and say so.
     if (airflow !== undefined && netCool && coolGrossW !== undefined && !dxFlowRatioOk(airflow, coolGrossW)) {
@@ -1606,7 +1707,10 @@ export function compileHvacTopologyToEpJson(
     if (airflow !== undefined && heatGrossW !== undefined && !dxFlowRatioOk(airflow, heatGrossW)) {
       heatGrossW = undefined;
     }
-    const coolEff = coolingCopFromRatings(data, data.coolingCapacityW?.value);
+    const coolEff =
+      opts.table && opts.table.top.referenceCop !== null
+        ? { cop: opts.table.top.referenceCop, detail: `COP ${roundN(opts.table.top.referenceCop, 2)} from the published capacity and compressor power (${opts.table.tables.source})` }
+        : coolingCopFromRatings(data, data.coolingCapacityW?.value ?? coolGrossW);
     const heatEff = opts.heatPump ? heatingCopFromRatings(data, data.coolingCapacityW?.value, configurationOf(rp)) : undefined;
     // The rating correlations can extend outside their valid range. Never
     // emit a nonpositive COP or silently substitute a default for a bad rating.
@@ -1617,7 +1721,9 @@ export function compileHvacTopologyToEpJson(
     }
     const rows: HvacUnitSizing = {
       coolingCapacity:
-        coolGrossW !== undefined && netCool
+        opts.table
+          ? { source: "product_data", detail: `published capacity table, ${opts.table.tables.stages.length} stage(s) (${opts.table.tables.source}); ${btuhText(opts.table.top.referenceGrossTotalBtuh * BTUH_TO_W)} gross at ${roundN(opts.table.top.referenceAt.edbF, 1)}/${roundN(opts.table.top.referenceAt.ewbF, 1)} °F entering, ${roundN(opts.table.top.referenceAt.odbF, 1)} °F outdoors` }
+          : coolGrossW !== undefined && netCool
           ? { source: "product_data", detail: `${btuhText(netCool.value)} net (${netCool.from}) + ${Math.round(fanW)} W fan heat ${fanBasis} = ${Math.round(coolGrossW).toLocaleString("en-US")} W gross` }
           : auto("Cooling capacity"),
       ...(opts.heatPump
@@ -1715,10 +1821,33 @@ export function compileHvacTopologyToEpJson(
     const diffuserTotal = servedZones.every((z) => terminalCfm.has(z.spaceId))
       ? servedZones.reduce((sum, z) => sum + (terminalCfm.get(z.spaceId) ?? 0), 0)
       : undefined;
-    const fanSec = findSectionByRole(rp.sections, /supply_fan|fan|blower/);
-    const fanEff = readPartOrSectionNum(rp, ["fan_total_efficiency", "fan_efficiency"], /fan/) ?? 0.62;
-    const fanDeltaP = readPartOrSectionNum(rp, ["fan_pressure_rise_pa", "static_pressure_pa"], /fan/) ?? 600;
+    const sections = unitSections(rp.def);
+    const fanSec = sections.fan;
+    const supplyFan = { ...rp, sections: fanSec ? [fanSec] : [] };
+    const fanEff = readPartOrSectionNum(supplyFan, ["fan_total_efficiency", "fan_efficiency"]) ?? 0.62;
+    const fanDeltaP = readPartOrSectionNum(supplyFan, ["fan_pressure_rise_pa", "static_pressure_pa"]) ?? 600;
     const foldedData = folded ? productDataOf(folded) : undefined;
+    // A published capacity table on the part type drives the coil. One that can't be used stops the unit, with the reason: the single rating is not a stand-in for it.
+    const read = readCoolingCapacityTables({ def: rp.def, values: rp.part.values });
+    const fits = read.tables?.stages.map(fitCoolingStage) ?? [];
+    const modeFits = read.tables?.stages.flatMap((st) => DEHUMIDIFICATION_MODES.flatMap((m) => (st.modes[m] ? [fitCoolingStage(st.modes[m])] : []))) ?? [];
+    const tableProblem = read.issues[0] ?? [...fits, ...modeFits].find((f): f is string => typeof f === "string");
+    if (tableProblem !== undefined) {
+      recordUnmapped(rp, kind, `its cooling capacity table can't be used: ${tableProblem}`);
+      if (folded) recordUnmapped(folded, "doas", `it feeds ${rp.part.mark || rp.part.id}'s outdoor air, and that unit is not in the simulation`);
+      return;
+    }
+    const stageFits = fits as CoilFitStage[];
+    const dehumidification = dehumidificationOf(rp, stageFits, modeFits as CoilFitStage[]);
+    if (typeof dehumidification === "string") {
+      recordUnmapped(rp, kind, dehumidification);
+      if (folded) recordUnmapped(folded, "doas", `it feeds ${rp.part.mark || rp.part.id}'s outdoor air, and that unit is not in the simulation`);
+      return;
+    }
+    // EnergyPlus's reheat coil converges at one stage only.
+    const simulatedStages = dehumidification?.simulated ? stageFits.slice(-1) : stageFits;
+    const topFit = stageFits[stageFits.length - 1];
+    const table = read.tables && topFit ? { tables: read.tables, top: topFit } : undefined;
     const oaFlow = data.outdoorAirM3s ?? (foldedData?.airflowM3s ? { value: foldedData.airflowM3s.value, from: `${folded!.part.mark || folded!.part.id} ${foldedData.airflowM3s.from}` } : undefined);
     const sizing = dxSizing(rp, {
       heatPump,
@@ -1727,6 +1856,7 @@ export function compileHvacTopologyToEpJson(
       fanEfficiency: fanEff,
       defaultCoolCop: DEFAULT_DX_COOL_COP,
       defaultHeatCop: DEFAULT_HP_HEAT_COP,
+      ...(table ? { table } : {}),
       ...(diffuserTotal !== undefined && diffuserTotal > 0 ? { designAirflow: { m3s: diffuserTotal * CFM_TO_M3S, detail: "the sum of the supply diffusers on its ducts" } } : {}),
     });
     if (typeof sizing === "string") {
@@ -1745,7 +1875,12 @@ export function compileHvacTopologyToEpJson(
     const ervSec = findSectionByRole(rp.sections, /heat_recovery|energy_recovery|\berv\b|\bhrv\b|enthalpy_wheel/);
     const oaConnector = rp.def.connectors.some((c) => /outside_air|outdoor_air/.test(String(c.systemKind ?? "").toLowerCase()));
     const hasOa = oaConnector || oaFlow !== undefined || ervSec !== undefined || folded !== undefined;
-    const economizer = hasOa && data.economizer?.value === true;
+    // The outdoor air damper's own control decides; a part without one is read by its description.
+    const sectionCapability = sectionEconomizer(sections);
+    const economizer = hasOa && (sectionCapability ?? data.economizer?.value === true);
+    const economizerFrom = sectionCapability ? "outdoor air section" : (data.economizer?.from ?? "");
+    /** The part's section order places the fan; a part without sections keeps it before the coil. */
+    const drawThrough = sectionFanPosition(sections) === "draw_through";
     const continuousFan = hasOa;
 
     const supplyInletNode = `${loopName}_SupplyInletNode`;
@@ -1834,18 +1969,24 @@ export function compileHvacTopologyToEpJson(
       });
       outdoorAir = [
         `Controller:OutdoorAir, minimum ${oaFlow ? `${cfmText(oaFlow.value)} (${oaFlow.from})` : "autosized from the zones' outdoor-air requirements (an outdoor-air connection, no stated airflow)"}`,
-        economizer ? `differential dry-bulb economizer (${data.economizer!.from})` : "no economizer",
+        economizer ? `differential dry-bulb economizer (${economizerFrom}, assumed control)` : "no economizer",
         ...(hxSource ? [`HeatExchanger:AirToAir:SensibleAndLatent from ${hxSource}`] : []),
       ].join("; ");
     } else {
       outdoorAir = "not modelled: no outdoor-air connection, outdoor airflow or ERV/DOAS feeding it in the model";
     }
 
-    // Supply fan, DX cooling, the stated heating, and a heat pump's supplemental heater, blow-through.
+    // Supply fan, DX cooling, the stated heating, and a heat pump's supplemental heater. A draw-through fan follows the coils and the main heater.
     const fanName = `${usName}_SupplyFan`;
     const fanOut = `${usName}_FanOutNode`;
     const coolOut = `${usName}_CoolCoilOutNode`;
     const heatOut = `${usName}_HeatCoilOutNode`;
+    const coolIn = drawThrough ? usInlet : fanOut;
+    const fanIn = !drawThrough ? usInlet : heating.value === "none" ? coolOut : heatOut;
+    // Only a heat pump has a coil after a draw-through fan: its supplemental heater.
+    const fanLeaving = drawThrough && !heatPump ? supplyOutletNode : fanOut;
+    /** Leaving the main heating coil, when a supplemental one does not follow it. */
+    const mainHeatOut = drawThrough ? heatOut : supplyOutletNode;
     const fanSchedName = resolveScheduleFromModel(ctx, fanSec?.scheduleKey ?? rp.def.scheduleKey, schedName);
     putObj(objects, "Fan:OnOff", fanName, {
       availability_schedule_name: fanSchedName,
@@ -1854,31 +1995,122 @@ export function compileHvacTopologyToEpJson(
       maximum_flow_rate: flow(sizing.airflowM3s),
       motor_efficiency: 0.9,
       motor_in_airstream_fraction: 1.0,
-      air_inlet_node_name: usInlet,
-      air_outlet_node_name: fanOut,
+      air_inlet_node_name: fanIn,
+      air_outlet_node_name: fanLeaving,
     });
-    const coolSec = findSectionByRole(rp.sections, /cooling_coil|dx_coil|evaporator/);
+    const coolSec = sections.coolingCoil ?? findSectionByRole(rp.sections, /cooling_coil|dx_coil|evaporator/);
     const coolCoilName = `${usName}_CoolingCoil_DX`;
-    const capFt = resolveAndCompileCurve(ctx, `${coolCoilName}_CapFT`, ["cap_ft", "cooling_cap_ft", "dx_cap_ft"], rp, coolSec, DEFAULT_DX_CAPFT);
-    const capFf = resolveAndCompileCurve(ctx, `${coolCoilName}_CapFF`, ["cap_ff", "cooling_cap_ff"], rp, coolSec, DEFAULT_DX_CAPFF);
-    const eirFt = resolveAndCompileCurve(ctx, `${coolCoilName}_EIRFT`, ["eir_ft", "cooling_eir_ft", "dx_eir_ft"], rp, coolSec, DEFAULT_DX_EIRFT);
-    const eirFf = resolveAndCompileCurve(ctx, `${coolCoilName}_EIRFF`, ["eir_ff", "cooling_eir_ff"], rp, coolSec, DEFAULT_DX_EIRFF);
+    // The table replaces the default curves it covers; a heat pump's heating coil still takes the flow modifiers.
+    const byTemperature = !table;
+    const byFlow = !table || heatPump;
+    const tablePower = table !== undefined && table.top.referenceCop !== null;
+    const capFt = byTemperature ? resolveAndCompileCurve(ctx, `${coolCoilName}_CapFT`, ["cap_ft", "cooling_cap_ft", "dx_cap_ft"], rp, coolSec, DEFAULT_DX_CAPFT) : "";
+    const capFf = byFlow ? resolveAndCompileCurve(ctx, `${coolCoilName}_CapFF`, ["cap_ff", "cooling_cap_ff"], rp, coolSec, DEFAULT_DX_CAPFF) : "";
+    const eirFt = tablePower ? "" : resolveAndCompileCurve(ctx, `${coolCoilName}_EIRFT`, ["eir_ft", "cooling_eir_ft", "dx_eir_ft"], rp, coolSec, DEFAULT_DX_EIRFT);
+    const eirFf = tablePower && !heatPump ? "" : resolveAndCompileCurve(ctx, `${coolCoilName}_EIRFF`, ["eir_ff", "cooling_eir_ff"], rp, coolSec, DEFAULT_DX_EIRFF);
     const plf = resolveAndCompileCurve(ctx, `${coolCoilName}_PLFFPLR`, ["plf_fplr", "eir_fplr", "part_load_fraction"], rp, coolSec, DEFAULT_DX_PLFFPLR);
-    loopCurves.push(capFt, capFf, eirFt, eirFf, plf);
-    putObj(objects, "Coil:Cooling:DX:SingleSpeed", coolCoilName, {
-      availability_schedule_name: resolveScheduleFromModel(ctx, coolSec?.scheduleKey ?? rp.def.scheduleKey, schedName),
-      gross_rated_total_cooling_capacity: sizing.coolGrossW !== undefined ? roundN(sizing.coolGrossW, 1) : "Autosize",
-      gross_rated_sensible_heat_ratio: "Autosize",
-      gross_rated_cooling_cop: roundN(sizing.coolCop, 3),
-      rated_air_flow_rate: flow(sizing.airflowM3s),
-      air_inlet_node_name: fanOut,
-      air_outlet_node_name: coolOut,
-      total_cooling_capacity_function_of_temperature_curve_name: capFt,
-      total_cooling_capacity_function_of_flow_fraction_curve_name: capFf,
-      energy_input_ratio_function_of_temperature_curve_name: eirFt,
-      energy_input_ratio_function_of_flow_fraction_curve_name: eirFf,
-      part_load_fraction_correlation_curve_name: plf,
-    });
+    loopCurves.push(...[capFt, capFf, eirFt, eirFf, plf].filter((c) => c !== ""));
+    const coolSched = resolveScheduleFromModel(ctx, coolSec?.scheduleKey ?? rp.def.scheduleKey, schedName);
+    const coolingCoilType = table ? ("Coil:Cooling:DX" as const) : ("Coil:Cooling:DX:SingleSpeed" as const);
+    const topCfm = table?.top.airflowCfm ?? 0;
+    if (table) {
+      const inline = (name: string, curve: PerformanceCurve): string => {
+        const epName = makeUnique(name, usedNames);
+        const compiled = compilePerformanceCurveToEpJson(epName, curve);
+        mergeFragmentInto(objects, compiled.epJson as Readonly<Record<string, unknown>>);
+        compiledCurves.set(`table:${epName}`, { name: compiled.objectName, type: compiled.objectType });
+        loopCurves.push(compiled.objectName);
+        return compiled.objectName;
+      };
+      const speedOf = (f: CoilFitStage): string => {
+        const speed = `${coolCoilName}_${f.mode === "cooling" ? "" : f.mode === "subcooling" ? "Subcooling_" : "HotGasReheat_"}Stage${f.stage}`;
+        putObj(objects, "Coil:Cooling:DX:CurveFit:Speed", speed, {
+          gross_total_cooling_capacity_fraction: roundN(f.referenceGrossTotalBtuh / table.top.referenceGrossTotalBtuh, 6),
+          evaporator_air_flow_rate_fraction: roundN(f.airflowCfm / topCfm, 6),
+          gross_sensible_heat_ratio: roundN(f.ratedSensibleHeatRatio, 6),
+          gross_cooling_cop: roundN(f.referenceCop ?? sizing.coolCop, 3),
+          active_fraction_of_coil_face_area: 1,
+          total_cooling_capacity_modifier_function_of_temperature_curve_name: inline(`${speed}_CapFT`, f.curves.capacityOfTemperature),
+          total_cooling_capacity_modifier_function_of_air_flow_fraction_curve_name: inline(`${speed}_CapFF`, f.curves.capacityOfFlow),
+          energy_input_ratio_modifier_function_of_temperature_curve_name: f.curves.eirOfTemperature ? inline(`${speed}_EIRFT`, f.curves.eirOfTemperature) : eirFt,
+          energy_input_ratio_modifier_function_of_air_flow_fraction_curve_name: f.curves.eirOfFlow ? inline(`${speed}_EIRFF`, f.curves.eirOfFlow) : eirFf,
+          part_load_fraction_correlation_curve_name: plf,
+          // EnergyPlus 26.1 checks this curve at 35 °C outdoors in place of the entering dry bulb and warns it is not 1; the simulation passes the entering dry bulb.
+          sensible_heat_ratio_modifier_function_of_temperature_curve_name: inline(`${speed}_SHRFT`, f.curves.shrOfTemperature),
+          sensible_heat_ratio_modifier_function_of_flow_fraction_curve_name: inline(`${speed}_SHRFF`, f.curves.shrOfFlow),
+        });
+        return speed;
+      };
+      const operatingMode = (name: string, speeds: readonly string[]): string => {
+        putObj(objects, "Coil:Cooling:DX:CurveFit:OperatingMode", name, {
+          rated_gross_total_cooling_capacity: roundN(table.top.referenceGrossTotalBtuh * BTUH_TO_W, 1),
+          rated_evaporator_air_flow_rate: flow(sizing.airflowM3s),
+          nominal_speed_number: speeds.length,
+          ...Object.fromEntries(speeds.map((speed, i) => [`speed_${i + 1}_name`, speed])),
+        });
+        return name;
+      };
+      const speedNames = simulatedStages.map(speedOf);
+      let alternatives: { readonly alternative_operating_mode_1: string; readonly alternative_operating_mode_2: string } | undefined;
+      if (dehumidification?.simulated) {
+        const compiled = Object.fromEntries(
+          dehumidification.modes.map((mode) => {
+            const fit = known((modeFits as CoilFitStage[]).find((f) => f.mode === mode && f.stage === table.top.stage), `the ${COOLING_MODE_LABELS[mode]} fit`);
+            return [mode, operatingMode(`${coolCoilName}_${mode === "subcooling" ? "Subcooling" : "HotGasReheat"}`, [speedOf(fit)])];
+          }),
+        );
+        // EnergyPlus's reheat coil wants both modes. A unit with one gives it twice, and the coil then blends normal cooling with that one.
+        const first = known(compiled.subcooling ?? compiled.hot_gas_reheat, "a dehumidification mode");
+        alternatives = { alternative_operating_mode_1: first, alternative_operating_mode_2: compiled.hot_gas_reheat ?? first };
+        const schedule = `${usName}_DehumidifySetpoint`;
+        putObj(objects, "ScheduleTypeLimits", "RelativeHumidity", { lower_limit_value: 0, upper_limit_value: 100, numeric_type: "Continuous", unit_type: "Percent" });
+        putObj(objects, "Schedule:Constant", schedule, { schedule_type_limits_name: "RelativeHumidity", hourly_value: roundN(known(dehumidification.setpointRhPct, "the humidity setpoint"), 2) });
+        putObj(objects, "Schedule:Constant", `${usName}_NoHumidify`, { schedule_type_limits_name: "RelativeHumidity", hourly_value: 0 });
+        putObj(objects, "ZoneControl:Humidistat", `Humidistat_${control.zone.zoneName}`, {
+          zone_name: control.zone.zoneName,
+          humidifying_relative_humidity_setpoint_schedule_name: `${usName}_NoHumidify`,
+          dehumidifying_relative_humidity_setpoint_schedule_name: schedule,
+        });
+      }
+      putObj(objects, "Coil:Cooling:DX:CurveFit:Performance", `${coolCoilName}_Performance`, {
+        base_operating_mode: operatingMode(`${coolCoilName}_Mode`, speedNames),
+        ...alternatives,
+        capacity_control_method: "Discrete",
+      });
+      const condenserIn = `${coolCoilName}_CondenserInNode`;
+      putObj(objects, "OutdoorAir:Node", condenserIn, {});
+      putObj(objects, "Coil:Cooling:DX", coolCoilName, {
+        availability_schedule_name: coolSched,
+        evaporator_inlet_node_name: coolIn,
+        evaporator_outlet_node_name: coolOut,
+        condenser_inlet_node_name: condenserIn,
+        condenser_outlet_node_name: `${coolCoilName}_CondenserOutNode`,
+        performance_object_name: `${coolCoilName}_Performance`,
+      });
+      const ratios = simulatedStages.map((f) => roundN(f.airflowCfm / topCfm, 6));
+      putObj(objects, "UnitarySystemPerformance:Multispeed", `${usName}_Stages`, {
+        number_of_speeds_for_heating: 1,
+        number_of_speeds_for_cooling: ratios.length,
+        single_mode_operation: "No",
+        no_load_supply_air_flow_rate_ratio: Math.min(...ratios),
+        flow_ratios: ratios.map((r) => ({ heating_speed_supply_air_flow_ratio: 1, cooling_speed_supply_air_flow_ratio: r })),
+      });
+    } else {
+      putObj(objects, "Coil:Cooling:DX:SingleSpeed", coolCoilName, {
+        availability_schedule_name: coolSched,
+        gross_rated_total_cooling_capacity: sizing.coolGrossW !== undefined ? roundN(sizing.coolGrossW, 1) : "Autosize",
+        gross_rated_sensible_heat_ratio: "Autosize",
+        gross_rated_cooling_cop: roundN(sizing.coolCop, 3),
+        rated_air_flow_rate: flow(sizing.airflowM3s),
+        air_inlet_node_name: coolIn,
+        air_outlet_node_name: coolOut,
+        total_cooling_capacity_function_of_temperature_curve_name: capFt,
+        total_cooling_capacity_function_of_flow_fraction_curve_name: capFf,
+        energy_input_ratio_function_of_temperature_curve_name: eirFt,
+        energy_input_ratio_function_of_flow_fraction_curve_name: eirFf,
+        part_load_fraction_correlation_curve_name: plf,
+      });
+    }
 
     const heatSec = findSectionByRole(rp.sections, /heating_coil|furnace|burner|hw_coil|electric_heat|heat_pump/);
     const heatSched = resolveScheduleFromModel(ctx, heatSec?.scheduleKey ?? rp.def.scheduleKey, schedName);
@@ -1888,7 +2120,7 @@ export function compileHvacTopologyToEpJson(
     let usedHwLoopName: string | undefined;
     let heatingCapacityRow: HvacSizingRow | undefined = sizing.rows.heatingCapacity;
     let heatingEfficiencyRow: HvacSizingRow | undefined = sizing.rows.heatingEfficiency;
-    let lastOut = coolOut;
+    let lastOut = drawThrough ? supplyOutletNode : coolOut;
     if (heatPump) {
       heatingCoilType = "Coil:Heating:DX:SingleSpeed";
       heatCoilName = `${usName}_HeatingCoil_DX`;
@@ -1919,7 +2151,7 @@ export function compileHvacTopologyToEpJson(
         availability_schedule_name: heatSched,
         efficiency: 1.0,
         nominal_capacity: supp ? roundN(supp.value, 1) : "Autosize",
-        air_inlet_node_name: heatOut,
+        air_inlet_node_name: drawThrough ? fanOut : heatOut,
         air_outlet_node_name: supplyOutletNode,
       });
       heatingCapacityRow = {
@@ -1940,7 +2172,7 @@ export function compileHvacTopologyToEpJson(
           burner_efficiency: roundN(heat.efficiency ?? DEFAULT_BURNER_EFFICIENCY, 3),
           nominal_capacity: heat.capacity,
           air_inlet_node_name: coolOut,
-          air_outlet_node_name: supplyOutletNode,
+          air_outlet_node_name: mainHeatOut,
         });
       } else if (heating.value === "electric_resistance") {
         heatingCoilType = "Coil:Heating:Electric";
@@ -1950,7 +2182,7 @@ export function compileHvacTopologyToEpJson(
           efficiency: 1.0,
           nominal_capacity: heat.capacity,
           air_inlet_node_name: coolOut,
-          air_outlet_node_name: supplyOutletNode,
+          air_outlet_node_name: mainHeatOut,
         });
       } else {
         heatingCoilType = "Coil:Heating:Water";
@@ -1965,7 +2197,7 @@ export function compileHvacTopologyToEpJson(
           water_inlet_node_name: waterIn,
           water_outlet_node_name: waterOut,
           air_inlet_node_name: coolOut,
-          air_outlet_node_name: supplyOutletNode,
+          air_outlet_node_name: mainHeatOut,
           performance_input_method: heat.capacity === "Autosize" ? "UFactorTimesAreaAndDesignWaterFlowRate" : "NominalCapacity",
           rated_capacity: heat.capacity,
           rated_inlet_water_temperature: options.defaultHwSupplyTempC ?? 82.0,
@@ -1981,7 +2213,7 @@ export function compileHvacTopologyToEpJson(
     }
     if (lastOut !== supplyOutletNode) {
       // Cooling only: the cooling coil is the last component.
-      (objects["Coil:Cooling:DX:SingleSpeed"]![coolCoilName] as Record<string, unknown>).air_outlet_node_name = supplyOutletNode;
+      (objects[coolingCoilType]![coolCoilName] as Record<string, unknown>)[table ? "evaporator_outlet_node_name" : "air_outlet_node_name"] = supplyOutletNode;
     }
 
     putObj(objects, "AirLoopHVAC:UnitarySystem", usName, {
@@ -1993,11 +2225,12 @@ export function compileHvacTopologyToEpJson(
       air_outlet_node_name: supplyOutletNode,
       supply_fan_object_type: "Fan:OnOff",
       supply_fan_name: fanName,
-      fan_placement: "BlowThrough",
+      fan_placement: drawThrough ? "DrawThrough" : "BlowThrough",
       supply_air_fan_operating_mode_schedule_name: continuousFan ? fanContinuousSchedule() : fanCyclesSchedule(),
       ...(heatCoilName ? { heating_coil_object_type: heatingCoilType, heating_coil_name: heatCoilName } : {}),
-      cooling_coil_object_type: "Coil:Cooling:DX:SingleSpeed",
+      cooling_coil_object_type: coolingCoilType,
       cooling_coil_name: coolCoilName,
+      ...(table ? { design_specification_multispeed_object_type: "UnitarySystemPerformance:Multispeed", design_specification_multispeed_object_name: `${usName}_Stages` } : {}),
       ...(suppCoilName ? { supplemental_heating_coil_object_type: "Coil:Heating:Electric", supplemental_heating_coil_name: suppCoilName } : {}),
       cooling_supply_air_flow_rate_method: "SupplyAirFlowRate",
       cooling_supply_air_flow_rate: flow(sizing.airflowM3s),
@@ -2040,7 +2273,7 @@ export function compileHvacTopologyToEpJson(
     const leftText = statedM3s > 0 && sizing.airflowM3s !== undefined ? `the ${cfmText(leftM3s ?? 0)} of ${cfmText(sizing.airflowM3s)} left after the diffusers that state airflow` : sizing.airflowM3s !== undefined ? cfmText(sizing.airflowM3s) : "";
     const terminals: HvacTerminalSummary[] = [];
     const splitterOutlets: Array<{ readonly outlet_node_name: string }> = [];
-    const mixerInlets: Array<{ readonly inlet_node_name: string }> = [];
+    const returnZones: ReturnZone[] = [];
     let controlZoneInlet = "";
     for (const z of servedZones) {
       const termIn = `${loopName}_${z.zoneName}_TermInNode`;
@@ -2048,7 +2281,7 @@ export function compileHvacTopologyToEpJson(
       const zoneRet = `${loopName}_${z.zoneName}_ReturnNode`;
       if (z === control.zone) controlZoneInlet = termOut;
       splitterOutlets.push({ outlet_node_name: termIn });
-      mixerInlets.push({ inlet_node_name: zoneRet });
+      returnZones.push({ spaceId: z.spaceId, zoneName: z.zoneName, returnNode: zoneRet });
       const diffuserCfm = statedCfm(z);
       const termFlow: { readonly v: number | "Autosize"; readonly row: HvacSizingRow } =
         diffuserCfm !== undefined
@@ -2108,8 +2341,8 @@ export function compileHvacTopologyToEpJson(
       putObj(objects, "SetpointManager:MixedAir", `${loopName}_MixedAirSetpoint`, {
         control_variable: "Temperature",
         reference_setpoint_node_name: supplyOutletNode,
-        fan_inlet_node_name: usInlet,
-        fan_outlet_node_name: fanOut,
+        fan_inlet_node_name: fanIn,
+        fan_outlet_node_name: fanLeaving,
         setpoint_node_or_nodelist_name: mixedNode,
       });
     }
@@ -2118,11 +2351,8 @@ export function compileHvacTopologyToEpJson(
       supply_air_path_inlet_node_name: demandInletNode,
       components: [{ component_object_type: "AirLoopHVAC:ZoneSplitter", component_name: `${loopName}_ZoneSplitter` }],
     });
-    putObj(objects, "AirLoopHVAC:ZoneMixer", `${loopName}_ZoneMixer`, { outlet_node_name: demandOutletNode, nodes: mixerInlets });
-    putObj(objects, "AirLoopHVAC:ReturnPath", `${loopName}_ReturnPath`, {
-      return_air_path_outlet_node_name: demandOutletNode,
-      components: [{ component_object_type: "AirLoopHVAC:ZoneMixer", component_name: `${loopName}_ZoneMixer` }],
-    });
+    const throughPlenums = returnPath.write(loopName, demandOutletNode, returnZones);
+    returnPlenums.push(...throughPlenums);
     putObj(objects, "AirLoopHVAC", loopName, {
       availability_manager_list_name: `${loopName}_AvailMgrList`,
       design_supply_air_flow_rate: flow(sizing.airflowM3s),
@@ -2169,7 +2399,39 @@ export function compileHvacTopologyToEpJson(
       controlZoneDetail: control.detail,
       heating: { type: heating.value, from: heating.from },
       sizing: sizingRows,
-      outdoorAir,
+      ...(table
+        ? {
+            coolingTable: {
+              source: table.tables.source,
+              basis: topCoolingStage(table.tables).basis,
+              stages: [...stageFits, ...(modeFits as CoilFitStage[])].map(({ curves: _curves, ...fit }) => fit),
+              ...(dehumidification ? { dehumidification } : {}),
+            },
+          }
+        : {}),
+      outdoorAir: table && continuousFan && simulatedStages.length > 1 ? `${outdoorAir}; between calls the fan runs at the stage 1 airflow (assumed)` : outdoorAir,
+    });
+    reportSystems.push({
+      equipmentId: rp.part.id,
+      equipmentMark: rp.part.mark,
+      airLoopName: loopName,
+      unitarySystemName: usName,
+      zoneNames,
+      ...(throughPlenums.length > 0 ? { returnPlenums: throughPlenums } : {}),
+      coolingCoilName: coolCoilName,
+      fanName,
+      ...(heatCoilName ? { heatingCoilName: heatCoilName } : {}),
+      ...(suppCoilName ? { supplementalHeatingCoilName: suppCoilName } : {}),
+      nodes: {
+        ...(hasOa ? { outdoorAir: `${loopName}_OAInletNode` } : {}),
+        returnAir: supplyInletNode,
+        mixedAir: usInlet,
+        coilEntering: coolIn,
+        coilLeaving: lastOut === supplyOutletNode ? coolOut : supplyOutletNode,
+        supplyAir: supplyOutletNode,
+      },
+      ...(table ? { condenserNode: `${coolCoilName}_CondenserInNode`, coolingTables: table.tables, simulatedStages: simulatedStages.map((f) => f.stage) } : {}),
+      ...(dehumidification?.simulated ? { dehumidification: { setpointRhPct: known(dehumidification.setpointRhPct, "the humidity setpoint"), modes: dehumidification.modes } } : {}),
     });
     if (folded) {
       recordMapped(folded, "doas", zoneNames, "served", {
@@ -2188,7 +2450,7 @@ export function compileHvacTopologyToEpJson(
       equipmentMark: rp.part.mark,
       kind: rp.kind === "rtu" ? "rtu" : "ahu",
       servedZoneNames: zoneNames,
-      coolingCoilType: "Coil:Cooling:DX:SingleSpeed",
+      coolingCoilType,
       ...(heatingCoilType ? { heatingCoilType } : {}),
       ...(suppCoilName ? { supplementalHeatingCoilType: "Coil:Heating:Electric" as const } : {}),
       fanType: "Fan:OnOff",
@@ -2671,9 +2933,8 @@ export function compileHvacTopologyToEpJson(
     }
 
     const splitterName = `${loopName}_ZoneSplitter`;
-    const mixerName = `${loopName}_ZoneMixer`;
     const splitterOutlets: Array<{ readonly outlet_node_name: string }> = [];
-    const mixerInlets: Array<{ readonly inlet_node_name: string }> = [];
+    const returnZones: ReturnZone[] = [];
     const centralTerminals: HvacTerminalSummary[] = [];
     const autosizedTerminal: HvacSizingRow = { source: "autosized", detail: "autosized from the zone's design load" };
 
@@ -2682,7 +2943,7 @@ export function compileHvacTopologyToEpJson(
       const termOutNode = `${loopName}_${z.zoneName}_TermOutNode`;
       const zoneRetNode = `${loopName}_${z.zoneName}_ReturnNode`;
       splitterOutlets.push({ outlet_node_name: termInNode });
-      mixerInlets.push({ inlet_node_name: zoneRetNode });
+      returnZones.push({ spaceId: z.spaceId, zoneName: z.zoneName, returnNode: zoneRetNode });
 
       const vavEntry = !isDoas ? vavBySpaceId.get(z.spaceId) : undefined;
       const useVavReheat = !isDoas && (vavEntry !== undefined || hasVavTerminals);
@@ -2815,19 +3076,8 @@ export function compileHvacTopologyToEpJson(
         },
       ],
     });
-    putObj(objects, "AirLoopHVAC:ZoneMixer", mixerName, {
-      outlet_node_name: demandOutletNode,
-      nodes: mixerInlets,
-    });
-    putObj(objects, "AirLoopHVAC:ReturnPath", `${loopName}_ReturnPath`, {
-      return_air_path_outlet_node_name: demandOutletNode,
-      components: [
-        {
-          component_object_type: "AirLoopHVAC:ZoneMixer",
-          component_name: mixerName,
-        },
-      ],
-    });
+    // A dedicated outdoor-air unit takes no room air back through the ceiling.
+    returnPlenums.push(...returnPath.write(loopName, demandOutletNode, returnZones, isDoas));
 
     putObj(objects, "AirLoopHVAC", loopName, {
       ...(waterCoilControllers.length > 0 ? { controller_list_name: `${loopName}_Controllers` } : {}),
@@ -4015,6 +4265,20 @@ export function compileHvacTopologyToEpJson(
     });
   }
 
+  // Published tables on a unit whose EnergyPlus object can't take them are never dropped quietly.
+  const tablesUnused = equipmentSummaries.filter((e) => {
+    if (e.unmapped !== undefined || e.coolingTable) return false;
+    const rp = resolvedParts.get(e.equipmentId);
+    if (!rp) return false;
+    const read = readCoolingCapacityTables({ def: rp.def, values: rp.part.values });
+    return read.tables !== null || read.issues.length > 0;
+  });
+  if (tablesUnused.length > 0) {
+    warnings.push(
+      `${tablesUnused.map((e) => e.equipmentMark || e.equipmentId).join(", ")}: the published cooling capacity tables are not in this simulation. Only a constant-volume packaged or split DX unit runs from its tables; these run from their single rating or autosized.`,
+    );
+  }
+
   const realZoneCount = zoneEquipments.filter((z) => z.equipmentKind !== "ideal_loads").length;
   const resolvedMode: HvacTopologySummary["mode"] =
     realZoneCount === 0
@@ -4041,6 +4305,7 @@ export function compileHvacTopologyToEpJson(
       zoneEquipments,
       equipment: [...equipmentSummaries].sort((a, b) => byLex(a.equipmentMark || a.equipmentId, b.equipmentMark || b.equipmentId) || byLex(a.equipmentId, b.equipmentId)),
       idealLoadsFallbackZones,
+      returnPlenums: returnPlenums.map((p) => ({ spaceId: p.plenumSpaceId, zoneName: p.zoneName, airLoopName: p.airLoopName, roomZoneNames: p.rooms.map((r) => r.zoneName) })),
       compiledScheduleNames,
       compiledCurveNames,
       simulationControlOverrides: {
@@ -4050,6 +4315,7 @@ export function compileHvacTopologyToEpJson(
       },
     },
     warnings,
+    reportSystems,
     watchedElementIds: [...watchedIds].sort(byLex).map(asElementId),
   };
 }

@@ -47,7 +47,7 @@ export function readModelCodeAdoptions(model: Pick<ModelState, "elements">): Mod
     ? { codeName: byDomain.plumbing.codeName, edition: byDomain.plumbing.edition, status: byDomain.plumbing.status, ...(byDomain.plumbing.instrument ? { instrument: byDomain.plumbing.instrument } : {}) }
     : null;
   const fuelGas: ProjectCodeAdoption | null = byDomain.fuel_gas
-    ? { codeName: byDomain.fuel_gas.codeName, edition: byDomain.fuel_gas.edition, status: byDomain.fuel_gas.status }
+    ? { codeName: byDomain.fuel_gas.codeName, edition: byDomain.fuel_gas.edition, status: byDomain.fuel_gas.status, ...(byDomain.fuel_gas.instrument ? { instrument: byDomain.fuel_gas.instrument } : {}) }
     : null;
 
   if (!electrical && jurisdiction) {

@@ -7,7 +7,7 @@ const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "column", "wall", "slab"] },
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type"] },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
     const rafter = building.beam(ctx, {

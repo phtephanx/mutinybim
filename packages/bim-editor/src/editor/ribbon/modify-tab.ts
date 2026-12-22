@@ -283,13 +283,13 @@ function pinCommand(ctx: BuildingModelRibbonContext): RibbonCommand {
   return { ...face, id: 'draft-pin-menu', split: true, children: [face, draftOp(ctx, 'unpin')], testId: 'ribbon-draft-pin-menu' }
 }
 
-/** Copy (Ctrl+C) and Paste (Ctrl+V) of placed parts, in Modify › More so the group keeps five faces. */
+/** Copy (Ctrl+C) and Paste (Ctrl+V) of placed parts and structural members, in Modify › More so the group keeps five faces. */
 function clipboardCommands(ctx: BuildingModelRibbonContext): RibbonCommand[] {
   const c = ctx.clipboard
   if (!c) return []
   return [
-    { id: 'clipboard-copy', label: 'Copy parts', icon: ClipboardCopy, description: 'Remember the selected devices, fixtures and equipment to paste them elsewhere', shortcut: '⌘C', keywords: ['copy', 'clipboard', 'duplicate'], disabledReason: c.copyBlocked, run: c.copy, testId: 'ribbon-clipboard-copy' },
-    { id: 'clipboard-paste', label: 'Paste parts', icon: ClipboardPaste, description: 'Put a copy of what you copied under the pointer: one edit, one undo, on no circuit and with no mark', shortcut: '⌘V', keywords: ['paste', 'clipboard'], disabledReason: c.pasteBlocked, run: c.paste, testId: 'ribbon-clipboard-paste' },
+    { id: 'clipboard-copy', label: 'Copy', icon: ClipboardCopy, description: 'Remember the selected devices, equipment, beams, columns and footings to paste them elsewhere', shortcut: '⌘C', keywords: ['copy', 'clipboard', 'duplicate'], disabledReason: c.copyBlocked, run: c.copy, testId: 'ribbon-clipboard-copy' },
+    { id: 'clipboard-paste', label: 'Paste', icon: ClipboardPaste, description: 'Put a copy of what you copied under the pointer: one edit, one undo, on no circuit and with no mark', shortcut: '⌘V', keywords: ['paste', 'clipboard'], disabledReason: c.pasteBlocked, run: c.paste, testId: 'ribbon-clipboard-paste' },
   ]
 }
 

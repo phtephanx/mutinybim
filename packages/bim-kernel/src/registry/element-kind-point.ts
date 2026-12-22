@@ -185,6 +185,12 @@ export interface ElementKindItem {
   /** Optional guard run by `set_element_values` before storing values on a record of this kind; return a plain refusal message to reject invalid or geometry-shadowing keys. */
   validateValues?(el: BimElement, incoming: Readonly<Record<string, ParamValue | null>>, elements: Readonly<Record<string, BimElement>>): string | null;
   /**
+   * For a record kind: the elements one record is about, when it isn't hosted on them (`hostId`). Deleting one of them
+   * names the records: the `refuse` policy stops, `disconnect` keeps them naming what is gone, `cascade` deletes them too.
+   * Undoing the change that added one stops while a later record is about it. Absent: neither looks at this kind.
+   */
+  describes?(record: BimElement): readonly string[];
+  /**
    * True when no older peer stores records of this kind at all, so creating
    * one needs `KINDS_ADDON_OWNED_FEATURE`; a peer without it is refused in
    * the "older server" words. Kinds older peers already store leave it unset.

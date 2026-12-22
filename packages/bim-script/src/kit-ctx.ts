@@ -11,6 +11,7 @@ import { cost } from "./kit-cost";
 import { documents } from "./kit-documents";
 import { drafting } from "./kit-drafting";
 import { electrical } from "./kit-electrical";
+import { fireAlarm } from "./kit-fire-alarm";
 import { ifc } from "./kit-ifc";
 import { markups } from "./kit-markups";
 import { mechanical } from "./kit-mechanical";
@@ -51,6 +52,7 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   cost,
   schedule,
   electrical,
+  fireAlarm,
   plumbing,
   mechanical,
   thermal,

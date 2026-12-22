@@ -137,6 +137,8 @@ export interface SaveState {
 export interface SyncClientEvents {
   /** Whether this person may edit the copy, and (when the host says) whether they hold the manager role. */
   onWriteAccess?(canWrite: boolean | undefined, canManage?: boolean): void;
+  /** Another part of a large model arrived: how much of it is here, up to 1. */
+  onModelArriving?(share: number): void;
   /** Fired whenever the view changes: confirmed head + local predictions. */
   onView?(view: ModelState, info: { confirmedRevision: number; pending: number }): void;
   onOutcome?(request: CommandRequest, outcome: CommitOutcome, recovered?: boolean): void;
@@ -185,7 +187,7 @@ export interface SubmitOptions {
 const MERGE_SERVER_TYPES: readonly MergeServerMessage["type"][] = ["merge_preview_result", "merge_apply_result", "merge_refused"];
 const QUANTITY_DELTA_SERVER_TYPES: readonly QuantityDeltaServerMessage["type"][] = ["quantity_delta_result", "quantity_delta_refused"];
 
-const SERVER_TYPES = new Set<string>(["welcome", "model_access", "changeset", "outcome", "save_receipt", "head", "advance", "area", "presence", "left", "error", "denied", "unsaved", "unavailable", "branch_state", ...SCHEDULE_SERVER_TYPES, ...BRANCH_SERVER_TYPES, ...MERGE_SERVER_TYPES, ...QUANTITY_DELTA_SERVER_TYPES, ...LINEAGE_SERVER_TYPES]);
+const SERVER_TYPES = new Set<string>(["welcome", "welcome_part", "model_access", "changeset", "outcome", "save_receipt", "head", "advance", "area", "presence", "left", "error", "denied", "unsaved", "unavailable", "branch_state", ...SCHEDULE_SERVER_TYPES, ...BRANCH_SERVER_TYPES, ...MERGE_SERVER_TYPES, ...QUANTITY_DELTA_SERVER_TYPES, ...LINEAGE_SERVER_TYPES]);
 
 /** Every answer that carries the requestId of the request it answers. */
 type RequestAnswer = BranchServerMessage | MergeServerMessage | QuantityDeltaServerMessage | LineageServerMessage;
@@ -322,6 +324,8 @@ export class SyncClient implements SyncAdapter {
   private readonly meter: SessionMeter | null;
   /** When each unanswered edit was first sent (monotonic ms), for commit latency. */
   private readonly sentAt = new Map<string, number>();
+  /** The parts of a large welcome received so far on this connection. */
+  private welcomeParts: { count: number; chunks: string[] } | null = null;
   private helloAt: number | null = null;
   private welcomed = false;
   private reportTimer: ReturnType<typeof setInterval> | null = null;
@@ -405,6 +409,7 @@ export class SyncClient implements SyncAdapter {
 
   /** Call when the transport opens (first connect or reconnect). */
   opened(): void {
+    this.welcomeParts = null;
     this.headChecks = [];
     // Status first: some transports answer hello synchronously (from a local cache).
     this.setStatus(this.confirmed ? "catching_up" : "connecting");
@@ -425,6 +430,7 @@ export class SyncClient implements SyncAdapter {
   }
 
   closed(): void {
+    this.welcomeParts = null;
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
     this.helloAt = null;
@@ -546,19 +552,53 @@ export class SyncClient implements SyncAdapter {
     this.send({ type: "heartbeat", lastRevision: this.confirmed.revision, sentAt: Date.now() });
   }
 
-  receive(raw: string): void {
+  /** A partially delivered model still needs an answer even though the socket has been active. */
+  get awaitingModel(): boolean {
+    return this.helloAt !== null || this.welcomeParts !== null;
+  }
+
+  private readFrame(raw: string): Exclude<ServerMessage, { type: "welcome_part" }> | null {
+    const pending = this.welcomeParts;
+    this.welcomeParts = null;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch (err) {
       console.error("[bim-sync] server sent invalid JSON", err);
-      return;
+      return null;
     }
     if (!isServerMessage(parsed)) {
       console.error("[bim-sync] server sent an unknown message", parsed);
-      return;
+      return null;
     }
-    const msg = parsed;
+    if (parsed.type !== "welcome_part") return parsed;
+    const { count, index, text } = parsed;
+    // Only consecutive parts of the same transfer can complete a welcome.
+    const transfer = index === 0 ? { count, chunks: [] as string[] } : pending;
+    if (!transfer || !Number.isSafeInteger(count) || count < 2 || count !== transfer.count ||
+        index !== transfer.chunks.length || typeof text !== "string" || !text.length) return null;
+    transfer.chunks.push(text);
+    if (transfer.chunks.length < count) {
+      this.welcomeParts = transfer;
+      this.events.onModelArriving?.(transfer.chunks.length / count);
+      return null;
+    }
+    // A fragment envelope may only carry a welcome. Never dispatch another envelope recursively.
+    let whole: unknown;
+    try {
+      whole = JSON.parse(transfer.chunks.join(""));
+    } catch (err) {
+      console.error("[bim-sync] the model transfer could not be read", err);
+      return null;
+    }
+    if (!isServerMessage(whole) || whole.type !== "welcome" || !whole.model) return null;
+    this.events.onModelArriving?.(1);
+    return whole;
+  }
+
+  receive(raw: string): void {
+    const msg = this.readFrame(raw);
+    if (!msg) return;
     switch (msg.type) {
       case "welcome": {
         // Asked for a branch: never show another model's data under its name (an older server serves Main for any id).
@@ -1034,6 +1074,7 @@ export class SyncClient implements SyncAdapter {
   }
 
   dispose(): void {
+    this.welcomeParts = null;
     if (this.heartbeat) clearInterval(this.heartbeat);
     if (this.reportTimer) clearInterval(this.reportTimer);
     this.reportTimer = null;

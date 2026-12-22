@@ -38,6 +38,7 @@
   },
   "peerDependencies": {
     "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-library": "*",
     "@permitzip/bim-sync": "*"
   }
 }

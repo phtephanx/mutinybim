@@ -329,6 +329,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       const indoorHeatingTempC = readFiniteNumber(opts, "indoorHeatingTempC");
       const indoorRelativeHumidity = readFiniteNumber(opts, "indoorRelativeHumidity");
       const supplyAirDeltaTC = readFiniteNumber(opts, "supplyAirDeltaTC");
+      const supplyAirHeatingDeltaTC = readFiniteNumber(opts, "supplyAirHeatingDeltaTC");
       const infiltrationAch = readFiniteNumber(opts, "infiltrationAch");
       const timeoutMs = readFiniteNumber(opts, "timeoutMs") ?? config.timeoutMs;
 
@@ -372,6 +373,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(indoorHeatingTempC !== undefined ? { indoorHeatingTempC } : {}),
         ...(indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity } : {}),
         ...(supplyAirDeltaTC !== undefined ? { supplyAirDeltaTC } : {}),
+        ...(supplyAirHeatingDeltaTC !== undefined ? { supplyAirHeatingDeltaTC } : {}),
         ...(infiltrationAch !== undefined ? { infiltrationAch } : {}),
       });
 
@@ -436,6 +438,8 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
           ...(s.peakHeatingAt !== undefined ? { peakHeatingAt: s.peakHeatingAt } : {}),
           ...(s.unavailable !== undefined ? { unavailable: s.unavailable } : {}),
         })),
+        // Each packaged unit's coil load, published capacity, air states and unmet hours, as EnergyPlus reported them.
+        ...(solved.hvacSystems ? { hvacSystems: solved.hvacSystems } : {}),
         writebackRequested: wantsWriteback,
         proposedWritebackCommandCount: writebackCommands.length,
         writebackSkipped: writebackPlan.skipped,

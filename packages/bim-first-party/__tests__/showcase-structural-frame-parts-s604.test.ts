@@ -30,6 +30,8 @@ function bayFindings(m: ModelState) {
 const pairs = (found: ReturnType<typeof bayFindings>) => found.map((f) => [f.rule, ...f.elementIds.map((id) => mark.get(id) ?? id).sort()]).sort((a, b) => a.join().localeCompare(b.join()));
 
 describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
+  const svg = sceneToSvg(buildSheetSceneFor(model, STRUCTURAL_FRAME_PARTS_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+
   it("reports the duct through the brace rod and the unclassed column, and nothing on the classed frame", () => {
     const found = bayFindings(model);
     expect(pairs(found)).toEqual(STRUCTURAL_FRAME_PARTS_CLASHES.map(([a, b]) => ["clash-hard", a, b]));
@@ -64,7 +66,9 @@ describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
     expect(found.every((f) => f[0] === "clash-hard")).toBe(true);
     // The example's 22 (12 against the walls) and FC-5 in its wall.
     expect(found).toHaveLength(23);
-    expect(found.filter((f) => f.includes("W-1") || f.includes("W-2"))).toHaveLength(13);
+    const againstWalls = found.filter((f) => f.includes("W-1") || f.includes("W-2"));
+    expect(againstWalls).toHaveLength(13);
+    expect(svg).toContain(`UNCLASSED, THIS BAY REPORTS ${found.length} HARD CLASHES, ${againstWalls.length} OF THEM AGAINST ITS OWN WALLS.`);
     expect(found).toContainEqual(["clash-hard", "FC-1", "W-1"]);
     expect(found).toContainEqual(["clash-hard", "BP-1", "FC-1"]);
     expect(found).toContainEqual(["clash-hard", "BR-1", "BR-2"]);
@@ -72,12 +76,11 @@ describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
   });
 
   it("prints the section, the plan and the result on S-604", () => {
-    const svg = sceneToSvg(buildSheetSceneFor(model, STRUCTURAL_FRAME_PARTS_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("A FRAME DRAWN AS PARTS IS STRUCTURE");
     expect(svg).toContain("struct.framing_part");
     expect(svg).toContain("THROUGH BRACE ROD BR-1: HARD CLASH");
     expect(svg).toContain("LEFT UNCLASSED IN W-1");
     const proof = sheetProof(model, STRUCTURAL_FRAME_PARTS_SHEET, { projectName: "Showcase" });
-    expect(proof.counts).toMatchObject({ unit_leak: 0 });
+    expect(proof.counts).toMatchObject({ unit_leak: 0, note_overhang: 0 });
   });
 });

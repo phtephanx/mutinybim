@@ -6,3 +6,5 @@
 
 export * from "./engine";
 export * from "./plugin";
+export * from "./unit-selection";
+export * from "./unit-selection-plugin";

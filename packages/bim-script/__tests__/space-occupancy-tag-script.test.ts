@@ -5,7 +5,6 @@
  * (`queryElements`) for space occupancy, pinned space uses, starter tag style presets
  * (including `general.space_occupancy`), tag field catalog, and tag style CRUD.
  */
-import ts from "typescript";
 import {
   DEFAULT_SETTINGS,
   executeCommand,
@@ -30,6 +29,7 @@ import {
   sliceModel,
   units,
 } from "../src";
+import { typeCheck } from "./support/type-check";
 
 const ALL_FEATURES: readonly string[] = Object.values(PROTOCOL_FEATURES);
 
@@ -52,29 +52,7 @@ function applyAll(model: ModelState, commands: readonly Command[]): ModelState {
   return state;
 }
 
-function typeCheckAgainstKit(code: string): string[] {
-  const files = new Map<string, string>([
-    ["/kit/bim-script.d.ts", kitDeclarations()],
-    ["/script.ts", code],
-  ]);
-  const options: ts.CompilerOptions = {
-    strict: true,
-    noEmit: true,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    lib: ["lib.es2022.d.ts"],
-    types: [],
-    skipLibCheck: true,
-  };
-  const host = ts.createCompilerHost(options);
-  const read = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, version) => (files.has(name) ? ts.createSourceFile(name, files.get(name) ?? "", version) : read(name, version));
-  host.fileExists = ((exists) => (name: string) => files.has(name) || exists(name))(host.fileExists.bind(host));
-  host.readFile = ((readFile) => (name: string) => files.get(name) ?? readFile(name))(host.readFile.bind(host));
-  const program = ts.createProgram([...files.keys()], options, host);
-  return ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
-}
+const typeCheckAgainstKit = (code: string) => typeCheck(new Map([["/kit/bim-script.d.ts", kitDeclarations()], ["/script.ts", code]]));
 
 describe("space occupancy and starter tag presets through @permitzip/bim-script", () => {
   beforeAll(() => {

@@ -20,7 +20,7 @@ import {
 } from "../src";
 import { contribute, definePack, PackSet, withPackSet } from "../src/packs";
 import { SYMBOL_POINT, symbolOfComponent } from "../src/categories/symbol-registry";
-import { COMPONENT_FORM_POINT, componentFormOf, componentFormRowProblems, componentOptionProblems, resolveComponentOptions, shapedComponent, type ComponentFormDef } from "../src/annotation/component-forms";
+import { COMPONENT_FORM_POINT, componentFormOf, componentFormRowProblems, componentOptionProblems, componentReuseProblem, resolveComponentOptions, shapedComponent, type ComponentFormDef } from "../src/annotation/component-forms";
 import { detailComponent, drawDetailItem, detailItemBounds } from "../src/annotation/detailing";
 import { planModify } from "../src/annotation/detail-modify";
 import { DRAFTING_COMPONENT_OPTIONS_FEATURE } from "../src/annotation/component-forms";
@@ -92,6 +92,17 @@ describe("kernel.component_form: parametric detail components", () => {
       expect(resolveComponentOptions(FORM, { tiles: 5, edge: "nope" })).toEqual({ tiles: 5, edge: "plain", gap: 10, caption: "", marked: false });
     });
     expect(componentFormOf("acme.tile_row")).toBeNull();
+  });
+
+  it("checks reference defaults when a drawing has no stored options, and honours an explicit empty link", () => {
+    const reference = { name: "source", label: "Source", kind: "text", maxLength: 80, default: "model-id", modelReference: true } as const;
+    withPackSet(acmeSet({ ...FORM, options: [...FORM.options, reference] }), () => {
+      const symbolId = FORM.id;
+      expect(componentReuseProblem({ symbolId })).toContain("source model");
+      expect(componentReuseProblem({ symbolId, options: { caption: "Keep me" } })).toContain("source model");
+      expect(componentReuseProblem({ symbolId, options: { source: "" } })).toBeNull();
+      expect(componentReuseProblem({ symbolId, options: { source: "other-id" } })).toContain("source model");
+    });
   });
 
   it("refuses bad options in plain words, naming the option and what it takes", () => {

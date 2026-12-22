@@ -341,6 +341,66 @@ test("every change asks first: the assistant's own box, or the approvals page; a
   await plain.close();
 }, 30_000);
 
+test.each([false, true])("a change approved as the call stops waiting respects the originating grant (revoked: %s)", async revoked => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(cookie, "Sample Warehouse");
+  const { access } = await signInAssistant(cookie);
+  const levels = async () => Object.values((await app?.models.head(modelId))?.elements ?? {}).filter((e) => e.kind === "level").length;
+  const plain = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
+  const call = plain.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Level 2", elevation_ft: 12 } });
+  let id: string | undefined;
+  for (let i = 0; i < 40 && !id; i += 1) {
+    await new Promise((r) => setTimeout(r, 50));
+    id = (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/ action="\/approvals\/([0-9a-f-]{36})"/)?.[1];
+  }
+  // A hosted account database answers over the network: hold its answer to the approval until the call has given up.
+  const db = app!.db;
+  const write = db.updateAssistantApproval.bind(db);
+  const recorded = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  jest.spyOn(db, "updateAssistantApproval").mockImplementationOnce(async (...args) => {
+    const saved = await write(...args);
+    recorded.resolve();
+    await answer.promise;
+    return saved;
+  });
+  const approved = post(`/approvals/${id}`, { decision: "approve" }, cookie);
+  await recorded.promise;
+  expect(textOf(await call)).toContain("awaiting_approval");
+  if (revoked) {
+    await fetch(`${base}/oauth/revoke`, { method: "POST", body: new URLSearchParams({ token: access }) });
+    await signInAssistant(cookie); // A new connection under the same name cannot inherit the old request.
+  }
+  answer.resolve();
+  const words = revoked ? "disconnected" : "Approved and applied";
+  expect(await (await approved).text()).toContain(words);
+  expect(await (await fetch(`${base}/approvals/${id}`, { headers: { cookie } })).text()).toContain(words);
+  expect(await levels()).toBe(revoked ? 1 : 2);
+  await plain.close();
+}, 30_000);
+
+test("a direct edit rechecks the assistant grant when the page answers a waiting call", async () => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(cookie, "Sample Warehouse");
+  const { access } = await signInAssistant(cookie);
+  const user = await app!.db.userByEmail("sam@example.com");
+  const client = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
+  try {
+    const call = client.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Level 2", elevation_ft: 12 } });
+    let id: string | undefined;
+    for (let i = 0; i < 40 && !id; i++) {
+      await new Promise(r => setTimeout(r, 50));
+      id = (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/ action="\/approvals\/([0-9a-f-]{36})"/)?.[1];
+    }
+    expect(id).toBeTruthy();
+    await app!.db.deleteAssistantGrantsOf(user!.id);
+    await post(`/approvals/${id}`, { decision: "approve" }, cookie);
+    const result = await call;
+    expect(textOf(result)).toContain("disconnected");
+    expect(Object.values((await app!.models.head(modelId)).elements).filter(e => e.kind === "level")).toHaveLength(1);
+  } finally { await client.close(); }
+}, 30_000);
+
 test("a waiting change shows on every signed-in page and to the editor, only to its person, and reads Applied once it landed", async () => {
   const sam = await signUp("sam@example.com", "Sam Example");
   const pat = await signUp("pat@example.com", "Pat Example");
@@ -412,6 +472,7 @@ test("a waiting change shows on every signed-in page and to the editor, only to 
 test("an approval's title names the model and what changes, never the model's id", () => {
   const modelId = "m-0123456789abcdef0123";
   expect(approvalTitle({ summary: `land "Mechanical: supply ductwork" in model ${modelId} as one undo step: 319 new, 0 changed, 0 deleted`, modelId, modelName: "Sample Project" })).toBe("Mechanical: supply ductwork — 319 new, 0 changed, 0 deleted, in “Sample Project”");
+  expect(approvalTitle({ summary: `land "Mechanical: supply ductwork" (the agent's description) in model ${modelId} as one undo step: 319 new, 0 changed, 0 deleted`, modelId, modelName: "Sample Project" })).toBe("Mechanical: supply ductwork — 319 new, 0 changed, 0 deleted, in “Sample Project”");
   expect(approvalTitle({ summary: `make the edit "create_level" in model ${modelId}`, modelId, modelName: "Sample Project" })).toBe("Make the edit \"create_level\" in “Sample Project”");
   expect(approvalTitle({ summary: "save 2 part types (Fan, Coil) and the script version to the library", modelId: "", modelName: "your script library" })).toBe("Save 2 part types (Fan, Coil) and the script version to the library");
 });

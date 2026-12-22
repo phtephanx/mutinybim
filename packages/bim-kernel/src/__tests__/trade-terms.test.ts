@@ -14,9 +14,9 @@
  * case-insensitively, with each term and its plural (`circuit`, `circuits`).
  *
  * Fails when a term's total rises, or when a file the baseline doesn't list
- * uses any term. Passes and prints the new numbers when a total falls: lower
- * `trade-terms.baseline.json` to them (TRADE_TERMS_WRITE=1 rewrites it; only
- * ever commit a baseline that goes down).
+ * uses any term. Also fails when a total falls and the baseline doesn't,
+ * because the gap would hide the next word: TRADE_TERMS_WRITE=1 rewrites
+ * `trade-terms.baseline.json`. Only ever commit a baseline that goes down.
  *
  * The terms, and why each is a trade's and not the kernel's:
  * - electrical, plumbing, mechanical: the three first-party trades by name.
@@ -36,6 +36,7 @@
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { newHits, show, tooHigh, type Hit } from "../../__tests__/new-lines";
 
 const TERMS = [
   "electrical", "plumbing", "mechanical",
@@ -106,6 +107,36 @@ function readBaseline(): Baseline {
   return raw as Baseline;
 }
 
+/** Each use of `term` in a source text, one hit per use. */
+function termHits(file: string, source: string, term: Term): Hit[] {
+  return source.split("\n").flatMap((text, i) => Array.from({ length: countTerms(text)[term] ?? 0 }, () => ({ file, line: i + 1, text: text.trim() })));
+}
+
+/** What to do about terms whose total rose and new files that use one, or null when there are none. */
+function failure(now: Counts, before: Counts, read: (file: string) => string): string | null {
+  const was = totals(before);
+  const is = totals(now);
+  const hitsOf = (term: Term, files: readonly string[]) => files.flatMap((file) => (now[file]?.[term] ? termHits(file, read(file), term) : []));
+  const files = Object.keys(now);
+  const newFiles = files.filter((f) => !(f in before));
+  const where = TERMS.flatMap((term) => {
+    const inNewFiles = hitsOf(term, newFiles);
+    if (is[term] <= was[term]) {
+      // The total held, so the words came from another kernel file. A new file still can't have them.
+      return inNewFiles.length > 0 ? [`"${term}" is in a new kernel file, which can't use trade words even if they moved from another file:`, ...show(inNewFiles)] : [];
+    }
+    // Look in every file: one under its own count can still be the one that grew.
+    const added = newHits(hitsOf(term, files), is[term] - was[term]);
+    return [
+      `"${term}" went from ${was[term]} to ${is[term]} in the kernel:`,
+      ...show(added ?? inNewFiles),
+      ...(added ? [] : ["  Git can't tell which lines are new here. On your branch, run `git fetch origin main`, then `npx jest packages/bim-kernel/src/__tests__/trade-terms.test.ts` to see them."]),
+    ];
+  });
+  if (where.length === 0) return null;
+  return ["The kernel may not gain trade words. Move this code to its trade's add-on (packages/bim-pack-electrical, -plumbing, -mechanical and so on), or if it's only wording, use a neutral word such as system, network or service.", ...where].join("\n");
+}
+
 describe("trade terms in packages/bim-kernel (shrink-only)", () => {
   it("splits identifiers into words and counts plurals", () => {
     expect(countTerms("const electricalAdapter = ELECTRICAL_CALCS; // circuits, wsfu_cold, a gasket")).toEqual({ electrical: 2, circuit: 1, wsfu: 1 });
@@ -116,7 +147,7 @@ describe("trade terms in packages/bim-kernel (shrink-only)", () => {
     const now = countKernel();
     const ms = performance.now() - t0;
     if (process.env.TRADE_TERMS_WRITE === "1") {
-      const baseline: Baseline = { comment: "Trade-specific words per kernel source file (trade-terms.test.ts). Shrink-only: lower these when a trade moves into a pack; never raise one.", terms: [...TERMS], files: now };
+      const baseline: Baseline = { comment: "Trade-specific words per kernel source file (trade-terms.test.ts). Shrink-only: each word's total over all files may fall, never rise. One file's count may rise when a word moves between files.", terms: [...TERMS], files: now };
       writeFileSync(BASELINE_FILE, `${JSON.stringify(baseline, null, 2)}\n`);
     }
     const baseline = readBaseline();
@@ -125,9 +156,22 @@ describe("trade terms in packages/bim-kernel (shrink-only)", () => {
     const is = totals(now);
     const rose = TERMS.filter((t) => is[t] > was[t]).map((t) => `${t}: ${was[t]} → ${is[t]}`);
     const newFiles = Object.keys(now).filter((f) => !(f in baseline.files)).map((f) => `${f} (${Object.entries(now[f] ?? {}).map(([t, n]) => `${t} ${n}`).join(", ")})`);
-    const fell = TERMS.filter((t) => is[t] < was[t]).map((t) => `${t}: ${was[t]} → ${is[t]}`);
-    if (fell.length > 0) process.stdout.write(`[trade-terms] fewer trade terms in the kernel: ${fell.join("; ")}. Lower trade-terms.baseline.json to these (TRADE_TERMS_WRITE=1).\n`);
+    const problem = failure(now, baseline.files, (file) => readFileSync(path.join(ROOT, file), "utf8"));
+    if (problem !== null) throw new Error(problem);
     expect({ rose, newFiles }).toEqual({ rose: [], newFiles: [] });
+    const high = tooHigh(was, is, "Run `TRADE_TERMS_WRITE=1 npx jest packages/bim-kernel/src/__tests__/trade-terms.test.ts` and commit trade-terms.baseline.json.");
+    if (high !== null) throw new Error(high);
     expect(ms).toBeLessThan(2000);
+  });
+
+  it("a failure names the word, its line and where the code belongs", () => {
+    const read = () => "const a = 1;\nconst ductSize = 2;\n";
+    const rose = failure({ "packages/bim-kernel/src/sample.ts": { duct: 1 } }, {}, read);
+    expect(rose).toContain("packages/bim-pack-electrical");
+    expect(rose).toContain('"duct" went from 0 to 1 in the kernel:\n  packages/bim-kernel/src/sample.ts:2: const ductSize = 2;');
+    const moved = failure({ "packages/bim-kernel/src/sample.ts": { duct: 1 } }, { "packages/bim-kernel/src/old.ts": { duct: 1 } }, read);
+    expect(moved).toContain('"duct" is in a new kernel file');
+    expect(moved).toContain("\n  packages/bim-kernel/src/sample.ts:2: const ductSize = 2;");
+    expect(failure({ "packages/bim-kernel/src/sample.ts": { duct: 1 } }, { "packages/bim-kernel/src/sample.ts": { duct: 1 } }, read)).toBeNull();
   });
 });

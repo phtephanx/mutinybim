@@ -10,7 +10,7 @@ import { siteImageryCorners, siteOf } from "../site";
 import { OVERHANG_TOLERANCE_MM, frameOverhang, sheetDrawingArea, type ViewportOverhang } from "../layout/sheet-layout";
 import { drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
 import { drawTitleBlock } from "./title-block";
-import { columnSectionPlan } from "../elements/member-section";
+import { columnSectionHolePlan, columnSectionPlan } from "../elements/member-section";
 import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord } from "./title-block-fit";
 import { withSheetFieldValues } from "../project-parameters";
 import { DOCUMENT_ZONE, documentIndex, viewContentItems, viewportAnchorSize } from "../commands/views";
@@ -53,7 +53,7 @@ import { clipSegment } from "../reference";
 import { applyReferenceDisplayForView, resolveReferenceDisplay } from "../reference-display";
 import { elementValues, elementsOfKind, recordsOfKinds } from "../store";
 import { DEFAULT_PARTITION, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
-import { FaceIndex, cellFor, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
+import { FaceIndex, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
 import { dashOf, fillHexToGrey, graphicSegments, penOf, planGraphicsContext, planGraphicsOf } from "./plan-graphics";
 import { resolveElementFaceMaterials, resolveElementMaterial } from "../materials";
 import { kindRowOf, storedField } from "../kinds";
@@ -115,6 +115,7 @@ import { boxAabb, boxKeepPlanes, boxOverRect, elementFloorMm, viewCropBox3d } fr
 import type { LinkedSurfaceSource } from "../surfaces/surfaces-at";
 import { linkedContextSolids } from "./linked-3d";
 import { drawViewGraphics } from "../layout/view-graphics-point";
+import { GRID_HEAD_STUB_MM, gridHeadKey, layoutGridHeads, type GridHeadLayout, type GridHeadInput } from "../annotation/grid-heads";
 import { drawCallout, drawElevationMark, drawSectionMark, drawViewTitleBubble, gridBubbleEndpoints, planReferenceClip, planReferenceViews, referencingSheet, viewportTitleLayout } from "../annotation/callouts";
 import { clipPolygonToPieces, clipSegmentToPolygon, decomposePolygonConvex, pointInPolygon, type ConvexClipPiece } from "./polygon-clip";
 import { inkGreyTextOnFills } from "./text-ground";
@@ -360,9 +361,9 @@ function circleIn(p: Painter, center: Vec2, radius: number, pen: Pen, tone: Tone
 }
 
 /** Use the same clipped bubble geometry for drawing a grid and reserving its labels. */
-function planGridBubbles(p: Painter, el: Extract<BimElement, { kind: "grid" }>) {
+function planGridBubbles(view: ViewElement, p: Painter, el: Extract<BimElement, { kind: "grid" }>) {
   if (p.clipPoly && clipSegmentToPolygon(el.start, el.end, p.clipPoly).length === 0) return null;
-  return gridBubbleEndpoints(el.start, el.end, p.scale, p.min, p.max, p.toPaper);
+  return gridBubbleEndpoints(el.start, el.end, p.scale, p.min, p.max, p.toPaper, view.props?.gridHeadOffsetsMm?.[el.id]);
 }
 
 /** The annotation margin can hold a mark, but it must not pull an off-sheet part into the plan. */
@@ -855,6 +856,38 @@ export function planElements(model: ModelState, view: ViewElement): BimElement[]
   return others.length === 0 ? own : [...own, ...others];
 }
 
+function graphicsForPlan(model: ModelState, view: ViewElement, scale: number, detail: DetailLevel, levelId: string | undefined) {
+  return planGraphicsContext(model, {
+    scale, levelId: levelId ?? view.props?.level ?? "", detail, drawing: "view", lookingUp: view.viewType === "ceiling_plan",
+    ...(view.props?.discipline ? { discipline: view.props.discipline } : {}), ...(view.props ? { viewHints: view.props } : {}),
+  });
+}
+
+/** Registered physical linework can print without a solid. Probe the plan's own visibility,
+ * graphics and clipping, stopping at the first stroke. Text and annotations alone don't count. */
+export function planHasModelLinework(model: ModelState, rawView: ViewElement, include: (el: BimElement) => boolean): boolean {
+  if (rawView.viewType !== "floor_plan" && rawView.viewType !== "ceiling_plan") return false;
+  const view = resolveViewElement(model.elements, rawView);
+  const { elements, shows } = planVisibility(model, view);
+  const { crop, window } = viewCropAndWindow(model, view);
+  const frame = turnedFrame({ x: 0, y: 0 }, window, viewScale(view), viewRotationDeg(siteOf(model), view));
+  const p = painter([], [], [], frame, view, crop, []);
+  const ctx = graphicsForPlan(model, view, frame.scale, displayOf(model, view).detail, viewModelLevel(model, view.props?.level)?.id);
+  for (const el of elements) {
+    if (!include(el) || kindRowOf(el.kind)?.nature !== "physical" || !shows(el)) continue;
+    const detail = elementLook(model, view, el).detailLevel;
+    const graphics = planGraphicsOf(el, detail ? { ...ctx, detail } : ctx);
+    if (!graphics) continue;
+    for (const g of graphics) {
+      for (const [a, b] of graphicSegments(g)) {
+        lineIn(p, a, b, "thin", "ink");
+        if (p.prims.length > 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Placed parts that actually draw in a plan view (matching discipline, category/element visibility, view range, and organization filters). */
 export function visiblePlanParts(model: ModelState, rawView: ViewElement): Map<string, PartInstance> {
   const { elements, shows } = planVisibility(model, rawView);
@@ -1106,6 +1139,23 @@ function drawLoadPoints(model: ModelState, hostId: string, line: (a: Vec2, b: Ve
   }
 }
 
+function planGridHeads(
+  model: ModelState,
+  view: ViewElement,
+  p: Painter,
+  shownAs: (el: BimElement) => { readonly visible: boolean },
+  candidates: readonly BimElement[],
+): GridHeadLayout {
+  // Where each grid bubble prints: straight, or jogged sideways when neighbours would overlap it.
+  const gridHeadInputs: GridHeadInput[] = [];
+  for (const el of candidates) {
+    if (el.kind !== "grid" || !nearWindow(p, el) || !elementLook(model, view, el).visible || !shownAs(el).visible) continue;
+    const geo = planGridBubbles(view, p, el);
+    if (geo) gridHeadInputs.push({ id: el.id, label: el.label, geo });
+  }
+  return layoutGridHeads(gridHeadInputs, view.props?.gridHeads);
+}
+
 function seedPartLabelObstacles(
   model: ModelState,
   view: ViewElement,
@@ -1117,6 +1167,7 @@ function seedPartLabelObstacles(
   takenPartBoxes: PartLabelIndex,
   symScale: number,
   onPart?: (el: PartInstance, look: CategoryLook) => void,
+  gridHeads: GridHeadLayout = planGridHeads(model, view, p, shownAs, candidates),
 ): void {
   const wallPad = 0.6 * frame.scale;
   const partPad = 0.45 * frame.scale;
@@ -1140,10 +1191,12 @@ function seedPartLabelObstacles(
     if (!nearWindow(p, el) || leftOutOfDisciplineView(view, el)) continue;
     if (el.kind === "grid") {
       if (!elementLook(model, view, el).visible || !shownAs(el).visible) continue;
-      const geo = planGridBubbles(p, el);
+      const geo = planGridBubbles(view, p, el);
       if (!geo) continue;
       const r = geo.radius * frame.scale;
-      for (const bubble of geo.hasBubbleB ? [geo.bubbleA, geo.bubbleB] : [geo.bubbleA]) {
+      const placed = geo.hasBubbleB ? (["a", "b"] as const) : (["a"] as const);
+      for (const end of placed) {
+        const bubble = gridHeads.heads.get(gridHeadKey(el.id, end))?.center ?? (end === "a" ? geo.bubbleA : geo.bubbleB);
         const c = paperToModel(frame, bubble);
         takenPartBoxes.add({ min: { x: c.x - r, y: c.y - r }, max: { x: c.x + r, y: c.y + r }, words: true });
       }
@@ -1362,14 +1415,13 @@ function drawPlan(
   const shownAs = organizationDisplay(model, view);
   const outsideRange = planViewRangeExcludes(model, view);
   const resolvedLevel = viewModelLevel(model, view.props?.level);
-  const resolvedLevelId = resolvedLevel?.id ?? view.props?.level ?? "";
   const planRange = planReachRange(model, view) ?? { lowMm: floor - 1, highMm: floor + 3500 };
   const matchesPlanUnderlay = (u: Extract<BimElement, { kind: "drawing_underlay" }>) =>
     !hidden(model, view, u) && underlayMatchesPlanView(model.elements, u, view, resolvedLevel?.id, floor, planRange.lowMm, planRange.highMm);
   const planPt = (pt: { readonly x: number; readonly y: number; readonly z: number }): Vec2 => ({ x: pt.x, y: pt.y });
   drawVectorUnderlays(model, p, "background", matchesPlanUnderlay, planPt);
   const drawPlanForegroundUnderlays = () => drawVectorUnderlays(model, p, "foreground", matchesPlanUnderlay, planPt);
-  const graphicsCtx = planGraphicsContext(model, { scale: frame.scale, levelId: resolvedLevelId, detail: display.detail, drawing: "view", lookingUp: ceiling, ...(view.props?.discipline ? { discipline: view.props.discipline } : {}), ...(view.props ? { viewHints: view.props } : {}) });
+  const graphicsCtx = graphicsForPlan(model, view, frame.scale, display.detail, resolvedLevel?.id);
   // Other levels' work in this plan's height range, with the floor each stands on (already tested against the range).
   const reached = new Map<string, number>();
   const others: BimElement[] = [];
@@ -1489,6 +1541,7 @@ function drawPlan(
     layerBuckets[0].length + layerBuckets[1].length + layerBuckets[2].length + layerBuckets[4].length === 0
       ? layerBuckets[3]
       : [...layerBuckets[0], ...layerBuckets[1], ...layerBuckets[2], ...layerBuckets[3], ...layerBuckets[4]];
+  const gridHeads = planGridHeads(model, view, p, shownAs, candidates);
   // Only pre-seed the spatial collision index when at least one visible part will place an automatic mark or clearance label.
   const hasPartLabels = candidates.some((el) => {
     if (el.kind !== "part") return false;
@@ -1498,7 +1551,7 @@ function drawPlan(
     return t?.kind === "part_type" && (t.definition.clearances?.length ?? 0) > 0;
   });
   if (hasPartLabels) {
-    seedPartLabelObstacles(model, view, p, frame, display, shownAs, candidates, takenPartBoxes, symScale);
+    seedPartLabelObstacles(model, view, p, frame, display, shownAs, candidates, takenPartBoxes, symScale, undefined, gridHeads);
   }
   // Pre-compute 2D plan-only visual offsets for vertically stacked single-line runs
   // (keeps 3D geometry strictly as-installed while keeping overlapping lines legible on plans;
@@ -1643,13 +1696,16 @@ function drawPlan(
       }
       case "grid": {
         // Revit/AIA structural grid: chain-dash line extending past the crop box into the annotation margin with circular white-masked grid bubble.
-        const geo = planGridBubbles(p, el);
+        const geo = planGridBubbles(view, p, el);
         if (!geo) break;
         const pushGrid = (prim: Primitive) => {
           p.prims.push(prim);
           p.unclipped?.add(prim);
         };
-        pushGrid({ kind: "line", a: geo.pA, b: geo.pB, pen: "thin", tone: tone === "ink" ? "halftone" : tone, dash: [6, 1.5, 1, 1.5] });
+        const gridTone = tone === "ink" ? "halftone" : tone;
+        const headA = gridHeads.heads.get(gridHeadKey(el.id, "a"));
+        const headB = gridHeads.heads.get(gridHeadKey(el.id, "b"));
+        pushGrid({ kind: "line", a: headA?.shaft ?? geo.shaft.a, b: headB?.shaft ?? geo.shaft.b, pen: "thin", tone: gridTone, dash: [6, 1.5, 1, 1.5] });
         const drawBubble = (c: Vec2) => {
           const ring: Vec2[] = [];
           for (let i = 0; i < 24; i++) {
@@ -1660,8 +1716,23 @@ function drawPlan(
           pushGrid({ kind: "circle", at: c, r: geo.radius, pen: "thin", tone });
           pushGrid({ kind: "text", at: { x: c.x, y: c.y + 1.05 }, text: el.label, size: 2.8, anchor: "middle", bold: true, tone });
         };
-        drawBubble(geo.bubbleA);
-        if (geo.hasBubbleB) drawBubble(geo.bubbleB);
+        // A jogged head leaves the grid line with a slanted leader, then a short straight stub into the bubble.
+        const jogLeader = (head: typeof headA) => {
+          if (!head || head.lateral === 0) return;
+          if (!head.elbow) {
+            // Preserve a paired offset's single leader. Its end is masked by the ring.
+            pushGrid({ kind: "line", a: head.shaft, b: head.center, pen: "thin", tone: gridTone });
+            return;
+          }
+          const stubEnd = { x: head.elbow.x + head.out.x * GRID_HEAD_STUB_MM, y: head.elbow.y + head.out.y * GRID_HEAD_STUB_MM };
+          const pen = { pen: "thin" as const, tone: tone === "ink" ? ("halftone" as const) : tone };
+          pushGrid({ kind: "line", a: head.anchor, b: head.elbow, ...pen });
+          pushGrid({ kind: "line", a: head.elbow, b: stubEnd, ...pen });
+        };
+        jogLeader(headA);
+        jogLeader(headB);
+        drawBubble(headA?.center ?? geo.bubbleA);
+        if (geo.hasBubbleB) drawBubble(headB?.center ?? geo.bubbleB);
         break;
       }
       case "column": {
@@ -1674,6 +1745,9 @@ function drawPlan(
         const corner = (dx: number, dy: number): Vec2 => ({ x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos });
         // A column with its own section (an imported I or H) is cut as that outline.
         polygonIn(p, columnSectionPlan(el) ?? [corner(-hx, -hy), corner(hx, -hy), corner(hx, hy), corner(-hx, hy)], look.lineWeights.cut ?? "heavy", tone);
+        // A hollow column is cut with its void's outline too.
+        const voidPlan = columnSectionHolePlan(el);
+        if (voidPlan) polygonIn(p, voidPlan, look.lineWeights.cut ?? "heavy", tone);
         break;
       }
       case "beam": {
@@ -1871,7 +1945,7 @@ function drawPlan(
   // Services and equipment are never cut by a plan: it shows them whole through its range, so they hide whole.
   const projector = planProjector(ceiling);
   const cutProjector = planProjector(ceiling, ceiling ? rcpCutZ : floor + (view.props?.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM));
-  const index = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
+  const index = new FaceIndex();
   const top = new Map<string, number>();
   const roles = new Map<string, SolidRole>();
   const tones = new Map<string, Tone>();
@@ -2895,7 +2969,7 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
     if (look.singleLineBelowMm !== null) return look.singleLineBelowMm > 0 && (s.sizeMm ?? 0) < look.singleLineBelowMm;
     return isSingleLineRun(domain, s.sizeMm !== undefined ? { shape: "round", diameter: s.sizeMm } : undefined, detail, null);
   };
-  const index = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
+  const index = new FaceIndex();
   const faces: Face[] = [];
   const cutPlane = Number.isFinite(projector.nearMax) ? projector.nearMax : null;
   for (const x of projected) {
@@ -2915,7 +2989,7 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
   // Linked-model context (`linked-3d.ts`): hidden by the view's own faces and by itself, never hiding the work.
   let contextIndex: FaceIndex | null = null;
   if (context.length > 0) {
-    contextIndex = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
+    contextIndex = new FaceIndex();
     const contextFaces: Face[] = [];
     for (const f of faces) contextIndex.add(f);
     for (const x of context) {

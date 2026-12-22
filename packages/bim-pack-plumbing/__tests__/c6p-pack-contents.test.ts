@@ -75,6 +75,7 @@ describe("the Plumbing and gas add-on", () => {
         "kernel.service",
         "kernel.service_branch",
         "kernel.service_line_code",
+        "kernel.service_open_end",
         "kernel.view_graphics",
         // Round 14: the riser and isometric layouts, moved out of the kernel.
         "kernel.diagram_layout",

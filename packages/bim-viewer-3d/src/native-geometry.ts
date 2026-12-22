@@ -9,6 +9,7 @@
 import {
   beamDimensions,
   beamSectionMesh,
+  columnSectionHolePlan,
   columnSectionPlan,
   uprightSectionMesh,
   componentBaseMm,
@@ -1004,7 +1005,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const rotDeg = el.placement?.kind === "point" ? el.placement.rotationDeg : 0;
       // A column with its own section (an imported I or H) is that outline over the same span; picked by its box.
       const ownPlan = columnSectionPlan(el);
-      const ownMesh = ownPlan && uprightSectionMesh(ownPlan, baseZ, baseZ + colH);
+      const ownMesh = ownPlan && uprightSectionMesh(ownPlan, baseZ, baseZ + colH, columnSectionHolePlan(el));
       const ownSolid = ownMesh && kindShapeSolids(el, { form: "mesh", ...ownMesh, category: "structure", role: "architecture" }, "structure")[0];
       if (ownSolid) return [{ ...ownSolid, planFootprint: { halfLength: (el.size.x / 2) * MM, halfWidth: (el.size.y / 2) * MM, yaw: ((rotDeg ?? 0) * Math.PI) / 180 } }];
       return [

@@ -14,7 +14,7 @@ import { SCRIPT_CHILD_FILE, childEnv, childNodeArgs, clampLimits, clipRunMessage
 export type SupervisedResult =
   | { readonly ok: true; readonly output: unknown; readonly manifest: unknown; readonly bytes: number; readonly ms: number }
   | { readonly ok: false; readonly manifest?: unknown; readonly code: "cap_memory" | "cap_time" | "cap_output" | "script_error" | "runner_error"; readonly message: string; readonly ms: number }
-  | { readonly ok: false; readonly code: "step_refused"; readonly message: string; readonly ms: number; readonly kernel_code: string; readonly element_ids: readonly string[] };
+  | { readonly ok: false; readonly code: "step_refused"; readonly message: string; readonly ms: number; readonly kernel_code: string; readonly element_ids: readonly string[]; readonly repair?: Extract<ChildLine, { ok: false }>["repair"] };
 
 export interface SuperviseOptions {
   readonly nodePath: string;
@@ -86,7 +86,7 @@ export function prepareRun(options: SuperviseOptions, discovery = false) {
       if (!msg.ok) {
         const info = { ok: false as const, message: clipRunMessage(msg.message), ms: ms() };
         if (typeof msg.kernel_code === "string" && msg.kernel_code && Array.isArray(msg.element_ids) && msg.element_ids.every((id) => typeof id === "string")) {
-          return done({ ...info, code: "step_refused", kernel_code: msg.kernel_code, element_ids: msg.element_ids });
+          return done({ ...info, code: "step_refused", kernel_code: msg.kernel_code, element_ids: msg.element_ids, ...(msg.repair ? { repair: msg.repair } : {}) });
         }
         return done({ ...info, code: "script_error", manifest: msg.manifest });
       }

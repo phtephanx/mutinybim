@@ -55,6 +55,38 @@ describe("a section parameter redraws the member it is set on", () => {
     expect({ name: b.sectionName, w: b.widthMm, d: b.depthMm, v: b.values?.["zz.section"] }).toEqual({ name: "SQ250", w: 250, d: 350, v: "SQ250" });
   }));
 
+  it("rejects detail keys claimed by two rows or already used as a section name", () => {
+    const details = { ...ROW, detailKeys: ["zz.wall"] };
+    expect(sectionParameterRowProblems([details, { ...details, key: "zz.other" }])).toEqual([
+      'section parameter zz.other: detail "zz.wall" must have its own unique key',
+    ]);
+    expect(sectionParameterRowProblems([{ ...ROW, detailKeys: [ROW.key] }])).toHaveLength(1);
+  });
+
+  it("asks the row again when only a detail of the section changes, with details the member takes from its type", () => {
+    const detailed: SectionParameterRow = {
+      ...ROW, detailKeys: ["zz.wall"],
+      resolve: ({ value, values }) => (typeof values["zz.wall"] === "number" ? { name: String(value), widthMm: 100 + values["zz.wall"], depthMm: 100 } : `${String(value)} has no wall thickness`),
+    };
+    const set = PackSet.create([definePack({ id: "zz", name: "ZZ sections", version: "1.0.0", kernel: "^1.16.0" }, [contribute(SECTION_PARAMETER_POINT, [detailed])])]);
+    withPackSet(set, () => {
+      const m = twoLevels("section-details");
+      m.ok({ type: "create_element_type", typeId: "t1", name: "Tube", forKinds: ["column"], values: { "zz.section": "TUBE", "zz.wall": 5 } });
+      const at = (x: number) => ({ kind: "point" as const, position: { x, y: 0 } });
+      m.ok({ type: "create_element", elementId: "typed", levelId: "L1", kind: "column", typeId: "t1", placement: at(0), size: { widthMm: 105, depthMm: 100 }, topLevelId: "L2" });
+      m.ok({ type: "set_element_values", elementIds: ["typed"], values: { "zz.wall": 8 } });
+      const typed = element(m.head, "typed") as Column;
+      // The section's name stays on the type; only the member's own detail is stored on it.
+      expect([typed.size, typed.values]).toEqual([{ x: 108, y: 100 }, { "zz.wall": 8 }]);
+      m.ok({ type: "set_element_values", elementIds: ["typed"], values: { "zz.wall": null } });
+      expect((element(m.head, "typed") as Column).size).toEqual({ x: 105, y: 100 });
+      m.ok({ type: "create_element", elementId: "own", levelId: "L1", kind: "column", placement: at(3000), size: { widthMm: 300, depthMm: 300 }, topLevelId: "L2" });
+      // A detail with no section to describe redraws nothing.
+      m.ok({ type: "set_element_values", elementIds: ["own"], values: { "zz.wall": 9 } });
+      expect((element(m.head, "own") as Column).size).toEqual({ x: 300, y: 300 });
+    });
+  });
+
   it("replaces an outline of the same size through a section parameter alone", () => inPack(() => {
     const m = frame();
     const sectionOutline = [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 0, y: 300 }];

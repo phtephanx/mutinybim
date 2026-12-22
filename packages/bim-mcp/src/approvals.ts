@@ -17,6 +17,7 @@
  */
 
 import { parseBranchModelId } from "@permitzip/bim-kernel";
+import { CONSEQUENCES_HEADING, consequenceLines, type ApplyConsequences } from "@permitzip/bim-script";
 
 /** Bounded linework for an exact, checked edit. Coordinates are normalized for the review canvas. */
 export interface ScriptApprovalPlan {
@@ -75,6 +76,32 @@ export interface ApprovalProposal {
   readonly branchRule?: BranchRuleGrant;
   /** Changing future approval requirements always needs explicit consent, even in a local demo. */
   readonly changesBranchApprovals?: true;
+  /**
+   * What the apply really does, by consequence family (deletes, exports,
+   * sign-offs, geometry, properties, creates), with a bounded before → after
+   * sample. Computed by the tool from the staged steps and the checked model
+   * diff, never from the agent's words. Every gate shows it (`proposalLines`).
+   */
+  readonly consequences?: ApplyConsequences;
+}
+
+/**
+ * The lines a person reads before saying yes: the summary, the reasons it
+ * asks, the consequences by family and the files it exports. Every gate that
+ * asks in words (the MCP approval box, a CLI, a hosted page) reads these.
+ */
+export function proposalLines(proposal: ApprovalProposal, extra: readonly string[] = []): string[] {
+  // With consequences, each exported file is described under their export heading; without, the export lines stand alone.
+  const fileLines = proposal.exportDetails ?? [];
+  const exportsShown = proposal.consequences?.exportsFiles === true;
+  // The agent's description first, marked as such in the summary; what the apply really does directly under it.
+  return [
+    proposal.summary,
+    ...(proposal.consequences ? [CONSEQUENCES_HEADING, ...consequenceLines(proposal.consequences, { fileLines })] : []),
+    ...(proposal.reasons ?? []),
+    ...extra,
+    ...(exportsShown ? [] : fileLines),
+  ];
 }
 
 /** What lets a branch result land without asking: the branch, and the rule read from Main at apply time. */
@@ -165,7 +192,7 @@ export function elicitationApproval(): ApprovalGate {
     async decide(_extra, proposal, io) {
       if (branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
       const rebased = proposal.rebasedOnto !== undefined && proposal.outputEvidence ? [rebasedWords(proposal.outputEvidence.baseRevision, proposal.rebasedOnto)] : [];
-      const lines = [proposal.summary, ...(proposal.reasons ?? []), ...rebased, ...(proposal.exportDetails ?? [])].join("\n");
+      const lines = proposalLines(proposal, rebased).join("\n");
       let answer: Awaited<ReturnType<ApprovalIo["confirm"]>>;
       try {
         io.waiting?.({ message: "Waiting for the person to approve it in the agent client's approval box." });

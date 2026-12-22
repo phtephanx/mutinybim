@@ -7,6 +7,8 @@ export default defineScript({
   run(ctx) {
     const { mm } = units;
     const titleBlockRow = documents.titleBlockDefinition({
+      // Permanent printed rules are independent of the nonprinting guide grid.
+      borderStyles: { left: "dashed", top: "hidden", right: "hidden", bottom: "hidden", strip: "dashed" },
       alignmentGuides: { columns: 4, rows: 3, centerlines: true },
       slots: [{ kind: "revisions" }, { kind: "sheet_id", heightMm: 30, titleCapMm: 3, numberCapMm: 9 }],
     });

@@ -13,6 +13,7 @@ export const ADDON_UI = {
     { key: "mechanical_equipment_schedule", name: "Mechanical equipment schedule" },
     { key: "space_thermal_loads_schedule", name: "Space thermal loads schedule" },
     { key: "building_envelope_thermal_schedule", name: "Building envelope thermal schedule" },
+    { key: "control_points_list", name: "Control points list" },
   ],
   commands: [
     { id: "sheet-ventilation-table", order: 10, label: "Ventilation table", icon: "TableProperties", testId: "ribbon-sheet-ventilation-table", target: "sheet-live-table" },
@@ -29,6 +30,8 @@ export const ADDON_UI = {
     { slot: "run-section", id: "run-design", label: "Duct design", order: 20 },
     { slot: "run-section", id: "run-pressure", label: "Pressure", order: 40 },
     { slot: "part-section", id: "part-air-side", label: "Mount, hoods and flex" },
+    { slot: "part-section", id: "part-control-points", label: "Control points" },
+    { slot: "inspector-section", id: "control-point", label: "Control point", elementKind: "mechanical.control_point" },
     { slot: "route-section", id: "route-design", label: "Insulation and airflow" },
     { slot: "rail", id: "thermal-loads-panel", label: "Thermal & loads" },
     { slot: "rail", id: "kitchen-heat-panel", label: "Kitchen heat" },

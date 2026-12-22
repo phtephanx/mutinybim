@@ -1,6 +1,7 @@
 import { partLabelOf, routingIssues, runLabel, type ModelState, type RunIssue } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Aabb } from "./geometry/convex";
+import { isNotChecked, notCheckedWords } from "./rules/not-checked";
 import { INCOMPLETE_TRAVEL_COVERAGE } from "./rules/packs/spatial";
 import { partBodyRole } from "./shapes";
 import { LintDeadline, type LintEngine, type LintRunOptions } from "./engine";
@@ -43,7 +44,7 @@ export interface LintBlock {
   /** Errors open around the edit now: clashes involving what it changed, and other findings in its scope (new and old). */
   readonly open_errors: number;
   readonly truncated: boolean;
-  /** Why the run deferred, or a travel whose coverage remained incomplete after this edit. */
+  /** Why the run deferred, or what it could not check after this edit: a travel's coverage, a sheet whose check crashed. */
   readonly reason?: string;
 }
 
@@ -167,17 +168,20 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
     beforeFindings = engine.run(scope, { ...options, deadline, previous: null, editedByAgent: false });
   } catch (err) {
     engine.advance(after, changedIds);
+    // not skipped: the block says the check was deferred and why
     if (err instanceof LintDeadline) return deferred(`Over the ${budget} ms lint budget; call bim_lint_check for this area`);
     throw err;
   }
   engine.advance(after, changedIds);
-  let afterFindings: Finding[];
+  let allAfter: Finding[];
   try {
-    afterFindings = engine.run(scope, { ...options, deadline, previous: before, editedByAgent: options.editedByAgent ?? true });
+    allAfter = engine.run(scope, { ...options, includeAccepted: true, deadline, previous: before, editedByAgent: options.editedByAgent ?? true });
   } catch (err) {
+    // not skipped: the block says the check was deferred and why
     if (err instanceof LintDeadline) return deferred(`Over the ${budget} ms lint budget; call bim_lint_check for this area`);
     throw err;
   }
+  const afterFindings = options.includeAccepted ? allAfter : allAfter.filter((f) => !options.accepted?.has(f.id));
   const had = new Set(beforeFindings.map((f) => f.id));
   const has = new Set(afterFindings.map((f) => f.id));
   const box = scope.box;
@@ -189,17 +193,21 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
   // even though its finding id is present on both sides of the delta.
   const coverage = obstacleEditBoxes.length ? afterFindings.find((f) =>
     f.rule === "clearance-intrusion" && f.message.startsWith(INCOMPLETE_TRAVEL_COVERAGE)) : undefined;
+  // A check that crashed after the edit proves nothing, accepted or not: what it found before is unknown now, not resolved.
+  const crashed = allAfter.filter(isNotChecked);
+  const unknown = (f: Finding) => crashed.some((c) => c.rule === f.rule && c.elementIds.every((id) => f.elementIds.includes(id)));
+  const reason = [coverage?.message, notCheckedWords(afterFindings)].filter(Boolean).join(" ");
   const block: LintBlock = {
     status: "ok",
     ruleset: config.ruleset,
     rev: after.revision,
     ms: 0,
     new: fresh.slice(0, config.max_findings).map(blockFinding),
-    resolved: beforeFindings.filter((f) => !has.has(f.id)).map((f) => f.id).sort(),
+    resolved: beforeFindings.filter((f) => !has.has(f.id) && !unknown(f)).map((f) => f.id).sort(),
     near: { level: near.level, room: near.room, host: near.host, radius_ft: config.scope_radius_ft, within: near.within.map((w) => `${w.name} (${w.distanceFt} ft ${w.direction})`) },
     open_errors: afterFindings.filter((f) => f.severity === "error").length,
     truncated: fresh.length > config.max_findings,
-    ...(coverage ? { reason: coverage.message } : {}),
+    ...(reason ? { reason } : {}),
   };
   const capped = capBlock(block);
   return { ...capped, ms: Math.round((performance.now() - t0) * 10) / 10 };

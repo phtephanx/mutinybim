@@ -197,13 +197,16 @@ describe("what a design-day ideal-loads document asks EnergyPlus to report", () 
   });
 
   it.each([
-    ["real HVAC systems", { hvacMode: "auto" }],
-    ["a weather-file period", { runWeatherFilePeriod: true }],
-  ] as const)("leaves %s runs as they were: no report variables, results read as room loads", (_what, options) => {
+    ["a real HVAC systems", { hvacMode: "auto" }, true],
+    ["a weather-file period", { runWeatherFilePeriod: true }, false],
+  ] as const)("asks %s run for no ideal-loads coil, and reads its space results as room loads", (_what, options, reportsRealCoils) => {
     const other = compileModelToEpJson(model, options);
     const doc = other.epJson as Objects;
     expect(other.coilLoadReport).toBe(false);
-    expect(doc["Output:Variable"]).toBeUndefined();
+    // Real coils, fans and nodes report for themselves; the ideal-loads variables are not asked for.
+    const requested = Object.values(doc["Output:Variable"] ?? {}).map((v) => v.variable_name);
+    expect(requested.includes("Cooling Coil Total Cooling Rate")).toBe(reportsRealCoils);
+    expect(requested.filter((name) => (Object.values(IDEAL_LOADS_REPORT_VARIABLES) as unknown[]).includes(name))).toEqual([]);
     expect(doc["ZoneControl:Humidistat"]).toBeUndefined();
     const parsed = parseEnergyPlusSummaryOutput(other, undefined, sizingCsv([{ zoneName: [...other.zoneNameToSpaceId.keys()][0]!, coolW: 900, heatW: 700, flow: 0.06, oa: 0.02 }]));
     expect(parsed.spaces[0]).toMatchObject({ loadBasis: "zone", coolingLatentW: null, coolingTotalW: null });
@@ -398,7 +401,7 @@ describe("writeback of native loads", () => {
     expect(record).toContain("hvac.cooling_latent");
     expect(record).toContain("1372.4");
     expect(record).toContain("2194.9");
-    expect(record).toContain("coil loads with outdoor air");
+    expect(record).toContain("room + outdoor air");
     // Unchanged results write nothing the second time.
     expect(planThermalLoadWriteback(saved, result).commands).toEqual([]);
   });

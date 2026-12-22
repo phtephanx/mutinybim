@@ -2,12 +2,12 @@
 import { asElementId, withUpgradePolicy, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { config, engineFor, linkedBuilding, Model } from "./fixtures";
 
-function partition() {
+function partition(horizontal = false) {
   const m = new Model();
   withUpgradePolicy(() => true, () => m.ok({
     type: "create_element", elementId: "partition", kind: "wall", levelId: "lvl-1",
     size: { thicknessMm: 120, heightMm: 3000 },
-    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 0, y: 4000 } },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: horizontal ? { x: 4000, y: 0 } : { x: 0, y: 4000 } },
   }));
   return m;
 }
@@ -54,6 +54,7 @@ describe("one-sided device recess", () => {
   it.each<[string, PartTypeDefinition]>([
     ["host alone", { ...device(), typeParams: [], typeValues: {} }],
     ["width", device(59)], ["height", device(60, 99)], ["depth", device(60, 100, 69)],
+    ["submillimetre overrun", device(60, 100, 69.8)],
     ["through cut", device(60, 100, 120)],
     ["through solid", { ...device(), geometry: [...device().geometry, { kind: "box" as const, center: [0, -130, 0], size: [20, 20, 20] }] }],
   ])("retains the host clash for %s", (_, type) => {
@@ -106,6 +107,30 @@ describe("one-sided device recess", () => {
 });
 
 describe("native recess at linked wall bounds", () => {
+  it.each<[boolean, 1 | -1]>([[false, 1], [true, -1]])(
+    "checks a rounded wall in section without clearing the clash (horizontal: %s, side: %i)", (horizontal, side) => {
+      const m = partition(horizontal);
+      place(m, horizontal ? { ...device(), category: "mechanical_equipment" } : device(), side);
+      const walls: [string, number, number][] = [
+        // Centre 0.37 mm and width 119.76 mm round independently to 0 and 120.
+        ["rounded", -59.51, 60.25],
+        ["shifted", -59.48, 60.52],
+        ["wider", -60.3, 60.3],
+      ];
+      const link = { ...linkedBuilding(), elements: walls.map(([globalId, lo, hi]) => ({
+        globalId, name: globalId, ifcClass: "IFCWALL", kind: "wall" as const, storey: "Level 1",
+        box: horizontal ? [0, lo, 0, 4000, hi, 3000] as const : [lo, 0, 0, hi, 4000, 3000] as const,
+      })) };
+      const hits = engineFor(m.head, [link]).check({ config: config({ ruleset: "issue", include_linked: true }) })
+        .filter(f => f.rule === "clash-hard" && f.linked?.length);
+      expect(hits).toHaveLength(3);
+      expect(hits.every(f => f.severity === "error")).toBe(true);
+      expect(hits.filter(f => f.fix?.hint.includes("in section"))).toEqual([
+        expect.objectContaining({ linked: [expect.objectContaining({ globalId: "rounded" })] }),
+      ]);
+    },
+  );
+
   function findings(part: PartTypeDefinition, side: 1 | -1 = 1) {
     const m = partition();
     place(m, part, side);
@@ -117,6 +142,8 @@ describe("native recess at linked wall bounds", () => {
       wall("crossing", [-2000, 940, 0, 2000, 1060, 3000]),
       wall("end", [-60, 990, 0, 60, 4000, 3000]),
       wall("low", [-60, 0, 0, 60, 4000, 520]),
+      { ...wall("skew", [-59.51, 0, 0, 60.25, 4000, 3000]),
+        hull: [-59.51, 0, 59.5, 0, 60.25, 4000, -58.76, 4000] },
     ] };
     return engineFor(m.head, [link]).check({ config: config({ ruleset: "issue", include_linked: true }) })
       .filter(f => f.rule === "clash-hard" && f.linked?.length);
@@ -125,7 +152,7 @@ describe("native recess at linked wall bounds", () => {
   it.each<[1 | -1, PartTypeDefinition]>([[1, device()], [-1, { ...device(), category: "mechanical_equipment" }]])(
     "keeps every hit and advises checking only the aligned wall on side %i", (side, type) => {
       const hits = findings(type, side);
-      expect(hits).toHaveLength(5);
+      expect(hits).toHaveLength(6);
       expect(hits.every(f => f.severity === "error")).toBe(true);
       expect(hits.filter(f => f.message.includes("native recess"))).toEqual([
         expect.objectContaining({
@@ -138,7 +165,7 @@ describe("native recess at linked wall bounds", () => {
 
   it("gives no fit advice when the declared depth is insufficient", () => {
     const hits = findings(device(60, 100, 69));
-    expect(hits).toHaveLength(5);
+    expect(hits).toHaveLength(6);
     expect(hits.some(f => f.message.includes("native recess"))).toBe(false);
   });
 });

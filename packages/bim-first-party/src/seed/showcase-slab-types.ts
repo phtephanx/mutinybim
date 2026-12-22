@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ParamValue } from "@permitzip/bim-kernel";
 import { DetailBuilder } from "./showcase-details";
-import { SLAB_TAG_LINES, SLAB_TYPE_KEYS as K, slabLegendSchedule } from "@permitzip/bim-pack-structural";
+import { SLAB_TAG_LINES, SLAB_TYPE_KEYS as K, slabLegendSchedule, slabQuantitySchedule } from "@permitzip/bim-pack-structural";
 
 /**
  * S-524: slab types, the slab notes and key, the legend and a thickness detail.
@@ -31,6 +31,7 @@ export const SLAB_TYPES_PLAN_VIEW = "view-s524-plan";
 export const SLAB_TYPES_SECTION_VIEW = "view-s524-section";
 export const SLAB_TYPES_DETAIL_VIEW = "view-detail-s524-thickness";
 export const SLAB_TYPES_LEGEND_VIEW = "view-s524-legend";
+export const SLAB_TYPES_QUANTITY_VIEW = "view-s524-concrete";
 export const SLAB_TYPES_TAG_STYLE = "ts-s524-slab";
 export const SLAB_TYPES_SLABS = { "SL-A": "s524-a", "SL-B": "s524-b", "SL-C": "s524-c", "SL-D": "s524-d" } as const;
 
@@ -84,6 +85,8 @@ export function showcaseSlabTypes(): readonly Command[] {
     { type: "create_tag_style", styleId: SLAB_TYPES_TAG_STYLE, name: "S-524 slab note or key", lines: [...SLAB_TAG_LINES], box: "none" },
     ...Object.entries(SLAB_TYPES_SLABS).map(([, id], i): Command => ({ type: "add_drawing_item", itemId: `tag-s524-${i}`, ownerId: SLAB_TYPES_PLAN_VIEW, shape: "tag", points: [at(i * 24 + 10, 9)], tag: { elementId: id, template: "auto", leader: false, styleId: SLAB_TYPES_TAG_STYLE } })),
     { type: "create_view", viewId: SLAB_TYPES_LEGEND_VIEW, name: "Slab type legend", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...slabLegendSchedule(scope), name: "SLAB TYPE LEGEND" } } },
+    // Available in Schedules without printing a second quantity table beside the legend.
+    { type: "create_view", viewId: SLAB_TYPES_QUANTITY_VIEW, name: "S-524 slab concrete by type", viewType: "schedule", props: { discipline: "structure", scheduleV2: slabQuantitySchedule(scope) } },
     { type: "create_sheet", sheetId: SLAB_TYPES_SHEET, number: "S-524", name: "SLAB TYPES AND LEGEND", discipline: "structure", group: "Structural", sortOrder: 368 },
     { type: "place_viewport", viewportId: "vp-s524-plan", sheetId: SLAB_TYPES_SHEET, viewId: SLAB_TYPES_PLAN_VIEW, center: { x: 404, y: 270 } },
     { type: "place_viewport", viewportId: "vp-s524-section", sheetId: SLAB_TYPES_SHEET, viewId: SLAB_TYPES_SECTION_VIEW, center: { x: 404, y: 444 } },
@@ -100,7 +103,7 @@ export function showcaseSlabTypes(): readonly Command[] {
         { runs: [{ text: "SLAB TYPES", bold: true }] },
         { runs: [{ text: "1. LEFT TO RIGHT: SL-A TO SL-D. THICKNESS AND REINFORCEMENT BELONG TO THE TYPE; THE TOSC ELEVATION BELONGS TO EACH SLAB. SL-A AND SL-B ARE BOTH S1 AND PRINT DIFFERENT ELEVATIONS." }] },
         { runs: [{ text: "2. REINFORCEMENT IS WHAT THE ENGINEER ENTERED. NOTHING IS INFERRED FROM THICKNESS: SL-D HAS NO TYPE AND SHOWS NONE." }] },
-        { runs: [{ text: "3. EACH SLAB SHOWS EITHER THE DIRECT NOTE OR THE TYPE KEY (SL-C), NEVER BOTH. SEE S-514 FOR A CONCRETE TAKEOFF OF TWO DIFFERENT SLABS (S3 AND S4)." }] },
+        { runs: [{ text: "3. EACH SLAB SHOWS EITHER THE DIRECT NOTE OR THE TYPE KEY (SL-C), NEVER BOTH. OPEN THE S-524 SCHEDULE FOR CONCRETE QUANTITIES BY TYPE. SEE S-514 FOR EDGE QUANTITIES." }] },
         { runs: [{ text: "4. SYNTHETIC DEMONSTRATION SLABS, NOT FOR CONSTRUCTION." }] },
       ],
     },

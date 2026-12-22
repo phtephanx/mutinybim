@@ -1,5 +1,6 @@
 import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
 import {
+  asElementId,
   builtinPartType,
   elementsOfKind,
   insertPartOnRun,
@@ -28,20 +29,25 @@ import {
   type ModelState,
   type PartInstance,
   type PartTypeDefinition,
+  type QuantityBag,
   type RunInsulation,
   type RunSegment,
   type RunSize,
+  type SheetTableGraphics,
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { DEFAULT_COOLING_SUPPLY_DELTA_T_C, DEFAULT_HEATING_SUPPLY_DELTA_T_C, thermalLoadBag, thermalLoadTargets } from "@permitzip/bim-pack-thermal";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
-import { airLinkMembers } from "./link-members";
-import { onWorking, sliceOf } from "./working";
+import { resolveSheetElement } from "./sheet-reference";
+import { airLinkMembers, isAirSource } from "./link-members";
+import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
+import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
 
 /**
@@ -49,7 +55,7 @@ import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-un
  * automated duct sizing, building pressurization / air balance, inline dampers &
  * accessories, and air terminal connections.
  *
- * Keeps `@permitzip/bim-script` strictly free of direct pack imports by issuing
+ * Keeps `@permitzip/bim-script` free of Mechanical pack imports by issuing
  * ordinary kernel commands (`set_system_design`, `resize_stretch`, `connect_into`,
  * `set_parameters`, `place_run_accessory`, `insertPartOnRun`) and invoking
  * registered Mechanical pack calcs/reads (`mechanical.duct_size`,
@@ -119,8 +125,21 @@ function sameRunSize(a: RunSize, b: RunSize): boolean {
   return false;
 }
 
+/** Whether a link's design says it is a control signal, written flat or under `mechanical`. */
+function isControlDesign(design: LinkMechanicalSystemsSpec["design"]): boolean {
+  const raw = asRecord(design);
+  const kind = (asRecord(raw?.mechanical) ?? raw)?.kind;
+  return kind === "control" || kind === "signal";
+}
+
 function asRecord(v: unknown): Record<string, unknown> | null {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+/** `mech.unit_selection` returns null when it could not read the unit. */
+function isSelectionDetail(v: unknown): v is Omit<UnitSelectionReport, "ok"> {
+  const d = asRecord(v);
+  return d !== null && typeof d.verdict === "string" && typeof d.summary === "string" && Array.isArray(d.checks) && Array.isArray(d.states) && Array.isArray(d.issues);
 }
 
 // ------------------------------------------------------------------ types
@@ -466,6 +485,114 @@ export interface PsychrometricsResult {
   readonly raw: unknown;
 }
 
+/** `mechanical.selectUnit`: a unit with published cooling capacity tables and the design load it must carry. */
+export interface UnitSelectionSpec {
+  /** The placed unit's id or mark, or a part type id. */
+  readonly unit: string;
+  /** Outdoor cooling condition. Omit to use the site's cooling design condition (dry bulb with its wet bulb). */
+  readonly outdoor?: { readonly dryBulb: Measure; readonly wetBulb: Measure };
+  readonly room: {
+    readonly dryBulb: Measure;
+    readonly relativeHumidityPct: number;
+    /** The highest room humidity the design accepts. Without it, too little moisture removal fails. */
+    readonly maxRelativeHumidityPct?: number;
+    /** Humidity that calls for the unit's subcooling or hot gas reheat. Default: `maxRelativeHumidityPct`, else `relativeHumidityPct`. */
+    readonly humiditySetpointPct?: number;
+    /** Change in the room's own sensible load per °F it warms, Btu/h per °F. It only sizes the temperature drift (default 0). */
+    readonly uaBtuhPerF?: number;
+  };
+  /** Outdoor airflow (`flow_air` measure or cfm). */
+  readonly outdoorAir: Measure | number;
+  /** The room's own loads (`thermal_power` measures or Btu/h): no outdoor air, plenum or fan heat. */
+  readonly roomLoad: { readonly sensible: Measure | number; readonly latent: Measure | number };
+  /** Heat the return air picks up in a ceiling plenum (`thermal_power` measure or Btu/h). */
+  readonly plenumHeat?: Measure | number;
+  /** Indoor fan power into the airstream at full airflow, W, and which side of the cooling coil it is on. */
+  readonly fan: {
+    readonly watts: number;
+    readonly position: "blow_through" | "draw_through";
+    /** Project fan heat in watts at other published stages. */
+    readonly stageWatts?: readonly { readonly stage: number; readonly watts: number }[];
+  };
+  /** Published pressure range of this exact capacity table. Supply already corrected capacities where required. */
+  readonly tablePressure?: { readonly minPa: number; readonly maxPa: number; readonly source: string };
+  readonly heating?: {
+    /** Omit to use the site's heating design condition. */
+    readonly outdoorDryBulb?: Measure;
+    readonly roomDryBulb: Measure;
+    /** The room's heat loss without outdoor air (`thermal_power` measure or Btu/h). */
+    readonly roomLoss: Measure | number;
+    /** The heating coil's output at this outdoor temperature (`thermal_power` measure or Btu/h). */
+    readonly capacity: Measure | number;
+    readonly outdoorAir?: Measure | number;
+    readonly airflow?: Measure | number;
+  };
+}
+
+export type UnitSelectionStatus = "pass" | "fail" | "not_verified";
+
+export interface UnitSelectionReport {
+  /** False when the check could not run (`summary` says why). */
+  readonly ok: boolean;
+  readonly verdict: UnitSelectionStatus;
+  readonly summary: string;
+  readonly source: string | null;
+  readonly checks: readonly {
+    readonly id: "cooling_total" | "cooling_sensible" | "cooling_latent" | "heating";
+    readonly label: string;
+    readonly status: UnitSelectionStatus;
+    readonly requiredBtuh: number;
+    readonly availableBtuh: number | null;
+    /** Negative is the shortfall. */
+    readonly marginBtuh: number | null;
+    readonly marginPct: number | null;
+    readonly note?: string;
+  }[];
+  readonly states: readonly {
+    readonly point: string;
+    readonly label: string;
+    readonly airflowCfm: number;
+    readonly dryBulbF: number;
+    readonly wetBulbF: number;
+    readonly relativeHumidityPct: number;
+    readonly humidityRatio: number;
+    readonly enthalpyKJPerKg: number;
+  }[];
+  readonly stages: readonly {
+    readonly stage: number;
+    readonly airflowCfm: number;
+    readonly requiredTotalBtuh: number | null;
+    readonly requiredSensibleBtuh: number | null;
+    readonly requiredLatentBtuh: number | null;
+    readonly availableTotalBtuh: number | null;
+    readonly availableSensibleBtuh: number | null;
+    readonly availableLatentBtuh: number | null;
+    readonly reason?: string;
+  }[];
+  readonly balance: { readonly runtimeFraction: number | null; readonly roomRelativeHumidityPct: number | null; readonly note: string } | null;
+  /** A unit with published subcooling or hot gas reheat capacity: how long each mode runs, the air leaving it, and the room temperature drift. */
+  readonly dehumidification: {
+    readonly setpointPct: number;
+    readonly called: boolean;
+    readonly holdsBoth: boolean;
+    readonly roomDrift: { readonly dryBulbF: number; readonly driftF: number } | null;
+    readonly note: string;
+    readonly modes: readonly {
+      readonly mode: "cooling" | "subcooling" | "hot_gas_reheat";
+      readonly label: string;
+      readonly totalBtuh: number | null;
+      /** Negative: the mode heats the air. */
+      readonly sensibleBtuh: number | null;
+      readonly latentBtuh: number | null;
+      readonly leaving: { readonly dryBulbF: number; readonly wetBulbF: number; readonly relativeHumidityPct: number } | null;
+      readonly runShare: number | null;
+      readonly reason?: string;
+    }[];
+  } | null;
+  readonly heating: { readonly mixedDryBulbF: number; readonly riseF: number; readonly leavingDryBulbF: number; readonly requiredLeavingDryBulbF: number } | null;
+  readonly issues: readonly string[];
+}
+
 export interface MultiZoneVentilationZoneSpec {
   readonly zoneId: string;
   readonly name: string;
@@ -591,14 +718,65 @@ export interface DesignDayLoadsSpec {
   readonly indoorHeatingF?: number;
   /** Indoor relative humidity (%). Default 50%. */
   readonly indoorRhPct?: number;
-  /** Cooling supply air ΔT (°F). Default 20 °F. */
+  /** Room air less supply air in cooling (°F). It sizes room airflow, not the load. Default 20 °F: 55 °F supply into a 75 °F room. Packaged units often supply 60 to 62 °F, so use 13 to 15. */
   readonly supplyDeltaTF?: number;
-  /** Design infiltration rate (ACH). Default 0.3 ACH. */
+  /** Supply air less room air in heating (°F). It sizes room airflow, not the load. Default 34 °F: 104 °F supply into a 70 °F room. */
+  readonly heatingSupplyDeltaTF?: number;
+  /** Infiltration for every exposed room (ACH). Omit to keep each room's own rate. */
   readonly infiltrationAch?: number;
   /** Include unconditioned / unzoned spaces (default false when zones exist). */
   readonly includeUnconditioned?: boolean;
   /** When true, writes/updates deterministic `basis: "calc"` thermal `load_point` elements for every solved space. */
   readonly apply?: boolean;
+}
+
+/** One unit's cooling load at its own peak hour, from `designDayLoads().units`. */
+export interface UnitPeakLoad {
+  readonly unitId: string;
+  readonly mark: string;
+  readonly spaceIds: readonly string[];
+  /** The design day and the solar hour (0 to 24) of the peak. */
+  readonly conditionId: string;
+  readonly hour: number;
+  readonly roomSensibleBtuh: number;
+  readonly roomLatentBtuh: number;
+  /** The unit's outdoor air at the coil, after any energy recovery. */
+  readonly outdoorAirSensibleBtuh: number;
+  readonly outdoorAirLatentBtuh: number;
+  readonly fanHeatBtuh: number;
+  readonly sensibleBtuh: number;
+  readonly latentBtuh: number;
+  /** Estimated gross coil load including fan heat. Check design-condition capacity separately. */
+  readonly totalBtuh: number;
+  /** Sum of individual room peaks. These may occur at different hours. */
+  readonly sumOfRoomPeaksBtuh: number;
+  readonly supplyCfm: number;
+  readonly outdoorAirCfm: number;
+  /** Air entering the unit before relief. Only the remainder reaches the mixer. */
+  readonly returnAirCfm: number;
+  readonly reliefAirCfm: number;
+  /** An open return assumes room conditions and omits plenum heat pickup. */
+  readonly openReturn: boolean;
+  /** Nameplate net rating or nominal tons, for reference only. */
+  readonly ratedBtuh: number | null;
+  readonly ratedFrom: "net_rating" | "nominal_tons" | null;
+  /** True when at least one fan input uses a default (600 Pa or 62% efficiency). */
+  readonly fanAssumed: boolean;
+}
+
+export interface IncompleteUnitLoad {
+  readonly unitId: string;
+  readonly mark: string;
+  readonly spaceIds: readonly string[];
+  readonly reason: string;
+  /** Same-hour room demand only. Excludes ventilation and fan heat. */
+  readonly roomPeak: {
+    readonly conditionId: string;
+    readonly hour: number;
+    readonly sensibleBtuh: number;
+    readonly latentBtuh: number;
+    readonly totalBtuh: number;
+  } | null;
 }
 
 export interface DesignDayLoadsResult {
@@ -608,13 +786,117 @@ export interface DesignDayLoadsResult {
   readonly coolingSensibleBtuh: number;
   readonly coolingLatentBtuh: number;
   readonly heatingTotalBtuh: number;
+  /** Sum of the room airflows, each from the room's own load without outdoor air. */
   readonly supplyCfm: number;
+  /** The supply air differences the airflows assume (°F). Not the output of a selected unit. */
+  readonly supplyDeltaTF: number;
+  readonly heatingSupplyDeltaTF: number;
   readonly ft2PerTon: number | null;
   readonly appliedLoadPoints: number;
   readonly spaces: readonly Record<string, unknown>[];
+  /** Preliminary coil loads for units with verified intake paths. Check equipment data at design conditions. */
+  readonly units: readonly UnitPeakLoad[];
+  readonly incompleteUnits: readonly IncompleteUnitLoad[];
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly detail: unknown;
   readonly raw: ReturnType<ScriptContext["calc"]>;
+}
+
+/** Options for `mechanical.loadCalculationReport(ctx, spec?)`. */
+export interface LoadCalculationReportSpec {
+  /** Report one level or one zone, by id. The whole building when neither is given. */
+  readonly levelId?: string;
+  readonly zoneId?: string;
+  /** Report only these rooms. */
+  readonly spaceIds?: readonly string[];
+  readonly indoorCoolingF?: number;
+  readonly indoorHeatingF?: number;
+  readonly indoorRhPct?: number;
+  /** Room air less supply air in cooling (°F). Default 20. */
+  readonly supplyDeltaTF?: number;
+  /** Supply air less room air in heating (°F). Default 34. */
+  readonly heatingSupplyDeltaTF?: number;
+}
+
+/** Room-only peaks exclude ventilation and fan heat. The separate design-day reference includes untreated outdoor air. */
+export interface LoadReportRoom {
+  readonly spaceId: string;
+  readonly label: string;
+  readonly zoneName: string | null;
+  readonly unitMarks: readonly string[];
+  readonly floorAreaFt2: number;
+  /** Room load at its own peak hour, before outdoor air and fan heat. */
+  readonly roomCoolingPeak: IncompleteUnitLoad["roomPeak"];
+  readonly roomHeatingBtuh: number;
+  /** Design-day reference values with untreated outdoor air, for comparison with saved loads. */
+  readonly coolingSensibleBtuh: number;
+  readonly coolingLatentBtuh: number;
+  readonly coolingTotalBtuh: number;
+  readonly heatingTotalBtuh: number;
+  readonly supplyCfm: number;
+  readonly airflowGovernedBy: "cooling" | "heating" | "ventilation";
+  readonly oaCfm: number;
+  /** The loads saved on the room, or null when none are. */
+  readonly savedCoolingBtuh: number | null;
+  readonly savedHeatingBtuh: number | null;
+}
+
+/** What `mechanical.loadCalculationReport` returns: the numbers the load report sheet tables print. */
+export interface LoadCalculationReportResult {
+  readonly ok: boolean;
+  /** Why there is no report, in words. Null when `ok`. */
+  readonly problem: string | null;
+  readonly scopeLabel: string;
+  readonly building: {
+    readonly roomCount: number;
+    readonly floorAreaFt2: number;
+    /** Noncoincident sum of room-only peaks, before ventilation and fan heat. */
+    readonly roomOnly: {
+      readonly sensibleBtuh: number | null;
+      readonly latentBtuh: number | null;
+      readonly coolingBtuh: number | null;
+      readonly heatingBtuh: number;
+    };
+    /** Reference sum with untreated outdoor air at each room’s own peak. */
+    readonly sumOfRoomPeaksBtuh: number;
+    readonly sensibleBtuh: number;
+    readonly latentBtuh: number;
+    readonly heatingBtuh: number;
+    readonly supplyCfm: number;
+    readonly outdoorAirCfm: number;
+    readonly coolingBtuhPerFt2: number | null;
+    readonly heatingBtuhPerFt2: number | null;
+    readonly ft2PerTon: number | null;
+  } | null;
+  /** Each unit's coil load at its own peak hour, for units whose outdoor air path is known. Check product data before selecting. */
+  readonly units: readonly UnitPeakLoad[];
+  /** Units whose coil load can't be worked, with the reason and what their rooms need at one hour. */
+  readonly incompleteUnits: readonly IncompleteUnitLoad[];
+  readonly rooms: readonly LoadReportRoom[];
+  /** What makes up the reference peaks including untreated outdoor air. */
+  readonly parts: readonly { readonly part: string; readonly coolingBtuh: number | null; readonly heatingBtuh: number | null }[];
+  /** Whether the loads saved in the model agree with this calculation. */
+  readonly savedLoads: { readonly status: "agree" | "differ" | "incomplete" | "not_saved" | "another_engine"; readonly message: string } | null;
+  /** Every input the model does not state, and everything left out, with the rooms or units it touches. Show it to the engineer. */
+  readonly toConfirm: readonly { readonly topic: string; readonly message: string; readonly where: readonly string[] }[];
+  /** How many sheet tables each list needs, for `placeLoadReport` `page`. */
+  readonly pages: { readonly rooms: number; readonly assumptions: number };
+  readonly raw: ReturnType<ScriptContext["calc"]>;
+}
+
+/** Options for `mechanical.placeLoadReport(ctx, sheetRef, options)`. */
+export interface PlaceLoadReportOptions {
+  /** Paper position from the sheet's top-left corner. */
+  readonly at: { readonly x: Measure; readonly y: Measure };
+  readonly section: "summary" | "rooms" | "assumptions";
+  /** Which page of a long list, from 1. `loadCalculationReport().pages` says how many there are. */
+  readonly page?: number;
+  readonly levelId?: string;
+  readonly zoneId?: string;
+  readonly title?: string;
+  readonly textSize?: Measure;
+  readonly graphics?: SheetTableGraphics;
+  readonly id?: string;
 }
 
 export interface BuildingEnvelopeScheduleSpec {
@@ -756,7 +1038,8 @@ export interface LinkMechanicalSystemsSpec {
 
 export interface LinkMechanicalSystemsResult {
   readonly linkId: string;
-  readonly adapter: "mechanical";
+  /** `"controls"` for a control signal from a unit's own controller. */
+  readonly adapter: "mechanical" | "controls";
   readonly sourceId: string;
   readonly sourcePort?: string;
   readonly role?: string;
@@ -1638,6 +1921,97 @@ export const mechanical = {
   },
 
   /**
+   * Checks a unit's published capacity tables (`PartBuilder.coolingCapacityTables`)
+   * against a design load at the conditions its coil will see, and passes or
+   * fails it with the shortfall. A condition outside the published table is
+   * `not_verified`, never a pass. Needs licensed review.
+   */
+  selectUnit(ctx: ScriptContext, spec: UnitSelectionSpec): UnitSelectionReport {
+    const degF = (v: Measure, what: string): number => {
+      if (typeof v !== "object" || v?.kind !== "temperature") throw new ScriptRunError(`${what} is a temperature measure: units.of("temperature", 95, "degF").`);
+      return measureIn(v, "degF");
+    };
+    const amount = (v: Measure | number, kind: "flow_air" | "thermal_power", what: string): number => {
+      const n = typeof v === "number" ? v : v.kind === kind ? measureIn(v, kind === "flow_air" ? "cfm" : "Btu/h") : Number.NaN;
+      if (!Number.isFinite(n) || n < 0) throw new ScriptRunError(`${what} is a ${kind} measure or a number of ${kind === "flow_air" ? "cfm" : "Btu/h"}, zero or more.`);
+      return n;
+    };
+    const site = (basis: string, season: string) =>
+      onWorking(ctx, `mechanical.selectUnit:${basis}`, (m) => {
+        const list = siteOf(m).designConditions ?? [];
+        return list.find((c) => c.basis === basis) ?? list.find((c) => c.season === season && (season === "winter" || c.wetBulbC !== undefined));
+      });
+    let outdoor: { readonly db: number; readonly wb: number };
+    if (spec.outdoor) outdoor = { db: degF(spec.outdoor.dryBulb, "outdoor.dryBulb"), wb: degF(spec.outdoor.wetBulb, "outdoor.wetBulb") };
+    else {
+      const c = site("cooling_dry_bulb", "summer");
+      if (c?.wetBulbC === undefined) throw new ScriptRunError("Give outdoor, or put a cooling design condition with a wet bulb on the site (building.setSiteLocation).");
+      outdoor = { db: convert(c.dryBulbC, "degC", "degF"), wb: convert(c.wetBulbC, "degC", "degF") };
+    }
+    const h = spec.heating;
+    let heating: Record<string, number> | undefined;
+    if (h) {
+      const winterC = h.outdoorDryBulb ? undefined : site("heating_dry_bulb", "winter")?.dryBulbC;
+      const outdoorF = h.outdoorDryBulb ? degF(h.outdoorDryBulb, "heating.outdoorDryBulb") : winterC === undefined ? undefined : convert(winterC, "degC", "degF");
+      if (outdoorF === undefined) throw new ScriptRunError("Give heating.outdoorDryBulb, or put a heating design condition on the site (building.setSiteLocation).");
+      heating = {
+        outdoor_db_f: outdoorF,
+        room_db_f: degF(h.roomDryBulb, "heating.roomDryBulb"),
+        room_loss_btuh: amount(h.roomLoss, "thermal_power", "heating.roomLoss"),
+        capacity_btuh: amount(h.capacity, "thermal_power", "heating.capacity"),
+        ...(h.outdoorAir !== undefined ? { outdoor_air_cfm: amount(h.outdoorAir, "flow_air", "heating.outdoorAir") } : {}),
+        ...(h.airflow !== undefined ? { airflow_cfm: amount(h.airflow, "flow_air", "heating.airflow") } : {}),
+      };
+    }
+    const res = ctx.calc({
+      calc: "mech.unit_selection",
+      inputs: {
+        unit: spec.unit,
+        outdoor_db_f: outdoor.db,
+        outdoor_wb_f: outdoor.wb,
+        room_db_f: degF(spec.room.dryBulb, "room.dryBulb"),
+        room_rh_pct: spec.room.relativeHumidityPct,
+        ...(spec.room.maxRelativeHumidityPct !== undefined ? { max_room_rh_pct: spec.room.maxRelativeHumidityPct } : {}),
+        ...(spec.room.humiditySetpointPct !== undefined ? { humidity_setpoint_pct: spec.room.humiditySetpointPct } : {}),
+        ...(spec.room.uaBtuhPerF !== undefined ? { room_ua_btuh_per_f: spec.room.uaBtuhPerF } : {}),
+        outdoor_air_cfm: amount(spec.outdoorAir, "flow_air", "outdoorAir"),
+        room_sensible_btuh: amount(spec.roomLoad.sensible, "thermal_power", "roomLoad.sensible"),
+        room_latent_btuh: amount(spec.roomLoad.latent, "thermal_power", "roomLoad.latent"),
+        ...(spec.plenumHeat !== undefined ? { plenum_btuh: amount(spec.plenumHeat, "thermal_power", "plenumHeat") } : {}),
+        fan_w: spec.fan.watts,
+        ...(spec.fan.stageWatts ? { stage_fan_w: spec.fan.stageWatts } : {}),
+        ...(spec.tablePressure ? { table_pressure: spec.tablePressure } : {}),
+        fan_position: spec.fan.position,
+        ...(heating ? { heating } : {}),
+      },
+    });
+    const detail = res.ok ? res.run.detail : null;
+    if (!isSelectionDetail(detail)) {
+      const summary = res.ok ? (res.run.issues[0]?.message ?? "The selection check returned nothing.") : res.reason;
+      return { ok: false, verdict: "not_verified", summary, source: null, checks: [], states: [], stages: [], balance: null, dehumidification: null, heating: null, issues: [summary] };
+    }
+    return { ok: true, ...detail };
+  },
+
+  /**
+   * What a duct path takes off a sound per octave band, and with a manufacturer's
+   * sound power and a room, the level left there with its NC and dBA. Needs
+   * `mech.duct_acoustics` in reads.calc.
+   */
+  ductAcoustics(ctx: ScriptContext, spec: DuctAcousticsSpec): DuctAcousticsResult {
+    return ductAcoustics(ctx, spec);
+  },
+
+  /**
+   * How much sound passes from one room to another by return openings and the
+   * ceiling plenum: a level difference per octave band, never an STC. Needs
+   * `mech.room_crosstalk` in reads.calc.
+   */
+  roomCrosstalk(ctx: ScriptContext, spec: RoomCrosstalkSpec): RoomCrosstalkResult {
+    return roomCrosstalk(ctx, spec);
+  },
+
+  /**
    * Computes multi-zone ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (or IMC) system
    * ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev`,
    * surfacing serving-unit capacity checks and schedule conflicts.
@@ -1726,11 +2100,12 @@ export const mechanical = {
   designDayLoads(ctx: ScriptContext, spec: DesignDayLoadsSpec = {}): DesignDayLoadsResult {
     const inputs: Record<string, unknown> = {
       ...(spec.spaceIds ? { space_ids: [...spec.spaceIds] } : {}),
-      ...(spec.unitId ? { unit_id: spec.unitId } : {}),
+      ...(spec.unitId !== undefined ? { unit_id: spec.unitId } : {}),
       ...(spec.indoorCoolingF !== undefined ? { indoor_cooling_f: spec.indoorCoolingF } : {}),
       ...(spec.indoorHeatingF !== undefined ? { indoor_heating_f: spec.indoorHeatingF } : {}),
       ...(spec.indoorRhPct !== undefined ? { indoor_rh_pct: spec.indoorRhPct } : {}),
       ...(spec.supplyDeltaTF !== undefined ? { supply_delta_t_f: spec.supplyDeltaTF } : {}),
+      ...(spec.heatingSupplyDeltaTF !== undefined ? { heating_supply_delta_t_f: spec.heatingSupplyDeltaTF } : {}),
       ...(spec.infiltrationAch !== undefined ? { infiltration_ach: spec.infiltrationAch } : {}),
       ...(spec.includeUnconditioned !== undefined ? { include_unconditioned: spec.includeUnconditioned } : {}),
     };
@@ -1744,9 +2119,13 @@ export const mechanical = {
         coolingLatentBtuh: 0,
         heatingTotalBtuh: 0,
         supplyCfm: 0,
+        supplyDeltaTF: 0,
+        heatingSupplyDeltaTF: 0,
         ft2PerTon: null,
         appliedLoadPoints: 0,
         spaces: [],
+        units: [],
+        incompleteUnits: [],
         issues: [{ severity: "error", message: res.reason }],
         detail: null,
         raw: res,
@@ -1757,21 +2136,15 @@ export const mechanical = {
       return typeof v === "number" ? v : 0;
     };
     const detailRec = asRecord(res.run.detail);
+    const incompleteUnits = Array.isArray(detailRec?.incompleteUnits) ? (detailRec.incompleteUnits as IncompleteUnitLoad[]) : [];
+    const units = Array.isArray(detailRec?.units) ? (detailRec.units as UnitPeakLoad[]) : [];
     const spaceRows = Array.isArray(detailRec?.spaces) ? (detailRec.spaces as Record<string, unknown>[]) : [];
 
     // A completed calculator run can still reject the requested load scope.
     const ok = spaceRows.length > 0 && !res.run.issues.some((i) => i.severity === "error");
     let appliedLoadPoints = 0;
     if (spec.apply && ok) {
-      const existingBySpace = onWorking(ctx, "mechanical.designDayLoads:existing", (m) => {
-        const out = new Map<string, string>();
-        for (const el of Object.values(m.elements)) {
-          if (el.kind === "load_point" && el.anchor?.kind === "space" && el.basis === "calc" && (el.service === "heat_gain" || (el.service === undefined && el.id.startsWith("lp")))) {
-            out.set(el.anchor.id, el.id);
-          }
-        }
-        return out;
-      });
+      const targetFor = onCompleteWorking(ctx, "mechanical.designDayLoads:apply", (m) => thermalLoadTargets(m));
       const toCreate: Array<{
         readonly id: string;
         readonly anchor: { readonly kind: "space"; readonly id: string };
@@ -1780,35 +2153,39 @@ export const mechanical = {
         readonly source: { readonly kind: "calc"; readonly ref: string };
         readonly mark: string;
         readonly note: string;
-        readonly values: Record<string, unknown>;
+        readonly values: QuantityBag;
       }> = [];
       for (const row of spaceRows) {
         const spaceId = typeof row.spaceId === "string" ? row.spaceId : null;
         if (!spaceId) continue;
         const num = typeof row.number === "string" && row.number ? row.number : spaceId;
-        const coolS = typeof row.coolingSensibleBtuh === "number" ? row.coolingSensibleBtuh : 0;
-        const coolL = typeof row.coolingLatentBtuh === "number" ? row.coolingLatentBtuh : 0;
         const coolT = typeof row.coolingTotalBtuh === "number" ? row.coolingTotalBtuh : 0;
         const heatT = typeof row.heatingTotalBtuh === "number" ? row.heatingTotalBtuh : 0;
-        const cfm = typeof row.supplyCfm === "number" ? row.supplyCfm : 0;
-        const values: Record<string, unknown> = {
-          ...(cfm > 0 ? { cfm } : {}),
-          custom: [
-            { name: "hvac.cooling_sensible", unit: "W", value: Math.round(coolS * 0.29307107 * 100) / 100, add: "sum" },
-            { name: "hvac.cooling_latent", unit: "W", value: Math.round(coolL * 0.29307107 * 100) / 100, add: "sum" },
-            { name: "hvac.cooling_total", unit: "W", value: Math.round(coolT * 0.29307107 * 100) / 100, add: "sum" },
-            { name: "hvac.heating_total", unit: "W", value: Math.round(heatT * 0.29307107 * 100) / 100, add: "sum" },
-          ],
-        };
+        const watts = (key: string): number => (typeof row[key] === "number" ? convert(row[key], "Btu/h", "W") : 0);
+        // The room's own loads and the assumed supply air say how the airflow was sized, so a reader knows it is current.
+        const values = thermalLoadBag({
+          coolingSensibleW: watts("coolingSensibleBtuh"),
+          coolingLatentW: watts("coolingLatentBtuh"),
+          coolingTotalW: watts("coolingTotalBtuh"),
+          heatingTotalW: watts("heatingTotalBtuh"),
+          supplyAirflowM3PerS: typeof row.supplyCfm === "number" ? convert(row.supplyCfm, "cfm", "m3/s") : 0,
+          airflowBasis: {
+            roomCoolingSensibleW: watts("roomCoolingSensibleBtuh"),
+            roomHeatingW: watts("roomHeatingBtuh"),
+            coolingSupplyDeltaTC: spec.supplyDeltaTF === undefined ? DEFAULT_COOLING_SUPPLY_DELTA_T_C : (spec.supplyDeltaTF * 5) / 9,
+            heatingSupplyDeltaTC: spec.heatingSupplyDeltaTF === undefined ? DEFAULT_HEATING_SUPPLY_DELTA_T_C : (spec.heatingSupplyDeltaTF * 5) / 9,
+          },
+        });
         const source = { kind: "calc" as const, ref: "thermal:ashrae_design_day_reference:script" };
         const note = `Design-day HVAC loads (${String(row.peakCoolingConditionId ?? "summer")}): ${Math.round(coolT)} Btu/h cool / ${Math.round(heatT)} Btu/h heat`.slice(0, 200);
-        const existingId = existingBySpace.get(spaceId);
-        if (existingId) {
-          ctx.edit({ type: "edit_load_point", loadId: existingId, basis: "calc", source, values, note } as never);
+        const target = targetFor(asElementId(spaceId));
+        if ("reason" in target) throw new ScriptRunError(target.reason);
+        if (target.existing) {
+          ctx.edit({ type: "edit_load_point", loadId: target.id, basis: "calc", source, values, note } as never);
           appliedLoadPoints += 1;
         } else {
           toCreate.push({
-            id: `lp:thermal:${spaceId}`,
+            id: target.id,
             anchor: { kind: "space", id: spaceId },
             service: "heat_gain",
             basis: "calc",
@@ -1834,13 +2211,72 @@ export const mechanical = {
       coolingLatentBtuh: val("cooling_latent_btuh"),
       heatingTotalBtuh: val("heating_total_btuh"),
       supplyCfm: val("supply_cfm"),
+      supplyDeltaTF: val("supply_delta_t_f"),
+      heatingSupplyDeltaTF: val("heating_supply_delta_t_f"),
       ft2PerTon: typeof ft2 === "number" ? ft2 : null,
       appliedLoadPoints,
       spaces: spaceRows,
+      units,
+      incompleteUnits,
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
       detail: res.run.detail,
       raw: res,
     };
+  },
+
+  /**
+   * One load calculation report: each unit at its own peak hour, every room,
+   * what makes up the load, whether the saved loads still agree, and every
+   * input that was assumed. Changes nothing. `placeLoadReport` prints it.
+   */
+  loadCalculationReport(ctx: ScriptContext, spec: LoadCalculationReportSpec = {}): LoadCalculationReportResult {
+    const inputs: Record<string, unknown> = {
+      ...(spec.levelId !== undefined ? { level_id: spec.levelId } : {}),
+      ...(spec.zoneId !== undefined ? { zone_id: spec.zoneId } : {}),
+      ...(spec.spaceIds !== undefined ? { space_ids: [...spec.spaceIds] } : {}),
+      ...(spec.indoorCoolingF !== undefined ? { indoor_cooling_f: spec.indoorCoolingF } : {}),
+      ...(spec.indoorHeatingF !== undefined ? { indoor_heating_f: spec.indoorHeatingF } : {}),
+      ...(spec.indoorRhPct !== undefined ? { indoor_rh_pct: spec.indoorRhPct } : {}),
+      ...(spec.supplyDeltaTF !== undefined ? { supply_delta_t_f: spec.supplyDeltaTF } : {}),
+      ...(spec.heatingSupplyDeltaTF !== undefined ? { heating_supply_delta_t_f: spec.heatingSupplyDeltaTF } : {}),
+    };
+    const res = ctx.calc({ calc: "mech.load_calculation_report", inputs });
+    const detail = res.ok ? (res.run.detail as Omit<LoadCalculationReportResult, "ok" | "problem" | "raw"> | null) : null;
+    if (!detail) {
+      const problem = res.ok ? (res.run.issues[0]?.message ?? "The report could not be made.") : res.reason;
+      return { ok: false, problem, scopeLabel: "", building: null, units: [], incompleteUnits: [], rooms: [], parts: [], savedLoads: null, toConfirm: [], pages: { rooms: 1, assumptions: 1 }, raw: res };
+    }
+    const { scopeLabel, building, units, incompleteUnits, rooms, parts, savedLoads, toConfirm, pages } = detail;
+    return { ok: true, problem: null, scopeLabel, building, units, incompleteUnits, rooms, parts, savedLoads, toConfirm, pages, raw: res };
+  },
+
+  /** Places one part of the load calculation report on a sheet as a live table. It follows the model until the sheet is issued. */
+  placeLoadReport(ctx: ScriptContext, sheetRef: string, options: PlaceLoadReportOptions): string {
+    const sheetId = onWorking(ctx, "mechanical.placeLoadReport", (m) => resolveSheetElement(ctx, m, sheetRef).id);
+    const page = options.page ?? 1;
+    const itemId = options.id ?? ctx.id(`load-report-${options.section}-${page}`);
+    const name = { summary: "SUMMARY", rooms: "ROOMS", assumptions: "CONFIRM BEFORE USE" }[options.section];
+    const title = options.title ?? `LOAD CALCULATION REPORT: ${name}${page > 1 ? `, PAGE ${page}` : ""}`;
+    ctx.edit({
+      type: "add_field_block",
+      itemId,
+      sheetId,
+      at: { x: measureIn(options.at.x, "mm"), y: measureIn(options.at.y, "mm") },
+      ...(options.textSize !== undefined ? { textSize: measureIn(options.textSize, "mm") } : {}),
+      block: {
+        template: title,
+        title,
+        // Wide enough that a load stays on one line. The room list sets its own width from its columns.
+        ...(options.section !== "rooms" ? { graphics: { maxWidthMm: 340, ...options.graphics } } : options.graphics !== undefined ? { graphics: options.graphics } : {}),
+        table: {
+          kind: "mech.load_report_table",
+          scope: options.zoneId !== undefined ? { kind: "zone", zoneId: options.zoneId } : options.levelId !== undefined ? { kind: "level", levelId: options.levelId } : { kind: "model" },
+          section: options.section,
+          ...(options.page !== undefined ? { page: options.page } : {}),
+        },
+      },
+    });
+    return itemId;
   },
 
   /** Inspect what would be sent from this script's model slice, without running a solver. */
@@ -2090,7 +2526,10 @@ export const mechanical = {
     });
 
     // From an air source, each member takes its air through one of its air duct connectors: say which member can't, and pick the one it can when that's unambiguous.
-    const members = airLinkMembers(ctx, sourceId, listed);
+    // A control signal from one (a unit's own controller) carries no air, so any device can be on it.
+    const signal = isControlDesign(spec.design) && isAirSource(ctx, sourceId);
+    const members = signal ? listed : airLinkMembers(ctx, sourceId, listed);
+    const adapter = signal ? "controls" : "mechanical";
 
     const sourcePort = spec.sourcePort?.trim() || undefined;
     const role = spec.role?.trim() || undefined;
@@ -2116,7 +2555,7 @@ export const mechanical = {
     ctx.edit({
       type: "create_service_link",
       linkId,
-      adapter: "mechanical",
+      adapter,
       sourceId,
       ...(sourcePort ? { sourcePort } : {}),
       members,
@@ -2127,7 +2566,7 @@ export const mechanical = {
 
     return {
       linkId,
-      adapter: "mechanical",
+      adapter,
       sourceId,
       ...(sourcePort ? { sourcePort } : {}),
       ...(role ? { role } : {}),

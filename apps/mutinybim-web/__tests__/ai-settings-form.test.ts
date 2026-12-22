@@ -5,9 +5,14 @@
 import { fireEvent } from "@testing-library/react";
 import { settingsPage } from "../src/pages";
 import { mountAiSettings, OTHER_MODEL } from "../client/settings";
-import { LEGACY_STORAGE_KEY, STORAGE_KEY } from "../client/ai";
+import { ask, LEGACY_STORAGE_KEY, STORAGE_KEY } from "../client/ai";
 import type { WebConfig } from "../src/config";
 import type { UserRow } from "../src/db";
+
+jest.mock("../client/ai", () => ({
+  ...jest.requireActual<typeof import("../client/ai")>("../client/ai"),
+  ask: jest.fn(),
+}));
 
 const config = { port: 0, host: "127.0.0.1", origin: "http://127.0.0.1", dataDir: "", modelLimit: 3, signupOpen: true, providers: [], quote: null, secure: false } as unknown as WebConfig;
 const user = { id: "u1", email: "sam@example.com", name: "Sam Example", password_hash: "x", color_scheme: "system" } as unknown as UserRow;
@@ -106,4 +111,32 @@ test("changing provider or editing a saved destination clears its key before Tes
   expect(input(root, "key").value).toBe("");
   fireEvent.click(root.querySelector('[data-action="test"]') as HTMLElement);
   expect(root.querySelector(".status")?.textContent).toBe("Paste your API key first.");
+});
+
+test("a late provider result cannot replace a new key test or a save confirmation", async () => {
+  const root = mount();
+  const test = root.querySelector<HTMLButtonElement>('[data-action="test"]')!;
+  const status = root.querySelector(".status")!;
+  let first!: (answer: string) => void;
+  let second!: (error: Error) => void;
+  jest.mocked(ask)
+    .mockImplementationOnce(() => new Promise(resolve => { first = resolve; }))
+    .mockImplementationOnce(() => new Promise((_, reject) => { second = reject; }));
+  fireEvent.input(input(root, "key"), { target: { value: "first" } });
+  fireEvent.click(test);
+  expect(test.disabled).toBe(true);
+  fireEvent.change(select(root, "provider"), { target: { value: "openai" } });
+  expect(test.disabled).toBe(false);
+  expect(jest.mocked(ask).mock.calls[0]?.[1].signal?.aborted).toBe(true);
+  fireEvent.input(input(root, "key"), { target: { value: "second" } });
+  fireEvent.click(test);
+  first("previous provider");
+  await Promise.resolve();
+  expect(test.disabled).toBe(true);
+  expect(status.textContent).toMatch(/Asking OpenAI/);
+  fireEvent.click(root.querySelector('[data-action="save"]')!);
+  second(new Error("late failure"));
+  await Promise.resolve();
+  expect(status.textContent).toMatch(/Saved in this browser/);
+  expect(test.disabled).toBe(false);
 });

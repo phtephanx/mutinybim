@@ -89,6 +89,8 @@ export const materialItemSchema = z
     shgc: z.number().finite().gt(0).max(1).optional(),
     /** Diffuse visible Light Reflectance Value (LRV) in [0, 1]. */
     reflectance: z.number().finite().min(0).max(1).optional(),
+    /** `true`: the colour is only how it looks, not a measured surface (`MaterialDef.displayColorOnly`). */
+    displayColorOnly: z.literal(true).optional(),
     /** Visible light transmittance (T_vis) in [0, 1]. */
     visibleTransmittance: z.number().finite().min(0).max(1).optional(),
     /** Optional physical PBR clearcoat layer strength in [0, 1]. */
@@ -160,6 +162,7 @@ export function materialDefFromItem(item: MaterialItem): MaterialDef {
       : {}),
     ...(item.shgc !== undefined ? { shgc: item.shgc } : {}),
     ...(item.reflectance !== undefined ? { reflectance: item.reflectance } : {}),
+    ...(item.displayColorOnly === true ? { displayColorOnly: true as const } : {}),
     ...(item.visibleTransmittance !== undefined
       ? { visibleTransmittance: item.visibleTransmittance }
       : {}),

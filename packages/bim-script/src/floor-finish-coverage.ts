@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  HOST_VOID_POINT, areaOf, asElementId, elementsOfKind, flatSlabTopOffsetMm, hostedIds, isLiveElement, planAreaCoverage, roundVec,
+  HOST_VOID_POINT, areaOf, areaPlacementMatchesOutline, asElementId, elementsOfKind, flatSlabTopOffsetMm, hostedIds, isLiveElement, planAreaCoverage, roundVec,
   type AreaPlacement, type BimElement, type ModelState, type PlanAreaCoverage, type Vec2,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
@@ -47,19 +47,6 @@ const mm = (m: Measure) => m?.kind === "length" && Number.isFinite(m.value) ? me
 const polygon = (points: readonly PlanPoint[]): Vec2[] => Array.isArray(points) && points.length <= 512
   ? points.map(p => ({ x: mm(p?.x), y: mm(p?.y) })) : [];
 
-// A legacy edit can leave a placement behind. Don't combine a stale hole
-// or surface offset with a different flat outline. Once they agree, measure
-// the mirrored outline used for material and mesh geometry. The
-// set_element_placement command can retain extra decimals in the placement.
-function agrees(outline: readonly Vec2[], p: AreaPlacement): boolean {
-  return Array.isArray(outline) && Array.isArray(p.outline) && p.outline.length === outline.length &&
-    p.outline.every((v, i) => {
-      if (!v || !outline[i]) return false;
-      const point = roundVec(v);
-      return point.x === outline[i]!.x && point.y === outline[i]!.y;
-    });
-}
-
 function saved(model: ModelState, id: string): BimElement | undefined {
   if (!validId(id)) return undefined;
   const el = Object.hasOwn(model.elements, id) ? model.elements[id] : undefined;
@@ -96,7 +83,7 @@ function targetSurface(model: ModelState, slice: ModelSlice, target: FloorFinish
   }
   if (el.placement !== undefined) {
     const p = el.placement;
-    if (p?.kind !== "area" || p.slope !== undefined || p.vertical !== "bottom" || !agrees(el.outline, p)) return "Read a flat room floor with a consistent outline.";
+    if (p?.kind !== "area" || p.slope !== undefined || p.vertical !== "bottom" || !areaPlacementMatchesOutline(el.outline, p)) return "Read a flat room floor with a consistent outline.";
     return { ...p, outline: el.outline };
   }
   // Older native rooms only carry a level name. A fuzzy or partial match is unsafe.
@@ -118,7 +105,7 @@ function finishSurface(model: ModelState, slice: ModelSlice, id: string): Surfac
   const problem = cutProblem(model, slice, el);
   if (problem) return problem;
   if (el.kind === "component") return p.vertical === "top" ? p : `Finish ${id} needs a known top face.`;
-  if (!["top", "bottom", "center"].includes(p.vertical) || !Number.isFinite(el.thickness) || el.thickness <= 0 || !agrees(el.outline, p)) {
+  if (!["top", "bottom", "center"].includes(p.vertical) || !Number.isFinite(el.thickness) || el.thickness <= 0 || !areaPlacementMatchesOutline(el.outline, p)) {
     return `Check the outline and thickness of finish ${id}. Its top face is uncertain.`;
   }
   return { ...p, outline: el.outline, offsetMm: flatSlabTopOffsetMm(el) };

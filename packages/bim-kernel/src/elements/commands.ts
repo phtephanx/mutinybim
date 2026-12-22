@@ -1,3 +1,4 @@
+import { openEndValueRefusal } from "../connections/open-end-values";
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
@@ -45,7 +46,7 @@ import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCore
 import { checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
 import { upgradeToElementCore } from "./upgrade";
-import { sectionParameterFor } from "./section-parameter-point";
+import { sectionParameterDetailedBy, sectionParameterFor } from "./section-parameter-point";
 import { ELEMENTS_LINKED_COPY_FEATURE } from "../reference-geometry/linked-copy-feature";
 
 /**
@@ -399,6 +400,8 @@ function geometryValueRefusal(el: BimElement, incoming: Readonly<Record<string, 
     }
     return null;
   }
+  const openEnd = openEndValueRefusal(el, incoming, elements);
+  if (openEnd) return openEnd;
   return kindRowOf(el.kind)?.validateValues?.(el, incoming, elements) ?? null;
 }
 
@@ -413,7 +416,7 @@ function current(el: CoreElement | ClassifiedElement): CoreElement | ClassifiedE
   return next.schemaVersion === at ? next : { ...next, schemaVersion: at };
 }
 
-type CoreField = "classId" | "typeId" | "values" | "placement" | "locked" | "classSource" | "provenance" | "sectionOutline";
+type CoreField = "classId" | "typeId" | "values" | "placement" | "locked" | "classSource" | "provenance" | "sectionOutline" | "sectionHole";
 
 function without<T extends CoreElement | ClassifiedElement>(el: T, key: CoreField): T {
   const out: Record<string, unknown> = { ...el };
@@ -549,25 +552,31 @@ const sameDesignation = (a: string, b: string): boolean => a.trim().toUpperCase(
  * and a beam's section name where it shows the section, so the stored value and
  * the drawn member agree. Everything else (id, placement, mark, phase, stage,
  * type) stays. The row's words refuse a section the member can't take; a cleared
- * value leaves the member drawn as it is.
+ * value leaves the member drawn as it is. Editing only a detail of the section
+ * (its stated dimensions) redraws the member from the section it already names.
  */
 function drawnFromSection(el: Member, base: Member, incoming: Readonly<Record<string, ParamValue | null>>, reader: TrackedReader): Member {
   let out = el;
-  for (const [key, value] of Object.entries(incoming)) {
+  for (const [key, given] of Object.entries(incoming)) {
     if (!PACK_PARAMETER_KEY.test(key)) continue;
-    const row = sectionParameterFor(key);
-    if (!row) continue;
-    const before = base.values?.[key];
+    const named = sectionParameterFor(key);
+    const row = named ?? sectionParameterDetailedBy(key);
+    if (!row || (!named && incoming[row.key] !== undefined)) continue;
+    const type = out.typeId !== undefined ? reader.find(out.typeId) : undefined;
+    const inherited = type?.kind === "element_type" ? type.values : undefined;
+    const value = named ? given : out.values?.[row.key] ?? inherited?.[row.key];
+    if (value === undefined) continue;
+    const before = base.values?.[row.key];
     const shown = out.kind === "beam" && ((typeof before === "string" && sameDesignation(out.sectionName, before)) || out.sectionName === "Beam" || (before === undefined && out.typeId === undefined));
     if (value === null) {
       if (out.kind === "beam" && typeof before === "string" && sameDesignation(out.sectionName, before)) {
-        const type = out.typeId !== undefined ? reader.find(out.typeId) : undefined;
         out = { ...out, sectionName: type?.kind === "element_type" ? type.name : "Beam" };
       }
       continue;
     }
     const mark = base.values?.["mark"];
-    const drawn = row.resolve({ kind: out.kind, classId: out.classId, value, values: out.values ?? {}, name: typeof mark === "string" && mark.trim() ? `${elementName(base)} (${mark.trim()})` : elementName(base) });
+    const details = Object.fromEntries((row.detailKeys ?? []).flatMap((k) => (inherited?.[k] === undefined ? [] : [[k, inherited[k]]])));
+    const drawn = row.resolve({ kind: out.kind, classId: out.classId, value, values: { ...details, ...out.values }, name: typeof mark === "string" && mark.trim() ? `${elementName(base)} (${mark.trim()})` : elementName(base) });
     if (typeof drawn === "string") refuse("invalid_value", drawn, [base.id]);
     const widthMm = roundDim(drawn.widthMm);
     const depthMm = roundDim(drawn.depthMm);
@@ -575,8 +584,10 @@ function drawnFromSection(el: Member, base: Member, incoming: Readonly<Record<st
     // A pack can resize a member without contributing a catalogue of physical profiles.
     // The new section replaces the old outline even if both have the same bounding box.
     out = withoutSectionOutline(out);
-    const values = { ...out.values, [key]: drawn.name };
-    out = out.kind === "column" ? { ...out, values, size: { x: widthMm, y: depthMm } } : { ...out, values, widthMm, depthMm, ...(shown ? { sectionName: drawn.name } : {}) };
+    // A name taken from the type stays on the type.
+    const values = named || out.values?.[row.key] !== undefined ? { ...out.values, [row.key]: drawn.name } : out.values;
+    out = { ...out, ...(values ? { values } : {}) };
+    out = out.kind === "column" ? { ...out, size: { x: widthMm, y: depthMm } } : { ...out, widthMm, depthMm, ...(shown ? { sectionName: drawn.name } : {}) };
   }
   return out;
 }
@@ -662,15 +673,24 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
   }
 }
 
-/** A beam or column without its own section outline; anything else as it is. */
+/** A beam or column without its own section outline (and so without its void); anything else as it is. */
 function withoutSectionOutline<T extends CoreElement>(el: T): T {
-  return (el.kind === "beam" || el.kind === "column") && el.sectionOutline !== undefined ? without(el, "sectionOutline") : el;
+  if (el.kind !== "beam" && el.kind !== "column") return el;
+  const plain = el.sectionOutline !== undefined ? without(el, "sectionOutline") : el;
+  return (plain as Extract<CoreElement, { kind: "beam" | "column" }>).sectionHole !== undefined ? without(plain, "sectionHole") : plain;
 }
 
 /** Catalogue choices affect plain as well as classified members, even on a type. */
 function memberSectionFields(el: BimElement): readonly string[] {
   if (el.kind !== "beam" && el.kind !== "column") return [];
   return memberCatalogues().filter((c) => c.kind === el.kind).map((c) => c.field);
+}
+
+/** Whether an edit of a type's values changes the section this member takes: a name it inherits is set, or a detail of it is set or cleared. */
+function typeEditResections(member: Member, edit: Readonly<Record<string, ParamValue | null>>): boolean {
+  const inherits = (key: string): boolean => member.values?.[key] === undefined;
+  return memberCatalogues().some((c) => c.kind === member.kind
+    && ((inherits(c.field) && typeof edit[c.field] === "string") || (c.detailFields ?? []).some((key) => inherits(key) && edit[key] !== undefined)));
 }
 
 /** A selected profile replaces the previous outline and its stored box together.
@@ -1209,7 +1229,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           const choose = fields.some((key) => typeof effValues[key] === "string");
           const next = choose && (drawn.kind === "beam" || drawn.kind === "column") ? applyCatalogueBox(drawn, working) : drawn;
           write(el, next);
-          if (next.kind === "element_type" && memberCatalogues().some((c) => effValues[c.field] !== undefined)) typeValueEdits.set(next.id, effValues);
+          if (next.kind === "element_type" && memberCatalogues().some((c) => [c.field, ...(c.detailFields ?? [])].some((key) => effValues[key] !== undefined))) typeValueEdits.set(next.id, effValues);
           if (next.kind === "opening" && Object.values(OPENING_CUT_KEYS).some((k) => effValues[k] !== undefined)) {
             const cutWhy = openingCutValuesProblem(next.openingType.replace(/_/g, " "), effValues);
             if (cutWhy) refuse("invalid_value", cutWhy, [next.id]);
@@ -1240,7 +1260,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             if (!edit || (member.kind === "beam" && !member.sectionOutline && member.widthMm === undefined && member.depthMm === undefined)) continue;
             const inherited = memberSectionFields(member).filter((field) => member.values?.[field] === undefined);
             if (member.sectionOutline && inherited.some((key) => edit[key] === null)) clearedSections.add(member.id);
-            if (!inherited.some((key) => typeof edit[key] === "string")) continue;
+            if (!typeEditResections(member, edit)) continue;
             const next = applyCatalogueBox(member, working);
             if (next === member) continue;
             reader.find(member.id);

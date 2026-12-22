@@ -29,7 +29,7 @@ import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
-import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
+import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
 import { ceilingBody, slabBody, slabEdgeBodies, type LayerBody } from "./layer-bodies";
@@ -321,7 +321,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       const plan = columnSectionPlan(el);
       if (plan) {
         const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
-        const mesh = uprightSectionMesh(plan, span.baseZMm, span.topZMm);
+        const mesh = uprightSectionMesh(plan, span.baseZMm, span.topZMm, columnSectionHolePlan(el));
         const solid = mesh && solidOfShape(el.id, { form: "mesh", ...mesh, category: "structure", role: BUILDING_ROLE });
         if (solid) return solid;
       }

@@ -10,7 +10,7 @@
  *
  * Fails on main: every such wall stayed linked as "its shape is cut by another shape".
  */
-import { measuredValue, OPENING_SILL_KEY, type Wall } from "@permitzip/bim-kernel";
+import { executeCommand, landImport, measuredValue, OPENING_SILL_KEY, openingBottomOffsetMm, planGapsOf, withUpgradePolicy, type Wall } from "@permitzip/bim-kernel";
 import { danglingReferences, exportIfc, importIfc, readStep } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -68,8 +68,8 @@ function one(cuts: readonly Cut[], size: P3 = [4000, 200, 3500]) {
 }
 
 /** A door `width` x `height` in the wall `wallId` (its line along +x from the origin), centred `along` it, its bottom `z` up. */
-function doorAt(t: IfcText, wallId: number, along: number, z: number, width: number, height: number, leafWidth = width): void {
-  const opening = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Opening',$,$,#${t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([along, 0, z]))},#${t.body([t.extrude(t.rect(width, 400), height)])},$,.OPENING.`);
+function doorAt(t: IfcText, wallId: number, along: number, z: number, width: number, height: number, leafWidth = width, cutWidth = width): void {
+  const opening = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Opening',$,$,#${t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([along, 0, z]))},#${t.body([t.extrude(t.rect(cutWidth, 400), height)])},$,.OPENING.`);
   t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wallId},#${opening}`);
   const door = t.product("Level 1", "IFCDOOR", "Door", [along, 0, z], t.body([t.extrude(t.rect(leafWidth, 50), height)]), `${height}.,${width}.,.DOOR.,.SINGLE_SWING_LEFT.,$`, { tag: "D1" });
   t.add("IFCRELFILLSELEMENT", `${t.guid()},$,$,$,#${opening},#${door}`);
@@ -259,11 +259,69 @@ describe("a door or window under a foot the file cuts", () => {
     expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason: "its foot steps up or slopes under a door or window in it" })]);
   });
 
-  it.each([-1, 1])("keeps a door over a sloping foot linked in either direction (%i)", (sign) => {
-    // The door clears the slope. The floor under it varies by 90 mm either way.
-    const { plan, wall } = withDoor([{ at: [3000, 0, 300], n: [0.1 * sign, 0, -1] }], 3000, 700);
+  it.each([-1, 1])("keeps the level opening above a sloped foot through export in either direction (%i)", (sign) => {
+    // The base is at 300 at the door centre and 255 / 345 at the jambs.
+    const { plan } = withDoor([{ at: [3000, 0, 300], n: [0.1 * sign, 0, -1] }], 3000, 700);
+    for (const imported of [plan, roundTrip(plan)]) {
+      const wall = wallsOf(imported)[0];
+      const door = imported.records.find(r => r.kind === "opening");
+      if (!wall || !door) throw new Error("Expected an editable wall and door over the slope");
+      expect(profile(wall)).toEqual([[0, 300 - 300 * sign, 3000], [6000, 300 + 300 * sign, 3000]]);
+      expect(door).toMatchObject({ hostId: wall.id, width: 900, height: 2100, offset: 3000 });
+      const elements = { [wall.id]: wall, [door.id]: door };
+      expect(openingBottomOffsetMm(door, elements)).toBeCloseTo(700, 6);
+      expect(planGapsOf(elements, wall.id, 699)).toEqual([]);
+      expect(planGapsOf(elements, wall.id, 1200)).toEqual([{ a: 2550, b: 3450 }]);
+      expect(planGapsOf(elements, wall.id, 2801)).toEqual([]);
+      expect(measuredValue(elements, wall.id, "qto.volume")).toBeCloseTo((6 * 2.7 - 0.9 * 2.1) * 0.2, 6);
+    }
+  });
+
+  it("moves a landed opening uphill, restoring the old cut and preserving the relative sill", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const id = clippedWall(t, "Clipped", 6000, 200, 3000, [{ at: [3000, 0, 300], n: [0.1, 0, -1] }]);
+    doorAt(t, id, 3000, 700, 900, 2100, 700);
+    const plan = importIfc(t.text(), opts);
+    const wall = wallsOf(plan)[0];
+    const door = plan.records.find(r => r.kind === "opening");
+    if (!wall || !door) throw new Error("Expected a native wall and door");
+    const { model } = landImport(opts.model, plan.records);
+    const edit = withUpgradePolicy(() => true, () => executeCommand(model, { type: "move_elements", ids: [door.id], delta: { x: 1000, y: 0 } }));
+    if (!edit.ok) throw new Error(JSON.stringify(edit.error));
+    const elements = edit.model.elements;
+    const moved = elements[door.id];
+    if (moved?.kind !== "opening") throw new Error("Expected the opening after the move");
+    expect(openingBottomOffsetMm(moved, elements)).toBeCloseTo(800, 6);
+    expect(planGapsOf(elements, wall.id, 1200)).toEqual([{ a: 3550, b: 4450 }]);
+    expect(measuredValue(elements, wall.id, "qto.volume")).toBeCloseTo(2.862, 6);
+  });
+
+  it("does not infer the hole from a door when the sloped wall has a different cut", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const id = clippedWall(t, "Clipped", 6000, 200, 3000, [{ at: [3000, 0, 300], n: [0.1, 0, -1] }]);
+    doorAt(t, id, 3000, 700, 900, 2100, 700, 800);
+    const plan = importIfc(t.text(), opts);
+    expect(wallsOf(plan)).toEqual([]);
+    expect(plan.records.some(r => r.kind === "opening")).toBe(false);
+  });
+
+  it("keeps a step inside the opening linked even when both sides clear the sill", () => {
+    const { wall, door } = withDoor([{ at: [0, 0, 600], n: [0, 0, -1], bound: inPlan([[0, -100], [3000, -100], [3000, 100], [0, 100]]) }], 3000, 700);
     expect(wall).toBeUndefined();
-    expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason: "its foot steps up or slopes under a door or window in it" })]);
+    expect(door).toBeUndefined();
+  });
+
+  it.each([-1, 1])("keeps a slope through the edge of a wider cut linked (%i)", (sign) => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const id = clippedWall(t, "Clipped", 6000, 200, 3000, [{ at: [3000, 0, 300], n: [0.1 * sign, 0, -1] }]);
+    // The leaf clears the slope at 335. The 900 mm cut hits the foot at 345.
+    doorAt(t, id, 3000, 340, 900, 2100, 700);
+    const plan = importIfc(t.text(), opts);
+    expect(wallsOf(plan)).toEqual([]);
+    expect(plan.records.some(r => r.kind === "opening")).toBe(false);
   });
 
   it("the same sloping cut with the door on the level stretch leaves both converting", () => {

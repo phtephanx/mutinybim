@@ -24,7 +24,7 @@ const covers = (outer: Box, inner: Box): boolean => outer.minX <= inner.minX && 
 /** How many traces ran (perf proofs and tests read the delta). */
 export const roomAtStats = { traces: 0 };
 
-export function roomAt(elements: Elements, levelId: ElementId, seed: Vec2, ignore: ReadonlySet<string> = NONE): RoomAt {
+export function roomAt(elements: Elements, levelId: ElementId, seed: Vec2, ignore: ReadonlySet<string> = NONE, accept?: (id: ElementId) => boolean): RoomAt {
   roomAtStats.traces += 1;
   const extent = boundaryExtent(elements, levelId);
   if (!extent) return { ok: false, segmentsRead: 0 };
@@ -33,7 +33,7 @@ export function roomAt(elements: Elements, levelId: ElementId, seed: Vec2, ignor
   for (let ring = 1; ; ring *= 2) {
     const box: Box = { minX: (cx - ring) * BOUNDARY_GRID_MM, minY: (cy - ring) * BOUNDARY_GRID_MM, maxX: (cx + ring + 1) * BOUNDARY_GRID_MM, maxY: (cy + ring + 1) * BOUNDARY_GRID_MM };
     const near = boundarySegmentsNear(elements, levelId, box);
-    const segments = ignore.size === 0 ? near : near.filter((s) => !ignore.has(s.elementId));
+    const segments = ignore.size === 0 && !accept ? near : near.filter((s) => !ignore.has(s.elementId) && (!accept || accept(s.elementId)));
     const found = faceAround(segments, seed);
     const all = covers(box, extent);
     if (found.ok && (all || within(boxOf(found.outline), box))) return found;

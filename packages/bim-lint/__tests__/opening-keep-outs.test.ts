@@ -47,6 +47,20 @@ it("flags a 200 mm high-lift headroom intrusion when the real duct and track sol
     expect(findings(m)).toEqual([expect.objectContaining({ subject: "headroom", elementIds: ["air-s1", "door"] })]);
   }));
 
+it("keeps the 70 mm between duct and track when the hole is cut 90 mm higher than the door", () =>
+  withUpgradePolicy(() => true, () => {
+    const m = garage();
+    m.ok({ type: "set_element_class", elementIds: ["door"], classId: "arch.sectional_door" });
+    m.duct("air", SUPPLY, [[2500 / FT, 1500 / FT], [7500 / FT, 1500 / FT]], 4250 / FT, { shape: "rect", width: 400, height: 300 });
+    m.ok({ type: "set_element_values", elementIds: ["door"], values: { "opening.cut_above_mm": 90 } });
+    const pieces = (id: string) => elementShape(m.head.elements, m.head.elements[id]!, () => 0)!.pieces();
+    const gap = measurePair(pieces("door"), pieces("air-s1"), 100);
+    expect(gap.kind === "gap" && gap.gapMm).toBeCloseTo(70);
+    const found = engineFor(m.head).check({ config: cfg });
+    expect(found.filter(f => f.rule === "clash-hard" && f.elementIds.includes("door"))).toEqual([]);
+    expect(findings(m)).toEqual([expect.objectContaining({ subject: "headroom", elementIds: ["air-s1", "door"] })]);
+  }));
+
 it("ignores a duct removed before the door is installed", () => withUpgradePolicy(() => true, () => {
   const m = garage();
   m.duct("air", SUPPLY, [[4500 / FT, 3000 / FT], [5500 / FT, 3000 / FT]], 4200 / FT, { shape: "rect", width: 150, height: 150 });

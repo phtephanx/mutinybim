@@ -135,7 +135,12 @@ export function withoutUpgrades<T>(fn: () => T): T {
   }
 }
 
+/** A stored shape still needs readable peers when undo suspends schema upgrades. */
+export function peersReadStoredFeature(feature: string): boolean {
+  return activePolicy(feature);
+}
+
 export function stepAllowed(step: SchemaStep): boolean {
   if (suspended) return false;
-  return step.feature === null || activePolicy(step.feature);
+  return step.feature === null || peersReadStoredFeature(step.feature);
 }

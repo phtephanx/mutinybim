@@ -76,7 +76,12 @@ export default defineScript({
         },
         ["bearing_pressure", "pu", "phi_vc_two_way", "as_min_x", "as_provided_x"],
       );
-      ctx.report("Showcase F2B spread footing (ACI 318-19)", { ...result, footingsWithoutReactions: missing.map((row) => row.cells.mark) });
+      ctx.report("Showcase F2B spread footing (ACI 318-19)", {
+        // The load path's dead load leaves out the deck and superimposed dead: a pass here is preliminary, never a verified design.
+        status: "PRELIMINARY: not a verified design. The gravity load path's dead load leaves out deck self-weight and superimposed dead.",
+        ...result,
+        footingsWithoutReactions: missing.map((row) => row.cells.mark),
+      });
       return;
     }
 

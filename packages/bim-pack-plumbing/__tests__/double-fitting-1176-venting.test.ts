@@ -14,6 +14,7 @@
  * Synthetic fixtures only.
  */
 import { commandSchema, executeCommand, readSetStillValid, validateModel, withUpgradePolicy, type Command } from "@permitzip/bim-kernel";
+import { PackSet, runPackLint } from "@permitzip/bim-pack";
 import { installFirstPartyPacks } from "@permitzip/bim-kernel/packs";
 import { analyzeVentLayout, checkVentLayout, PLUMBING_GAS_PACK } from "../src";
 import { FT, IN, PVC, SAN, VENT, VentBuilding, fixtureType } from "./issue-1128-fixtures";
@@ -152,6 +153,8 @@ describe("#1176 venting sees both fixtures on a double fitting", () => {
     stack(near, 4, false); // IPC 706.3 still applies without a common vent.
     backToBack(near, "wc-1", "pt-wc", WC, 1.3, 3);
     backToBack(near, "wc-2", "pt-wc", WC, -1.3, 3, santee);
+    const lint = runPackLint(near.head, PackSet.create([PLUMBING_GAS_PACK]));
+    expect(lint.find((f) => f.rule === "common-vent")).toMatchObject({ subject: "double_sanitary_tee_back_to_back_wc" });
     const found = checkVentLayout(near.head).filter((f) => f.rule === "common-vent");
     expect(found.map((f) => f.code)).toEqual(["double_sanitary_tee_back_to_back_wc"]);
     expect(found[0]?.elementIds).toEqual(expect.arrayContaining(["wc-1", "wc-2", "wc-1-d-f2"]));

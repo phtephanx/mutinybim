@@ -36,11 +36,30 @@ describe("rc1225 spread footing calculation block", () => {
       expect(r.text).toContain("Footing size, x | 5 | ft | F2A plan size (model)");
       expect(r.text).toContain(`Service soil pressure | ${Math.round(expected.bearingPressurePsf).toLocaleString("en-US")} | psf`);
       expect(r.text).toContain("Section: ACI 318-19 checks");
-      expect(r.text).toMatch(/Two-way \(punching\) shear \| Vu [\d.]+ kip vs phi Vc [\d.,]+ kip \| [\d.]+ \| OK \| 22\.6\.5\.2, 22\.6\.4\.1/);
+      // The numbers are the calc's; the status is not a pass: the thickness is the default and no plate is established.
+      expect(r.text).toMatch(/Two-way \(punching\) shear \| Vu [\d.]+ kip vs phi Vc [\d.,]+ kip \| [\d.]+ \| INCOMPLETE \| 22\.6\.5\.2, 22\.6\.4\.1/);
+      expect(r.text).not.toMatch(/ \| OK \| /);
       expect(r.text).not.toContain("φ");
       expect(r.text).toMatch(/Reference: Not checked, .*A licensed engineer must review this check\./);
       // The whole frame: the beam that delivers the load, and the RTU on another beam.
       for (const id of ["F2A", "C2A", "B2", "B1", "DECK-1", "RTU-1"]) expect(r.dependsOn).toContain(id);
+    });
+  });
+
+  it("words the checks in SI on a metric model and in US units on an imperial one, with the same utilisation", () => {
+    withPackSet(SET, () => {
+      const model = twoBayFrame();
+      const metric = { ...model, settings: { ...model.settings, unitSystem: "metric" as const } };
+      const us = renderCalcBlock(model, { template: SPREAD_FOOTING_SHEET_ID, options: OPTIONS }, "F2A" as ElementId).text;
+      const si = renderCalcBlock(metric, { template: SPREAD_FOOTING_SHEET_ID, options: OPTIONS }, "F2A" as ElementId).text;
+      const row = (text: string, label: string) => text.split("\n").find((l) => l.startsWith(`${label} |`)) ?? "";
+      expect(row(us, "Two-way (punching) shear")).toMatch(/\| Vu [\d.]+ kip vs phi Vc [\d.,]+ kip \| ([\d.]+) \|/);
+      expect(row(si, "Two-way (punching) shear")).toMatch(/\| Vu [\d. ]+ kN vs phi Vc [\d. ]+ kN \| ([\d.]+) \|/);
+      expect(row(si, "Depth above the bottom bars")).toMatch(/\| \d+ mm vs 152 mm \|/);
+      expect(row(si, "Flexure, x direction")).toContain("kN·m");
+      // The ratio column is the calc's and does not change with the wording.
+      const ratio = (line: string) => line.split(" | ")[2];
+      for (const label of ["Two-way (punching) shear", "Flexure, x direction", "Depth above the bottom bars"]) expect(ratio(row(si, label))).toBe(ratio(row(us, label)));
     });
   });
 

@@ -176,7 +176,7 @@ export interface EditorHostCapabilities {
   readonly devProposalQueue?: boolean;
   /** Plain name of the host, in messages ("this computer", the embedding app's name). */
   readonly hostName: string;
-  /** Where a person connects storage or an AI, in words ("Settings › Integrations"); null when the host has no such place. */
+  /** Where to connect missing services (for example, "Settings › Integrations"). Leave null if only an AI assistant can be connected. */
   readonly connectHint: string | null;
   /** The script tools' workspace id when it is different from the editor's project reference. */
   readonly agentProjectId?: string;

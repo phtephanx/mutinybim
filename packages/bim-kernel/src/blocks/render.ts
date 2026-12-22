@@ -6,7 +6,7 @@ import { fillTemplate, parseFieldTemplate, type TemplatePart } from "../fields/t
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import { recognizes } from "../registry/recognition";
-import type { FieldValue, ObjectClass, Registry } from "../registry/types";
+import type { FieldReadContext, FieldValue, ObjectClass, Registry } from "../registry/types";
 import type { BimElement, ElementId, ModelState, PartInstance } from "../types";
 import { renderCalcBlock, type CalcBlockContext } from "./calc-block";
 import { BLOCK_DEPENDENCY_POINT } from "./dependency-point";
@@ -121,14 +121,14 @@ function registryText(v: FieldValue): string {
   return String(v.length);
 }
 
-function registryField(registry: Registry, elements: Elements, id: ElementId, path: string): string {
+function registryField(registry: Registry, elements: Elements, id: ElementId, path: string, context: Omit<FieldReadContext, "elements">): string {
   const el = elements[id];
   if (!el) return "";
   for (const cls of recognizedClasses(registry, el, elements)) {
     const def = registry.field(cls.id, path);
     if (!def?.read) continue;
     try {
-      const text = registryText(def.read(el, { elements }));
+      const text = registryText(def.read(el, { elements, ...context }));
       if (text) return text;
     } catch (err) {
       console.error("[blocks] a registry field reader failed; the token reads empty", { elementId: id, path, err });
@@ -155,6 +155,9 @@ export function renderFieldBlock(model: BlockTableModel, spec: FieldBlockSpec, o
   if (spec.calc) return renderCalcBlock(model, spec.calc, spec.subjectId, opts.calc);
   if (spec.table) return renderTableBlock(model, spec.table);
   const elements = model.elements;
+  const fieldContext: Omit<FieldReadContext, "elements"> = {
+    ...(typeof model.settings?.connectorToleranceMm === "number" ? { connectorToleranceMm: model.settings.connectorToleranceMm } : {}),
+  };
   const registry = opts.registry ?? fieldProviderRegistry();
   const fieldOpts: FieldOptions = opts.rules === undefined ? {} : { rules: opts.rules };
   const deps = new Set<ElementId>();
@@ -180,7 +183,7 @@ export function renderFieldBlock(model: BlockTableModel, spec: FieldBlockSpec, o
     readFrom.add(id);
     const resolved = resolveField(elements, id, rest, fieldOpts).text;
     if (resolved) return resolved;
-    return isResolvableFieldPath(rest) && rest.includes(".") ? "" : registryField(registry, elements, id, rest);
+    return isResolvableFieldPath(rest) && rest.includes(".") ? "" : registryField(registry, elements, id, rest, fieldContext);
   };
 
   const lines = spec.template.split(/\r?\n/).map((line) => {

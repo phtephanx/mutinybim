@@ -2,13 +2,28 @@
  * @jest-environment node
  */
 import { qty, to, type Quantity } from "@permitzip/bim-units";
-import { simpleBeam, SimpleBeamInputError } from "../src/simple-beam";
+import { simpleBeam, simpleBeamWithShear, SimpleBeamInputError } from "../src/simple-beam";
 
 const span = (f: number) => qty("length", f, "ft");
 const plf = (w: number) => qty("line_load", w, "plf");
 const lbf = (p: number) => qty("force", p, "lbf");
 
 describe("c5x simple-beam reactions and moment (AISC Manual Table 3-23)", () => {
+  it.each([0, 30])("counts loads over the support at %i ft in the reaction only", (station) => {
+    const pointLoads = [1000, 2000].map((load) => ({ load: lbf(load), at: span(station) }));
+    const { result, maxShear } = simpleBeamWithShear({ span: span(30), uniform: plf(0), pointLoads });
+    expect(to(station === 0 ? result.startReaction : result.endReaction, "lbf")).toBeCloseTo(3000, 6);
+    expect(to(maxShear, "lbf")).toBeCloseTo(0, 6);
+    const loaded = simpleBeamWithShear({ span: span(30), uniform: plf(500), pointLoads });
+    expect(to(loaded.maxShear, "lbf")).toBeCloseTo(7500, 6);
+  });
+
+  it("combines coincident point actions before reading the shear on either side", () => {
+    const pointLoads = [3000, -2000].map((load) => ({ load: lbf(load), at: span(10) }));
+    const r = simpleBeamWithShear({ span: span(20), uniform: plf(0), pointLoads });
+    expect(to(r.maxShear, "lbf")).toBeCloseTo(500, 6);
+  });
+
   it("uniform load: R = wL/2, M = wL²/8 at midspan (case 1)", () => {
     // w = 500 plf, L = 30 ft: R = 500·30/2 = 7,500 lbf; M = 500·30²/8 = 56,250 lb-ft at 15 ft.
     const r = simpleBeam({ span: span(30), uniform: plf(500) });

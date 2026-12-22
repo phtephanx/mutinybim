@@ -1,6 +1,7 @@
 import {
   existingLinkedCopy,
   hostedOn,
+  linkedCopyLine,
   linkedCopyStamp,
   linkedCopyLevelId,
   linkedCopyStampOf,
@@ -30,19 +31,16 @@ type Step = Extract<Command, { type: 'batch_edits' }>['commands'][number]
 
 const OPENING_KINDS = ['opening']
 
-function wallStep(item: ReferenceItem, levelId: string, elementId: string): Step | null {
-  if (!item.line) return null
+function wallStep(item: ReferenceItem, line: ReturnType<typeof linkedCopyLine>, levelId: string, elementId: string): Step {
   return {
     type: 'create_element',
     elementId,
     kind: 'wall',
     levelId,
-    placement: { kind: 'line', start: round(item.line.axis.start), end: round(item.line.axis.end) },
-    size: { thicknessMm: Math.max(1, Math.round(item.line.widthMm)), heightMm: Math.max(1, Math.round(item.maxZ - item.minZ)) },
+    placement: { kind: 'line', ...line.axis },
+    size: { thicknessMm: line.widthMm, heightMm: Math.max(1, Math.round(item.maxZ - item.minZ)) },
   }
 }
-
-const round = (p: Vec2): Vec2 => ({ x: Math.round(p.x), y: Math.round(p.y) })
 
 function centreOf(item: ReferenceItem): Vec2 {
   let x = 0
@@ -106,11 +104,10 @@ export function copyEnvelopeForLoads(model: ModelState, index: LinkedReferenceIn
       continue
     }
     const id = newId('wall')
-    const step = wallStep(item, levelId, id)
-    if (!step) continue
-    steps.push(step)
+    const line = linkedCopyLine(item.line)
+    steps.push(wallStep(item, line, levelId, id))
     stamps.push({ elementId: id, stamp: linkedCopyStampOf(index, item) })
-    hosts.set(linkedElementKey(w.wall), { id, start: round(item.line.axis.start), end: round(item.line.axis.end), baseZ: levelZ(model, levelId) })
+    hosts.set(linkedElementKey(w.wall), { id, ...line.axis, baseZ: levelZ(model, levelId) })
     walls += 1
   }
   for (const o of envelope.openings) {
@@ -155,11 +152,10 @@ export function updateFromLinkCommand(model: ModelState, index: LinkedReferenceI
     const levelId = linkedCopyLevelId(model.elements, el)
     if (!levelId || !row.source.line) return "The linked wall is no longer a straight wall; delete the copy and copy it again."
     const id = newId('wall')
-    const step = wallStep(row.source, levelId, id)
-    if (!step) return "The linked wall is no longer a straight wall; delete the copy and copy it again."
-    steps.push(step)
+    const line = linkedCopyLine(row.source.line)
+    steps.push(wallStep(row.source, line, levelId, id))
     stamps.push({ elementId: id, stamp: linkedCopyStampOf(index, row.source) })
-    const host: Host = { id, start: round(row.source.line.axis.start), end: round(row.source.line.axis.end), baseZ: levelZ(model, levelId) }
+    const host: Host = { id, ...line.axis, baseZ: levelZ(model, levelId) }
     // The windows copied into it come back from the link too, where they are now.
     for (const copyId of copies) {
       const stamp = linkedCopyStamp(model.elements[copyId])

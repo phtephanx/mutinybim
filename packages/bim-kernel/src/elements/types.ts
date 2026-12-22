@@ -1,5 +1,5 @@
 import { canonicalJson } from "../canonical";
-import { elementsOfKind } from "../store";
+import { readonlyElementValues, elementsOfKind, recordSlots } from "../store";
 import type { BimElement, ElementTypeElement, ParamValue, PartInstance } from "../types";
 import { isCoreElement, isValuedElement } from "./feature";
 
@@ -65,11 +65,25 @@ export function elementValueSource(elements: Elements, el: BimElement, key: stri
   return { value: typeValue, from: typeValue === undefined ? null : "type", typeValue, overridesType: false };
 }
 
-/** The elements that name a type (what a type edit reaches). */
+// A schedule or takeoff can ask for every type in one revision. Share the
+// reverse lookup across those reads, but never retain a mutable draft.
+const byType = new WeakMap<Elements, Map<string, BimElement[]>>();
+
+/** The elements that name a type (what editing it reaches), in model order. */
 export function instancesOfType(elements: Elements, typeId: string): BimElement[] {
-  const out: BimElement[] = [];
-  for (const el of Object.values(elements)) if (isCoreElement(el) && el.typeId === typeId) out.push(el);
-  return out;
+  let index = byType.get(elements);
+  if (!index) {
+    if (!recordSlots(elements)) return readonlyElementValues(elements).filter((el) => isCoreElement(el) && el.typeId === typeId);
+    index = new Map();
+    for (const el of readonlyElementValues(elements)) {
+      if (!isCoreElement(el) || el.typeId === undefined) continue;
+      const rows = index.get(el.typeId);
+      if (rows) rows.push(el);
+      else index.set(el.typeId, [el]);
+    }
+    byType.set(elements, index);
+  }
+  return index.get(typeId)?.slice() ?? [];
 }
 
 /** Existing parts reached through an edited or removed shared type. Scan the

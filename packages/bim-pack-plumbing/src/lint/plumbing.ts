@@ -9,6 +9,8 @@ import {
   resolveConnectors,
   resolveFitting,
   runNeighbours,
+  surfaceFaceKinds,
+  surfaceFaceRow,
   unitSystemOf,
   worldConnector,
   type BimElement,
@@ -879,8 +881,12 @@ function ventLayoutRule(spec: { readonly id: VentLayoutRule; readonly title: str
     scope: "system",
     partialModelReadIssue: (model, scope) => {
       // A named check needs the network even when no system survived the slice.
+      // A slice can hide the roof above a terminal. Require the active roof providers
+      // for both consumers of the shared outlet check, including third-party ones.
+      const needsRoof = spec.id === "vent-roof-terminal" || spec.id === "air-admittance-valve-check";
+      const roofKinds = needsRoof ? surfaceFaceKinds().filter((kind) => surfaceFaceRow(kind)?.role === "roof") : [];
       // Keep local limits when the script read the project record by id.
-      const missing = ["level", "part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point"].filter((kind) => !scope.holdsAll(kind));
+      const missing = ["level", "part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point", ...roofKinds].filter((kind) => !scope.holdsAll(kind));
       if (!scope.holdsAll("service_catalog") && !savedPlumbingSettings(model.elements)) missing.push("service_catalog");
       return missing.length ? `To run ${spec.id}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
     },
@@ -914,6 +920,7 @@ export const ventLayoutRules: readonly RuleDef[] = [
   ventLayoutRule({ id: "dry-vent-rise", severity: "error", fixTool: "bim_run_script", title: "Dry vent turns level or joins other vent piping less than 6 in. above the flood level rim of the highest fixture served (IPC 905.4 / 905.5)" }),
   ventLayoutRule({ id: "vent-drain-back", severity: "warning", fixTool: "bim_run_script", title: "Vent pipe that cannot drain back to a drain by gravity, or is joined to no drain (IPC 905.2)" }),
   ventLayoutRule({ id: "air-admittance-valve-check", severity: "error", fixTool: "bim_run_script", title: "Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them" }),
+  ventLayoutRule({ id: "vent-roof-terminal", severity: "error", fixTool: "bim_run_script", title: "Vent terminal at or below the modeled roof, or missing roof geometry (IPC 903, vent terminals). Check the required extension and distances from openings separately" }),
   ventLayoutRule({ id: "vent-header-sizing", severity: "error", fixTool: "bim_resize_run", title: "Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1)" }),
   ventLayoutRule({ id: "common-vent", severity: "error", fixTool: "bim_run_script", title: "A short-pattern double sanitary tee may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3)" }),
 ];

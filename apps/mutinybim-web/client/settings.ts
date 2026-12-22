@@ -108,6 +108,20 @@ export function mountAiSettings(root: HTMLElement): void {
   showProvider(saved?.model ?? "");
   root.setAttribute("data-state", "ready");
   setStatus("info", saved ? `Your ${providerName(saved)} key is saved in this browser.` : "No key saved in this browser yet.");
+  const testButton = root.querySelector<HTMLButtonElement>('[data-action="test"]');
+  let pendingTest: AbortController | undefined;
+  // Results belong to the exact settings under test. An older response must
+  // never replace a newer test, a save confirmation or a changed provider.
+  function cancelTest(): void {
+    if (!pendingTest) return;
+    pendingTest.abort();
+    pendingTest = undefined;
+    if (testButton) testButton.disabled = false;
+    setStatus("info", "Settings changed. Test the current key and model.");
+  }
+  root.addEventListener("input", cancelTest);
+  root.addEventListener("change", cancelTest);
+
   function clearKey(): void {
     const key = field<HTMLInputElement>("key");
     if (!key.value) return;
@@ -123,6 +137,7 @@ export function mountAiSettings(root: HTMLElement): void {
   field<HTMLInputElement>("model").addEventListener("input", showModelHint);
 
   root.querySelector('[data-action="save"]')?.addEventListener("click", () => {
+    cancelTest();
     const settings = current();
     if (!settings) return;
     try {
@@ -134,25 +149,33 @@ export function mountAiSettings(root: HTMLElement): void {
     }
   });
 
-  const testButton = root.querySelector<HTMLButtonElement>('[data-action="test"]');
-  testButton?.addEventListener("click", async () => {
+  async function testKey(button: HTMLButtonElement): Promise<void> {
     const settings = current();
     if (!settings) return;
-    testButton.disabled = true;
+    const request = new AbortController();
+    pendingTest = request;
+    button.disabled = true;
     setStatus("info", `Asking ${providerName(settings)} a one-line question…`);
     try {
-      const answer = await ask(settings, { system: "Answer in five words or fewer.", question: "Say that the key works." });
+      const answer = await ask(settings, { system: "Answer in five words or fewer.", question: "Say that the key works.", signal: request.signal });
+      if (request.signal.aborted) return;
       setStatus("ok", `${providerName(settings)} answered: “${answer.slice(0, 120)}”. The key works. Press Save to keep it.`);
     } catch (err) {
+      if (request.signal.aborted) return;
       setStatus("error", err instanceof AiError ? err.message : "The test failed for a reason this page can't name. Try again.");
       if (!(err instanceof AiError)) console.error("[mutinybim-web settings] key test failed", err);
     } finally {
-      testButton.disabled = false;
+      if (pendingTest === request) {
+        pendingTest = undefined;
+        button.disabled = false;
+      }
     }
-  });
+  }
+  testButton?.addEventListener("click", () => void testKey(testButton));
 
   root.querySelector('[data-action="forget"]')?.addEventListener("click", () => {
     if (!window.confirm("Forget the AI key saved in this browser?")) return;
+    cancelTest();
     forgetAiSettings();
     field<HTMLInputElement>("key").value = "";
     setStatus("ok", "Forgotten. No AI key is saved in this browser.");

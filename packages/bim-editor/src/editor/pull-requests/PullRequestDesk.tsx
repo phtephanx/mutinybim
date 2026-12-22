@@ -147,14 +147,15 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
         reading = false
       }
     }
-    const timer = window.setInterval(refresh, 5000)
-    document.addEventListener('visibilitychange', refresh)
-    window.addEventListener('focus', refresh)
+    const onRefresh = () => void refresh()
+    const timer = window.setInterval(onRefresh, 5000)
+    document.addEventListener('visibilitychange', onRefresh)
+    window.addEventListener('focus', onRefresh)
     return () => {
       disposed = true
       window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onRefresh)
+      window.removeEventListener('focus', onRefresh)
     }
   }, [polling, port, pull?.id])
   const list = () => void request({ action: 'pullList' })

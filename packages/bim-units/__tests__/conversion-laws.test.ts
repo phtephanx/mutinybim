@@ -6,6 +6,7 @@ import {
   measureIn,
   qty,
   sameDimension,
+  STANDARD_GRAVITY,
   to,
   UNITS,
   unitsFor,
@@ -21,6 +22,12 @@ function assertNear(actual: number, expected: number, name: string): void {
   assert(Number.isFinite(actual) && Math.abs(actual - expected) <= allowed,
     `${name}: expected ${expected}, received ${actual} (absolute error limit ${allowed})`);
 }
+
+it("a pound of mass at standard gravity exerts one pound-force", () => {
+  assert.equal(STANDARD_GRAVITY, 9.80665);
+  assert.equal(convert(1, "lbf", "N"), 4.4482216152605);
+  assertNear(qty("mass", 1, "lb") * STANDARD_GRAVITY, qty("force", 1, "lbf"), "lb at standard gravity");
+});
 
 function assertUnitError(run: () => unknown, code: UnitError["code"]): void {
   assert.throws(run, (error: unknown) => error instanceof UnitError && error.code === code);

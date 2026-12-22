@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// S-601 models only rectangular envelopes. None of these eight members has a
+// S-601 models only rectangular envelopes. None of these nine members has a
 // catalogue weight. A new warning elsewhere must still fail the Showcase checks.
-const S601_WEIGHT_WARNINGS = ["IT-1", "IT-2", "DT-1", "DT-2", "PC-1", "PC-2", "PC-3", "PC-4"].map(
+const S601_WEIGHT_WARNINGS = ["IT-1", "IT-2", "DT-1", "DT-2", "E-1", "PC-1", "PC-2", "PC-3", "PC-4"].map(
   (mark) => `${mark}'s section "${mark.startsWith("PC-") ? "" : mark}" isn't in the catalogue, so its own weight isn't counted`,
 ).sort();
 
@@ -27,5 +27,25 @@ const S522_WEIGHT_WARNINGS = ["EN-G1", "EN-J1", "EN-J2"].map(
   (mark) => `${mark}'s section "Beam" isn't in the catalogue, so its own weight isn't counted`,
 );
 
-/** Every weight the load path says it leaves out on the Showcase, sorted. */
-export const SHOWCASE_WEIGHT_WARNINGS: readonly string[] = [...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS, ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS].sort();
+/** S-529's HSS8X8X1/2 column: the steel catalogue lists wide flanges only, so the tube's own weight isn't counted. */
+const S529_WEIGHT_WARNINGS = [`C529's section "HSS8X8X1/2" isn't in the catalogue, so its own weight isn't counted`];
+
+/** S-532 copies plain rectangular sections. Neither bay has a catalogue self-weight. */
+const S532_WEIGHT_WARNINGS = [
+  ...[1, 2].map((n) => `MV-G${n}'s section "Beam" isn't in the catalogue, so its own weight isn't counted`),
+  ...[1, 2, 3, 4].map((n) => `MV-C${n}'s section "" isn't in the catalogue, so its own weight isn't counted`),
+];
+
+
+// S-522 intentionally ends both joists at the girder without specifying
+// support. Neither the crossing nor the editing demonstration transfers load.
+const S522_SUPPORT_WARNINGS = ["EN-J1", "EN-J2"].map(
+  (mark) => `${mark}'s end meets EN-G1, but a crossing alone is not support. Set struct.end_support to the girder id only if the connection is confirmed.`,
+);
+
+/** Every reported problem, so missing warnings and unexpected ones both fail. */
+export const SHOWCASE_LOAD_PATH_WARNINGS: readonly string[] = [
+  ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS,
+  ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS, ...S522_SUPPORT_WARNINGS, ...S529_WEIGHT_WARNINGS, ...S532_WEIGHT_WARNINGS,
+
+].sort();

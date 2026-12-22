@@ -15,7 +15,10 @@ import {
   buildTitleBlockPreviewScene,
   commandSchema,
   drawTitleBlock,
+  TITLE_BLOCK_BORDERS_FEATURE,
   executeCommand,
+  withUpgradePolicy,
+  withoutUpgrades,
   sceneToSvg,
   sheetDrawingArea,
   titleBlockDefinitionSchema,
@@ -29,6 +32,7 @@ import {
   type TitleBlockDefinition,
   type TitleBlockRow,
 } from "../src";
+import { Log } from "./a13a-fixtures";
 
 const IN = 25.4;
 const font = (weight: number) => ({
@@ -105,6 +109,37 @@ describe("wave7-title-block-graphic-1063", () => {
       fields: { drawn_by: "AB", checked_by: "CD", date: "2026-12-14" },
     });
     const drawn = drawTitleBlock(m, sheetOf(m), legacyV1, { projectName: "Civic Center", projectNumber: "2026-010" });
+    expect(drawn.primitives[0]?.kind).toBe("rect");
+    const styled = titleBlockDefinitionSchema.parse({
+      ...legacyV1, borderStyles: { left: "dashed", top: "hidden", right: "hidden", bottom: "hidden", strip: "dashed" },
+    });
+    const apply = () => run(m, {
+      type: "set_sheet_properties", sheetId: "s1", titleBlockRow: { ...row, definition: styled },
+    });
+    expect(() => withUpgradePolicy(feature => feature !== TITLE_BLOCK_BORDERS_FEATURE, apply)).toThrow(/border styles/);
+    expect(sheetOf(m).props?.titleBlockRow?.definition.borderStyles).toBeUndefined();
+    const updated = withUpgradePolicy(() => true, apply);
+    expect(sheetOf(updated).props?.titleBlockRow?.definition.borderStyles).toEqual(styled.borderStyles);
+
+    // A page too old for custom borders can join after they have been cleared.
+    // Undo must recheck the live peers before it restores the exact styled row.
+    const log = new Log(updated);
+    log.ok({ type: "set_sheet_properties", sheetId: "s1", titleBlockRow: row });
+    const undo = { type: "undo", revision: log.head.revision } as const;
+    expect(withoutUpgrades(() => log.submit(undo, feature => feature !== TITLE_BLOCK_BORDERS_FEATURE)))
+      .toMatchObject({ ok: false, message: expect.stringContaining("border styles") });
+    expect(sheetOf(log.head).props?.titleBlockRow?.definition.borderStyles).toBeUndefined();
+    withoutUpgrades(() => log.ok(undo));
+    expect(sheetOf(log.head).props?.titleBlockRow).toEqual(sheetOf(updated).props?.titleBlockRow);
+
+    const printed = drawTitleBlock(m, sheetOf(m), styled, { projectName: "Civic Center", projectNumber: "2026-010" });
+    expect(titleBlockDrawingArea(styled)).toEqual(area);
+    expect(printed.slots).toEqual(drawn.slots);
+    expect(printed.primitives.slice(0, 2)).toEqual([area.min.x, strip.left].map((x) =>
+      expect.objectContaining({ kind: "line", a: { x, y: strip.top }, b: { x, y: strip.bottom }, dash: [2, 1.5], widthMm: legacyV1.lines.borderMm }),
+    ));
+    expect(printed.primitives.slice(2)).toEqual(drawn.primitives.slice(2));
+    expect(titleBlockDefinitionSchema.safeParse({ ...legacyV1, borderStyles: { left: "typo" } }).success).toBe(false);
     expect(drawn.slots).toHaveLength(7);
     expect(drawn.codeSlot).toBeDefined();
     expect(drawn.codeSlot!.left).toBeGreaterThan(strip.left);
@@ -200,6 +235,13 @@ describe("wave7-title-block-graphic-1063", () => {
     expect(padded.max.y).toBeCloseTo(609.6 - 12.7 - 55 - 6, 5);
 
     const drawn = drawTitleBlock(m, sheetOf(m), bottomDef, { projectName: "North Annex", firmName: "North Studio" });
+    const styled = drawTitleBlock(m, sheetOf(m), { ...bottomDef, borderStyles: { strip: "dashed" } }, { projectName: "North Annex", firmName: "North Studio" });
+    expect(styled.primitives[0]).toEqual(drawn.primitives[0]);
+    expect(styled.primitives[1]).toMatchObject({
+      kind: "line", a: { x: strip.left, y: strip.top }, b: { x: strip.right, y: strip.top }, dash: [2, 1.5],
+    });
+    const hidden = drawTitleBlock(m, sheetOf(m), { ...bottomDef, borderStyles: { strip: "hidden" } }, { projectName: "North Annex", firmName: "North Studio" });
+    expect(hidden.primitives.slice(1)).toEqual(drawn.primitives.slice(2));
     expect(drawn.slots).toHaveLength(3);
     const totalW = strip.right - strip.left;
     expect(drawn.slots[0]!.right - drawn.slots[0]!.left).toBeCloseTo(180, 5);

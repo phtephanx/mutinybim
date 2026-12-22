@@ -121,6 +121,7 @@ function linkedRelation(ctx: RuleContext, body: BodyRecord, part: PartInstance):
   try {
     pieces = body.pieces();
   } catch {
+    // not skipped: with no known relation the body is tested like any other
     return null;
   }
   const ring = convexHull2(pieces.flatMap((piece) => piece.points));
@@ -208,7 +209,7 @@ function checkSweptClearance(ctx: RuleContext, part: PartInstance, def: PartType
       try {
         obstaclePieces = body.pieces();
       } catch {
-        // Keep the candidate when its solid cannot be read.
+        // not skipped: the candidate is kept and reported as unverified
       }
       if (obstaclePieces.length && measurePair([solid.convex], obstaclePieces, 0).kind !== "overlap") continue;
     }

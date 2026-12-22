@@ -15,6 +15,16 @@ eslint-plugin-react-hooks (development lint checks)
   Copyright (c) Meta Platforms, Inc. and affiliates. MIT License.
   https://github.com/facebook/react (license included in the installed package).
 
+oxlint (development lint checks)
+  Copyright (c) 2024-present VoidZero Inc. & Contributors
+  Copyright (c) 2023 Boshen
+  https://github.com/oxc-project/oxc (MIT license included in the installed package).
+
+oxlint-tsgolint (development lint checks)
+  Copyright (c) 2025 July-present VoidZero Inc. & Contributors
+  Copyright (c) 2025 July typescript-eslint and other contributors
+  https://github.com/oxc-project/tsgolint (MIT license included in the installed package).
+
 @noble/hashes (synchronous content digests for review receipts)
   Copyright (c) 2022 Paul Miller. MIT License.
   https://github.com/paulmillr/noble-hashes (license included in the installed package).

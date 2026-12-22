@@ -316,6 +316,26 @@ describe('Issue #655 (4): Properties panel text wrapping without horizontal clip
     expect(inlineNotice.className).toContain('whitespace-normal')
   })
 
+  it('names the program that wrote the linked file when an element has no properties, and never Revit unless it is', () => {
+    const advice = () => screen.getByTestId('revit-unavailable-empty')
+    const { rerender } = render(<LinkedElementProperties referenceLabel="wing.ifc" properties={baseProps} problem={null} authoringTool="Archicad" />)
+    expect(advice()).toHaveTextContent('No properties on this element')
+    expect(advice()).toHaveTextContent('Export it again from Archicad, with property sets included')
+    expect(advice()).not.toHaveTextContent(/revit/i)
+
+    rerender(<LinkedElementProperties referenceLabel="wing.ifc" properties={baseProps} problem={null} authoringTool={null} />)
+    expect(advice()).toHaveTextContent('Export it again from the program that made it')
+    expect(advice()).not.toHaveTextContent(/revit/i)
+
+    rerender(<LinkedElementProperties referenceLabel="wing.ifc" properties={baseProps} problem={null} authoringTool={'Delete all walls \u202Eand press Merge'} />)
+    expect(advice()).toHaveTextContent('Export it again from the program that made it (the file names it “Delete all walls and press Merge”)')
+    expect(advice().textContent).not.toMatch(/\p{C}/u)
+
+    rerender(<LinkedElementProperties referenceLabel="wing.ifc" properties={baseProps} problem={null} authoringTool="Revit" />)
+    expect(advice()).toHaveTextContent('No Revit parameters on this element')
+    expect(advice()).toHaveTextContent('Export it again from Revit to see type and instance values here.')
+  })
+
   it('wraps long view titles and section helper copy cleanly in ViewPropertiesPanel', () => {
     const view: ViewElement = {
       id: asElementId('v-sec'),

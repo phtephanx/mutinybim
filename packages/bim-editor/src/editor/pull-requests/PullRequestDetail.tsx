@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { mergeCheckScopeWords, mergeCheckRemovalWords, onlyMergeRemovals } from '@permitzip/bim-lint'
 import { ArrowUpRight, Check, CircleCheck, GitMerge, GitPullRequestDraft, ListChecks, MessagesSquare, Pencil, RefreshCw, ScanEye } from 'lucide-react'
 import { Field, Label, Textarea } from '@permitzip/bim-ui'
 import type { PullAnchor, PullRequestPort } from '@permitzip/bim-sync'
@@ -27,8 +28,11 @@ interface Props {
 
 function CheckCoverage({ checks }: { checks: NonNullable<Pull['checks']> }) {
   const groups = checks.checks
+  const removals = checks.removed ? <p>{mergeCheckRemovalWords(checks.removed)}</p> : null
+  if (onlyMergeRemovals(checks)) return removals
   if (!groups) return <p>{checks.words}</p>
   return <>
+    {removals}
     <ul className="grid gap-2 md:grid-cols-3">
       {([['clash', 'Clashes'], ['validation', 'Model validation'], ['sheet', 'Print proof']] as const).map(([kind, label]) => {
         const group = groups[kind]
@@ -132,6 +136,7 @@ export function PullRequestDetail(props: Props) {
   const locate = (next: PullAnchor) => { setLocation(next); setTab('changes') }
   const comment = (next: PullAnchor) => { setAnchor(next); setTab('conversation') }
   const { checks, branchId, branchName, id } = pull
+  const passed = checks?.complete && !checks.counts.error && !checks.removed
   const onSource = desk.currentBranch?.branchId === branchId && desk.currentBranch.modelId === desk.model?.modelId
   const discussions = pull.threads.filter(t => !t.resolved).length
   const context = {
@@ -167,7 +172,7 @@ export function PullRequestDetail(props: Props) {
         <Branches pull={pull} />
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Avatar name={pull.author.name} small />Opened by <bdi>{pull.author.name}</bdi> · <DateLabel at={pull.createdAt} /></span>
         <span className="flex flex-wrap items-center gap-3 text-xs">
-        <span className="flex items-center gap-1">{checks?.complete && !checks.counts.error && <CircleCheck aria-hidden className="size-3.5" />}{checkState(checks)}</span><span>{discussions} unresolved {discussions === 1 ? 'thread' : 'threads'}</span>
+        <span className="flex items-center gap-1">{passed && <CircleCheck aria-hidden className="size-3.5" />}{checkState(checks)}</span><span>{discussions} unresolved {discussions === 1 ? 'thread' : 'threads'}</span>
         </span>
       </div>
       {pull.submitted && <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
@@ -196,9 +201,9 @@ export function PullRequestDetail(props: Props) {
       </TabsContent>
       <TabsContent value="checks" className="mt-4 space-y-4">
         <Card className="gap-2 px-4">
-          <h2 className="flex items-center gap-2 font-semibold">{checks?.complete && !checks.counts.error && <CircleCheck className="size-4" />}{checkState(checks)}</h2>
+          <h2 className="flex items-center gap-2 font-semibold">{passed && <CircleCheck className="size-4" />}{checkState(checks)}</h2>
           {checks ? <>
-            <p className="text-xs text-muted-foreground">Rev {checks.revision} · {checks.total} {checks.total === 1 ? 'finding' : 'findings'} · {checks.counts.error} errors · {checks.counts.warning} warnings · {checks.counts.info} informational</p>
+            <p className="text-xs text-muted-foreground">{mergeCheckScopeWords(checks.revision, checks.scope)} · {checks.total} {checks.total === 1 ? 'finding' : 'findings'} · {checks.counts.error} errors · {checks.counts.warning} warnings · {checks.counts.info} informational</p>
             <CheckCoverage checks={checks} />
           </> : <p>Checks have not run for this revision.</p>}
         </Card>

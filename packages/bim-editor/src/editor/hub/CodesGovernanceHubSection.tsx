@@ -30,7 +30,9 @@ import {
   type ModelState,
   type RuleRecord,
 } from '@permitzip/bim-kernel'
+import type { ResponsibilityItem } from '../../contracts/bim/responsibilities/api'
 import type { ProjectHubSection } from '../views-sheets/types'
+import { HubLoadError, type HubLoadState } from './HubRead'
 
 export interface GovernanceCodeRow {
   readonly discipline: string
@@ -38,11 +40,11 @@ export interface GovernanceCodeRow {
   readonly edition: string
 }
 
-export interface GovernanceResponsibilityRow {
-  readonly id: string
-  readonly discipline: string
-  readonly assigneeLabel?: string
-  readonly state?: string
+/** Where a named party stands, in the words Manage › Responsibilities uses. Only an accepted person approves merges. */
+function standingWords(r: ResponsibilityItem): string {
+  if (r.partyKind === 'firm') return r.approvalRule === 'any_one' ? 'Any one of its people approves' : 'Each of its people approves'
+  if (r.pendingRequest) return 'Asked to be responsible'
+  return r.acceptedAt ? 'Accepted' : 'Waiting for them to accept'
 }
 
 interface UnifiedCodeRefRow {
@@ -59,6 +61,8 @@ export function CodesGovernanceHubSection({
   model,
   codes,
   responsibilities,
+  responsibilitiesState,
+  onReloadResponsibilities,
   selectedElementIds,
   canEdit,
   blockedReason,
@@ -69,7 +73,10 @@ export function CodesGovernanceHubSection({
 }: {
   model: ModelState | null
   codes: readonly GovernanceCodeRow[]
-  responsibilities: readonly GovernanceResponsibilityRow[]
+  responsibilities: readonly ResponsibilityItem[]
+  /** How the list stands; `responsibilities` is empty unless it is ready. */
+  responsibilitiesState: HubLoadState
+  onReloadResponsibilities: () => void
   selectedElementIds: readonly string[]
   canEdit: boolean
   blockedReason?: string
@@ -331,8 +338,11 @@ export function CodesGovernanceHubSection({
               <UserCheck className="size-4 text-muted-foreground" aria-hidden />
               Discipline Responsibilities
             </h2>
-            <Badge variant="secondary">{responsibilities.length} active</Badge>
+            {responsibilitiesState.status === 'ready' && <Badge variant="secondary">{responsibilities.filter((r) => r.counts).length} active</Badge>}
           </div>
+          {responsibilitiesState.status === 'error' ? (
+            <HubLoadError title="Who is responsible didn’t load" message={responsibilitiesState.message} onRetry={onReloadResponsibilities} />
+          ) : (
           <Table>
             <TableHeader>
               <TableRow>
@@ -345,22 +355,23 @@ export function CodesGovernanceHubSection({
               {responsibilities.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={3} className="text-xs text-muted-foreground">
-                    No discipline leads assigned yet.
+                    {responsibilitiesState.status === 'loading' ? 'Loading who is responsible…' : 'No discipline leads assigned yet.'}
                   </TableCell>
                 </TableRow>
               ) : (
                 responsibilities.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell className="capitalize">{r.discipline.replace(/_/g, ' ')}</TableCell>
-                    <TableCell className="font-medium">{r.assigneeLabel ?? 'Project Lead'}</TableCell>
+                    <TableCell className="font-medium">{r.label}</TableCell>
                     <TableCell>
-                      <Badge variant="secondary">{r.state ?? 'Accepted'}</Badge>
+                      <Badge variant={r.counts ? 'secondary' : 'outline'}>{standingWords(r)}</Badge>
                     </TableCell>
                   </TableRow>
                 ))
               )}
             </TableBody>
           </Table>
+          )}
         </div>
       </div>
 

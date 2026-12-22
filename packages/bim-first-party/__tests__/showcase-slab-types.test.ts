@@ -11,7 +11,7 @@ import { buildRowSet } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { slabLegendSchedule } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { SLAB_TYPES_GROUP, SLAB_TYPES_SHEET, SLAB_TYPES_SLABS, SLAB_TYPES_TAG_STYLE } from "../src/seed/showcase-slab-types";
+import { SLAB_TYPES_QUANTITY_VIEW, SLAB_TYPES_GROUP, SLAB_TYPES_SHEET, SLAB_TYPES_SLABS, SLAB_TYPES_TAG_STYLE } from "../src/seed/showcase-slab-types";
 import { installFirstPartyAddOns } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
@@ -43,6 +43,16 @@ describe("Showcase S-524", () => {
   it("lists one legend row per type used, and leaves the untyped slab out", () => {
     const scope = { groupId: SLAB_TYPES_GROUP };
     expect(rows(slabLegendSchedule(scope)).result.elementIds.filter((ids) => ids.length > 0)).toHaveLength(2);
+  });
+
+  it("opens a grouped takeoff for exactly the four demo slabs, including SL-D", () => {
+    const view = model.elements[SLAB_TYPES_QUANTITY_VIEW];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing live slab schedule");
+    const { result, set } = rows(view.props.scheduleV2);
+    expect(result.elementIds).toEqual([["s524-d"], ["s524-a", "s524-b"], ["s524-c"], []]);
+    expect(result.rows[0]).toContain("NO TYPE");
+    expect(set.totals?.get("qto.area")?.value).toBeCloseTo(1120 * 0.3048 ** 2);
+    expect(set.totals?.get("qto.volume")?.value).toBeCloseTo(560 * 0.3048 ** 3);
   });
 
   it("prints notes in metric after switching units", () => {

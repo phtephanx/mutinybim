@@ -27,8 +27,9 @@ it("reads W-1's layers and face, S-1's top first, and null for W-3, which came i
   expect(got["imp.g917.g917-w1"]).toMatchObject({
     name: "Brick cavity wall 300", exteriorSide: "right", totalMm: 300, thicknessMm: 300, toleranceMm: 10, fits: true,
     layers: [
-      { material: "Facing brick", thicknessMm: 102.5, function: null },
-      { material: "Ventilated cavity", thicknessMm: 50, function: "air_gap" },
+      // The colour its file states, and grey for the cavity, which states none.
+      { material: "Facing brick", color: "#a4553a", opacity: 1, thicknessMm: 102.5, function: null },
+      { material: "Ventilated cavity", color: "#a6a6a6", thicknessMm: 50, function: "air_gap" },
       { material: "Mineral wool batt", thicknessMm: 100, function: "insulation" },
       { material: "Concrete block", thicknessMm: 47.5, function: "structure" },
     ],

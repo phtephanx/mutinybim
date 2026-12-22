@@ -32,13 +32,14 @@ function print(m: K15Model, def: ScheduleDefinitionV2) {
 }
 
 describe("mechanical schedule templates", () => {
-  it("New schedule… lists the four from the Mechanical add-on, and names them while it is off", () => {
+  it("New schedule… lists the five from the Mechanical add-on, and names them while it is off", () => {
     const rows = libraryRowsOf().flatMap((g) => g.rows.filter((r) => r.section === "scheduleTemplates").map((r) => ({ addon: g.packId, key: r.item.key, name: r.item.name })));
     expect(rows.filter((r) => r.addon === "mechanical").map((r) => r.name)).toEqual([
       "Air device schedule",
       "Mechanical equipment schedule",
       "Space thermal loads schedule",
       "Building envelope thermal schedule",
+      "Control points list",
     ]);
     expect(ADDON_UI.scheduleTemplates).toEqual(MECHANICAL_SCHEDULE_TEMPLATE_NAMES);
   });

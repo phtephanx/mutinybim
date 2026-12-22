@@ -6,49 +6,10 @@
  * declared shape must have exactly the runtime's fields with the same optionality.
  */
 import { join } from "node:path";
-import ts from "typescript";
 import { kitDeclarations } from "@permitzip/bim-script";
-
-const OPTIONS: ts.CompilerOptions = {
-  strict: true,
-  noEmit: true,
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  lib: ["lib.es2022.d.ts"],
-  types: [],
-  skipLibCheck: true,
-};
+import { typeCheck } from "./support/type-check";
 
 const slash = (p: string) => p.replace(/\\/g, "/");
-
-/** Type-checks the given in-memory files (real files resolve from disk) and returns the diagnostics of those files only. */
-function typeCheck(files: ReadonlyMap<string, string>): Map<string, string[]> {
-  const host = ts.createCompilerHost(OPTIONS);
-  const read = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, version) =>
-    files.has(name) ? ts.createSourceFile(name, files.get(name) ?? "", version) : read(name, version);
-  host.fileExists = ((exists) => (name: string) => files.has(name) || exists(name))(host.fileExists.bind(host));
-  host.readFile = ((readFile) => (name: string) => files.get(name) ?? readFile(name))(host.readFile.bind(host));
-  const program = ts.createProgram([...files.keys()], OPTIONS, host);
-  const out = new Map<string, string[]>();
-  for (const name of files.keys()) {
-    if (name.endsWith(".d.ts")) continue;
-    const sf = program.getSourceFile(name);
-    if (!sf) throw new Error(`not in program: ${name}`);
-    const diags = [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)];
-    if (diags.length > 0) {
-      out.set(
-        name,
-        diags.map((d) => {
-          const line = d.start !== undefined ? sf.getLineAndCharacterOfPosition(d.start).line + 1 : 0;
-          return `line ${line}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`;
-        }),
-      );
-    }
-  }
-  return out;
-}
 
 const READS = `reads: { levels: true, kinds: ["part", "determination", "drawing_item", "view", "sheet", "viewport", "mep_system", "service_link", "run_segment"] }`;
 
@@ -99,7 +60,7 @@ describe("kitDeclarations() decision helper types match the runtime (#278)", () 
       ["/kit/bim-script.d.ts", kitDeclarations()],
       ["/ex/runtime-ok.ts", RUNTIME_OK],
     ]);
-    expect(Object.fromEntries(typeCheck(files))).toEqual({});
+    expect(typeCheck(files)).toEqual([]);
   }, 120_000);
 
   it("a script that reads fields the decision helpers never return fails the type check", () => {
@@ -107,8 +68,7 @@ describe("kitDeclarations() decision helper types match the runtime (#278)", () 
       ["/kit/bim-script.d.ts", kitDeclarations()],
       ["/ex/reads-undefined.ts", READS_UNDEFINED],
     ]);
-    const errors = typeCheck(files).get("/ex/reads-undefined.ts") ?? [];
-    expect(errors).toEqual([
+    expect(typeCheck(files).map((f) => f.text)).toEqual([
       expect.stringContaining("Property 'reasons' does not exist on type 'ScriptDetailImpact'"),
       expect.stringContaining("Property 'reasoning' does not exist on type 'DecisionImpactSummary'"),
     ]);
@@ -170,6 +130,6 @@ export const checks: {
       ["/kit/declared.d.ts", declared],
       [drift, source],
     ]);
-    expect(Object.fromEntries(typeCheck(files))).toEqual({});
+    expect(typeCheck(files, { rootsOnly: true })).toEqual([]);
   }, 120_000);
 });

@@ -205,6 +205,12 @@ export interface MaterialDef {
   readonly shgc?: number;
   /** Diffuse visible Light Reflectance Value (LRV) in [0, 1] (CIE Y linear reflectance). */
   readonly reflectance?: number;
+  /**
+   * `true`: `color` and `opacity` are only how it looks on screen, not a measured surface (an IFC import's material
+   * made from its file's colour). Light and sightline reads then take no reflectance from the colour and judge glass
+   * by opacity alone, never by name. A stated `reflectance` or `visibleTransmittance` still counts. Absent: as before.
+   */
+  readonly displayColorOnly?: true;
   /** Visible light transmittance (T_vis) in [0, 1] for glazing or translucent materials (0 = opaque). */
   readonly visibleTransmittance?: number;
   /** Initial solar reflectance in [0, 1] (whole solar spectrum, as a roofing product is rated; 1 - solar absorptance). */

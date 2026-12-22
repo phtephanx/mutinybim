@@ -1,4 +1,4 @@
-import { SERVICES_REGISTRY_FEATURE, type ServiceBranchDef, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
+import { SERVICES_REGISTRY_FEATURE, type ServiceBranchDef, type ServiceOpenEndDef, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
 
 /**
  * Plumbing and gas's service rows (round 12 P12 move handshake): what flows in
@@ -93,4 +93,10 @@ export function serviceSolverOf(serviceId: string): string | undefined {
 export const PLUMBING_SERVICE_BRANCHES: readonly ServiceBranchDef[] = [
   // A vent continues end to end only from the top of a stack (a stack vent), never from a drain's low or level end.
   { id: "plumbing_gas.vent", serviceId: "vent", branchesFrom: ["sanitary", "grease_waste", "indirect_waste"], continuesFrom: "upright_top" },
+];
+
+/** Open discharge is a design intent only. Measured receptor and air-gap checks remain independent. */
+export const INDIRECT_DISCHARGE_SERVICES: readonly ServiceOpenEndDef[] = [
+  { id: "plumbing_gas.indirect_waste", serviceId: "indirect_waste" },
+  { id: "plumbing_gas.condensate", serviceId: "condensate" },
 ];

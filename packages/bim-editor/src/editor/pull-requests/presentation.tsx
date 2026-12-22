@@ -42,7 +42,8 @@ export function checkState(checks: Pull['checks']) {
   if (!checks.complete) return 'Checks incomplete'
   if (checks.counts.error) return 'Checks failed'
   if (checks.counts.warning) return 'Warnings'
-  return 'Checks passed'
+  if (checks.removed) return 'Review removals'
+  return 'Source checks passed'
 }
 
 export function Status({ status }: { status: Pull['status'] }) {

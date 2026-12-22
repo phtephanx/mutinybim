@@ -1,5 +1,5 @@
 import { asElementId, type BimElement } from "../../types";
-import { add3, dir3, dot3, hostedPoints, len3, p3, partConnector, portInfo, scale3, segmentAxis, sub3, unit3, worldConnector } from "../geometry";
+import { add3, dir3, dot3, flatOvalSection, hostedPoints, len3, p3, partConnector, portInfo, scale3, segmentAxis, sub3, unit3, worldConnector } from "../geometry";
 import { isBranchTakeoff } from "../topology";
 import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
 import { activePackSet } from "../../packs/scope";
@@ -1090,10 +1090,7 @@ export function ringPoint(r: Ring, phi: number): RunPoint {
   } else if (r.shape === "oval") {
     const ha = len3(r.a);
     const hb = len3(r.b);
-    const wide = ha >= hb;
-    const big = wide ? ha : hb;
-    const small = wide ? hb : ha;
-    const k = big - small;
+    const { wide, radius: small, halfStraight: k } = flatOvalSection(ha, hb);
     const cx = wide ? c : s;
     const cy = wide ? s : c;
     let px: number;

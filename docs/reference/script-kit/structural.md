@@ -7,7 +7,13 @@ Read project-level Structural Load Criteria by stable model level ID through the
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`structural.loadCriteria`](#structuralloadcriteria): Read the Structural pack's saved Project gravity criteria by stable model level ID.
+- [`structural.equipmentMass`](#structuralequipmentmass): Read the effective operating mass of one modeled part using the structural frame's parameter rules.
+- [`structural.equipmentWeight`](#structuralequipmentweight): Unfactored rooftop equipment gravity load.
 - [`structural.simpleBeamFromCriteria`](#structuralsimplebeamfromcriteria): After an explicit user/agent request, read one saved level criterion and a supported horizontal model beam, convert psf to plf using the required explicit tributary width, require an explicit simply-supported assertion, and call the existing `struct.simple_beam` calc.
+- [`structural.padFootingAssembly`](#structuralpadfootingassembly): Design or check an isolated pad, base plate and four cast-in rods under a centred steel W or rectangular/square HSS column (round HSS and pipe are UNSUPPORTED).
+- [`structural.padFootingAssemblyFromModel`](#structuralpadfootingassemblyfrommodel): Build a structural.padFootingAssembly input from a centred column, rectangular footing and optional anchor assembly.
+- [`structural.applyPadFootingAssembly`](#structuralapplypadfootingassembly): Write a calculated pad, bottom-bar note, linked base plate and rods.
+- [`structural.padFootingAssemblyStale`](#structuralpadfootingassemblystale): Compare the stored design with the footing, column and assembly.
 
 ## structural.loadCriteria
 
@@ -30,6 +36,116 @@ export default defineScript({
   run(ctx) {
     const criteria = structural.loadCriteria(ctx);
     ctx.report("Structural load criteria and recorded loading standard", criteria);
+  },
+});
+```
+
+</details>
+
+## structural.equipmentMass
+
+Read the effective operating mass of one modeled part using the structural frame's parameter rules. Read both part and part_type. Missing inputs or an invalid mass return null. Confirm which extras are already included before using this as the base for equipmentWeight.
+
+```ts
+equipmentMass(ctx: ScriptContext, partId: string): Measure | null
+```
+
+Topics: structural, equipment, operating mass, base weight, RTU, instance
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Read the Showcase rooftop unit's base mass in lb. Curb, accessories and
+ * net concrete fill below are synthetic alternatives for a what-if study.
+ * Run: npm run example -- structural-equipment-weight --showcase
+ */
+import { defineScript, structural, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const part = ctx.model.find("rtu-1");
+    const type = part?.kind === "part" && typeof part.typeId === "string" ? ctx.model.find(part.typeId) : null;
+    if (type?.kind !== "part_type" || type.id !== "showcase:rtu-carrier-50fc06@1") {
+      ctx.report("Equipment weight", "Open Showcase to read its synthetic RTU-1 base weight.");
+      return;
+    }
+    // Use the same effective value as the structural frame. Verify which
+    // extras it includes before adding any masses on a real project.
+    const base = structural.equipmentMass(ctx, "rtu-1");
+    const lb = (v: number) => units.of("mass", v, "lb");
+    const masses = { base, curb: lb(100), accessories: lb(68) };
+    const pending = structural.equipmentWeight({ ...masses, fill: null });
+    ctx.report("Unconfirmed fill", pending);
+    const result = structural.equipmentWeight({
+      ...masses,
+      fill: { netArea: units.of("area", 12, "ft2"), depth: units.in(3), density: units.of("density", 144, "lb/ft3") },
+    });
+    ctx.report("Synthetic fill scenario only. No reactions or capacity check.", {
+      status: result.status, missing: result.missing,
+      baseLb: base && units.in_(base, "lb"), curbLb: units.in_(masses.curb, "lb"), accessoriesLb: units.in_(masses.accessories, "lb"),
+      fillLb: result.fillMass && units.in_(result.fillMass, "lb"),
+      totalLbf: result.gravityForce && units.in_(result.gravityForce, "lbf"),
+    });
+  },
+});
+```
+
+</details>
+
+## structural.equipmentWeight
+
+Unfactored rooftop equipment gravity load. Supply distinct operating base, curb and accessory masses, plus net concrete fill area after voids, depth and density. Explicit zero masses for absent extras and 'none' for no fill. Use null for unknowns to hold the total. No reactions, capacity checks or model changes.
+
+```ts
+equipmentWeight(input: EquipmentWeightInput): EquipmentWeightResult
+```
+
+Topics: structural, equipment weight, rooftop unit, RTU load, curb weight, net concrete fill, accessories, gravity load, dead weight
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Read the Showcase rooftop unit's base mass in lb. Curb, accessories and
+ * net concrete fill below are synthetic alternatives for a what-if study.
+ * Run: npm run example -- structural-equipment-weight --showcase
+ */
+import { defineScript, structural, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const part = ctx.model.find("rtu-1");
+    const type = part?.kind === "part" && typeof part.typeId === "string" ? ctx.model.find(part.typeId) : null;
+    if (type?.kind !== "part_type" || type.id !== "showcase:rtu-carrier-50fc06@1") {
+      ctx.report("Equipment weight", "Open Showcase to read its synthetic RTU-1 base weight.");
+      return;
+    }
+    // Use the same effective value as the structural frame. Verify which
+    // extras it includes before adding any masses on a real project.
+    const base = structural.equipmentMass(ctx, "rtu-1");
+    const lb = (v: number) => units.of("mass", v, "lb");
+    const masses = { base, curb: lb(100), accessories: lb(68) };
+    const pending = structural.equipmentWeight({ ...masses, fill: null });
+    ctx.report("Unconfirmed fill", pending);
+    const result = structural.equipmentWeight({
+      ...masses,
+      fill: { netArea: units.of("area", 12, "ft2"), depth: units.in(3), density: units.of("density", 144, "lb/ft3") },
+    });
+    ctx.report("Synthetic fill scenario only. No reactions or capacity check.", {
+      status: result.status, missing: result.missing,
+      baseLb: base && units.in_(base, "lb"), curbLb: units.in_(masses.curb, "lb"), accessoriesLb: units.in_(masses.accessories, "lb"),
+      fillLb: result.fillMass && units.in_(result.fillMass, "lb"),
+      totalLbf: result.gravityForce && units.in_(result.gravityForce, "lbf"),
+    });
   },
 });
 ```
@@ -103,6 +219,490 @@ export default defineScript({
       calculationIssues: calculation.run.issues,
     });
     ctx.label(`Explicit ${result.criterion} check: ${result.lineLoadPlf} plf on ${result.spanFt} ft`);
+  },
+});
+```
+
+</details>
+
+## structural.padFootingAssembly
+
+Design or check an isolated pad, base plate and four cast-in rods under a centred steel W or rectangular/square HSS column (round HSS and pipe are UNSUPPORTED). Supply service and strength reactions, soil, materials and imperial or SI units. Runs struct.pad_footing_assembly for bearing, stability, shear, flexure, reinforcement, plate, weld and anchor checks. Auto mode sizes unlocked inputs. Check mode uses supplied sizes. Review detail for limits, failures and missing data. The erection check covers the plate and rods only. The weld and foundation still need review, so the result remains UNVERIFIED even if individual checks pass. Read only.
+
+```ts
+padFootingAssembly(ctx: ScriptContext, input: PadFootingAssemblyInputSpec): PadFootingAssemblyResult
+```
+
+Topics: structural, foundation, pad footing, spread footing, isolated footing, base plate, anchor rods, anchor bolts, ACI 318, ACI 318-19 chapter 17, AISC 360, AISC Design Guide 1, DG1, J8, bearing, punching, one-way shear, flexure, reinforcement, sliding, uplift, overturning, surcharge, auto design, check, recheck, override, Tekla, SI, imperial
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Design a pad footing, its bottom bars, a base plate and four anchor rods
+ * for one steel column together, write the design to the model, then see it
+ * go stale after a hand edit and recheck it.
+ *
+ * Synthetic data only. A W10X33 column with its catalogue dimensions typed
+ * in (d 9.73, bf 7.96, tf 0.435, tw 0.29 in.), engineer-supplied reactions
+ * (120 kip service, 168 kip strength, with 4 kip of shear in both), a
+ * 3,000 psf gross allowable bearing pressure, μ 0.35 for sliding, 120 pcf soil,
+ * the footing 4 ft below grade, no groundwater, 100 psf dead and 250 psf live
+ * surcharge (the live surcharge adds to bearing and is never counted against
+ * sliding or uplift), f'c 4,000 psi, Grade 60 bars, an A36 plate, F1554
+ * Grade 36 rods of 3/4 in. with 12 in. embedment (the engineer's input) and a
+ * 1-1/2 in. grout bed. Shear goes by friction under the plate, so the rods
+ * are not counted for shear.
+ *
+ * 1. Auto-design (`structural.padFootingAssembly`, mode "auto"): the plan is
+ *    grown for bearing, the thickness for shear and rod embedment, the bars
+ *    picked from #5 to #9, the plate grown to fit the rods, its thickness
+ *    set by Design Guide 1. Moment and shear sections are at the column face
+ *    with λs applied (Tekla Structural Designer 2026 US; `code` switches to
+ *    the ACI 318-19 13.2.7 plate-midway section). The status stays UNVERIFIED.
+ *    Check the weld and foundation under the erection load separately.
+ * 2. Apply (`structural.applyPadFootingAssembly`): a footing under the column
+ *    and a base plate assembly with the rods, linked to both; the run's
+ *    status, fingerprint and a geometry digest are stored on the footing, and
+ *    the full calc record (`struct.pad_calc_record`: input, every check,
+ *    links, time) beside it. An existing footing is resized in place, never
+ *    deleted and recreated. The editor's Structural > Design pad footing...
+ *    dialog makes the same edit.
+ * 3. A hand edit: the footing thickness is cut to 12 in. The stored design is
+ *    now stale (`structural.padFootingAssemblyStale`).
+ * 4. Recheck (`structural.padFootingAssemblyFromModel`, mode "check"): the
+ *    same calc on the geometry as it now stands. It fails on its own checks;
+ *    the earlier status is not inherited.
+ *
+ * Run: npm run example -- pad-footing-assembly
+ */
+import { building, defineScript, structural, units, type PadFootingAssemblyInputSpec } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Far outside the Showcase campus and the other structural examples.
+const at = { x: ft(1300), y: ft(900) };
+
+const engineerInput: PadFootingAssemblyInputSpec = {
+  units: "imperial",
+  mode: "auto",
+  design_id: "C7-PAD",
+  revision: "A",
+  reactions: [
+    { id: "D+L", label: "Service: dead plus live", level: "service", compression: 120, vx: 4 },
+    { id: "1.2D+1.6L", label: "Strength: 1.2D + 1.6L", level: "strength", compression: 168, vx: 4 },
+  ],
+  soil: { allowable_bearing: 3000, bearing_basis: "gross", friction_coefficient: 0.35, unit_weight: 120, embedment_depth: 4, groundwater: "none", dead_surcharge: 100, live_surcharge: 250 },
+  materials: { fc: 4000, fy: 60000, plate_grade: "A36", rod_grade: "F1554-36" },
+  column: { section: "W10X33", d: 9.73, bf: 7.96, tf: 0.435, tw: 0.29 },
+  plate: { grout_thickness: 1.5 },
+  anchors: { diameter: 0.75, embedment: 12, hole_diameter: 1.3125, shear_transfer: "friction" },
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, calc: ["struct.pad_footing_assembly"] },
+  notes: { publicNote: "Design column C7's pad footing, base plate and anchor rods from engineer-supplied reactions, apply the design, then recheck it after a hand edit." },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const column = building.column(ctx, { id: "pad-c7", level: l1, at, section: "W10X33", height: ft(12), mark: "C7" });
+
+    // 1. Auto-design.
+    const designed = structural.padFootingAssembly(ctx, engineerInput);
+    const d = designed.detail;
+    ctx.report("1. Auto-design", {
+      status: d.status,
+      design: d.design,
+      governing: d.governing,
+      designLog: d.designLog,
+      notYetConfirmed: d.unverified.map((u) => u.reference),
+      checks: d.checks.map((c) => `${c.status === "pass" ? "ok  " : "FAIL"} ${c.label}: ${c.demand} / ${c.capacity} ${c.unit} = ${c.utilisation}`),
+      fingerprint: d.fingerprint,
+    });
+
+    // 2. Write it to the model.
+    const applied = structural.applyPadFootingAssembly(ctx, { column, result: designed, mark: "F7", savedAt: "2026-12-21T00:00:00.000Z" });
+    ctx.report("2. Applied", applied);
+
+    // 3. A hand edit: a thinner footing.
+    ctx.edit({ type: "set_element_values", elementIds: [applied.footing], values: { "struct.footing_thickness_mm": 304.8 } });
+    const stale = structural.padFootingAssemblyStale(ctx, { footing: applied.footing, column });
+    ctx.report("3. After a hand edit", { stale: stale.stale, reasons: stale.reasons, storedStatus: stale.stored.status });
+
+    // 4. Recheck the geometry as it stands: the same calc, in check mode.
+    const fromModel = structural.padFootingAssemblyFromModel(ctx, { column, footing: applied.footing, anchorAssembly: applied.anchorAssembly, base: engineerInput, mode: "check" });
+    const rechecked = structural.padFootingAssembly(ctx, fromModel.input);
+    ctx.report("4. Recheck", {
+      readFromModel: fromModel.read,
+      notes: fromModel.notes,
+      status: rechecked.status,
+      failures: rechecked.detail.failures,
+    });
+    ctx.label(`C7 pad: designed ${d.status}, rechecked after the edit ${rechecked.status}`);
+  },
+});
+```
+
+</details>
+
+## structural.padFootingAssemblyFromModel
+
+Build a structural.padFootingAssembly input from a centred column, rectangular footing and optional anchor assembly. Check mode reads plan size, type or instance thickness, bars, plate and rods. Supply reactions, soil and materials in base. Include the element ids and referenced types in reads.ids, or include element_type in reads.kinds with the required elements. Read only.
+
+```ts
+padFootingAssemblyFromModel(ctx: ScriptContext, spec: PadFootingFromModelSpec): PadFootingFromModelResult
+```
+
+Topics: structural, pad footing, base plate, anchor rods, model, recheck, from model, input
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Design a pad footing, its bottom bars, a base plate and four anchor rods
+ * for one steel column together, write the design to the model, then see it
+ * go stale after a hand edit and recheck it.
+ *
+ * Synthetic data only. A W10X33 column with its catalogue dimensions typed
+ * in (d 9.73, bf 7.96, tf 0.435, tw 0.29 in.), engineer-supplied reactions
+ * (120 kip service, 168 kip strength, with 4 kip of shear in both), a
+ * 3,000 psf gross allowable bearing pressure, μ 0.35 for sliding, 120 pcf soil,
+ * the footing 4 ft below grade, no groundwater, 100 psf dead and 250 psf live
+ * surcharge (the live surcharge adds to bearing and is never counted against
+ * sliding or uplift), f'c 4,000 psi, Grade 60 bars, an A36 plate, F1554
+ * Grade 36 rods of 3/4 in. with 12 in. embedment (the engineer's input) and a
+ * 1-1/2 in. grout bed. Shear goes by friction under the plate, so the rods
+ * are not counted for shear.
+ *
+ * 1. Auto-design (`structural.padFootingAssembly`, mode "auto"): the plan is
+ *    grown for bearing, the thickness for shear and rod embedment, the bars
+ *    picked from #5 to #9, the plate grown to fit the rods, its thickness
+ *    set by Design Guide 1. Moment and shear sections are at the column face
+ *    with λs applied (Tekla Structural Designer 2026 US; `code` switches to
+ *    the ACI 318-19 13.2.7 plate-midway section). The status stays UNVERIFIED.
+ *    Check the weld and foundation under the erection load separately.
+ * 2. Apply (`structural.applyPadFootingAssembly`): a footing under the column
+ *    and a base plate assembly with the rods, linked to both; the run's
+ *    status, fingerprint and a geometry digest are stored on the footing, and
+ *    the full calc record (`struct.pad_calc_record`: input, every check,
+ *    links, time) beside it. An existing footing is resized in place, never
+ *    deleted and recreated. The editor's Structural > Design pad footing...
+ *    dialog makes the same edit.
+ * 3. A hand edit: the footing thickness is cut to 12 in. The stored design is
+ *    now stale (`structural.padFootingAssemblyStale`).
+ * 4. Recheck (`structural.padFootingAssemblyFromModel`, mode "check"): the
+ *    same calc on the geometry as it now stands. It fails on its own checks;
+ *    the earlier status is not inherited.
+ *
+ * Run: npm run example -- pad-footing-assembly
+ */
+import { building, defineScript, structural, units, type PadFootingAssemblyInputSpec } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Far outside the Showcase campus and the other structural examples.
+const at = { x: ft(1300), y: ft(900) };
+
+const engineerInput: PadFootingAssemblyInputSpec = {
+  units: "imperial",
+  mode: "auto",
+  design_id: "C7-PAD",
+  revision: "A",
+  reactions: [
+    { id: "D+L", label: "Service: dead plus live", level: "service", compression: 120, vx: 4 },
+    { id: "1.2D+1.6L", label: "Strength: 1.2D + 1.6L", level: "strength", compression: 168, vx: 4 },
+  ],
+  soil: { allowable_bearing: 3000, bearing_basis: "gross", friction_coefficient: 0.35, unit_weight: 120, embedment_depth: 4, groundwater: "none", dead_surcharge: 100, live_surcharge: 250 },
+  materials: { fc: 4000, fy: 60000, plate_grade: "A36", rod_grade: "F1554-36" },
+  column: { section: "W10X33", d: 9.73, bf: 7.96, tf: 0.435, tw: 0.29 },
+  plate: { grout_thickness: 1.5 },
+  anchors: { diameter: 0.75, embedment: 12, hole_diameter: 1.3125, shear_transfer: "friction" },
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, calc: ["struct.pad_footing_assembly"] },
+  notes: { publicNote: "Design column C7's pad footing, base plate and anchor rods from engineer-supplied reactions, apply the design, then recheck it after a hand edit." },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const column = building.column(ctx, { id: "pad-c7", level: l1, at, section: "W10X33", height: ft(12), mark: "C7" });
+
+    // 1. Auto-design.
+    const designed = structural.padFootingAssembly(ctx, engineerInput);
+    const d = designed.detail;
+    ctx.report("1. Auto-design", {
+      status: d.status,
+      design: d.design,
+      governing: d.governing,
+      designLog: d.designLog,
+      notYetConfirmed: d.unverified.map((u) => u.reference),
+      checks: d.checks.map((c) => `${c.status === "pass" ? "ok  " : "FAIL"} ${c.label}: ${c.demand} / ${c.capacity} ${c.unit} = ${c.utilisation}`),
+      fingerprint: d.fingerprint,
+    });
+
+    // 2. Write it to the model.
+    const applied = structural.applyPadFootingAssembly(ctx, { column, result: designed, mark: "F7", savedAt: "2026-12-21T00:00:00.000Z" });
+    ctx.report("2. Applied", applied);
+
+    // 3. A hand edit: a thinner footing.
+    ctx.edit({ type: "set_element_values", elementIds: [applied.footing], values: { "struct.footing_thickness_mm": 304.8 } });
+    const stale = structural.padFootingAssemblyStale(ctx, { footing: applied.footing, column });
+    ctx.report("3. After a hand edit", { stale: stale.stale, reasons: stale.reasons, storedStatus: stale.stored.status });
+
+    // 4. Recheck the geometry as it stands: the same calc, in check mode.
+    const fromModel = structural.padFootingAssemblyFromModel(ctx, { column, footing: applied.footing, anchorAssembly: applied.anchorAssembly, base: engineerInput, mode: "check" });
+    const rechecked = structural.padFootingAssembly(ctx, fromModel.input);
+    ctx.report("4. Recheck", {
+      readFromModel: fromModel.read,
+      notes: fromModel.notes,
+      status: rechecked.status,
+      failures: rechecked.detail.failures,
+    });
+    ctx.label(`C7 pad: designed ${d.status}, rechecked after the edit ${rechecked.status}`);
+  },
+});
+```
+
+</details>
+
+## structural.applyPadFootingAssembly
+
+Write a calculated pad, bottom-bar note, linked base plate and rods. Omit footing to create one. An existing pad must support that column alone, with matching orientation and elevation. Include referenced types in the read. A scheduled foundation needs a matching pad type first. Check the calculated bars against the schedule. Set allowFootingResize to false to prevent resizing. The stored calculation keeps the original status and survives reopening unless storeRecord is false.
+
+```ts
+applyPadFootingAssembly(ctx: ScriptContext, spec: PadFootingApplySpec): PadFootingApplyResult
+```
+
+Topics: structural, pad footing, base plate, anchor rods, apply, write, model, editable results, calc record, save, reopen, persist, resize in place, editor dialog, Design pad footing
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Design a pad footing, its bottom bars, a base plate and four anchor rods
+ * for one steel column together, write the design to the model, then see it
+ * go stale after a hand edit and recheck it.
+ *
+ * Synthetic data only. A W10X33 column with its catalogue dimensions typed
+ * in (d 9.73, bf 7.96, tf 0.435, tw 0.29 in.), engineer-supplied reactions
+ * (120 kip service, 168 kip strength, with 4 kip of shear in both), a
+ * 3,000 psf gross allowable bearing pressure, μ 0.35 for sliding, 120 pcf soil,
+ * the footing 4 ft below grade, no groundwater, 100 psf dead and 250 psf live
+ * surcharge (the live surcharge adds to bearing and is never counted against
+ * sliding or uplift), f'c 4,000 psi, Grade 60 bars, an A36 plate, F1554
+ * Grade 36 rods of 3/4 in. with 12 in. embedment (the engineer's input) and a
+ * 1-1/2 in. grout bed. Shear goes by friction under the plate, so the rods
+ * are not counted for shear.
+ *
+ * 1. Auto-design (`structural.padFootingAssembly`, mode "auto"): the plan is
+ *    grown for bearing, the thickness for shear and rod embedment, the bars
+ *    picked from #5 to #9, the plate grown to fit the rods, its thickness
+ *    set by Design Guide 1. Moment and shear sections are at the column face
+ *    with λs applied (Tekla Structural Designer 2026 US; `code` switches to
+ *    the ACI 318-19 13.2.7 plate-midway section). The status stays UNVERIFIED.
+ *    Check the weld and foundation under the erection load separately.
+ * 2. Apply (`structural.applyPadFootingAssembly`): a footing under the column
+ *    and a base plate assembly with the rods, linked to both; the run's
+ *    status, fingerprint and a geometry digest are stored on the footing, and
+ *    the full calc record (`struct.pad_calc_record`: input, every check,
+ *    links, time) beside it. An existing footing is resized in place, never
+ *    deleted and recreated. The editor's Structural > Design pad footing...
+ *    dialog makes the same edit.
+ * 3. A hand edit: the footing thickness is cut to 12 in. The stored design is
+ *    now stale (`structural.padFootingAssemblyStale`).
+ * 4. Recheck (`structural.padFootingAssemblyFromModel`, mode "check"): the
+ *    same calc on the geometry as it now stands. It fails on its own checks;
+ *    the earlier status is not inherited.
+ *
+ * Run: npm run example -- pad-footing-assembly
+ */
+import { building, defineScript, structural, units, type PadFootingAssemblyInputSpec } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Far outside the Showcase campus and the other structural examples.
+const at = { x: ft(1300), y: ft(900) };
+
+const engineerInput: PadFootingAssemblyInputSpec = {
+  units: "imperial",
+  mode: "auto",
+  design_id: "C7-PAD",
+  revision: "A",
+  reactions: [
+    { id: "D+L", label: "Service: dead plus live", level: "service", compression: 120, vx: 4 },
+    { id: "1.2D+1.6L", label: "Strength: 1.2D + 1.6L", level: "strength", compression: 168, vx: 4 },
+  ],
+  soil: { allowable_bearing: 3000, bearing_basis: "gross", friction_coefficient: 0.35, unit_weight: 120, embedment_depth: 4, groundwater: "none", dead_surcharge: 100, live_surcharge: 250 },
+  materials: { fc: 4000, fy: 60000, plate_grade: "A36", rod_grade: "F1554-36" },
+  column: { section: "W10X33", d: 9.73, bf: 7.96, tf: 0.435, tw: 0.29 },
+  plate: { grout_thickness: 1.5 },
+  anchors: { diameter: 0.75, embedment: 12, hole_diameter: 1.3125, shear_transfer: "friction" },
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, calc: ["struct.pad_footing_assembly"] },
+  notes: { publicNote: "Design column C7's pad footing, base plate and anchor rods from engineer-supplied reactions, apply the design, then recheck it after a hand edit." },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const column = building.column(ctx, { id: "pad-c7", level: l1, at, section: "W10X33", height: ft(12), mark: "C7" });
+
+    // 1. Auto-design.
+    const designed = structural.padFootingAssembly(ctx, engineerInput);
+    const d = designed.detail;
+    ctx.report("1. Auto-design", {
+      status: d.status,
+      design: d.design,
+      governing: d.governing,
+      designLog: d.designLog,
+      notYetConfirmed: d.unverified.map((u) => u.reference),
+      checks: d.checks.map((c) => `${c.status === "pass" ? "ok  " : "FAIL"} ${c.label}: ${c.demand} / ${c.capacity} ${c.unit} = ${c.utilisation}`),
+      fingerprint: d.fingerprint,
+    });
+
+    // 2. Write it to the model.
+    const applied = structural.applyPadFootingAssembly(ctx, { column, result: designed, mark: "F7", savedAt: "2026-12-21T00:00:00.000Z" });
+    ctx.report("2. Applied", applied);
+
+    // 3. A hand edit: a thinner footing.
+    ctx.edit({ type: "set_element_values", elementIds: [applied.footing], values: { "struct.footing_thickness_mm": 304.8 } });
+    const stale = structural.padFootingAssemblyStale(ctx, { footing: applied.footing, column });
+    ctx.report("3. After a hand edit", { stale: stale.stale, reasons: stale.reasons, storedStatus: stale.stored.status });
+
+    // 4. Recheck the geometry as it stands: the same calc, in check mode.
+    const fromModel = structural.padFootingAssemblyFromModel(ctx, { column, footing: applied.footing, anchorAssembly: applied.anchorAssembly, base: engineerInput, mode: "check" });
+    const rechecked = structural.padFootingAssembly(ctx, fromModel.input);
+    ctx.report("4. Recheck", {
+      readFromModel: fromModel.read,
+      notes: fromModel.notes,
+      status: rechecked.status,
+      failures: rechecked.detail.failures,
+    });
+    ctx.label(`C7 pad: designed ${d.status}, rechecked after the edit ${rechecked.status}`);
+  },
+});
+```
+
+</details>
+
+## structural.padFootingAssemblyStale
+
+Compare the stored design with the footing, column and assembly. Include the footing type in the read. Supply input to check the saved inputs too. If stale, rebuild the input with padFootingAssemblyFromModel and recheck with padFootingAssembly. Read only.
+
+```ts
+padFootingAssemblyStale(ctx: ScriptContext, spec: { readonly footing: string; readonly column?: string; readonly input?: PadFootingAssemblyInputSpec }): PadFootingStaleResult
+```
+
+Topics: structural, pad footing, stale, recheck, fingerprint, revision, manual edit
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Design a pad footing, its bottom bars, a base plate and four anchor rods
+ * for one steel column together, write the design to the model, then see it
+ * go stale after a hand edit and recheck it.
+ *
+ * Synthetic data only. A W10X33 column with its catalogue dimensions typed
+ * in (d 9.73, bf 7.96, tf 0.435, tw 0.29 in.), engineer-supplied reactions
+ * (120 kip service, 168 kip strength, with 4 kip of shear in both), a
+ * 3,000 psf gross allowable bearing pressure, μ 0.35 for sliding, 120 pcf soil,
+ * the footing 4 ft below grade, no groundwater, 100 psf dead and 250 psf live
+ * surcharge (the live surcharge adds to bearing and is never counted against
+ * sliding or uplift), f'c 4,000 psi, Grade 60 bars, an A36 plate, F1554
+ * Grade 36 rods of 3/4 in. with 12 in. embedment (the engineer's input) and a
+ * 1-1/2 in. grout bed. Shear goes by friction under the plate, so the rods
+ * are not counted for shear.
+ *
+ * 1. Auto-design (`structural.padFootingAssembly`, mode "auto"): the plan is
+ *    grown for bearing, the thickness for shear and rod embedment, the bars
+ *    picked from #5 to #9, the plate grown to fit the rods, its thickness
+ *    set by Design Guide 1. Moment and shear sections are at the column face
+ *    with λs applied (Tekla Structural Designer 2026 US; `code` switches to
+ *    the ACI 318-19 13.2.7 plate-midway section). The status stays UNVERIFIED.
+ *    Check the weld and foundation under the erection load separately.
+ * 2. Apply (`structural.applyPadFootingAssembly`): a footing under the column
+ *    and a base plate assembly with the rods, linked to both; the run's
+ *    status, fingerprint and a geometry digest are stored on the footing, and
+ *    the full calc record (`struct.pad_calc_record`: input, every check,
+ *    links, time) beside it. An existing footing is resized in place, never
+ *    deleted and recreated. The editor's Structural > Design pad footing...
+ *    dialog makes the same edit.
+ * 3. A hand edit: the footing thickness is cut to 12 in. The stored design is
+ *    now stale (`structural.padFootingAssemblyStale`).
+ * 4. Recheck (`structural.padFootingAssemblyFromModel`, mode "check"): the
+ *    same calc on the geometry as it now stands. It fails on its own checks;
+ *    the earlier status is not inherited.
+ *
+ * Run: npm run example -- pad-footing-assembly
+ */
+import { building, defineScript, structural, units, type PadFootingAssemblyInputSpec } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Far outside the Showcase campus and the other structural examples.
+const at = { x: ft(1300), y: ft(900) };
+
+const engineerInput: PadFootingAssemblyInputSpec = {
+  units: "imperial",
+  mode: "auto",
+  design_id: "C7-PAD",
+  revision: "A",
+  reactions: [
+    { id: "D+L", label: "Service: dead plus live", level: "service", compression: 120, vx: 4 },
+    { id: "1.2D+1.6L", label: "Strength: 1.2D + 1.6L", level: "strength", compression: 168, vx: 4 },
+  ],
+  soil: { allowable_bearing: 3000, bearing_basis: "gross", friction_coefficient: 0.35, unit_weight: 120, embedment_depth: 4, groundwater: "none", dead_surcharge: 100, live_surcharge: 250 },
+  materials: { fc: 4000, fy: 60000, plate_grade: "A36", rod_grade: "F1554-36" },
+  column: { section: "W10X33", d: 9.73, bf: 7.96, tf: 0.435, tw: 0.29 },
+  plate: { grout_thickness: 1.5 },
+  anchors: { diameter: 0.75, embedment: 12, hole_diameter: 1.3125, shear_transfer: "friction" },
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, calc: ["struct.pad_footing_assembly"] },
+  notes: { publicNote: "Design column C7's pad footing, base plate and anchor rods from engineer-supplied reactions, apply the design, then recheck it after a hand edit." },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const column = building.column(ctx, { id: "pad-c7", level: l1, at, section: "W10X33", height: ft(12), mark: "C7" });
+
+    // 1. Auto-design.
+    const designed = structural.padFootingAssembly(ctx, engineerInput);
+    const d = designed.detail;
+    ctx.report("1. Auto-design", {
+      status: d.status,
+      design: d.design,
+      governing: d.governing,
+      designLog: d.designLog,
+      notYetConfirmed: d.unverified.map((u) => u.reference),
+      checks: d.checks.map((c) => `${c.status === "pass" ? "ok  " : "FAIL"} ${c.label}: ${c.demand} / ${c.capacity} ${c.unit} = ${c.utilisation}`),
+      fingerprint: d.fingerprint,
+    });
+
+    // 2. Write it to the model.
+    const applied = structural.applyPadFootingAssembly(ctx, { column, result: designed, mark: "F7", savedAt: "2026-12-21T00:00:00.000Z" });
+    ctx.report("2. Applied", applied);
+
+    // 3. A hand edit: a thinner footing.
+    ctx.edit({ type: "set_element_values", elementIds: [applied.footing], values: { "struct.footing_thickness_mm": 304.8 } });
+    const stale = structural.padFootingAssemblyStale(ctx, { footing: applied.footing, column });
+    ctx.report("3. After a hand edit", { stale: stale.stale, reasons: stale.reasons, storedStatus: stale.stored.status });
+
+    // 4. Recheck the geometry as it stands: the same calc, in check mode.
+    const fromModel = structural.padFootingAssemblyFromModel(ctx, { column, footing: applied.footing, anchorAssembly: applied.anchorAssembly, base: engineerInput, mode: "check" });
+    const rechecked = structural.padFootingAssembly(ctx, fromModel.input);
+    ctx.report("4. Recheck", {
+      readFromModel: fromModel.read,
+      notes: fromModel.notes,
+      status: rechecked.status,
+      failures: rechecked.detail.failures,
+    });
+    ctx.label(`C7 pad: designed ${d.status}, rechecked after the edit ${rechecked.status}`);
   },
 });
 ```

@@ -34,7 +34,7 @@ import {
   withPackServices,
   withSymbolRows,
 } from "@permitzip/bim-kernel";
-import { CONNECTION_QUANTITY_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POINT, SERVICE_BRANCH_POINT, SERVICE_LINE_CODE_POINT, STARTER_CONNECTION_TYPE_POINT, SYSTEM_LABEL_POINT } from "@permitzip/bim-kernel";
+import { CONNECTION_QUANTITY_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POINT, SERVICE_BRANCH_POINT, SERVICE_OPEN_END_POINT, SERVICE_LINE_CODE_POINT, STARTER_CONNECTION_TYPE_POINT, SYSTEM_LABEL_POINT } from "@permitzip/bim-kernel";
 import { CLASSIFICATION_POINT, COST_SOURCE_POINT, MEASURE_RULE_POINT, KNOWN_COST_PARTIES } from "@permitzip/bim-kernel";
 import { REQUIREMENTS_SOURCE_CONTRACT, REQUIREMENTS_SOURCE_POINT, PROPOSER_POINT, DISCIPLINE_POINT, disciplineAncestors, disciplineDef } from "@permitzip/bim-kernel";
 import { z } from "zod";
@@ -262,6 +262,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(FORM_SCHEDULE_POINT, (items) => items.flatMap((f) => (isFunction(f.evaluate) ? [] : [`form schedule ${f.kind} has no evaluate`])), null),
   known(SYSTEM_LABEL_POINT, (items) => items.flatMap((r) => (isFunction(r.label) ? [] : [`system words ${r.id} has no label`])), null),
   known(SERVICE_LINE_CODE_POINT, (items) => items.flatMap((r) => (r.serviceId.trim() && r.lineCode.trim() ? [] : [`service line code ${r.id} needs serviceId and lineCode`])), null),
+  known(SERVICE_OPEN_END_POINT, (items) => items.flatMap((r) => r.serviceId.trim() ? [] : [`open end ${r.id} needs serviceId`]), null),
   known(SERVICE_BRANCH_POINT, (items) => items.flatMap((r) => [
     ...(r.serviceId.trim() && r.branchesFrom.length > 0 && r.branchesFrom.every((id) => id.trim() && id !== r.serviceId) ? [] : [`service branch ${r.id} needs serviceId and at least one other service in branchesFrom`]),
     ...(r.continuesFrom === undefined || r.continuesFrom === "takeoff_only" || r.continuesFrom === "upright_top" || r.continuesFrom === "any_open_end" ? [] : [`service branch ${r.id} continuesFrom must be "takeoff_only", "upright_top" or "any_open_end"`]),

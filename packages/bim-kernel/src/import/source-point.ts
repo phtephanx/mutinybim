@@ -44,7 +44,9 @@ export interface ImportSourceDef {
   read(text: string, opts: ImportSourceReadOptions): ImportSource;
 }
 
-const builtins: ImportSourceDef[] = [];
+// PackSet caches combined rows by the builtin array identity. Lazy imports
+// must publish a new snapshot without changing any previously returned list.
+let builtins: readonly ImportSourceDef[] = [];
 
 /**
  * A reader the core packages ship (IFC), registered by the package that
@@ -56,7 +58,7 @@ export function registerBuiltinImportSource(def: ImportSourceDef): void {
   if (had === def) return;
   if (had) throw new Error(`Import format "${def.id}" is already registered by another reader`);
   if (def.id.includes(".")) throw new Error(`Import format "${def.id}": a built-in reader's id is bare; an add-on contributes "<pack>.<name>" through IMPORT_SOURCE_POINT`);
-  builtins.push(def);
+  builtins = Object.freeze([...builtins, def]);
 }
 
 export const IMPORT_SOURCE_POINT = defineExtensionPoint<ImportSourceDef>({

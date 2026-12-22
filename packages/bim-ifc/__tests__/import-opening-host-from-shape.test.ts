@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { hostVoidsOf, landImport, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { importIfc, readIfcSource } from "../src";
+import { activeClassRegistry, classSolidsOf, executeCommand, hostVoidsOf, landImport, measuredValue, planGraphicsContext, planGraphicsOf, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { exportIfc, importIfc, readIfcSource } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 /**
@@ -690,5 +690,75 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
     expect(linked).toHaveLength(2);
     expect(linked).toContainEqual({ label: "Windows", reason: IN_FRONT, count: 1 });
     expect(linked).toContainEqual({ label: "Windows", reason: expect.stringContaining("part of that one's frame"), count: 2 });
+  });
+});
+
+/** A measured 114 mm frame filling a separate, rectangular 214 mm through-cut. */
+function offsetFrame(degrees: number, across: number, cutWidth = 1200, cutDepth = 214, station = 3000) {
+  const f = IfcText.start();
+  f.storey("Level 1", 0);
+  const a = degrees * Math.PI / 180, x = Math.cos(a), y = Math.sin(a);
+  const host = wall(f, "Level 1", "Inner", [0, 0], 6000, 214, 3000, degrees);
+  const frame = loose(f, "Level 1", "window", "W1", [3000 * x - across * y, 3000 * y + across * x], 900, 1200, 1200, degrees, 114);
+  const at = f.place(f.storeyPlacements.get("Level 1") ?? null, f.axis3([station * x, station * y, 900], [0, 0, 1], [x, y, 0]));
+  const hole = f.add("IFCOPENINGELEMENT", `${f.guid()},$,'Hole',$,$,#${at},#${f.body([f.extrude(f.rect(cutWidth, cutDepth), 1200)])},$,.OPENING.`);
+  f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${host},#${hole}`);
+  f.add("IFCRELFILLSELEMENT", `${f.guid()},$,$,$,#${hole},#${frame}`);
+  return plan(f.text());
+}
+
+describe("a measured fill can stand off the axis of an explicitly cut wall", () => {
+  it.each([
+    [230, 1000, 214, 3000], // detached
+    [45, 1000, 214, 3000], // inset
+    [0, 1000, 214, 3000], // centered
+    [0, 1200, 150, 3000], // recess
+    [45, 1200, 214, 3500], // cut at the wrong station
+  ])("does not move or enlarge a conflicting cut at offset %i, width %i, depth %i, station %i", (across, width, depth, station) => {
+    const result = offsetFrame(0, across, width, depth, station);
+    expect(result.byName.has("W1")).toBe(false);
+    expect(result.byName.has("Inner")).toBe(false);
+    expect(result.linked).toContainEqual(expect.objectContaining({ reason: expect.stringContaining("matching rectangular through-cut") }));
+  });
+
+  it("retains an inset frame and both fitting gaps in a wider opening", () => {
+    const { landed } = offsetFrame(0, 45, 1300);
+    const frame = Object.values(landed.elements).find(el => el.kind === "opening");
+    if (!frame) throw new Error("Missing native window");
+    expect(frame.position).toEqual({ x: 3000, y: 45 });
+    expect(frame.values).toMatchObject({ "architecture.frame_depth": 114, "opening.cut_start_mm": 50, "opening.cut_end_mm": 50 });
+    expect(measuredValue(landed.elements, frame.hostId, "qto.volume")).toBeCloseTo((6 * 3 - 1.3 * 1.2) * 0.214, 6);
+  });
+
+  it.each([[0, 0], [0, -230], [0, 230], [25, 230], [180, -230]])("keeps the cut on the wall and the frame at its own depth (%i degrees, %i mm)", (degrees, across) => {
+    const a = degrees * Math.PI / 180;
+    const normal = (p: { x: number; y: number }) => -p.x * Math.sin(a) + p.y * Math.cos(a);
+    const check = (model: ModelState, station: number) => {
+      const w = Object.values(model.elements).find(el => el.kind === "opening");
+      if (!w) throw new Error("Missing native window");
+      const host = model.elements[w.hostId];
+      if (host?.kind !== "wall") throw new Error("Missing native host");
+      const forward = (host.end.x - host.start.x) * Math.cos(a) + (host.end.y - host.start.y) * Math.sin(a) > 0;
+      expect(Math.abs(w.offset - (forward ? station : 6000 - station))).toBeLessThan(0.1);
+      expect(Math.abs(normal(w.position) - across)).toBeLessThan(0.1);
+      expect(w.values?.["architecture.frame_depth"]).toBe(114);
+      expect(hostVoidsOf(model.elements, w.hostId)).toHaveLength(1);
+      expect(measuredValue(model.elements, w.hostId, "qto.volume")).toBeCloseTo((6 * 3 - 1.2 * 1.2) * 0.214, 3);
+      const plan = planGraphicsOf(w, planGraphicsContext(model, { scale: 48, levelId: "L1", detail: "medium", drawing: "view" }));
+      const polys = plan?.flatMap(g => g.form === "polyline" ? [g.points] : []) ?? [];
+      const extremes = (points: readonly { x: number; y: number }[]) => [Math.min(...points.map(normal)), Math.max(...points.map(normal))].map(Math.round);
+      expect(extremes(polys[0] ?? [])).toEqual([-107, 107]);
+      expect(extremes(polys[1] ?? [])).toEqual([across - 57, across + 57]);
+      const solids = classSolidsOf(w, { elements: model.elements, floorMm: 0 }, activeClassRegistry()) ?? [];
+      expect(extremes(solids.flatMap(s => s.shape.form === "prism" ? s.shape.outline : []))).toEqual([across - 57, across + 57]);
+      return w;
+    };
+    const { landed } = offsetFrame(degrees, across);
+    const w = check(landed, 3000);
+    const move = withUpgradePolicy(() => true, () => executeCommand(landed, { type: "move_elements", ids: [w.id], delta: { x: 800 * Math.cos(a), y: 800 * Math.sin(a) } }));
+    if (!move.ok) throw new Error(JSON.stringify(move.error));
+    check(move.model, 3800);
+    const { text } = exportIfc({ model: move.model, project: { id: "source-depth", name: "Depth" }, timeStamp: "2026-12-01T00:00:00" });
+    check(plan(text).landed, 3800);
   });
 });

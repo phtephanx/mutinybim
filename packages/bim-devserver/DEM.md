@@ -11,7 +11,8 @@ With the explicit selector, [Open-Elevation](https://open-elevation.com/#docs)
 labels genuine zero readings with the requested dataset. Null or mismatched
 dataset IDs withhold terrain. [Older responses](https://github.com/Jorl17/open-elevation/blob/master/docs/api.md)
 omit the ID and also use zero for missing ground, so only nonzero legacy
-readings count toward coverage.
+readings count toward coverage. Both built-in land elevation sources reject
+samples outside −500 to 9,000 m so numeric fill values cannot become terrain.
 
 For a no-key [GLO-30](https://registry.opendata.aws/copernicus-dem/) trial
 use `BIM_LIVE_SITE_CONTEXT=1 BIM_DEM_SOURCE=copernicus-glo30 npm run demo`.
@@ -30,7 +31,9 @@ Use a survey for design levels. Six seconds cover the complete terrain read.
 Missing or unsupported ranges, partial coverage and timeouts withhold the
 grid. A response containing simulated layers also stays preview-only.
 
-A host can inject a trusted `DemSource` via `createLocalSiteContextHandler`.
+The handler lives in `packages/bim-site-context`. The hosted web app mounts it
+too, with Open-Elevation only. A host can inject a trusted `DemSource` via
+`createSiteContextHandler`.
 Report finite elevations in metres at the provided batch indices. Respect
 the shared abort signal and leave missing indices unset. Supply a source
 notice and native resolution. No provider URL is accepted from the browser.

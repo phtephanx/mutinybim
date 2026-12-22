@@ -1,4 +1,4 @@
-import { Settings2 } from 'lucide-react'
+import { Settings2, SquareStack } from 'lucide-react'
 import type { RibbonGroup, RibbonTab } from '../ribbon/types'
 import { tradeTab } from '../ribbon/trade-tab'
 
@@ -9,6 +9,7 @@ export interface StructuralAction {
 
 export interface StructuralRibbon {
   readonly loadCriteria: StructuralAction
+  readonly padFooting: StructuralAction
 }
 
 function structuralTab(r: StructuralRibbon, select: RibbonGroup): RibbonTab {
@@ -29,6 +30,15 @@ function structuralTab(r: StructuralRibbon, select: RibbonGroup): RibbonTab {
         run: r.loadCriteria.run,
         keywords: ['structural', 'project', 'settings', 'load', 'dead', 'live', 'snow', 'equipment', 'floor', 'roof'],
         testId: 'ribbon-structural-load-criteria',
+      }, {
+        id: 'structural.pad-footing',
+        label: 'Design pad footing…',
+        icon: SquareStack,
+        description: 'Design or check the selected column’s isolated pad footing, base plate and four anchor rods (ACI 318-19, AISC 360-22, Design Guide 1; Tekla Structural Designer 2026 US method) and apply it after you confirm',
+        disabledReason: r.padFooting.blocked,
+        run: r.padFooting.run,
+        keywords: ['structural', 'footing', 'pad', 'spread', 'base plate', 'anchor', 'rod', 'foundation', 'design', 'check'],
+        testId: 'ribbon-structural-pad-footing',
       }],
     },
   })
@@ -36,4 +46,4 @@ function structuralTab(r: StructuralRibbon, select: RibbonGroup): RibbonTab {
 
 const noop = () => undefined
 export const TABS = { structural: structuralTab }
-export const waitingRibbon = (reason: string): StructuralRibbon => ({ loadCriteria: { run: noop, blocked: reason } })
+export const waitingRibbon = (reason: string): StructuralRibbon => ({ loadCriteria: { run: noop, blocked: reason }, padFooting: { run: noop, blocked: reason } })

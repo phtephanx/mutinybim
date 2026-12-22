@@ -211,7 +211,7 @@ export const cost = {
     return onWorkingWithTouched(ctx, "cost.reviewFunding", (model, touched) => {
       if (touched.length) throw new ScriptRunError("Review funding against a saved revision before proposing any model edits.");
       if (input.map.assignments.some((row) => row.basis.kind === "model") && sliceOf(ctx)?.complete !== true) {
-        throw new ScriptRunError("Include all model kinds before reviewing native quantity and boundary evidence.");
+        throw new ScriptRunError("Include all model kinds (set reads: { all: true }) before reviewing native quantity and boundary evidence.");
       }
       return reviewFundingScope(model, structuredClone(estimate), structuredClone(input), approvedBudget === undefined ? undefined : structuredClone(approvedBudget));
     });

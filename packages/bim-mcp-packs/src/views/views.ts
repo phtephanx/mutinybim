@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
 import { agentSheetTitle } from "./sheet-title";
-import type { FirmClassesSource, ViewToolsHost } from "./capabilities";
+import { sessionImages, type FirmClassesSource, type ViewToolsHost } from "./capabilities";
 import { validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -14,7 +14,6 @@ import {
   NOTE_LIMITS,
   STANDARD_SCALES,
   TITLE_BLOCK_TYPES,
-  buildSheetSceneFor,
   canonicalJson,
   parseBranchModelId,
   commandIssueMessage,
@@ -56,7 +55,6 @@ import {
   builtinCategoryRegistry,
   overridesOutsideRegistry,
   sheetViewports,
-  withCategoryRegistry,
   SYSTEM_LINE_PATTERNS,
   type CategoryOverride,
   type CategoryOverrides,
@@ -68,7 +66,8 @@ import {
 } from "@permitzip/bim-pack-plumbing";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { NOTE_FONTS_DIR as PACKAGE_NOTE_FONTS_DIR, nodeNoteFonts, renderSheetPdf, sheetPrintNotes } from "@permitzip/bim-sheets";
+import { RenderJobError, savedDrawingsHere, SHEET_PRINT_STOPPED } from "@permitzip/bim-mcp";
+import { NOTE_FONTS_DIR as PACKAGE_NOTE_FONTS_DIR } from "@permitzip/bim-sheets";
 import type { LinkedModelIndex } from "@permitzip/bim-lint";
 import { isPlanView, planFitCrop } from "../support/linked-fit-crop";
 import { noteContentInput, noteParagraphs } from "../support/note-input";
@@ -491,7 +490,7 @@ export async function drawingCategoriesFor(extra: Extra, views: readonly Pick<Vi
 }
 
 export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller, host: ViewToolsHost) {
-  const { storeSheetPdf, sheetTitle, firmClasses, sheetImages, linkedModels } = host;
+  const { storeSheetPdf, sheetTitle, firmClasses, sheetImages, linkedModels, drawings = savedDrawingsHere } = host;
   server.registerTool(
     "bim_list_views_and_sheets",
     {
@@ -855,12 +854,19 @@ export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller
           const sheet = model.elements[sheetId];
           const number = sheet?.kind === "sheet" ? sheet.number : args.sheet;
           const graphics = await drawingCategoriesFor(extra, sheet?.kind === "sheet" ? sheetViewports(model, sheet).map((v) => v.view) : [], firmClasses);
-          const scene = withCategoryRegistry(graphics.categories, () => buildSheetSceneFor(model, sheetId, { projectName: titleBlock.projectName, projectNumber: titleBlock.projectNumber, firmName: titleBlock.firmName }));
+          if (extra.signal.aborted) throw new RenderJobError(SHEET_PRINT_STOPPED);
+          s.requireOpen();
           const snapshotSha256 = createHash("sha256").update(canonicalJson({ modelId: model.modelId, revision: model.revision, sheetId })).digest("hex");
-          const pdf = await renderSheetPdf(scene, { title: `${number}`, modelRevision: model.revision, snapshotSha256, renderer: "mutinybim-mcp" }, nodeNoteFonts(NOTE_FONTS_DIR), sheetImages(extra, args.project_id));
-          return { number, revision: model.revision, bytes: pdf.bytes, notes: sheetPrintNotes(model, sheetId, number, pdf), graphicsNote: graphics.note };
+          const pdf = await drawings.sheetPdf(model, {
+            sheetId, title: number, snapshotSha256, renderer: "mutinybim-mcp", fontDir: NOTE_FONTS_DIR,
+            sheet: { projectName: titleBlock.projectName, projectNumber: titleBlock.projectNumber, firmName: titleBlock.firmName },
+          }, { categories: graphics.categories, images: sessionImages(sheetImages(extra, args.project_id), s, extra.signal), signal: extra.signal });
+          s.requireOpen();
+          return { number, revision: model.revision, bytes: pdf.bytes, notes: pdf.notes, graphicsNote: graphics.note };
         });
         if (!printed) return failure(`No sheet "${args.sheet}". List views and sheets first.`);
+        // Cancelled as the drawing finished.
+        if (extra.signal.aborted) return failure(SHEET_PRINT_STOPPED);
         const sha256 = createHash("sha256").update(printed.bytes).digest("hex");
         const safe = printed.number.replace(/[^\w.-]/g, "_");
         const path = `projects/${args.project_id}/building-model/sheets/${safe}-rev${printed.revision}-${sha256.slice(0, 12)}.pdf`;

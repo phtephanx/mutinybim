@@ -10,7 +10,7 @@ import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import { resolveConnectors } from "../parts";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
-import { linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
+import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
 import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
@@ -578,7 +578,7 @@ function addMembers(model: ModelState, command: Extract<ServiceLinkCommand, { ty
     }
   }
   const ctx = sourceContext(reader, link.source.elementId);
-  const incoming = resolveMembers(reader, ctx, command.members, link.id).filter((m) => !link.members.some((x) => x.elementId === m.part.id && x.connector === m.connector));
+  const incoming = resolveMembers(reader, ctx, command.members, link.id).filter((m) => !serviceHasMember(link, m.part.id, m.connector));
   if (incoming.length === 0) refuse("invalid_value", `Everything listed is already on ${serviceLinkName(model.elements, link)}`, [link.id]);
   const existing = link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));
   const role = roleOf(model.elements, ctx.adapter, [...existing, ...incoming], link.role);
@@ -599,7 +599,7 @@ function removeMembers(model: ModelState, command: Extract<ServiceLinkCommand, {
   const link = requireLink(reader, command.linkId);
   const ids = new Set(command.elementIds);
   const leaving = link.members.filter((m) => ids.has(m.elementId));
-  const missing = [...ids].filter((id) => !link.members.some((m) => m.elementId === id));
+  const missing = [...ids].filter((id) => !serviceHasMember(link, id));
   if (missing.length > 0) refuse("invalid_value", `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not on ${serviceLinkName(model.elements, link)}`, missing.map(asElementId));
   const next: ServiceLink = { ...link, members: link.members.filter((m) => !ids.has(m.elementId)) };
   const working = draftElements(model.elements);

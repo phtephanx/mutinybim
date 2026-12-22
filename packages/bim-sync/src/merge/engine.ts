@@ -6,6 +6,7 @@ import {
   coveringResponsibilities,
   disciplineLabel,
   elementsOfKind,
+  isLiveElement,
   mergeDependencies,
   mergeElementName,
   mergeParts,
@@ -274,6 +275,17 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
       ...(suggested ? { suggestedScope: suggested.scope, suggestedScopeWords: suggested.words } : {}),
     };
   });
+  // Deleted openings have no record at the branch head. Only the comparison
+  // knows the old host. Reuse its pinned base, including across a merged parent.
+  const removedOpeningHosts = new Set<string>();
+  for (const part of elementParts) {
+    for (const id of part.elementIds) {
+      const before = atBase[id];
+      if (before?.kind !== "opening" || isLiveElement(atBranch[id] ?? undefined)) continue;
+      const host = sides.branchHead.elements[before.hostId];
+      if (isLiveElement(host)) removedOpeningHosts.add(before.hostId);
+    }
+  }
   const records = new Map<ElementId, BimElement | null>(merged.writes.map((w) => [w.elementId, w.record]));
   const deps = mergeDependencies(records, { connectionsOf: topologyConnections(sides.branchHead) });
   return {
@@ -284,6 +296,7 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
       branchHead,
       mainHead,
       parts: previewParts,
+      ...(removedOpeningHosts.size ? { removedOpeningHostIds: [...removedOpeningHosts].sort() } : {}),
       conflicts: allConflicts,
       alreadyOnMain: merged.alreadyOnMain.length + settingsMerged.alreadyOnMainKeys.length,
       ...(settingsMerged.changedKeys.length > 0

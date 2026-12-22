@@ -4,6 +4,21 @@
       "count": 1
     }
   },
+  "apps/mutinybim-web/client/ask-model.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
+    }
+  },
+  "apps/mutinybim-web/client/entry.tsx": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
+    }
+  },
+  "apps/mutinybim-web/client/ifc-references.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
+    }
+  },
   "apps/mutinybim-web/client/uploads.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 7
@@ -152,8 +167,16 @@
       "count": 80
     }
   },
+  "packages/bim-cli/src/issue-variants.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
+    }
+  },
   "packages/bim-cli/src/model-file.ts": {
     "no-restricted-syntax": {
+      "count": 1
+    },
+    "permitzip-mutinybim-data/no-unchecked-json": {
       "count": 1
     }
   },
@@ -203,9 +226,6 @@
   "packages/bim-devserver/src/local-library.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 3
     }
   },
   "packages/bim-devserver/src/server.ts": {
@@ -214,6 +234,9 @@
     },
     "no-restricted-syntax": {
       "count": 2
+    },
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
     }
   },
   "packages/bim-devserver/src/showcase-copies.ts": {
@@ -251,6 +274,11 @@
       "count": 6
     }
   },
+  "packages/bim-editor/src/editor/SurfaceRail.tsx": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 2
+    }
+  },
   "packages/bim-editor/src/editor/architecture/ArchitectureProperties.tsx": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 4
@@ -259,8 +287,8 @@
       "count": 3
     }
   },
-  "packages/bim-editor/src/editor/architecture/AssetLibraryPanel.tsx": {
-    "no-restricted-syntax": {
+  "packages/bim-editor/src/editor/architecture/MaterialFinishPanel.tsx": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
       "count": 1
     }
   },
@@ -302,6 +330,11 @@
   "packages/bim-editor/src/editor/coordination/InspectDecisionPanel.tsx": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
+    }
+  },
+  "packages/bim-editor/src/editor/coordination/use-coordination.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 2
     }
   },
   "packages/bim-editor/src/editor/diagrams/DiagramLayer.tsx": {
@@ -577,11 +610,6 @@
       "count": 4
     }
   },
-  "packages/bim-editor/src/editor/proposals/use-agent-proposal-queue.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "packages/bim-editor/src/editor/pull-requests/PullRequestRules.tsx": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
@@ -627,6 +655,11 @@
       "count": 2
     }
   },
+  "packages/bim-editor/src/editor/spaces/use-underlays.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
+    }
+  },
   "packages/bim-editor/src/editor/ventilation/PerformanceLibraryPanel.tsx": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 9
@@ -640,6 +673,9 @@
   "packages/bim-editor/src/editor/ventilation/ThermalLoadsPanel.tsx": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 8
+    },
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
     }
   },
   "packages/bim-editor/src/editor/ventilation/hvac-heatmap.ts": {
@@ -730,9 +766,19 @@
       "count": 3
     }
   },
+  "packages/bim-editor/src/editor/views-sheets/drawing-set-client.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
+    }
+  },
   "packages/bim-editor/src/editor/views-sheets/markup-tools.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 15
+    }
+  },
+  "packages/bim-editor/src/editor/views-sheets/title-blocks-client.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
     }
   },
   "packages/bim-editor/src/editor/views-sheets/view-backgrounds.ts": {
@@ -1443,6 +1489,11 @@
       "count": 18
     }
   },
+  "packages/bim-kernel/src/import/footing-block.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
+    }
+  },
   "packages/bim-kernel/src/import/kept-sets.ts": {
     "no-restricted-syntax": {
       "count": 1
@@ -1539,6 +1590,11 @@
   "packages/bim-kernel/src/outline-grid.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 6
+    }
+  },
+  "packages/bim-kernel/src/packs/opt-in-list.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
     }
   },
   "packages/bim-kernel/src/part-lying.ts": {
@@ -1963,6 +2019,11 @@
       "count": 2
     }
   },
+  "packages/bim-lint/src/engine.ts": {
+    "permitzip-mutinybim-lint-rules/no-silent-catch": {
+      "count": 1
+    }
+  },
   "packages/bim-lint/src/geometry/convex.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 15
@@ -1974,9 +2035,6 @@
     }
   },
   "packages/bim-lint/src/geometry/member.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 12
-    },
     "no-restricted-syntax": {
       "count": 1
     }
@@ -1996,9 +2054,19 @@
       "count": 1
     }
   },
+  "packages/bim-lint/src/rules/connector-integrity.ts": {
+    "permitzip-mutinybim-lint-rules/no-silent-catch": {
+      "count": 1
+    }
+  },
   "packages/bim-lint/src/rules/packs/coordination.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 7
+    }
+  },
+  "packages/bim-lint/src/rules/packs/linked-drawings.ts": {
+    "permitzip-mutinybim-lint-rules/no-silent-catch": {
+      "count": 1
     }
   },
   "packages/bim-lint/src/rules/packs/requirements.ts": {
@@ -2011,9 +2079,17 @@
       "count": 3
     }
   },
+  "packages/bim-lint/src/rules/packs/systems.ts": {
+    "permitzip-mutinybim-lint-rules/no-silent-catch": {
+      "count": 1
+    }
+  },
   "packages/bim-lint/src/shapes.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 30
+    },
+    "permitzip-mutinybim-lint-rules/no-silent-catch": {
+      "count": 2
     }
   },
   "packages/bim-mcp-packs/src/drawings/audience-workbook.ts": {
@@ -2077,16 +2153,14 @@
   "packages/bim-mcp/src/render/service.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 9
+    },
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
     }
   },
   "packages/bim-mcp/src/render/worker.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 10
-    }
-  },
-  "packages/bim-mcp/src/scripts/apply-ledger.ts": {
-    "no-restricted-syntax": {
-      "count": 1
     }
   },
   "packages/bim-mcp/src/scripts/example-index.ts": {
@@ -2129,6 +2203,11 @@
   },
   "packages/bim-pack-architecture/src/acoustic-treatment.ts": {
     "@typescript-eslint/no-non-null-assertion": {
+      "count": 2
+    }
+  },
+  "packages/bim-pack-architecture/src/building-code-geometry.ts": {
+    "permitzip-mutinybim-lint-rules/no-silent-catch": {
       "count": 2
     }
   },
@@ -2431,6 +2510,11 @@
       "count": 1
     }
   },
+  "packages/bim-pack-electrical/src/lint/electrical.ts": {
+    "permitzip-mutinybim-lint-rules/no-silent-catch": {
+      "count": 1
+    }
+  },
   "packages/bim-pack-electrical/src/lint/photometrics.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
@@ -2446,7 +2530,7 @@
   },
   "packages/bim-pack-electrical/src/photometrics/calc.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 33
+      "count": 29
     }
   },
   "packages/bim-pack-electrical/src/photometrics/daylight.ts": {
@@ -2489,7 +2573,7 @@
   },
   "packages/bim-pack-electrical/src/photometrics/radiance-export.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 7
+      "count": 3
     },
     "no-restricted-syntax": {
       "count": 1
@@ -2497,7 +2581,7 @@
   },
   "packages/bim-pack-electrical/src/photometrics/radiosity.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 36
+      "count": 32
     }
   },
   "packages/bim-pack-electrical/src/photometrics/stairs.ts": {
@@ -2560,6 +2644,11 @@
   },
   "packages/bim-pack-mechanical/src/lint/tap-rim.ts": {
     "@typescript-eslint/no-non-null-assertion": {
+      "count": 1
+    }
+  },
+  "packages/bim-pack-openings/src/door-facts.ts": {
+    "permitzip-mutinybim-lint-rules/no-silent-catch": {
       "count": 1
     }
   },
@@ -2741,6 +2830,11 @@
       "count": 7
     }
   },
+  "packages/bim-pack-structural/src/footing-outline.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 2
+    }
+  },
   "packages/bim-pack-structural/src/member-checks.ts": {
     "no-restricted-syntax": {
       "count": 4
@@ -2799,7 +2893,7 @@
   },
   "packages/bim-pack-thermal/src/epjson/hvac-topology.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 30
+      "count": 29
     },
     "no-restricted-syntax": {
       "count": 1
@@ -2840,6 +2934,11 @@
       "count": 1
     }
   },
+  "packages/bim-script-runner/src/child.ts": {
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
+    }
+  },
   "packages/bim-script-runner/src/supervisor.ts": {
     "no-restricted-syntax": {
       "count": 1
@@ -2862,7 +2961,7 @@
   },
   "packages/bim-script/src/floor-finish-coverage.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/bim-script/src/kit-anchorage.ts": {
@@ -3233,6 +3332,9 @@
     },
     "no-restricted-syntax": {
       "count": 1
+    },
+    "permitzip-mutinybim-data/no-unchecked-json": {
+      "count": 1
     }
   },
   "services/thermal-worker/src/runner.ts": {
@@ -3242,6 +3344,9 @@
   },
   "services/thermal-worker/src/server.ts": {
     "no-restricted-syntax": {
+      "count": 1
+    },
+    "permitzip-mutinybim-data/no-unchecked-json": {
       "count": 1
     }
   }

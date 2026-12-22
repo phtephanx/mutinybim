@@ -403,7 +403,7 @@ function markerOptions(note: string, notePos: string, gap: number, hatch: string
     ln("leaderGap", "Distance from circle to note box (printed)", 2, 150, gap, "A long gap gives the long side leader; a short one the compact leader above the circle."),
     sn("noteShift", "Slide the note box sideways (printed)", -80, 80, 0),
     sn("attachShift", "Slide the leader along the box edge (printed)", -60, 60, 0),
-    { name: "linkedSlab", label: "Linked slab id", kind: "text", maxLength: 80, default: "", help: "Set by the script helper when the elevation line was read from a slab; empty for a hand-written note." },
+    { name: "linkedSlab", label: "Linked slab id", kind: "text", modelReference: true, maxLength: 80, default: "", help: "Set by the script helper when the elevation line was read from a slab; empty for a hand-written note." },
   ];
 }
 

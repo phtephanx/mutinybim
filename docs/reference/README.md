@@ -24,8 +24,10 @@ Generated from the code on every change, for people and for agents. For guides a
   - [cost](script-kit/cost.md): 5D live quantity takeoffs, party-scoped pricing, contractor bid leveling, pricing integrity drift lint, budget reconciliation, and pinned FX conversion. Prices stay strictly outside the model.
   - [schedule](script-kit/schedule.md): 4D construction stages, zero-duration milestones, FS/SS/FF/SF dependencies with lag/lead, split work segments, baseline slippage, WBS phase rollups, CPM critical path, and cascading date shifts.
   - [electrical](script-kit/electrical.md): IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress checks, and 2D plan overlays.
+  - [fireAlarm](script-kit/fire-alarm.md): Fire-alarm circuits between a placed control panel and its devices (SLC, NAC, IDC). Connectivity only: no sizing, capacity, coverage or code check.
   - [plumbing](script-kit/plumbing.md): Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical stacks, combustion vents, schedules, risers, and calc sheets.
   - [mechanical](script-kit/mechanical.md): Pack-decoupled HVAC & mechanical design, duct/hydronic sizing, dampers, diffusers, balance reports, and mechanical schedules.
+  - [controls](script-kit/controls.md): Building controls: control points on placed devices and unit sections, the links that carry them to a controller, starter points for a unit, and the live points list. The HVAC system schematic tags the same points.
   - [acoustics](script-kit/acoustics.md): Mount acoustic treatment, schedule panels and compare cut sizes with source applicability.
   - [anchorage](script-kit/anchorage.md): Model base plates with anchor rods from stated sizes: a rectangular or custom rod layout, plan, section and 3D bodies, an Anchor Rod Schedule and a Base Plate Schedule, and geometric checks. Nothing is designed or sized from a load.
   - [thermal](script-kit/thermal.md): Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host-executed native thermal simulation with approval-gated per-space load writeback.

@@ -48,6 +48,7 @@ function connectedTo(model: ModelState, id: string | undefined): string {
 
 /** Properties of a routed segment or fitting: what it is, its system, size, flow and what each end meets; resize and delete. */
 export function RunProperties({ element: el, model, canEdit, onResize, onDelete, onCommand, actorName, onRouteLike, projectId, onOpenView }: Props) {
+  const units = unitSystemOf(model)
   const system = model.elements[el.systemId]
   const rules = system?.kind === 'mep_system' ? systemRules(system.systemKind) : null
   // "Carries 12 DFU · 18.4 gpm": the pipe report's own walk (load points and fixtures), so it agrees with the report.
@@ -57,15 +58,15 @@ export function RunProperties({ element: el, model, canEdit, onResize, onDelete,
   if (el.kind === 'run_segment') {
     const len = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)
     const vertical = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) < 0.01
-    rows.push(['Size', sizeLabel(el.size)], ['Length', unitSystemOf(model) === 'metric' ? quantityText(model, 'length', len, 'mm') : feetInches(len)], [vertical ? 'From height' : 'Height', feetInches(el.start.z)])
-    if (vertical) rows.push(['To height', feetInches(el.end.z)])
+    rows.push(['Size', sizeLabel(el.size)], ['Length', units === 'metric' ? quantityText(model, 'length', len, 'mm') : feetInches(len)], [vertical ? 'From height' : 'Height', feetInches(el.start.z, units)])
+    if (vertical) rows.push(['To height', feetInches(el.end.z, units)])
     rows.push(['Carries', carries ? carries.replace(/^Carries /, '') : rules?.flowUnit ? `${Math.round(el.flow * 100) / 100} ${rules.flowUnit}` : String(el.flow)])
     rows.push(['Start', connectedTo(model, el.links.start?.elementId)], ['End', connectedTo(model, el.links.end?.elementId)])
     if (el.branches.length > 0) rows.push(['Branches', String(el.branches.length)])
   } else {
-    rows.push(['Height', feetInches(el.position.z)])
+    rows.push(['Height', feetInches(el.position.z, units)])
     for (const p of el.ports) rows.push([`${p.id === 'branch' ? 'Branch' : `Opening ${p.id}`} (${sizeLabel(p.size)})`, connectedTo(model, p.link?.elementId)])
-    if (el.host) rows.push(['Along the trunk', feetInches(el.host.s)])
+    if (el.host) rows.push(['Along the trunk', feetInches(el.host.s, units)])
   }
   const sectionProps: RunSectionProps = { model, element: el, canEdit, actorName, onCommand, onResize, ...(projectId ? { projectId } : {}) }
   return (
@@ -97,7 +98,7 @@ export function RunProperties({ element: el, model, canEdit, onResize, onDelete,
       <ElementLinkedDetails model={model} elementId={el.id} onOpenView={onOpenView} />
       <RunLoadPoints model={model} element={el} canEdit={canEdit} onCommand={onCommand} />
       {el.kind === 'run_fitting' && el.host && <FieldDescription>Drag it in the view to slide the branch along the trunk. The trunk stays one piece.</FieldDescription>}
-      {el.kind === 'run_segment' && Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) < 0.01 && <RunTopHeightForm key={`top:${el.id}:${el.version}`} element={el} canEdit={canEdit} onCommand={onCommand} />}
+      {el.kind === 'run_segment' && Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) < 0.01 && <RunTopHeightForm key={`top:${el.id}:${el.version}:${units}`} units={units} element={el} canEdit={canEdit} onCommand={onCommand} />}
       {(el.kind === 'run_segment' ? Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) >= 0.01 : !el.host && el.ports.length === 2) && (
         <RunMoveForm key={`move:${el.id}:${el.version}`} element={el} canEdit={canEdit} onCommand={onCommand} />
       )}

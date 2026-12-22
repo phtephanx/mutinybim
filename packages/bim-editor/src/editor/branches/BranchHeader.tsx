@@ -194,7 +194,7 @@ export function BranchHeader({ channel, connected, canEdit, approvals, revision,
             currentActions={compact ? (
               <>
                 {canEdit && connected && (
-                  <DropdownMenuItem disabled={updatingFromMain} onSelect={handleUpdateFromMain} data-testid="branch-update-from-main">
+                  <DropdownMenuItem disabled={updatingFromMain} onSelect={() => void handleUpdateFromMain()} data-testid="branch-update-from-main">
                     <RefreshCw />{updatingFromMain ? `Updating from ${parent.name}…` : `Update from ${parent.name}`}
                   </DropdownMenuItem>
                 )}
@@ -249,7 +249,7 @@ export function BranchHeader({ channel, connected, canEdit, approvals, revision,
             parentName={parent.name}
             onBackToMain={() => open(null)}
             {...(canEdit ? { onClose: () => setClosing(current) } : {})}
-            {...(canEdit && connected ? { onUpdateFromMain: handleUpdateFromMain, updatingFromMain } : {})}
+            {...(canEdit && connected ? { onUpdateFromMain: () => void handleUpdateFromMain(), updatingFromMain } : {})}
             {...(trailing ? { proposeMergeAction: trailing } : {})}
             {...(onProposeMerge ? { onProposeMerge } : {})}
             rebaseConflict={rebaseConflict}

@@ -1,15 +1,13 @@
 'use client'
 
 import { useState } from 'react'
-import type { Command, RunFitting, RunSegment } from '@permitzip/bim-kernel'
+import { DEFAULT_UNIT_SYSTEM, fineLengthText, round3, type Command, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
 import { Button } from '../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../ui/field'
 import { Input } from '../ui/input'
 import { Separator } from '../ui/separator'
-import { feetInches } from './placement'
-import { parseFeet } from './parse-feet'
-
-const MM_PER_FT = 304.8
+import { MM_PER_FT } from './placement'
+import { parseFeet, parseLengthMm } from './parse-feet'
 
 export { parseFeet } from './parse-feet'
 
@@ -17,32 +15,39 @@ export { parseFeet } from './parse-feet'
  * A riser's typed top height: its top end moves (the run above rides with it);
  * the rise gets taller or shorter.
  */
-export function RunTopHeightForm({ element: el, canEdit, onCommand }: { element: RunSegment; canEdit: boolean; onCommand: (command: Command) => string | null }) {
+export function RunTopHeightForm({ element: el, units = DEFAULT_UNIT_SYSTEM, canEdit, onCommand }: { element: RunSegment; units?: UnitSystem; canEdit: boolean; onCommand: (command: Command) => string | null }) {
   const topEnd = el.end.z >= el.start.z ? 'end' : 'start'
   const top = Math.max(el.start.z, el.end.z)
-  const [value, setValue] = useState(String(Math.round((top / MM_PER_FT) * 100) / 100))
+  // The displayed hundredth of a foot can be over 1 mm from the actual top.
+  const [draft, setDraft] = useState<string | null>(null)
+  const value = draft ?? String(units === 'metric' ? top : Math.round((top / MM_PER_FT) * 100) / 100)
   const [error, setError] = useState<string | null>(null)
   const id = `bm-run-top-${el.id}`
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    const ft = parseFeet(value)
-    if (ft === null) {
-      setError("Enter the new top height in feet, like 14 or 13'6\".")
+    if (!canEdit) return
+    const target = draft === null ? top : parseLengthMm(draft, units)
+    const delta = target === null ? null : round3({ x: 0, y: 0, z: target - top })
+    if (!delta || !Number.isFinite(delta.z)) {
+      setError(units === 'metric' ? 'Enter the new top height in millimetres, like 1800.' : "Enter the new top height in feet, like 14 or 13'6\".")
       return
     }
-    const dz = ft * MM_PER_FT - top
-    if (Math.abs(dz) < 1) {
-      setError(`The top is already at ${feetInches(top)}.`)
+    // Only suppress exact no-ops. The drag command checks the project's connector tolerance.
+    if (delta.z === 0) {
+      setError(`The top is already at ${fineLengthText(top, units)}.`)
       return
     }
-    setError(onCommand({ type: 'drag_run', elementId: el.id, delta: { x: 0, y: 0, z: Math.round(dz * 1000) / 1000 }, grip: topEnd }))
+    setError(onCommand({ type: 'drag_run', elementId: el.id, delta, grip: topEnd }))
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-2" data-testid="run-top-height">
       <Separator />
       <Field>
-        <FieldLabel htmlFor={id}>Top height (ft)</FieldLabel>
-        <Input id={id} inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} disabled={!canEdit} />
+        <FieldLabel htmlFor={id}>Top height ({units === 'metric' ? 'mm' : 'ft'})</FieldLabel>
+        <Input id={id} inputMode="decimal" value={value} onChange={(e) => {
+          setDraft(e.target.value)
+          setError(null)
+        }} disabled={!canEdit} />
       </Field>
       {error && (
         <FieldDescription className="text-danger-600" role="alert" data-testid="run-top-height-error">

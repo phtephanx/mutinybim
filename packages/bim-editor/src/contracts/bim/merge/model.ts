@@ -177,6 +177,14 @@ export interface ProposalEvidence {
   }[]
 }
 
+/** A listed proposal as far as a branch badge reads it. */
+export interface StoredProposal extends ProposalEvidence {
+  readonly id: string
+  readonly branchId: string
+  readonly status: string
+  readonly createdAt?: string
+}
+
 export type ProposalReview = "pending" | "waiting" | "partly_approved" | "approved" | "declined" | "conflict"
 
 /**

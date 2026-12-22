@@ -11,7 +11,7 @@
 // The decision is taken inside bim-mcp's approval gate (`agentApprovalGate`), after the tool has re-run and re-checked
 // the preview, on the same proposal a person's approval card shows.
 
-import type { ApprovalDecision, ApprovalGate, ApprovalProposal } from "@permitzip/bim-mcp";
+import { proposalLines, type ApprovalDecision, type ApprovalGate, type ApprovalProposal } from "@permitzip/bim-mcp";
 import { agentRunOf, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
 
@@ -53,10 +53,11 @@ export function approvalQuestion(review: ApplyReview): string {
   const p = review.proposal;
   const run = review.agentRun;
   const who = run ? `${run.agentName} (${run.llmModel ?? run.upstreamId ?? "an LLM"} via ${run.endpointId ?? "an AI endpoint"})` : "The agent";
+  // What it does comes from the tool's own reading of the staged steps and the model diff, not from the agent.
+  const [, ...rest] = proposalLines(p);
   const lines = [
     `${who} wants to apply to ${p.modelId ?? p.projectId}: ${p.summary}`,
-    ...(p.reasons ?? []).map((r) => `  - ${r}`),
-    ...(p.exportDetails ?? []).map((e) => `  - ${e}`),
+    ...rest.map((line) => (line.startsWith("  ") ? `  ${line}` : `  - ${line}`)),
   ];
   return `${lines.join("\n")}\nApply it?`;
 }

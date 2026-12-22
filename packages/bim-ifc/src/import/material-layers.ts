@@ -1,6 +1,7 @@
 import type { ImportMaterialLayer, ImportMaterialLayers, ImportPoint } from "@permitzip/bim-kernel";
 import type { StepFile, StepToken } from "../read";
 import type { Frame } from "./geometry";
+import { importMaterialOf } from "./material-style";
 
 /**
  * A product's material layer build-up as its file gives it (`IfcMaterialLayerSetUsage`, or an
@@ -62,13 +63,10 @@ export function readMaterialLayers(
     }
     const materialId = ref(l.args[0]);
     const material = materialId !== null ? file.entities.get(materialId) : undefined;
-    const materialName = material?.type === "IFCMATERIAL" ? str(material.args[0])?.trim() || null : null;
     // IFC4: Name, Description, Category, Priority follow IsVentilated.
     const category = str(l.args[5])?.trim();
     layers.push({
-      material: materialName,
-      // A named material is the same material wherever its name is; an unnamed one only where the file points at it.
-      materialKey: materialName !== null ? `name:${materialName.toLowerCase()}` : material ? `#${material.id}` : `layer#${l.id}`,
+      ...(material ? importMaterialOf(file, material) : { material: null, materialKey: `layer#${l.id}` }),
       thicknessMm: t * scale,
       ...(enumOf(l.args[2]) === "T" ? { ventilated: true as const } : {}),
       ...(category ? { category } : {}),

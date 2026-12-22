@@ -5,6 +5,8 @@ import reactHooks from "eslint-plugin-react-hooks";
 import * as tsParser from "@typescript-eslint/parser";
 import mutinybimOssBoundaryPlugin from "./eslint/plugins/mutinybim-oss-boundary.mjs";
 import mutinybimNoProprietaryPlugin from "./eslint/plugins/mutinybim-no-proprietary.mjs";
+import mutinybimOutsideDataPlugin from "./eslint/plugins/mutinybim-outside-data.mjs";
+import mutinybimLintRulesPlugin from "./eslint/plugins/mutinybim-lint-rules.mjs";
 
 const nonProductFiles = ["**/{__tests__,__mocks__,__fixtures__}/**", "**/*.{test,spec,generated,d}.{ts,tsx,mts,cts}"];
 
@@ -21,8 +23,9 @@ export default [
   {
     files: ["packages/*/src/**/*.{ts,tsx,mts,cts}", "services/*/src/**/*.{ts,tsx,mts,cts}", "apps/*/{client,src}/**/*.{ts,tsx,mts,cts}"],
     ignores: nonProductFiles,
-    plugins: { "@typescript-eslint": tseslint },
+    plugins: { "@typescript-eslint": tseslint, "permitzip-mutinybim-data": mutinybimOutsideDataPlugin },
     rules: {
+      "permitzip-mutinybim-data/no-unchecked-json": "error",
       "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-non-null-assertion": "error",
       "no-restricted-syntax": [
@@ -33,10 +36,17 @@ export default [
         },
         {
           selector: ":matches(TSAsExpression, TSTypeAssertion)[expression.type='CallExpression'][expression.callee.object.name='JSON'][expression.callee.property.name='parse'][typeAnnotation.type!='TSUnknownKeyword']",
-          message: "Parse JSON as unknown and check its shape before using it.",
+          message: "Parse JSON as unknown and read it with a Zod schema (`schema.safeParse(value)`). See “Data from outside” in AGENTS.md.",
         },
       ],
     },
+  },
+  {
+    // A model check that crashes says so, in bim-lint and in the add-ons' rules.
+    files: ["packages/bim-{lint,pack-*}/src/**/*.{ts,tsx}"],
+    ignores: nonProductFiles,
+    plugins: { "permitzip-mutinybim-lint-rules": mutinybimLintRulesPlugin },
+    rules: { "permitzip-mutinybim-lint-rules/no-silent-catch": "error" },
   },
   {
     // Include custom hooks in .ts files in UI code. Domain helpers such as useOf in
@@ -113,7 +123,7 @@ export default [
     files: ["packages/bim-kernel/src/**/*.ts", "packages/bim-kernel/src/**/*.tsx"],
     plugins: { "@typescript-eslint": tseslint },
     rules: {
-      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/bim-agent", "@permitzip/bim-agent/*", "@permitzip/bim-ai", "@permitzip/bim-ai/*", "@permitzip/bim-calc", "@permitzip/bim-calc/*", "@permitzip/bim-lint", "@permitzip/bim-sheets", "@permitzip/bim-sync", "@permitzip/bim-sync/*", "@permitzip/bim-library", "@permitzip/bim-library/*", "@permitzip/bim-ui", "@permitzip/bim-viewer", "@permitzip/bim-viewer-3d", "@permitzip/bim-viewer-3d/*", "@permitzip/bim-grid", "@permitzip/bim-schedules-ui", "@permitzip/bim-pack", "@permitzip/bim-pack-*", "@permitzip/bim-first-party"], message: "The kernel imports no package built on it." }] }],
+      "@typescript-eslint/no-restricted-imports": ["error", { patterns: [{ group: ["@permitzip/bim-agent", "@permitzip/bim-agent/*", "@permitzip/bim-ai", "@permitzip/bim-ai/*", "@permitzip/bim-calc", "@permitzip/bim-calc/*", "@permitzip/bim-lint", "@permitzip/bim-sheets", "@permitzip/bim-sync", "@permitzip/bim-sync/*", "@permitzip/bim-library", "@permitzip/bim-library/*", "@permitzip/bim-ui", "@permitzip/bim-viewer", "@permitzip/bim-viewer-3d", "@permitzip/bim-viewer-3d/*", "@permitzip/bim-grid", "@permitzip/bim-schedules-ui", "@permitzip/bim-pack", "@permitzip/bim-pack-*", "@permitzip/bim-first-party", "@permitzip/bim-site-context"], message: "The kernel imports no package built on it." }] }],
     },
   },
   {

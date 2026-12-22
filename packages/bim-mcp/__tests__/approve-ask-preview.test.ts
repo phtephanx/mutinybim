@@ -103,6 +103,43 @@ describe("approve-ask-preview: the preview says what this server asks, and --app
     }
   }, 120_000);
 
+  it("--approve ask: the preview and the person's approval box say what the apply really does, not what its label claims", async () => {
+    const modelId = "ask-consequences";
+    await models.seed(starterModel(modelId));
+    const asked: string[] = [];
+    const { client, call } = await connect({ elicitation: true, answer: () => "decline", asked });
+    try {
+      // A plain create reads as one created level, in the preview and in the box the person answers.
+      const made = await call("bim_run_script", { model_id: modelId, script: { source: levelScript(9), reads: { levels: true } } });
+      const madeAsked = asked.length;
+      expect(made).toMatchObject({ status: "previewed", consequences: { added: 1, deleted: 0, deletes: false, exportsFiles: false, families: { create: 1 }, lines: ["Creates: 1 element (create_level)", '  - level level-9 "Level 9"'] } });
+      await call("bim_apply_output", (made.apply_with as { args: Body }).args);
+      expect(asked.length).toBe(madeAsked + 1);
+      expect(asked.at(-1)).toContain("(the agent's description) in model ask-consequences");
+      expect(asked.at(-1)).toContain("What it does (read from the staged steps, not the agent's description):\nCreates: 1 element (create_level)");
+      asked.length = 0;
+      // A label that understates the work: the rename of Level 1 still shows, with its before → after value.
+      const source = [
+        'import { defineScript } from "@permitzip/bim-script";',
+        'export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {',
+        '  ctx.label("Tidy level names");',
+        '  ctx.edit({ type: "create_level", levelId: "level-9", name: "Level 9", elevationMm: 36000 });',
+        '  ctx.edit({ type: "update_level", levelId: "level-1", name: "Ground" });',
+        "} });",
+      ].join("\n");
+      const preview = await call("bim_run_script", { model_id: modelId, script: { source, reads: { levels: true } } });
+      expect(preview).toMatchObject({ status: "previewed", label: "Tidy level names", consequences: { added: 1, changed: 1, deleted: 0, deletes: false, families: { property: 1, create: 1 } } });
+      expect((preview.consequences as { lines: string[] }).lines).toEqual(expect.arrayContaining([
+        "Changes properties: 1 element (update_level)", '  - level level-1 "Ground": name "Level 1" → "Ground"',
+      ]));
+      expect(await call("bim_apply_output", (preview.apply_with as { args: Body }).args)).toMatchObject({ status: "not_approved", nothing_changed: true });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain('Changes properties: 1 element (update_level)\n  - level level-1 "Ground": name "Level 1" → "Ground"');
+    } finally {
+      await client.close();
+    }
+  }, 120_000);
+
   it("--approve ask: a client that can't ask the person lands nothing, even for a session_allowed result", async () => {
     const modelId = "ask-no-elicitation";
     await models.seed(starterModel(modelId));

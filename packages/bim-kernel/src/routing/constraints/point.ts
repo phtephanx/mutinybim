@@ -1,3 +1,5 @@
+import { lineLevelId } from "../../joins/rows";
+import { wallSpan } from "../../placement/wall-span";
 import { lengthText, unitSystemOf } from "../../display-units";
 import { ceilingsAt } from "../../ceilings/ceiling-index";
 import { SURFACE_ROLE_POINT } from "../../ceilings/types";
@@ -6,13 +8,16 @@ import { isPackRefusal, type PackRefusal } from "../../packs/points";
 import { activePackSet } from "../../packs/scope";
 import { designLimitsFor, type DesignLimitLayer, type DesignLimitSelector, type DesignLimitSources } from "../../policy/design-limits";
 import { formatRating, ratingKindRow, ratingOf } from "../../registry/rating-kind-point";
-import { boundarySegmentsNear } from "../../spaces/boundaries/boundary-index";
-import { ratedSegmentsNear } from "../../spaces/boundaries/point";
+import { boundarySegmentsNear, ratedRouteSegmentsNear } from "../../spaces/boundaries/boundary-index";
 import type { BoundarySegment } from "../../spaces/boundaries/rows";
 import { boundingElementWords } from "../../spaces/boundaries/preview";
 import { editBatchCommandSchemas, isEditBatchCommand, MAX_EDIT_BATCH_STEPS, type Command, type EditBatchCommand } from "../../commands";
+import { lineJoinsOf } from "../../joins/solve";
+import { partFootprint } from "../../parts";
+import { convexIntersectionArea } from "../../placement/area-pieces";
+import { flatOvalSection } from "../geometry";
 import { insertPartOnRun } from "../insert-part";
-import { asElementId, type ElementId, type ModelState, type ParamValue, type Vec2 } from "../../types";
+import { asElementId, type ElementId, type ModelState, type ParamValue, type PartInstance, type Vec2 } from "../../types";
 import { sizeHeight, sizeWidth } from "../rules";
 
 /**
@@ -49,6 +54,56 @@ export interface RouteSpan {
   readonly topMm: number;
   /** Plan width, mm. */
   readonly widthMm: number;
+  /** Signed change in centre elevation. Bottom and top bound the entire leg. */
+  readonly riseMm?: number;
+  /** A preview without a section uses its rectangular bounds. */
+  readonly section?: "rect" | "round" | "oval";
+}
+
+/** Local frame of a straight route. Query the station in plan for an
+ * attachment, or project a 3D point onto the axis to test its section. */
+export function routeSpanFrame(span: RouteSpan) {
+  const dx = span.end.x - span.start.x;
+  const dy = span.end.y - span.start.y;
+  const plan = Math.hypot(dx, dy);
+  const rise = span.riseMm ?? 0;
+  const length = Math.hypot(plan, rise);
+  const startZ = (span.topMm + span.bottomMm - rise) / 2;
+  const halfHeight = (span.topMm - span.bottomMm - Math.abs(rise)) / 2;
+  const halfWidth = span.widthMm / 2;
+  const oval = span.section === "oval" ? flatOvalSection(halfWidth, halfHeight) : undefined;
+  const alongPlan = (p: Vec2) => plan ? ((p.x - span.start.x) * dx + (p.y - span.start.y) * dy) / plan : 0;
+  return {
+    station(p: Vec2) {
+      const fraction = plan ? alongPlan(p) / plan : 0;
+      const centreMm = startZ + fraction * rise;
+      return {
+        atMm: fraction * length,
+        centreMm,
+        // Flat spans preserve exact face contact, even at a fractional datum.
+        bottomMm: rise ? centreMm - halfHeight : span.bottomMm,
+        topMm: rise ? centreMm + halfHeight : span.topMm,
+      };
+    },
+    /** Inline parts can span a gap cut into the run, beyond the trimmed ends. */
+    contains(p: Vec2, elevationMm: number, extendEnds = false): boolean {
+      if (!plan || !Number.isFinite(elevationMm)) return false;
+      const horizontal = alongPlan(p);
+      const dz = elevationMm - startZ;
+      const along = (horizontal * plan + dz * rise) / length;
+      // Crossing coordinates and placed elevations round to 0.001 mm.
+      if (!extendEnds && (along < -0.001 || along > length + 0.001)) return false;
+      const across = Math.abs(dx * (p.y - span.start.y) - dy * (p.x - span.start.x)) / plan;
+      const normal = Math.abs(dz * plan - horizontal * rise) / length;
+      if (span.section === "round") return Math.hypot(across, normal) <= Math.min(halfWidth, halfHeight);
+      if (oval) {
+        const major = oval.wide ? across : normal;
+        const minor = oval.wide ? normal : across;
+        return Math.hypot(Math.max(0, major - oval.halfStraight), minor) <= oval.radius;
+      }
+      return across <= halfWidth && normal <= halfHeight;
+    },
+  };
 }
 
 interface RouteRuleBase {
@@ -62,6 +117,9 @@ interface RouteRuleBase {
   appliesTo?(span: RouteSpan): boolean;
 }
 
+/** True for a part attributable to this crossing. A nearby part can serve at most one host. */
+export type CrossingPartMatch = (part: PartInstance, radiusMm: number) => boolean;
+
 export interface CrossingRule extends RouteRuleBase {
   readonly form: "crossing";
   /** The rating kind it reads (`RATING_KIND_POINT` id). */
@@ -71,7 +129,7 @@ export interface CrossingRule extends RouteRuleBase {
   /** What the crossing needs: an id the add-on's check looks for at the crossing, and its words ("fire damper"). */
   readonly requires: { readonly id: string; readonly label: string };
   /** True when something at the crossing already meets it (the damper is there). Absent: never met. */
-  satisfied?(model: ModelState, hit: RouteConstraintHit): boolean;
+  satisfied?(model: ModelState, hit: RouteConstraintHit, span?: RouteSpan, matches?: CrossingPartMatch): boolean;
   /**
    * Contract 1.12.0 (additive): what Finish places at the crossing — a part
    * type already in the model and the values it takes — or, when there is
@@ -118,7 +176,7 @@ export interface RouteConstraintHit {
   readonly routeId?: ElementId;
   /** The wall, ceiling or soffit it meets. */
   readonly hostId: ElementId;
-  /** Contract 1.12.0: the level the span is on (so a check of what sits at the crossing reads that level only). */
+  /** Contract 1.12.0: the reference level for elevations on this span. */
   readonly levelId?: string;
   readonly at: Vec2;
   /** The place and the fix, in words ("Crosses 1-hour wall at C/4: needs a fire damper"). */
@@ -200,6 +258,59 @@ function crossingPoint(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Vec2 | null {
   return { x: a.x + rx * t, y: a.y + ry * t };
 }
 
+/** Search the sorted crossings on this leg, without an all-pairs scan. A single nearby
+ * host retains the caller's placement tolerance. With competing hosts, require a
+ * unique physical overlap. Never break a tie by order or by the nearest millimetre. */
+function crossingMatch(model: ModelState, span: RouteSpan, hosts: readonly RouteConstraintHit[]) {
+  const along = (p: Vec2) => Math.hypot(p.x - span.start.x, p.y - span.start.y);
+  const resolve = (part: PartInstance, radius: number): ElementId | null => {
+    const station = along(part.position);
+    let lo = 0, hi = hosts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const host = hosts[mid];
+      if (!host) return null;
+      if (along(host.at) < station - radius) lo = mid + 1;
+      else hi = mid;
+    }
+    const nearby: ElementId[] = [];
+    for (let i = lo; i < hosts.length; i++) {
+      const host = hosts[i];
+      if (!host || along(host.at) > station + radius) break;
+      if (Math.hypot(host.at.x - part.position.x, host.at.y - part.position.y) <= radius) nearby.push(host.hostId);
+    }
+    if (nearby.length <= 1) return nearby[0] ?? null;
+    const type = model.elements[part.typeId];
+    if (type?.kind !== "part_type") return null;
+    const body = partFootprint(type, part);
+    let found: ElementId | null = null;
+    for (const id of nearby) {
+      const join = lineJoinsOf(model.elements, id);
+      if (!join) return null;
+      // A short member's miters can fold its outline. The two parallel
+      // faces form a convex trapezoid only while both still run forward.
+      const { startLeft, startRight, endLeft, endRight } = join.faces;
+      if (!(endLeft > startLeft && endRight > startRight)) return null;
+      if (convexIntersectionArea(body, join.outline) <= 0) continue;
+      if (found !== null) return null;
+      found = id;
+    }
+    return found;
+  };
+  // Several rules can apply at one host. Resolve each part once per search radius.
+  const cache = new Map<number, Map<ElementId, ElementId | null>>();
+  return (hostId: ElementId): CrossingPartMatch => (part, radius) => {
+    if (part.host?.kind === "wall_face") return part.host.elementId === hostId;
+    let matches = cache.get(radius);
+    if (!matches) {
+      matches = new Map();
+      cache.set(radius, matches);
+    }
+    if (!matches.has(part.id)) matches.set(part.id, resolve(part, radius));
+    return matches.get(part.id) === hostId;
+  };
+}
+
 function crossingHits(model: ModelState, span: RouteSpan, rules: readonly CrossingRule[]): RouteConstraintHit[] {
   if (rules.length === 0) return [];
   const pad = span.widthMm / 2;
@@ -219,16 +330,32 @@ function crossingHits(model: ModelState, span: RouteSpan, rules: readonly Crossi
   for (const seg of boundarySegmentsNear(elements, levelId, box)) meet(seg);
   // Rated elements that don't bound rooms (contract 1.12.0, the rated index); a refusal from it leaves the room-bounding elements above.
   for (const ratingKind of new Set(rules.map((r) => r.ratingKind))) {
-    const rated = ratedSegmentsNear(model, levelId, box, ratingKind);
-    if (!("refused" in rated)) for (const seg of rated) meet(seg);
+    if (ratingKindRow(ratingKind)) {
+      for (const seg of ratedRouteSegmentsNear(elements, levelId, box, ratingKind)) meet(seg);
+    }
   }
   const along = (p: Vec2) => Math.hypot(p.x - span.start.x, p.y - span.start.y);
+  const datum = elements[levelId];
+  const frame = routeSpanFrame(span);
   const crossings = [...met].map(([elementId, points]) => ({ elementId, at: { x: points.reduce((s, p) => s + p.x, 0) / points.length, y: points.reduce((s, p) => s + p.y, 0) / points.length } }));
   crossings.sort((a, b) => along(a.at) - along(b.at) || (a.elementId < b.elementId ? -1 : 1));
-  const out: RouteConstraintHit[] = [];
+  const requests: { rule: CrossingRule; hit: RouteConstraintHit }[] = [];
+  const hosts: RouteConstraintHit[] = [];
   for (const { elementId, at } of crossings) {
     const el = elements[elementId];
     if (!el) continue;
+    if (el.kind === "wall") {
+      const wallLevel = elements[lineLevelId(el, elements)];
+      // Never compare offsets from unrelated datums without both elevations.
+      if (datum?.kind !== "level" || wallLevel?.kind !== "level") {
+        if (lineLevelId(el, elements) !== levelId) continue;
+      }
+      const shift = datum?.kind === "level" && wallLevel?.kind === "level" ? datum.elevationMm - wallLevel.elevationMm : 0;
+      const { base, top } = wallSpan(el, at);
+      // Query the same projected station for a drawn leg and an unsaved preview.
+      const { bottomMm, topMm } = frame.station(at);
+      if (bottomMm + shift >= top || topMm + shift <= base) continue;
+    }
     for (const rule of rules) {
       const value = ratingOf(elements, el, rule.ratingKind);
       if (value === null || value < rule.atLeast) continue;
@@ -243,9 +370,15 @@ function crossingHits(model: ModelState, span: RouteSpan, rules: readonly Crossi
         message: `${rated} ${boundingElementWords(elements, elementId)}: a ${rule.requires.label} goes here`,
         requires: rule.requires.id,
       };
-      if (rule.satisfied?.(model, hit)) continue;
-      out.push(hit);
+      if (hosts.at(-1)?.hostId !== hit.hostId) hosts.push(hit);
+      requests.push({ rule, hit });
     }
+  }
+  if (!requests.length) return [];
+  const match = crossingMatch(model, span, hosts);
+  const out: RouteConstraintHit[] = [];
+  for (const { rule, hit } of requests) {
+    if (!rule.satisfied?.(model, hit, span, match(hit.hostId))) out.push(hit);
   }
   return out;
 }
@@ -302,9 +435,10 @@ function clearanceHits(model: ModelState, span: RouteSpan, rules: readonly Clear
  * (through the ceiling index). Empty when no rule applies.
  */
 export function checkRouteSpan(model: ModelState, span: RouteSpan, options: RouteCheckOptions = {}): readonly RouteConstraintHit[] | PackRefusal {
-  const nums = [span.start.x, span.start.y, span.end.x, span.end.y, span.bottomMm, span.topMm, span.widthMm];
+  const nums = [span.start.x, span.start.y, span.end.x, span.end.y, span.bottomMm, span.topMm, span.widthMm, span.riseMm ?? 0];
   if (nums.some((v) => !Number.isFinite(v))) return { refused: "That route span has a point or height that isn't a number" };
   if (span.topMm < span.bottomMm) return { refused: "That route span's top is below its bottom" };
+  if (Math.abs(span.riseMm ?? 0) > span.topMm - span.bottomMm) return { refused: "That route span's rise exceeds its height range" };
   const rules = routeConstraintsFor(span.kind).filter((r) => r.appliesTo?.(span) ?? true);
   if (rules.length === 0) return [];
   const crossing = rules.filter((r): r is CrossingRule => r.form === "crossing");
@@ -350,6 +484,8 @@ export function routeLegOf(model: ModelState, segmentId: string): RouteLeg | nul
       bottomMm: Math.min(el.start.z, el.end.z) - half,
       topMm: Math.max(el.start.z, el.end.z) + half,
       widthMm: sizeWidth(el.size),
+      ...(el.end.z !== el.start.z ? { riseMm: el.end.z - el.start.z } : {}),
+      ...(el.size.shape !== "rect" ? { section: el.size.shape === "oval" ? "oval" : "round" } : {}),
     },
   };
 }
@@ -402,6 +538,7 @@ export interface RouteFinishOptions extends RouteCheckOptions {
 }
 
 interface PlannedCrossing {
+  readonly centreMm: number;
   readonly hit: RouteConstraintHit;
   readonly leg: RouteLeg;
   readonly placement: CrossingPlacement;
@@ -440,7 +577,8 @@ export function routeFinishPlan(model: ModelState, segmentIds: readonly string[]
         left.push({ hit, why: placement.refused });
         continue;
       }
-      planned.push({ hit, leg, placement, atMm: alongLeg(model, leg, hit.at) });
+      const { atMm, centreMm } = routeSpanFrame(leg.span).station(hit.at);
+      planned.push({ hit, leg, placement, atMm: Math.round(atMm * 1000) / 1000, centreMm });
     }
     if (planned.length > 0) byLeg.push(planned);
   }
@@ -486,16 +624,6 @@ export function routeFinishPlan(model: ModelState, segmentIds: readonly string[]
   return { commands, placed, cut, onCentreLine, left };
 }
 
-/** Distance along the leg's run from its start to the crossing's plan point, mm (the run's own length, so a gentle slope counts). */
-function alongLeg(model: ModelState, leg: RouteLeg, at: Vec2): number {
-  const el = model.elements[leg.segmentId];
-  const { start, end } = leg.span;
-  const plan = Math.hypot(end.x - start.x, end.y - start.y);
-  const k = plan === 0 ? 0 : ((at.x - start.x) * (end.x - start.x) + (at.y - start.y) * (end.y - start.y)) / (plan * plan);
-  const length = el?.kind === "run_segment" ? Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z) : plan;
-  return Math.round(k * length * 1000) / 1000;
-}
-
 function centreLinePart(p: PlannedCrossing, partId: string): CrossingPlaceCommand {
   const { span } = p.leg;
   const angle = (Math.atan2(span.end.y - span.start.y, span.end.x - span.start.x) * 180) / Math.PI;
@@ -505,7 +633,7 @@ function centreLinePart(p: PlannedCrossing, partId: string): CrossingPlaceComman
     typeId: p.placement.typeId,
     levelId: span.levelId,
     position: p.hit.at,
-    offsetMm: Math.round(((span.bottomMm + span.topMm) / 2) * 1000) / 1000,
+    offsetMm: Math.round(p.centreMm * 1000) / 1000,
     rotationDeg: Math.round(angle * 1000) / 1000,
     ...(p.placement.values && Object.keys(p.placement.values).length > 0 ? { values: p.placement.values } : {}),
   };

@@ -1,3 +1,4 @@
+import { withoutOpenEndMark } from "../connections/open-end-keys";
 import { partToWorld, resolveConnectors, type ResolvedConnector } from "../parts";
 import { mountPoint } from "../part-mount";
 import type { BimElement, ElementId, PartInstance, PartTypeElement } from "../types";
@@ -12,6 +13,12 @@ export const scale3 = (a: RunPoint, k: number): RunPoint => ({ x: a.x * k, y: a.
 export const dot3 = (a: RunPoint, b: RunPoint): number => a.x * b.x + a.y * b.y + a.z * b.z;
 export const len3 = (a: RunPoint): number => Math.hypot(a.x, a.y, a.z);
 export const dist3 = (a: RunPoint, b: RunPoint): number => len3(sub3(a, b));
+
+/** A flat oval is the sweep of a circle along the longer section axis.
+ * Both the preview and a fitting ring may present the long axis upright. */
+export function flatOvalSection(halfWidth: number, halfHeight: number) {
+  return { wide: halfWidth >= halfHeight, radius: Math.min(halfWidth, halfHeight), halfStraight: Math.abs(halfWidth - halfHeight) };
+}
 
 export function unit3(a: RunPoint): RunPoint {
   const l = len3(a);
@@ -213,7 +220,7 @@ export function withLink(el: BimElement, port: string, link: PortRef | null): Bi
       const links = { ...el.links };
       if (link) links[port] = link;
       else delete links[port];
-      return { ...el, links };
+      return { ...withoutOpenEndMark(el, port), links };
     }
     case "run_fitting": {
       if (!el.ports.some((p) => p.id === port)) return null;

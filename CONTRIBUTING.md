@@ -70,12 +70,30 @@ project.
 
 ## Set up
 
-You need Node 22 or newer and Git.
+You need Git and Node 22 (22.13 or newer), the version CI uses.
 
 ```bash
 git clone https://github.com/permitzip/mutinybim.git
 cd mutinybim
-npm install
+```
+
+To work from a fork, clone your fork instead, then branch from this repository:
+
+```bash
+git remote add upstream https://github.com/permitzip/mutinybim.git
+git fetch upstream
+git switch --no-track -c my-change upstream/main
+```
+
+The checks below find this repository's `main` through that remote, so your
+fork's own `main` can be behind.
+
+Install the packages and start the demo:
+
+```bash
+nvm install              # if you use nvm: installs and selects the Node version in .nvmrc
+npm ci
+npm ci --prefix services/bim-authority  # the model server's own packages, for its type check and tests
 npm run demo             # default Arch + MEP showcase editor at http://localhost:3095
 npm run demo:arch        # architecture-only 2-story pavilion showcase
 npm run demo:electrical  # commercial electrical power, lighting, controls & one-line showcase
@@ -83,44 +101,120 @@ npm run demo:enlarged    # enlarged plans, sections & elevations callout showcas
 npm run demo:mechanical  # legacy mechanical duct fixture (f-a-demo)
 ```
 
+`npm ci` installs exactly what `package-lock.json` lists. To add, update or
+remove a package, see [Change a dependency](#change-a-dependency).
+
 The demo keeps the model in memory. It needs no database, no Docker and no
 accounts or keys. To work against the real model server and its Postgres
 store, run `docker compose up --build` instead (see the README).
+
+### Change a dependency
+
+1. Edit the `package.json` that uses it. Pin an exact version, such as `1.2.3`.
+2. Run `npx npm@11 install --package-lock-only --ignore-scripts` to update
+   `package-lock.json`. The npm that comes with Node 22 would also remove
+   `libc` entries from it.
+3. Run `npm ci` to install the result.
+4. Commit `package.json` and `package-lock.json` together.
+
+The model server and the docs site have their own lockfiles. For those, add
+`--prefix services/bim-authority` or `--prefix tools/docs-site` to both
+commands. CI fails if a lockfile doesn't match its `package.json` files. To
+check that yourself, run `node scripts/check-lockfiles.mjs`.
 
 ## Test
 
 ```bash
 npm test               # unit tests (Jest)
-npm run typecheck      # TypeScript for packages
-npm run typecheck:web  # Web server, client and tests
-npm run typecheck:fast # Packages, web and model server with TypeScript 7
+npm run typecheck      # TypeScript for everything
 npm run lint           # TypeScript, React Hooks, boundaries and licenses
+npm run lint:types     # Unsafe uses of `any` and unhandled promises
+npm run check:guards   # Layers, trade words, lengths and full-model scans (seconds)
 ```
 
-Run `npm run check:quality` for the lint and TypeScript checks together.
-Fetch `origin/main` first. Local checks compare with the common ancestor of
-your branch and `origin/main`. CI uses the base of the PR or merge group.
-Run `npm run typecheck:authority` separately for the model server.
+For quick feedback, run `npm run check:changed`. It compares your files on disk,
+committed or not, with the commit where your branch left this repository's
+`main`. Add `-- --base HEAD` for uncommitted edits only, or `-- --dry-run` to
+see what it would run.
 
-While you work, run `npm run typecheck:fast`. It checks all three projects with
-TypeScript 7, much faster than the TypeScript 5.9 checks, and stops at the
-first project with errors. Run `npm ci` in `services/bim-authority` once first,
-or that project reports missing modules. CI runs the fast check too.
-TypeScript 5.9 remains the authoritative check, so run the commands above
-before you open a pull request.
+It takes about a minute for the source guards, generated docs, lockfiles,
+licenses, lint and types, then runs changed script examples and the tests that
+import or name your files. If that is more than 100 test files, it runs only the
+quick ones you changed and tests that load changed opt-in examples directly.
+It leaves very slow ones to CI too. Some changes, such
+as a new dependency or Jest setup, can affect every test. It ends with a list
+of what ran and what it left to CI.
+
+The exit code is 1 if something failed and 0 if not, even when checks are left
+to CI. For scripts, `-- --strict` makes that 2.
+
+Tests that find files at run time can still be missed. CI always runs every
+test, and also checks sign-offs, builds and speed. `scripts/check-guards.mjs`
+lists the source guards, and fails if a test that only reads files is missing
+from it.
+
+`packages/bim-mcp/__tests__/examples-run.test.ts` takes many minutes, so
+`npm test` and CI run it as four parts, several at once. Add tests to that
+file as usual, and each gets a part by itself. To run it by hand, name the
+file, with `-t "<test name>"` for one test.
+[tools/jest/parts.cjs](tools/jest/parts.cjs) explains how it works.
+
+Run `npm run check:quality` for the lint and TypeScript checks together.
+CI compares with the base of the PR or merge group. Local checks use the commit
+where your branch left `main`, and print it. They never fetch. If your copy
+of `main` is missing or older than your branch, they stop with the command to run.
+
+`npm run typecheck` checks the packages, web app, thermal worker and model
+server in turn, and stops at the first one with errors. To check one, run
+`npm run typecheck:packages`, `typecheck:web`, `typecheck:thermal-worker` or
+`typecheck:authority`.
+
+TypeScript 7 (`@typescript/native` in `package.json`) does all the type
+checking. The package named `typescript` is version 6, installed only because
+ESLint's TypeScript parser needs the older compiler library. Don't use it for
+anything else. When typescript-eslint has stable TypeScript 7 support, remove
+version 6 and rename `@typescript/native` to `typescript`.
 
 Mark class members that override a base member with `override`. In product
 TypeScript, use `unknown` for untyped inputs and narrow them before use.
 ESLint checks hook order and dependencies in TSX files and in TypeScript
 files in the UI packages and web client.
 
-Narrow nullable values before use. Check parsed JSON before treating it as a
-domain type and avoid double casts through `unknown`. ESLint records existing
+Narrow nullable values before use. Check replies, files and parsed JSON with a
+schema before treating them as a domain type (see "Data from outside" in
+[AGENTS.md](AGENTS.md)) and avoid double casts through `unknown`. ESLint records existing
 exceptions in `eslint-suppressions.json` by file and rule. The two cast checks
 share one count. New paths start at zero, including renamed files.
 When you remove a violation, run
 `npx eslint packages services apps --prune-suppressions` and commit the
-decrease. CI rejects increases even if you regenerate the file.
+decrease. CI rejects increases even if you regenerate the file. Only the pull
+request that adds a rule to `eslint.config.mjs` can record counts for it.
+
+`npm run lint:types` runs the type-aware rules in `.oxlintrc.json` with
+Oxlint. They reject code that uses a value TypeScript has turned into `any`,
+such as the result of `JSON.parse`, because a misspelled field on it compiles.
+They also catch dropped promises and async callbacks where the caller ignores
+the return value. Await the operation or handle its rejection where you can
+report the failure, for example `onClick={() => { save().catch(showError); }}`.
+Use `void` only when the operation already handles its own errors. It marks
+intent and leaves rejections untouched.
+
+Install the model server's packages once with
+`npm ci --prefix services/bim-authority`. Existing findings are counted in
+`typed-lint-suppressions.json` under the same rules as above. After you fix
+one, run `npm run lint:types -- --prune` and commit the lower count. To add a
+type-aware rule, fix what it finds, put it in `.oxlintrc.json` and add a line it
+rejects to `eslint/typed-lint-canary/canary.ts`. Rules apply to all production
+files, so the config takes no `overrides`, and CI rejects removing a rule.
+
+For a new model check, add a test that runs the lint engine on a model with
+the problem. Assert the finding names the right elements and check a nearby
+case that should pass. Add the rule ID under the suite's path in
+`tools/jest/rule-examples.json`. Each suite must produce its listed findings
+when run in full. A check that could not finish does not count.
+
+For a local ESLint rule, add an input that triggers it to the local rule
+test in `eslint/__tests__/product-source.test.ts`.
 
 Run one package's tests while you work, for example:
 
@@ -137,6 +231,11 @@ The merge queue runs the same required checks again on the squashed commit
 it would land. Because the squash folds a pull request into one commit, a
 change that touches both the kernel and a proof pack's code lands the kernel
 change in its own pull request first.
+
+When CI fails on `main`, an issue titled "main is failing" lists the failing
+jobs, file locations and possible merges. Open a job to read its errors.
+The issue closes when CI on `main` passes. Check it first if a test you
+didn't touch fails on your pull request.
 
 Model server tests that need Postgres run against a throwaway local database.
 See `services/bim-authority/README.md`.
@@ -162,7 +261,8 @@ Use `npm run --silent reference:budget -- --json` for machine-readable output.
 The report only reads the current checkout. The cap tests enforce the limits.
 
 Changes that fit separately can overflow together. From a clean working tree,
-run `git fetch origin`, then `git merge --no-commit --no-ff origin/main`.
+run `git fetch origin`, then `git merge --no-commit --no-ff origin/main`
+(in a fork, use `upstream` for `origin` in both).
 Run the report again on the combined result. If a merge is in progress, run
 `git merge --abort` to return to your branch.
 
@@ -190,7 +290,8 @@ these rules.
   Never raise a budget to get a green build.
 - **Ratchets only go down.** Some tests keep counts: trade words in the
   kernel, import cycles, layer violations. A count may fall. It may never
-  rise. When yours falls, lower the baseline in the same pull request.
+  rise. When yours falls, lower the baseline in the same pull request. Most
+  of these checks fail until you do, and print the command or edit to make.
 - **Open value lists.** Stored ids stay open strings: readers keep values they
   do not know, writers are strict. A newer server must never break an older
   browser.
@@ -273,7 +374,7 @@ engineering reports, never to code, models or pull requests (see
    changes or verification output for script/calculation changes.
 5. Before marking a pull request **Ready for review**, make sure:
    - every commit is signed off (`git commit -s`);
-   - local checks pass (`npm run typecheck`, `npm run typecheck:web`, `npm test`, `npm run lint`);
+   - local checks pass (`npm run typecheck`, `npm test`, `npm run lint`, `npm run lint:types`);
    - you added or updated tests that fail without your change;
    - you named any performance budget your change touches;
    - feature pull requests wire the capability into the Showcase project (`npm run demo`; after adding or renaming a Showcase sheet or level, `npm run showcase:outline`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.
@@ -397,8 +498,8 @@ Two kinds, kept apart:
   then run `npm run docs` and commit the result. The `docs-current` test fails
   when they are stale.
 
-`tools/docs-site` builds the docs site from both (`npm install && npm run
-build` in that folder). It has its own dependencies and lockfile, apart from
+`tools/docs-site` builds the docs site from both (`npm ci && npm run build`
+in that folder). It has its own dependencies and lockfile, apart from
 the engine's.
 
 ## Writing style

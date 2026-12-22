@@ -12,6 +12,7 @@
  * firm's table (`drainOverDrainageUnits` and the rule didn't exist).
  */
 import { DEFAULT_SETTINGS, asElementId, builtinPartType, planCommit, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { PackSet, runPackLint } from "@permitzip/bim-pack";
 import { installFirstPartyPacks } from "@permitzip/bim-kernel/packs";
 import { PLUMBING_GAS_PACK, drainOverDrainageUnits } from "../src";
 
@@ -45,6 +46,8 @@ describe("p12-394-dfu-over-180", () => {
 
   it("394 DFU on a drawn 4 in drain at 1/8 in/ft is over the firm's 180", () => {
     const m = drain([{ nominalIn: 4, inPerFt: 0.125, maxDfu: 180 }]);
+    const lint = runPackLint(m, PackSet.create([PLUMBING_GAS_PACK]));
+    expect(lint).toContainEqual(expect.objectContaining({ rule: "drain-over-drainage-units", elementIds: ["main-s1"] }));
     expect(drainOverDrainageUnits(m.elements, MAIN)).toEqual({ elementId: "main-s1", dfu: 394, maxDfu: 180, nominalIn: 4, slopeInPerFt: 0.125, slopeText: '1/8"' });
   });
 

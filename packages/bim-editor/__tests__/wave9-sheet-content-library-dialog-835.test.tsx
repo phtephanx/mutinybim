@@ -3,6 +3,8 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import {
   DEFAULT_SETTINGS,
   DETAIL_ASSEMBLY_POINT,
+  DRAFTING_CAD_STANDARDS_FEATURE,
+  DRAFTING_COMPONENT_OPTIONS_FEATURE,
   asRevision,
   buildSheetSceneFor,
   commandSchema,
@@ -168,6 +170,49 @@ describe('Wave 9 #835.4 — SheetContentLibraryDialog', () => {
     fireEvent.click(screen.getByTestId('sheet-content-filter-detail_assembly'))
     expect(screen.getByTestId('sheet-content-row-assembly:demo.trapeze_detail')).toBeInTheDocument()
     expect(screen.queryByTestId(`sheet-content-row-${BUILTIN_SPEC_SHEET_MECHANICAL_ID}`)).toBeNull()
+  })
+
+  it('previews a masked note locally, but measures placement with the current server features only', () => {
+    const { model, sheet } = makeModelWithSheet()
+    const masked: DetailAssemblyDef = {
+      ...TEST_ASSEMBLY,
+      items: TEST_ASSEMBLY.items.map((item) => item.kind === 'text_note' ? { ...item, mask: true } : item),
+    }
+    const pack = definePack(
+      { id: 'demo', name: 'Demo', version: '1.0.0', kernel: '^1.0.0' },
+      [contribute(DETAIL_ASSEMBLY_POINT, [masked])],
+    )
+    bindModelPacks(model.modelId, PackSet.create([pack]))
+    let features: string[] | undefined
+    // Simulate a final peer refusing the write. The measurement policy must have
+    // been restored before submit, even when the server advertised support.
+    const submit = jest.fn((cmd: Command) => {
+      const result = executeCommand(model, cmd)
+      return result.ok ? null : result.error.message
+    })
+    const onPlaced = jest.fn()
+    render(
+      <SheetContentLibraryDialog sheet={sheet} model={model} submit={submit} onClose={jest.fn()}
+        onPlaced={onPlaced} getServerFeatures={() => features} />,
+    )
+    fireEvent.click(screen.getByTestId('sheet-content-preview-assembly:demo.trapeze_detail'))
+    expect(screen.getByTestId('sheet-content-preview-image')).toBeVisible()
+    expect(submit).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('sheet-content-check-assembly:demo.trapeze_detail'))
+    const place = screen.getByTestId('sheet-content-library-place')
+    fireEvent.click(place)
+    expect(screen.getByTestId('sheet-content-library-error')).toHaveTextContent(/older version/)
+    features = [DRAFTING_COMPONENT_OPTIONS_FEATURE]
+    fireEvent.click(place)
+    expect(submit).not.toHaveBeenCalled()
+    features = [DRAFTING_CAD_STANDARDS_FEATURE]
+    fireEvent.click(place)
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('sheet-content-library-error')).toHaveTextContent(/older version/)
+    expect(onPlaced).not.toHaveBeenCalled()
+    features = []
+    fireEvent.click(place)
+    expect(submit).toHaveBeenCalledTimes(1)
   })
 
   it('multi-checks spec sheet, legend, and detail assembly and places them in one atomic batch_edits command', () => {

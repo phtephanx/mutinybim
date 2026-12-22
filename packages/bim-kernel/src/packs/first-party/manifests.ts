@@ -72,6 +72,7 @@ const STORED_OWNERS: Readonly<Record<StoredNameKind, ReadonlyMap<string, FirstPa
     ["mech.psychrometric_coil_table", M],
     ["mech.building_envelope_table", M],
     ["mech.load_assumptions_table", M],
+    ["mech.load_report_table", M],
     ["gas", P],
   ]),
   /** Built-in pipe materials whose products (sizes, joints) a first-party add-on supplies. */

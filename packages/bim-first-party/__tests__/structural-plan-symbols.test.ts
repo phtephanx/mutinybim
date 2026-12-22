@@ -7,7 +7,7 @@
  * print their words on the sheet, and Showcase S-525 holds a slab-linked
  * and a manual composite-deck symbol, a bare deck and a two-leader note.
  */
-import { buildSheetSceneFor, canonicalJson, detailComponent, shapedComponent, sceneToSvg, sheetProof, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, canonicalJson, captureDetailAssembly, detailAssemblyCommands, detailAssemblyDefProblems, detailAssemblyPreview, detailComponent, shapedComponent, sceneToSvg, sheetProof, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
 import { REBAR_MARK_LENGTH, DECK_BARE_SYMBOL, DECK_COMPOSITE_SYMBOL, NEGATIVE_MOMENT_SYMBOL, planNoteOf, planSymbolLinkState } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { PLAN_SYMBOLS_SHEET, PLAN_SYMBOL_IDS, PLAN_SYMBOL_SLABS } from "../src/seed/showcase-plan-symbols";
@@ -25,6 +25,33 @@ function withViews(): Log {
   return m;
 }
 const place = (id: string, symbolId: string, owner = "plan", options: Record<string, string | number | boolean> = {}) => ({ type: "add_drawing_item", itemId: id, ownerId: owner, shape: "component", points: [{ x: 1000, y: 2000 }], component: { symbolId, options: { viewScale: owner === "plan" ? 48 : 24, ...options } } }) as never;
+
+it("keeps links to this model out of reusable details, preserving manual text and rejecting stale inline definitions", () => {
+  const m = withViews();
+  const opts = { id: "deck", name: "Deck", discipline: "structure", category: "Framing" };
+  const options = { linkedSlab: "original-slab", note: "VERIFY DECK" };
+  m.ok(place("linked", DECK_COMPOSITE_SYMBOL, "dtl", options));
+  m.ok(place("manual", DECK_COMPOSITE_SYMBOL, "dtl", { ...options, linkedSlab: "" }));
+  expect(captureDetailAssembly(m.head, "dtl", opts)).toMatchObject({
+    ok: false, unsupported: [{ itemId: "linked", reason: expect.stringContaining("source model") }],
+  });
+  const manual = captureDetailAssembly(m.head, "dtl", { ...opts, itemIds: ["manual"] });
+  if (!manual.ok) throw new Error(manual.message);
+  const target = { ownerId: "other-detail", idPrefix: "copy" };
+  expect(detailAssemblyCommands(manual.definition, target)).toMatchObject([{ component: { options: { note: "VERIFY DECK" } } }]);
+  expect(detailAssemblyDefProblems(manual.definition)).toEqual([]);
+  expect(detailAssemblyPreview(manual.definition)).toMatchObject({ ok: true, svg: expect.stringContaining("VERIFY") });
+  const component = { symbolId: DECK_COMPOSITE_SYMBOL, options };
+  for (const spec of [
+    { kind: "component", at: { x: 0, y: 0 }, component },
+    { kind: "repeat", points: [{ x: 0, y: 0 }, { x: 40, y: 0 }], component },
+  ] as const) {
+    const linked = { ...manual.definition, items: [spec] };
+    expect(detailAssemblyDefProblems(linked)).toEqual([expect.stringMatching(/items\.0\.component: .*source model/)]);
+    expect(detailAssemblyPreview(linked)).toMatchObject({ ok: false, message: expect.stringContaining("source model") });
+    expect(() => detailAssemblyCommands(linked, target)).toThrow(/source model/);
+  }
+});
 
 describe.each([DECK_BARE_SYMBOL, DECK_COMPOSITE_SYMBOL, NEGATIVE_MOMENT_SYMBOL])("%s as a drawing item", (symbolId) => {
   it("places on a plan view and on a detail view, adding no model element", () => {

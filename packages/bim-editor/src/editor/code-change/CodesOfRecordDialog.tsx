@@ -22,9 +22,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { fetchModelSignoffsFrom } from '../../contracts/bim/code-change/client'
-import { tellSignersOfCodeChangeFrom } from '../../contracts/bim/code-change/notify'
+import { approvalComparisonLimits, codesAfterSaving, tellSignersOfCodeChangeFrom } from '../../contracts/bim/code-change/notify'
 import { disciplineWords } from '../../contracts/bim/code-change/words'
 import type { SubmitCommand } from '../views-sheets/types'
+import { CodeChangeImpact, useApprovalsLog } from './CodeChangeImpact'
 import { CodesOfRecordForm } from './CodesOfRecordForm'
 import { structuralCodeRecordStates, type StructuralCodeConfirmation } from './structural-code-records'
 
@@ -54,39 +55,47 @@ function decisionCommand(model: ModelState, key: string, decision: { readonly va
 }
 
 function toldWords(olderApprovals: number, written: number): string {
-  if (olderApprovals === 0) return 'Saved. No approvals relied on the old code.'
-  const approvals = `${olderApprovals} approval${olderApprovals === 1 ? '' : 's'} now read “checked against an older rule”`
+  if (olderApprovals === 0) return 'Saved. This change marked no approvals “checked against an older rule”, so nobody was notified.'
+  const approvals = `${olderApprovals} ${olderApprovals === 1 ? 'approval now reads' : 'approvals now read'} “checked against an older rule”`
   return written === 0 ? `Saved. ${approvals}; their signers already heard about this change.` : `Saved. ${approvals}; ${written} ${written === 1 ? 'person was' : 'people were'} told.`
 }
 
 /**
  * After a code of record is saved in the model: tell each signer whose approvals relied on the old code, and
  * say what happened. The save already happened, so nothing here throws. A host that keeps no approvals (no
- * `codeChange` port) has nobody to tell: plain "Saved." A host that has the log but can't be reached says the
+ * `codeChange` port) tells nobody, and the words say so. A host that has the log but can't be reached says the
  * code was saved and who wasn't told, instead of an error with Retry that would save the code again.
  */
 export async function tellSignersAfterCodeSaved(
   port: EditorDataHost['codeChange'],
   input: { readonly projectId: string; readonly modelId: string; readonly before: readonly CodeOfRecord[]; readonly after: readonly CodeOfRecord[]; readonly current: CurrentCodes },
 ): Promise<string> {
-  if (!port) return 'Saved.'
+  const { message: limits, ambiguous } = approvalComparisonLimits(input.before, input.after)
+  const receipt = (message: string) => limits ? `${message} ${limits}` : message
+  if (!port) return receipt('Saved. Nobody was notified, because no record is kept here of which code each approval was checked against.')
   try {
     const log = await fetchModelSignoffsFrom(port, input.projectId, input.modelId)
     const told = await tellSignersOfCodeChangeFrom(port, { ...input, log })
+    if (told.length === 0) return 'Saved. The code itself didn’t change, so nobody was notified.'
     const older = told.reduce((n, t) => n + t.olderApprovals, 0)
     const written = told.reduce((n, t) => n + t.written, 0)
-    return toldWords(older, written)
+    if (ambiguous) {
+      const result = written === 0 ? 'No new notices were sent.' : `${written} ${written === 1 ? 'person was' : 'people were'} told.`
+      return receipt(`Saved. ${result}`)
+    }
+    return receipt(toldWords(older, written))
   } catch (err) {
     console.error('[CodesOfRecordDialog] the code was saved; telling the signers failed', err)
     const why = err instanceof Error && err.message ? ` ${err.message}` : ''
-    return `Saved. The people whose approvals relied on the old code weren't told yet.${why}`
+    return receipt(`Saved. The people whose approvals relied on the old code weren't told yet.${why}`)
   }
 }
 
 /**
  * Building Model › Manage › Model settings › **Codes** (round 10, C10 mount):
  * the form in a dialog. Saving a code is one model edit (it can be undone),
- * then each signer whose approvals relied on the old code hears it once.
+ * then each signer whose approvals relied on the old code hears it once,
+ * where the host keeps approvals. What a save would affect shows before it.
  */
 export function CodesOfRecordDialog({
   projectId,
@@ -107,6 +116,7 @@ export function CodesOfRecordDialog({
 }) {
   const codeChange = useEditorHost().data.codeChange
   const baseModelId = parseBranchModelId(modelId)?.baseModelId ?? modelId
+  const approvals = useApprovalsLog(canEdit ? codeChange : undefined, projectId, baseModelId)
   const codes = codesOfRecord(model.elements)
   const structuralCodes = structuralCodeRecordStates(model.elements)
 
@@ -126,7 +136,7 @@ export function CodesOfRecordDialog({
     if (refusal) throw new Error(refusal)
     if (confirmation === 'unconfirmed') return 'Saved as an unconfirmed draft. The current code of record is unchanged; approvers were not notified.'
     // The code is saved now. Telling the signers is a second step: it never turns the save into a failure.
-    const after = [...codes.filter((c) => c.discipline !== code.discipline), code]
+    const after = codesAfterSaving(codes, code)
     return tellSignersAfterCodeSaved(codeChange, { projectId, modelId: baseModelId, before: codes, after, current: { ...currentCodesFor(model), codesOfRecord: after } })
   }
 
@@ -143,9 +153,13 @@ export function CodesOfRecordDialog({
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl" data-testid="codes-of-record-dialog">
         <DialogHeader>
           <DialogTitle>Codes</DialogTitle>
-          <DialogDescription>The code the project is checked against, per discipline, and where the project is. Recording a confirmed code tells signers once; saving a draft does not change the current code.</DialogDescription>
+          <DialogDescription>
+            The code the project is checked against, per discipline, and where the project is. {codeChange
+              ? 'Saving a confirmed code tells each person whose approvals it leaves “checked against an older rule”, once.'
+              : 'Changing a code here notifies nobody, because no record is kept of which code each approval was checked against.'} Saving a draft does not change the current code.
+          </DialogDescription>
         </DialogHeader>
-        <CodesOfRecordForm codes={codes} structuralCodes={structuralCodes} jurisdiction={projectJurisdiction(model.elements)} canEdit={canEdit} onSaveCode={saveCode} onSaveJurisdiction={saveJurisdiction} />
+        <CodesOfRecordForm key={JSON.stringify([projectId, modelId, canEdit])} codes={codes} structuralCodes={structuralCodes} jurisdiction={projectJurisdiction(model.elements)} canEdit={canEdit} onSaveCode={saveCode} onSaveJurisdiction={saveJurisdiction} renderImpact={(entered) => <CodeChangeImpact entered={entered} model={model} approvals={approvals} />} />
       </DialogContent>
     </Dialog>
   )

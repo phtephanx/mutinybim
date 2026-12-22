@@ -31,12 +31,14 @@ const branchChannel = (request: jest.Mock) => ({
   branch: () => ({ branchId: 'east', modelId: 'hall~east', baseModelId: 'hall', baseRevision: 0,
     name: heads.branchName, createdBy: 'editor', createdAt: reviewInput.proposal.created_at, state: 'open' as const }),
 })
+const people = { modelId, viewerId, powers: { canApprove: true, canPropose: true, canName: false }, leads: [{ ref: viewerId, label: 'Owner' }], responsibilities: [], deciders: [], canDecideRequests: false, candidates: [], firms: [] }
+const merges = { modelId, viewerId, powers: people.powers }
 const reply = (body: unknown, status = 200) => jsonAnswer(body, status) as Response
 
 afterEach(() => historyRouter.replace('/'))
 
 test('hosted proposal and landing pin the reviewed parts without uploading model contents or a claimed author', async () => {
-  const send = jest.fn().mockResolvedValue(reply({ id: 'review' }))
+  const send = jest.fn().mockResolvedValueOnce(reply({ id: 'review', refreshed: false })).mockResolvedValue(reply({ id: 'review', status: 'merged' }))
   const port = hostedResponsibilities(modelId, viewerId, send)
   const elementIds = [asElementId('level')]
   await proposeMergeFrom(port, modelId, {
@@ -59,7 +61,7 @@ test('hosted proposal and landing pin the reviewed parts without uploading model
 })
 
 test('hosted proposal preserves a nested destination when pinning equal revision numbers', async () => {
-  const send = jest.fn().mockResolvedValue(reply({ id: 'review' }))
+  const send = jest.fn().mockResolvedValue(reply({ id: 'review', refreshed: false }))
   await proposeMergeFrom(hostedResponsibilities(modelId, viewerId, send), modelId, {
     ...heads, targetId: 'renovation', alreadyOnMain: 0, conflicts: [],
     parts: [{ ...part, elementIds: [asElementId('level')], lastChangedRevision: 1, approvers: ['Owner'] }],
@@ -75,9 +77,9 @@ test('Checklist only resolves names and permits decisions on the proposed source
   let visible = true
   const send = jest.fn().mockImplementation(async (_path: string, init: RequestInit) => {
     const { request } = JSON.parse(String(init.body))
-    if (request.action === 'responsibilities') return reply({ modelId, viewerId, leads: [{}], responsibilities: [], deciders: [] })
+    if (request.action === 'responsibilities') return reply(people)
     if (request.action === 'list') return reply({
-      modelId, viewerId, proposals: visible ? [{ ...proposal, parts: proposal.parts.map(part => ({ ...part, lastDecisionSeq: 7 })) }] : [],
+      ...merges, proposals: visible ? [{ ...proposal, parts: proposal.parts.map(part => ({ ...part, lastDecisionSeq: 7 })) }] : [],
     })
     visible = false
     return reply({ error: 'This proposal has changed. Refresh the review.' }, 409)
@@ -132,7 +134,7 @@ test('a prior hosted approval still needs the proposer to merge and never claims
     approvals: [{ proposal_id: 'review', responsibility_id: null, approver_id: viewerId, decision: 'approved', note: null,
       branch_head: 1, delta_digest: deltaDigest, signoff_seq: 8, decided_at: '2026-01-01T00:05:00Z' }],
   })
-  const send = jest.fn().mockResolvedValue(reply({ modelId, viewerId, leads: [{}], responsibilities: [], deciders: [], proposals: [approved] }))
+  const send = jest.fn().mockResolvedValue(reply({ ...people, proposals: [approved] }))
   const base = createLocalEditorHost({ authorityUrl: 'ws://localhost/sync', userId: viewerId })
   const host = { ...base, data: { ...base.data, responsibilities: hostedResponsibilities(modelId, viewerId, send) } }
   const model: ModelState = { modelId: 'hall~east', revision: asRevision(1), settings: DEFAULT_SETTINGS, connections: [], elements: {} }
@@ -156,7 +158,7 @@ const preview = { ...heads, alreadyOnMain: 0, conflicts: [], parts: [livePart] }
 
 function renderApprovedMerge(current = preview) {
   const approved = { ...proposal, proposedBy: viewerId, parts: proposal.parts.map(p => ({ ...p, waiting: null })) }
-  const send = jest.fn().mockResolvedValueOnce(reply({ modelId, viewerId, proposals: [approved] }))
+  const send = jest.fn().mockResolvedValueOnce(reply({ ...merges, proposals: [approved] }))
     .mockResolvedValue(reply({ error: 'Receipt unavailable.' }, 503))
   const base = createLocalEditorHost({ authorityUrl: 'ws://localhost/sync', userId: viewerId })
   const host = { ...base, data: { ...base.data, responsibilities: hostedResponsibilities(modelId, viewerId, send) } }
@@ -197,7 +199,7 @@ test('a stale read blocks approval, then a branch rename and concurrent parent h
   const empty: ModelState = { modelId: 'hall~east', revision: asRevision(0), settings: DEFAULT_SETTINGS, connections: [], elements: {} }
   const result = executeCommand(empty, { type: 'create_level', levelId: 'level', name: 'Upper renamed', elevationMm: 3000 })
   if (!result.ok) throw new Error(result.error.message)
-  const send = jest.fn().mockResolvedValue(reply({ modelId, viewerId, leads: [{}], responsibilities: [], deciders: [], proposals: [proposal] }))
+  const send = jest.fn().mockResolvedValue(reply({ ...people, proposals: [proposal] }))
   const base = createLocalEditorHost({ authorityUrl: 'ws://localhost/sync', userId: viewerId })
   const host = { ...base, data: { ...base.data, responsibilities: hostedResponsibilities(modelId, viewerId, send) } }
   const request = jest.fn().mockResolvedValueOnce({ type: 'state_at_result', revision: 4, elements: { level: null } })
@@ -223,8 +225,8 @@ test('preview identifies a removed roof on the exact parent before proposing and
   } }
   const request = jest.fn().mockResolvedValueOnce({ type: 'request_refused', reason: 'Access changed.' }).mockResolvedValue(before)
   const approved = { ...proposal, proposedBy: viewerId, parts: proposal.parts.map(p => ({ ...p, waiting: null })) }
-  const send = jest.fn().mockResolvedValueOnce(reply({ viewerId, proposals: [] })).mockResolvedValueOnce(reply({ viewerId, proposals: [] }))
-    .mockResolvedValueOnce(reply({ id: 'review' })).mockResolvedValue(reply({ viewerId, proposals: [approved] }))
+  const send = jest.fn().mockResolvedValueOnce(reply({ ...merges, proposals: [] })).mockResolvedValueOnce(reply({ ...merges, proposals: [] }))
+    .mockResolvedValueOnce(reply({ id: 'review', refreshed: false })).mockResolvedValue(reply({ ...merges, proposals: [approved] }))
   const base = createLocalEditorHost({ authorityUrl: 'ws://localhost/sync', userId: viewerId })
   const host = { ...base, data: { ...base.data, responsibilities: hostedResponsibilities(modelId, viewerId, send) } }
   render(createElement(EditorHostProvider, { host,

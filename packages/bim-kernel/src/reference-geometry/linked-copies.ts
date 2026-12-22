@@ -3,7 +3,7 @@ import { recordsOfKinds } from "../store";
 import { lineLevelId } from "../joins/rows";
 import { ELEMENT_CORE_KINDS, isCoreElement, type CoreElement } from "../elements/feature";
 import type { BimElement, ElementId, LinkedCopyStamp, Vec2 } from "../types";
-import { linkedElementKey, type LinkedReferenceIndex, type ReferenceItem } from "./index-geometry";
+import { linkedElementKey, type LinkedReferenceIndex, type LineLikeShape, type ReferenceItem } from "./index-geometry";
 
 /**
  * Copies of a linked model's elements, kept in step with the link. A copy is
@@ -20,6 +20,16 @@ import { linkedElementKey, type LinkedReferenceIndex, type ReferenceItem } from 
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
+
+/** Native line copies snap both ends to whole millimetres independently
+ * from the width. Use the same geometry for hosted stations and comparison. */
+export function linkedCopyLine(line: Pick<LineLikeShape, "axis" | "widthMm">) {
+  const point = (p: Vec2): Vec2 => ({ x: Math.round(p.x), y: Math.round(p.y) });
+  return {
+    axis: { start: point(line.axis.start), end: point(line.axis.end) },
+    widthMm: Math.max(1, Math.round(line.widthMm)),
+  };
+}
 
 /** Shapes closer than this are the same (model mm): exporters wobble a few tenths. */
 const SAME_MM = 2;
