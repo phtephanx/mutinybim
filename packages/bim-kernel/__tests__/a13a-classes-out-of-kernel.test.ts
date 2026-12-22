@@ -78,6 +78,7 @@ describe("a13a classes out of kernel", () => {
     expect(ratingOf(m.head.elements, element(m.head, "w"), "smoke_barrier")).toBe(1);
     expect(ratingOf(m.head.elements, element(m.head, "d"), "smoke_barrier")).toBeNull();
     expect([ratingHours("1-1/2 hr"), ratingHours("90 min"), ratingHours("2"), ratingHours("rated")]).toEqual([1.5, 1.5, 2, null]);
+    expect(ratingHours("1-1/0 hr")).toBeNull();
   });
 
   it("with the add-on on, the fallback classifies nothing the add-on covers (a louver stays unclassed, as in round 12)", () => {

@@ -182,7 +182,9 @@ export function ScheduleBuilder({ open, onOpenChange, catalog, formulaEngine, li
     setSaving(true);
     setSaveError(null);
     try {
-      await onSave({ ...draft, filters });
+      // The default travels without a new field so older peers can still open it.
+      const { showAutoCount, ...definition } = draft;
+      await onSave({ ...definition, filters, ...(!draft.itemize && showAutoCount === false ? { showAutoCount: false } : {}) });
       onOpenChange(false);
     } catch (err) {
       console.error("[ScheduleBuilder] save failed", err);
@@ -508,6 +510,16 @@ export function ScheduleBuilder({ open, onOpenChange, catalog, formulaEngine, li
           <label className="mutiny-sched-row">
             <Checkbox checked={draft.groups[0]?.totals ?? false} disabled={!draft.groups[0]} onChange={(e) => update({ groups: draft.groups.map((g, k) => (k === 0 ? { ...g, totals: e.target.checked } : g)) })} /> Totals for each group
           </label>
+          {draft.presentation.kind === "list" && (
+            <label className="mutiny-sched-row">
+              <Checkbox checked={!draft.itemize} onChange={(e) => update({ itemize: !e.target.checked })} /> Combine rows
+            </label>
+          )}
+          {draft.presentation.kind === "list" && !draft.itemize && !usedPaths.has("count") && (
+            <label className="mutiny-sched-row">
+              <Checkbox checked={draft.showAutoCount !== false} onChange={(e) => update({ showAutoCount: e.target.checked })} /> Show automatic Count column
+            </label>
+          )}
           <label className="mutiny-sched-row">
             <Checkbox checked={draft.grandTotals} onChange={(e) => update({ grandTotals: e.target.checked })} /> Grand totals at the bottom
           </label>

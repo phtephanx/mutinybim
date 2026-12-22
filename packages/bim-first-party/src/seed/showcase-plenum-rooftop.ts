@@ -2,7 +2,7 @@
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { builtinPartType, resolveConnectors, type Command, type ElementId, type ModelState, type PartTypeDefinition, type Vec2 } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
-import { evaluateUnitCoolingLoad, unitsServingSpaces, type UnitCoolingCheck } from "@permitzip/bim-pack-mechanical";
+import { outdoorAirDelivery, evaluateUnitCoolingLoad, unitsServingSpaces, type UnitCoolingCheck } from "@permitzip/bim-pack-mechanical";
 import { evaluateAnalyticalDesignDaySpaces } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 
@@ -73,11 +73,12 @@ export function plenumRooftopStudy(model: ModelState, run: SeedRunner): { readon
   return { asPlaced, returnOpen };
 }
 
+const evaluateRoom = (model: ModelState) => evaluateAnalyticalDesignDaySpaces({ model, allowedSpaceIds: new Set([spaceId as ElementId]) });
+
 /** The unit's coil load, or what is still needed for one. */
-export function plenumRooftopCheck(model: ModelState): UnitCoolingCheck {
+export function plenumRooftopCheck(model: ModelState, { spaces } = evaluateRoom(model)): UnitCoolingCheck {
   const served = unitsServingSpaces(model.elements, new Set([spaceId])).find((s) => s.unit.id === unitId);
   if (!served) throw new Error("RTU-R1 serves no room in the rooftop unit study");
-  const { spaces } = evaluateAnalyticalDesignDaySpaces({ model, allowedSpaceIds: new Set([spaceId as ElementId]) });
   return evaluateUnitCoolingLoad(model.elements, { served, spaces, multiZone: null });
 }
 
@@ -88,9 +89,19 @@ const air = (cfm: number | undefined): string => (cfm === undefined ? "not given
 export function showcasePlenumRooftopSheet(model: ModelState, run: SeedRunner): readonly Command[] {
   const { asPlaced, returnOpen } = plenumRooftopStudy(model, run);
   const before = plenumRooftopCheck(asPlaced);
-  const { load } = plenumRooftopCheck(returnOpen);
+  const solved = evaluateRoom(returnOpen);
+  const { load } = plenumRooftopCheck(returnOpen, solved);
   if (!load) throw new Error("RTU-R1 has no coil load with its return open to the plenum");
   const { peak } = load;
+  const alternative = (destination: "room" | "return") => outdoorAirDelivery(returnOpen, {
+    spaceId, conditionId: "summer-0.4-enth", destination, room: { dryBulbC: 24, relativeHumidity: 0.5 },
+    primaryDryAirKgPerS: 1, fanHeatW: 600,
+    supply: { dryAirKgPerS: 0.2, leaving: { dryBulbC: 17, relativeHumidity: 0.65 } },
+  }, solved.boundaries);
+  const direct = alternative("room").netPeak;
+  const mixed = alternative("return").rows.find(row => row.hour === direct.hour);
+  if (!mixed) throw new Error("Compare both routes at the same hour.");
+  const kw = (w: number) => (w / 1000).toFixed(2) + " kW";
   const unit = rooftopUnit();
   const flow = (id: string) => air(resolveConnectors(unit).find((c) => c.id === id)?.flow);
   const note = (key: string, y: number, title: string, lines: readonly string[]): Command => ({
@@ -124,6 +135,16 @@ export function showcasePlenumRooftopSheet(model: ModelState, run: SeedRunner): 
       `Outdoor air, latent | ${heat(peak.outdoorAirLatentW)}`,
       `Supply fan heat${load.fanAssumed ? ", assumed fan" : ""} | ${heat(peak.fanHeatW)}`,
       `Coil load | ${heat(peak.totalW)}`,
+    ]),
+    note("delivery", 242, "ALTERNATE   /   DEDICATED OUTDOOR AIR", [
+      "Replace the rooftop intake with a separate supply at 17 °C and 65% RH. Room at 24 °C and 50% RH. Primary fan heat 600 W.",
+      "Airflows in kg/s of dry air. Primary supply 1.00. Fresh air 0.20. Matching exhaust 0.20. No heat pickup on the return.",
+      `Peak enthalpy day at ${direct.hour}:00 solar time. Before ventilation, the room needs ${kw(direct.spaceLoad.totalW)}.`,
+      `Supply to room   /   Room still needs ${kw(direct.residual.totalW)}. Air entering the coil is ${direct.inletDryBulbC.toFixed(1)} °C.`,
+      `Supply to return   /   Room still needs ${kw(mixed.residual.totalW)}. Air entering the coil is ${mixed.inletDryBulbC.toFixed(1)} °C.`,
+      `Both routes   /   Primary coil ${kw(direct.coil.totalW)} + separate air treatment ${kw(direct.upstream.totalW)} = ${kw(direct.netW)} at this hour.`,
+      ...new Set([...direct.warnings, ...mixed.warnings]),
+      "Illustrative heat balance only. Verify moisture removal, airflow paths and equipment capability separately.",
     ]),
     note("limits", 206, "WHAT THIS DOES NOT SHOW", [
       "Check the unit's capacity at these conditions against its product data. The nameplate tons do not prove it.",

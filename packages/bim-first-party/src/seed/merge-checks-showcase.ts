@@ -50,6 +50,7 @@ export function mergeChecksShowcaseCommands(): readonly Command[] {
         paragraph("5. If the target requires passing checks, fix errors before merging. The hosted branch author or owner can run step \"propose\" again to refresh a stale pull request. Check the discussion version and both revisions before approving the refresh."),
         paragraph("6. On a disposable branch, move a viewport over a sheet edge. Preview the merge and find its sheet in Print Proof. Remove a wall opening around a duct and check the wall for a new clash."),
         paragraph("7. On a hosted model, inspect mergePolicy in the model-pull-requests example. Under Pull requests, the owner can use Branch rules to allow owner merges or name merge admins for a destination. Required reviews and checks still apply."),
+        paragraph("8. Preview resolve-sheet-number. DEMO-B renders by number even when another sheet has that title."),
       ],
     },
   ];

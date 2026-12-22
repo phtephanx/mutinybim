@@ -43,14 +43,14 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Pack reads | 21 |
-| Parameter sets | 5 |
+| Parameter sets | 6 |
 | Position policies | 1 |
 | Preview calculations | 1 |
 | Proposers | 1 |
 | Service inline codes | 1 |
 | Services | 8 |
 | Source supplies | 1 |
-| Symbols | 35 |
+| Symbols | 36 |
 | Tag style presets | 1 |
 | View graphics | 2 |
 
@@ -140,7 +140,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Network adapters | 1 |
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
-| Pack reads | 6 |
+| Pack reads | 7 |
 | Parameter sets | 4 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
@@ -185,7 +185,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Lint rules | 13 |
+| Lint rules | 14 |
 | Material layer sets | 9 |
 | Materials | 42 |
 | Parameter sets | 1 |
@@ -216,7 +216,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Field resolvers | 3 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
-| Lint rules | 13 |
+| Lint rules | 14 |
 | Materials | 6 |
 | Measure rules | 8 |
 | Network adapters | 1 |

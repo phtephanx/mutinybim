@@ -1,3 +1,4 @@
+import { keynoteTagFilter } from "../annotation/keynotes";
 import { elementLook } from "../categories/element";
 import { elementMarkText } from "../annotation/annotations";
 import { documentIndex } from "../commands/views";
@@ -94,12 +95,13 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
     });
   }
 
+  const showKeynote = keynoteTagFilter(model, view);
   const tags: PlanVisibilityTag[] = [];
   for (const item of documentIndex(model).itemsByOwner.get(view.id) ?? []) {
     if (!item.tag || item.deleted) continue;
     const host = model.elements[item.tag.elementId];
     const hostDrawn = drawn.has(item.tag.elementId);
-    tags.push({ itemId: item.id, hostId: item.tag.elementId, hostDrawn, drawn: planTagDrawn(host, drawn) });
+    tags.push({ itemId: item.id, hostId: item.tag.elementId, hostDrawn, drawn: planTagDrawn(host, drawn) && showKeynote(item.tag) });
   }
 
   const range = planHeightRange(view, 0, model);

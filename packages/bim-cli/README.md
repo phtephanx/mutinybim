@@ -1,11 +1,21 @@
 # Mutiny command-line model files
 
-Run `node packages/bim-cli/bin/mutiny.mjs help` from the repository to see
-the commands.
+For a published release, [configure GitHub Packages](https://github.com/permitzip/mutinybim/blob/main/docs/RELEASING.md#installing-the-packages)
+and install the CLI with its required peers. Use Node 22.
+
+```sh
+npm install @permitzip/bim-cli
+npx mutiny help
+npx mutiny new office.json --example small-office
+npx mutiny info office.json
+```
+
+In a source checkout, run `node packages/bim-cli/bin/mutiny.mjs help`.
+Only run scripts you trust. Local scripts run with your user permissions.
 
 ## Remote models
 
-`mutiny` below stands for `node packages/bim-cli/bin/mutiny.mjs`. Login opens
+Use `npx mutiny` for the installed command or the checkout command above. Login opens
 your browser and saves a read-only grant in your OS keychain. Limit it with
 `--model` or select another host with `--server` or `MUTINYBIM_SERVER`.
 Use a model ID or a link from the same host. The CLI saves one hosted login

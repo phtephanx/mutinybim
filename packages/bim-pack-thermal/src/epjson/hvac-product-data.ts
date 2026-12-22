@@ -45,6 +45,9 @@ export const HVAC_RATING_PARAMS = {
   eer: "eer",
   cop47: "cop47",
   afue: "afue",
+  economizer: "economizer",
+  economizerHighLimitF: "economizer_high_limit_f",
+  economizerHighLimitBtuLb: "economizer_high_limit_btu_lb",
 } as const;
 
 /** A part parameter definition, the shape `PartTypeDefinition.typeParams` stores. */
@@ -72,6 +75,8 @@ export const HVAC_RATING_PARAM_DEFS: readonly HvacRatingParamDef[] = [
   { name: HVAC_RATING_PARAMS.eer, label: "EER (AHRI 310/380)", kind: "number", unit: "none", min: 0, max: 40 },
   { name: HVAC_RATING_PARAMS.cop47, label: "Heating COP at 47 °F", kind: "number", unit: "none", min: 0, max: 10 },
   { name: HVAC_RATING_PARAMS.afue, label: "AFUE / thermal efficiency", kind: "number", unit: "percent", min: 0, max: 100 },
+  { name: HVAC_RATING_PARAMS.economizerHighLimitF, label: "Economizer high limit, outdoor dry bulb (°F)", kind: "number", unit: "none", min: 0, max: 100 },
+  { name: HVAC_RATING_PARAMS.economizerHighLimitBtuLb, label: "Economizer high limit, outdoor enthalpy (Btu/lb)", kind: "number", unit: "none", min: 0, max: 60 },
 ];
 
 /** How to set the heating type on a part type, quoted in every refusal. */

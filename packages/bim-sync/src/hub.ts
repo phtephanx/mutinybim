@@ -720,8 +720,12 @@ export class SyncHub {
     const peer = this.peers.get(connectionId);
     const readsBorders = peerHas(peer, PROTOCOL_FEATURES.documentsTitleBlockBorders);
     const unread = (def: PartTypeDefinition): string | null => (partTypeProtocolFeatures(def).some((f) => !peerHas(peer, f)) ? `This model has a part type (${def.typeName}) that this version of the app can't read. Reload the page to update the app, then open the model again` : null);
+    const readsCount = peerHas(peer, PROTOCOL_FEATURES.scheduleAutoCount);
     const readsLists = peerHas(peer, PROTOCOL_FEATURES.schedulesListFilters);
     for (const el of elements) {
+      if (!readsCount && el.kind === "view" && !el.deleted && el.props?.scheduleV2?.showAutoCount !== undefined) {
+        return "This model sets the automatic Count column on a schedule. Reload the page to update the app, then open the model again";
+      }
       if (!readsLists && el.kind === "view" && !el.deleted && el.props?.scheduleV2?.filters.some(isListFilter)) {
         return "This model has a schedule with a list filter that this version of the app can't read. Reload the page to update the app, then open the model again";
       }

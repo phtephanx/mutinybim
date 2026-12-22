@@ -124,6 +124,44 @@ describe("electrical.standby: standby sources and traced life-safety loads (IDEA
     }
   });
 
+  it("uses the declared role for generic sources without promising continued power during a feeder outage", () => {
+    const m = station().model();
+    const inv = m.elements.inv1;
+    const type = m.elements["type-inv"];
+    if (inv?.kind !== "part" || type?.kind !== "part_type") throw new Error("Missing inverter");
+    const generic = { ...type, definition: { ...type.definition, familyName: "Inverter" } };
+    const elements = { ...m.elements, "type-inv": generic };
+    expect(standbyKindOf(elements, inv)).toBeNull();
+    const declared = { ...elements, inv1: { ...inv, values: { ...inv.values, "electrical.standby_role": "inverter" } } };
+    const r = read("electrical.standby").run({ ...m, elements: declared }, { source: inv.id });
+    expect(r).toMatchObject({ backedUp: { source: { id: inv.id, kind: "inverter", declared: true } }, lifeSafety: { traced: 4 } });
+    const feeder = m.elements["f-inv1"];
+    if (feeder?.kind !== "service_link") throw new Error("Missing inverter feeder");
+    const outage = outageFrom(declared, { linkId: feeder.id });
+    expect(outage?.equipmentDown).toContainEqual(expect.objectContaining({ id: inv.id, declaredStandbyRole: "inverter" }));
+    expect(outage?.lost.map(p => p.id)).toEqual(["iv1", "iv2"]);
+    expect(outage?.held).toEqual([]);
+  });
+
+  it("allows an explicit exclusion and rejects unsupported roles, loads and false standby names", () => {
+    const { elements } = station().model();
+    const inv = elements.inv1;
+    const type = elements["type-inv"];
+    if (inv?.kind !== "part" || type?.kind !== "part_type") throw new Error("Missing inverter");
+    const role = (value: string) => ({ ...inv, values: { ...inv.values, "electrical.standby_role": value } });
+    for (const value of ["none", "bad"]) {
+      expect(standbyKindOf(elements, role(value))).toBeNull();
+      expect(standbyReport({ ...elements, inv1: role(value) }, null).lifeSafety.traced).toBe(2);
+    }
+    expect(standbyKindOf(elements, role("auto"))).toBe("inverter");
+    expect(standbyKindOf(elements, role("ups"))).toBe("ups");
+    const pv = { ...type, definition: { ...type.definition, familyName: "Grid-tied PV lighting inverter" } };
+    expect(standbyKindOf({ ...elements, "type-inv": pv }, inv)).toBeNull();
+    const light = elements.iv1;
+    if (light?.kind !== "part") throw new Error("Missing light");
+    expect(standbyKindOf(elements, { ...light, values: { ...light.values, "electrical.standby_role": "ups" } })).toBeNull();
+  });
+
   it("requires an id for a generator name shared by two sources", () => {
     const m = station().model();
     const gen = m.elements.gen1;

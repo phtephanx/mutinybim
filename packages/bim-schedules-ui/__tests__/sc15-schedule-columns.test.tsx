@@ -108,3 +108,21 @@ describe("sc15 Columns panel: one step per change", () => {
     expect(await screen.findByText(/No items in the model match this schedule/)).toHaveTextContent("Change what it lists with Columns › What it lists, formulas and paper.");
   });
 });
+
+it("lets combined rows hide the automatic Count with a single step", () => {
+  const onStep = jest.fn(() => null);
+  const props = { open: true, onOpenChange: () => undefined, fields: [], onStep };
+  const combined = { ...DEF, itemize: false };
+  const { rerender } = render(<ScheduleColumnsSheet {...props} definition={combined} />);
+  const count = () => screen.queryByRole("checkbox", { name: "Show automatic Count column" });
+  expect(count()).toBeChecked();
+  fireEvent.click(screen.getByLabelText("Show automatic Count column"));
+  expect(onStep).toHaveBeenCalledWith({ op: "auto_count", show: false }, expect.any(String));
+  rerender(<ScheduleColumnsSheet {...props} definition={{ ...combined, showAutoCount: false }} blocked="Read only" />);
+  expect(count()).not.toBeChecked();
+  expect(count()).toBeDisabled();
+  rerender(<ScheduleColumnsSheet {...props} definition={DEF} />);
+  expect(count()).toBeNull();
+  rerender(<ScheduleColumnsSheet {...props} definition={{ ...combined, columns: [{ id: "qty", kind: "field", path: "count" }] }} />);
+  expect(count()).toBeNull();
+});

@@ -70,6 +70,7 @@ export const scheduleEditStepSchema = z.discriminatedUnion("op", [
   /** The whole sort, first key first (replaces it). */
   z.object({ op: z.literal("sort"), sort: z.array(scheduleSortSchema).max(8) }).strict(),
   /** The whole grouping, outermost first (replaces it). */
+  z.object({ op: z.literal("auto_count"), show: z.boolean() }).strict(),
   z.object({ op: z.literal("group"), groups: z.array(scheduleGroupSchema).max(4) }).strict(),
   /** Show or hide a column's totals; without `columnId`, the grand totals. */
   z.object({ op: z.literal("totals"), columnId: columnId.optional(), show: z.boolean() }).strict(),

@@ -22,6 +22,7 @@ import {
   type Space,
   type Vec3,
 } from "@permitzip/bim-kernel";
+import { designHumidity, type DesignHumidity, moistAirBtuPerLb } from "./design-air";
 import { convert } from "@permitzip/bim-units";
 import {
   DEFAULT_COOLING_SETPOINT_C,
@@ -329,6 +330,8 @@ export interface DesignDayBasisRow {
   readonly wetBulbF?: number;
   readonly dailyRangeF?: number;
   readonly enthalpyBtuPerLb?: number;
+  /** Authored humidity input used by the calculation, including its original SI precision. */
+  readonly humidity?: DesignHumidity;
   readonly windMph: number;
 }
 
@@ -850,16 +853,18 @@ function zoneNameForSpace(model: ModelState, spaceId: ElementId): string {
 }
 
 function summarizeDesignDay(cond: SiteDesignCondition, reportValue: typeof roundN): DesignDayBasisRow {
+  const humidity = designHumidity(cond);
   const windMs = cond.windSpeedMPerS ?? (cond.season.toLowerCase() === "winter" ? 4.9 : 3.4);
   return {
     id: cond.id,
+    ...(humidity ? { humidity } : {}),
     label: cond.label ?? cond.id,
     season: cond.season,
     basis: cond.basis ?? (cond.season.toLowerCase() === "winter" ? "heating_dry_bulb" : "cooling_dry_bulb"),
     dryBulbF: reportValue(cToF(cond.dryBulbC), 1),
     ...(cond.wetBulbC !== undefined ? { wetBulbF: reportValue(cToF(cond.wetBulbC), 1) } : {}),
     ...(cond.dailyRangeC !== undefined ? { dailyRangeF: roundN((cond.dailyRangeC * 9) / 5, 1) } : {}),
-    ...(cond.enthalpyKJPerKg !== undefined ? { enthalpyBtuPerLb: reportValue(cond.enthalpyKJPerKg * 0.4299226, 1) } : {}),
+    ...(cond.enthalpyKJPerKg !== undefined ? { enthalpyBtuPerLb: reportValue(moistAirBtuPerLb(cond.enthalpyKJPerKg), 1) } : {}),
     windMph: roundN(windMs * 2.23693629, 1),
   };
 }

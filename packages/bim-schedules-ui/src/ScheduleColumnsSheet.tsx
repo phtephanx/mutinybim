@@ -226,6 +226,11 @@ export function ScheduleColumnsSheet({ open, onOpenChange, definition, fields, o
             </ul>
           )}
         </div>
+        {!definition.itemize && !definition.columns.some((c) => (c.kind === "field" || c.kind === "parameter") && c.path === "count") && (
+          <label className="mutiny-sched-columns-check">
+            <Checkbox checked={definition.showAutoCount !== false} disabled={blocked !== null} onChange={(e) => send({ op: "auto_count", show: e.target.checked }, e.target.checked ? "Automatic Count shown" : "Automatic Count hidden")} /> Show automatic Count column
+          </label>
+        )}
         <label className="mutiny-sched-columns-check">
           <Checkbox checked={definition.grandTotals} disabled={blocked !== null} onChange={(e) => send({ op: "totals", show: e.target.checked }, e.target.checked ? "Grand totals shown" : "Grand totals hidden")} /> Grand totals at the bottom
         </label>

@@ -61,11 +61,11 @@ export default defineScript({
     ctx.report("Before: structure against structure", structure());
 
     // Compare a trial steel tube on C-6 with the tee above. The 1 in. overlap
-    // remains an error for connection review. Filter by subject, independent
+    // still needs a connection review. Filter by subject, independent
     // of the message wording or units. Keep the trial out of the final bay.
     const trial = building.beam(ctx, { level: l2, from: at(50, 16 / 12), to: at(50, 12),
       width: inch(5), depth: inch(8), baseOffset: inch(8), material: "steel", label: "HSS8x5", mark: "HSS-1" });
-    ctx.report("Steel connection review", checks.clashes(ctx, { ids: [trial], onlyRules: ["struct.bearing_length"] })
+    ctx.report("Steel connection review", checks.clashes(ctx, { ids: [trial], onlyRules: ["struct.bearing_length", "struct.steel_connectivity"] })
       .filter((f) => f.subject?.startsWith("steel_connection:"))
       .map((f) => [f.subject, f.message, f.fix?.hint]));
     ctx.edit({ type: "delete_elements", ids: [trial], policy: "disconnect" });

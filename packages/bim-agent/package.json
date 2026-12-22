@@ -1,7 +1,6 @@
 {
   "name": "@permitzip/bim-agent",
   "version": "0.2.0",
-  "private": true,
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -16,6 +15,11 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"
   },

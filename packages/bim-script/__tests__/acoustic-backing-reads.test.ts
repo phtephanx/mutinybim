@@ -5,6 +5,7 @@ import { OPENING_SILL_KEY } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { acoustics, defineScript, documents, runScript, sliceModel, units } from "../src";
+import { sliceHoldsAll } from "../src/slice";
 
 installFirstPartyAddOns();
 
@@ -21,6 +22,11 @@ it("requires wall cuts for saved panel backing and withholds the report when the
   m.ok({ type: "place_part", partId: "panel", typeId: "sample.fabric", partType, levelId: "L1",
     position: { x: 0, y: 0 }, offsetMm: 800, mark: "W03", values: { ac_gap: 25, ac_backing: "Board" },
     host: { kind: "wall_face", elementId: "wall", stationMm: 3000, side: 1 } });
+  // A separate wall cut keeps the limited read genuinely partial even when the host brings every one of its own cuts.
+  m.ok({ type: "create_element", kind: "wall", elementId: "other", levelId: "L2",
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } }, size: { heightMm: 3000, thicknessMm: 200 } });
+  m.ok({ type: "create_hosted", kind: "opening", openingType: "opening", elementId: "other-cut", hostId: "other", side: 1,
+    s: 3000, size: { widthMm: 100, heightMm: 100 }, values: { [OPENING_SILL_KEY]: 900 } });
   const before = m.head;
   m.ok({ type: "create_hosted", kind: "opening", openingType: "opening", elementId: "cut", hostId: "wall", side: 1,
     s: 3000, size: { widthMm: 100, heightMm: 100 }, values: { [OPENING_SILL_KEY]: 900 } });
@@ -28,6 +34,7 @@ it("requires wall cuts for saved panel backing and withholds the report when the
   for (const reads of [{ ids: ["wall", "panel"] }, { kinds: ["wall", "part", "part_type"], levels: true }]) {
     const script = defineScript({ kind: "layout", reads, parameters: {}, run(ctx) {
       const missing = /opening.*reads.kinds/;
+      expect(() => ctx.model.ofKind("opening")).toThrow(missing);
       expect(() => acoustics.takeoff(ctx, study.panelIds)).toThrow(missing);
       expect(() => acoustics.paths(ctx, study)).toThrow(missing);
       expect(() => acoustics.response(ctx, study)).toThrow(missing);
@@ -36,7 +43,10 @@ it("requires wall cuts for saved panel backing and withholds the report when the
       ctx.report("Missing cuts", true);
     } });
     const slice = sliceModel(m.head, reads, [], SERVER_FEATURES);
-    expect(slice.elements.cut).toBeUndefined();
+    // Host geometry includes its cuts without granting a complete opening read.
+    expect(slice.elements.cut).toMatchObject({ kind: "opening", hostId: "wall" });
+    expect(slice.elements["other-cut"]).toBeUndefined();
+    expect(sliceHoldsAll(slice, "opening")).toBe(false);
     await runScript(script, { slice, values: {}, scriptHash: "limited" });
   }
   const saved = m.head;

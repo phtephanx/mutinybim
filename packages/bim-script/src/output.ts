@@ -259,7 +259,7 @@ const renderRequestSchema = z
 const rendersSchema = z.array(renderRequestSchema).max(MAX_SCRIPT_RENDERS).optional();
 
 const exportScopeSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("sheets"), sheetIds: z.array(z.string().trim().min(1).max(200)).min(1).max(MAX_SCRIPT_PDF_SHEETS) }).strict(),
+  z.object({ kind: z.literal("sheets"), sheetIds: z.array(z.string().min(1).max(200).refine(id => id.trim().length > 0)).min(1).max(MAX_SCRIPT_PDF_SHEETS) }).strict(),
   z.object({ kind: z.literal("model") }).strict(),
   z.object({ kind: z.literal("level"), levelId: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("elements"), ids: z.array(z.string().min(1).max(200)).min(1).max(500) }).strict(),

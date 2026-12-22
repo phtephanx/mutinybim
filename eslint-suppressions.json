@@ -1379,10 +1379,7 @@
   },
   "packages/bim-kernel/src/drawing/views.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 63
-    },
-    "no-restricted-syntax": {
-      "count": 1
+      "count": 61
     }
   },
   "packages/bim-kernel/src/edit-distance.ts": {
@@ -1668,11 +1665,6 @@
     }
   },
   "packages/bim-kernel/src/part-model/travel-contact.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
-    }
-  },
-  "packages/bim-kernel/src/part-model/travel-obstacles.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 4
     }

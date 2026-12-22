@@ -31,7 +31,7 @@ export function failureWords(text: string): string {
 
 // The detailed error is already available in the tool response. Keep only
 // fixed descriptions in replans, even for an unknown tool supplied by the model.
-function label(failure: string): string {
+export function failureLabel(failure: string): string {
   return /\b(?:timeout|timed out)\b/i.test(failure)
     ? "The tool timed out." : "Review the latest tool failure.";
 }
@@ -62,7 +62,7 @@ export class StallWatch {
   endStep(): string | null {
     const stalled = !this.progress && this.failure !== null ? this.failure : null;
     const key = stalled && JSON.stringify([stalled.tool, stalled.key]);
-    const repeated = stalled && key === this.previous ? label(stalled.key) : null;
+    const repeated = stalled && key === this.previous ? failureLabel(stalled.key) : null;
     this.previous = repeated === null ? key : null; // a replan starts the count again
     this.failure = null;
     this.progress = false;
@@ -71,7 +71,7 @@ export class StallWatch {
 
   /** The tools whose latest answer failed. */
   failures(): { readonly tool: string; readonly failure: string }[] {
-    return [...this.failing].map(([tool, failure]) => ({ tool: knownTool(tool), failure: label(failure) }));
+    return [...this.failing].map(([tool, failure]) => ({ tool: knownTool(tool), failure: failureLabel(failure) }));
   }
 }
 
@@ -86,9 +86,15 @@ export function remainingWork(failures: readonly { readonly tool: string; readon
   ];
 }
 
-export function replanInstruction(stalledOn: string, remaining: readonly string[]): string {
+/**
+ * `repeated`: the run is about to stop because one tool kept failing the same way; this is its one revised plan
+ * before that stop, and any calls after the failing one in the same reply were not run.
+ */
+export function replanInstruction(stalledOn: string, remaining: readonly string[], repeated?: { readonly tool: string; readonly times: number }): string {
   return [
-    `You are not making progress: the last two steps failed the same way (${stalledOn}).`,
+    repeated
+      ? `You are not making progress: ${knownTool(repeated.tool)} failed ${repeated.times} times in a row the same way (${stalledOn}). One more identical failure stops the run.`
+      : `You are not making progress: the last two steps failed the same way (${stalledOn}).`,
     `Before your next tool call, write a revised plan in at most ${REPLAN_LINES} lines:`,
     "Done: what already worked.",
     "Remaining: what is left, failing checks first, then edits not applied yet, then polish.",

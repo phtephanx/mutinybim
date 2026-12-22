@@ -21,9 +21,11 @@
  * UPS-A1 backs up, and which emergency lights and exit signs have their
  * own battery packs. It changes nothing.
  *
+ * Set declareInverter to true on a disposable model to add a generic inverter
+ * and declare it as a standby source. It has no circuits, so it backs up no load.
  * Run it: `npm run example -- standby-sources`.
  */
-import { building, defineScript, equipment, units, type ScriptContext } from "@permitzip/bim-script";
+import { building, defineScript, electrical, equipment, parts, units, type ScriptContext } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
@@ -41,8 +43,22 @@ export default defineScript({
   kind: "layout",
   // The check follows every circuit up from each emergency load and down from the source.
   reads: { levels: true, kinds: ["level", "part", "part_type", "service_link", "room", "space"] },
-  parameters: { showcase: { type: "boolean", label: "Check the Showcase (what UPS-A1 backs up) instead of building a one-line tree", default: false } },
-  run(ctx, { showcase }) {
+  parameters: {
+    showcase: { type: "boolean", label: "Check Showcase UPS-A1 instead of building a one-line tree", default: false },
+    declareInverter: { type: "boolean", label: "Add a standalone inverter instead (disposable model only)", default: false },
+  },
+  run(ctx, { showcase, declareInverter }) {
+    if (declareInverter && !showcase) {
+      ctx.note({ publicNote: "Show how a declared source enters the inventory without supplying any loads." });
+      ctx.label("Declare an unconnected inverter");
+      const unit = parts.part("Inverter", { type: "Example", category: "electrical_equipment" });
+      unit.box({ length: units.in(24), width: units.in(12), height: units.in(36) });
+      ctx.edit({ type: "save_part_types", types: [{ typeId: "example.inverter", definition: unit.build() }] });
+      const source = equipment.place(ctx, { type: "example.inverter", level: "L1", at: at(4, 4), mark: "INV-1" });
+      electrical.setStandbyRole(ctx, source, "inverter");
+      ctx.report("Declared inverter", ctx.read<Standby>("electrical.standby", { source: source.id }).backedUp);
+      return;
+    }
     if (!showcase) buildTree(ctx);
 
     const r = ctx.read<Standby>("electrical.standby", { source: showcase ? "UPS-A1" : "GEN-1" });

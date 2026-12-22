@@ -15,6 +15,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { builtinIesProfile, builtinIesWeb, inferBuiltinIesId } from "./builtin-ies";
 import { cachedParseIesFile, looksLikeIesText, tryParseIesFile, type IesPhotometricWeb } from "./ies-parser";
+import { LIGHTING_INVERTER_TYPE, standbyKindOf } from "../connections/standby-role";
+export { isLightingInverterType } from "../connections/standby-role";
 import { ELECTRICAL_CONTROL_ZONE_PARAM_KEYS } from "../controls/values";
 
 /**
@@ -327,14 +329,6 @@ export function indexPhotometricCatalog(model: ModelState): ReadonlyMap<string, 
   return map;
 }
 
-const LIGHTING_INVERTER_TYPE = /\b(?:emergency[- ]+lighting|lighting|emergency)[- ]+inverter\b/gi;
-
-/** A grid-tied PV inverter, for example, does not establish an emergency supply. */
-export function isLightingInverterType(definition: PartTypeDefinition): boolean {
-  return definition.category === "electrical_equipment" &&
-    `${definition.familyName} ${definition.typeName}`.search(LIGHTING_INVERTER_TYPE) !== -1;
-}
-
 /**
  * Only a direct electrical branch from a lighting inverter can identify the
  * source of an already emergency-backed fixture. A mark such as INV-1 or a
@@ -355,7 +349,7 @@ export function hasLightingInverterSupply(
     if (source?.kind !== "part") continue;
     const pt = elements[source.typeId];
     if (!pt) onMissing?.(source.typeId);
-    if (pt?.kind === "part_type" && isLightingInverterType(pt.definition)) return true;
+    if (pt?.kind === "part_type" && standbyKindOf(elements, source) === "inverter") return true;
   }
   return false;
 }

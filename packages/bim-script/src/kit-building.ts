@@ -1,3 +1,4 @@
+import { moistAirInputKJPerKg } from "./moist-air-input";
 import { sectionalDoorCommands, sprinkleredDecision, type SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { readSprinklered } from "./sprinklered";
 export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
@@ -4114,16 +4115,6 @@ export const building = {
               ...(spec.location.timeZoneOffsetHours !== undefined ? { timeZoneOffsetHours: spec.location.timeZoneOffsetHours } : {}),
               ...(spec.location.label !== undefined ? { label: spec.location.label } : {}),
             };
-    const enthalpyKJPerKg = (v: Measure | number, what: string): number => {
-      if (typeof v === "number") {
-        if (!Number.isFinite(v)) throw new ScriptRunError(`${what} must be a finite number.`);
-        return v;
-      }
-      if (v.kind !== "specific_enthalpy") throw new ScriptRunError(`${what} must be a specific_enthalpy measure, got ${v.kind}.`);
-      // ASHRAE IP moist-air enthalpy uses a 0 °F dry-air datum (~7.686 Btu/lb offset from 0 °C SI datum).
-      // Convert Btu/lb directly via measureIn("kJ/kg") when authored in SI; note Btu/lb offset if using IP enthalpy tables.
-      return measureIn(v, "kJ/kg");
-    };
     const designConditions =
       spec.designConditions === undefined
         ? undefined
@@ -4137,7 +4128,7 @@ export const building = {
               dryBulbC: tempC(d.dryBulb, `Design condition "${d.id}" dryBulb`),
               ...(d.wetBulb !== undefined ? { wetBulbC: tempC(d.wetBulb, `Design condition "${d.id}" wetBulb`) } : {}),
               ...(d.dewPoint !== undefined ? { dewPointC: tempC(d.dewPoint, `Design condition "${d.id}" dewPoint`) } : {}),
-              ...(d.enthalpy !== undefined ? { enthalpyKJPerKg: enthalpyKJPerKg(d.enthalpy, `Design condition "${d.id}" enthalpy`) } : {}),
+              ...(d.enthalpy !== undefined || d.enthalpyBtuLb !== undefined ? { enthalpyKJPerKg: moistAirInputKJPerKg(d.enthalpy, d.enthalpyBtuLb, `Design condition "${d.id}" enthalpy`) } : {}),
               ...(d.relativeHumidity !== undefined ? { relativeHumidity: d.relativeHumidity } : {}),
               ...(d.dailyRange !== undefined ? { dailyRangeC: deltaC(d.dailyRange, `Design condition "${d.id}" dailyRange`) } : {}),
               ...(d.month !== undefined ? { month: d.month } : {}),
@@ -4674,6 +4665,8 @@ export interface SiteDesignConditionSpec {
   readonly dewPoint?: Measure | number;
   /** Peak or coincident moist-air specific enthalpy (`units.of("specific_enthalpy", 88, "kJ/kg")` or kJ/kg number, 0 °C datum). */
   readonly enthalpy?: Measure | number;
+  /** ASHRAE chart value in Btu/lb of dry air (0 °F datum). Omit enthalpy when using this. */
+  readonly enthalpyBtuLb?: number;
   /** Coincident relative humidity fraction in [0, 1]. */
   readonly relativeHumidity?: number;
   /** Daily dry-bulb range (`units.of("temperature_delta", 20, "delta_degF")` or K/°C number). */

@@ -109,7 +109,6 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
 
       - name: Install
         if: steps.scope.outputs.run == 'true'

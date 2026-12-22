@@ -26,7 +26,7 @@ const SETUP_STEP = /^(Set up job|Initialize containers|Run actions\/|Post |Stop 
 // Steps that download things. They count as a failed check, unless the download itself failed.
 const DOWNLOAD_STEP = /^(Install|Docker build|gitleaks)\b/;
 const DOWNLOAD_ERROR =
-  /failed to do request|(unexpected status|returned error|npm error)[^\n]*\b(429|5\d\d)\b|\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|E429|E5\d\d)\b|TLS handshake|i\/o timeout|connection reset|could not resolve host|toomanyrequests/i;
+  /failed to do request|(unexpected status|returned error|npm error)[^\n]*\b(429|5\d\d)\b|\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|E429|E5\d\d)\b|TLS handshake|i\/o timeout|connection reset|could not resolve host|toomanyrequests|could not download the base image/i;
 // GitHub keeps this many error annotations for a step and drops the rest.
 const ANNOTATION_LIMIT = 10;
 const MAX_PAGES = 10;

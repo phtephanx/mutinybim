@@ -77,12 +77,32 @@ describe("ScheduleBuilder", () => {
     expect(within(sheet).getByText("Add at least one column.")).toBeInTheDocument();
     fireEvent.click(within(sheet).getByRole("button", { name: "Add Mark" }));
     fireEvent.click(within(sheet).getByRole("button", { name: "Add Serves as a sub-list" }));
+    expect(within(sheet).getByLabelText("Combine rows")).toBeEnabled();
     expect(save).toBeEnabled();
     fireEvent.click(save);
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     const def = onSave.mock.calls[0]?.[0];
     expect(def.source).toEqual({ kind: "classes", classes: ["mep.water_heater"], includeSubclasses: true });
     expect(def.columns.map((c: { kind: string }) => c.kind)).toEqual(["parameter", "expand"]);
+  });
+
+  it.each([false, true])("creates a combined schedule with automatic Count set to %s", async (show) => {
+    const { sheet, onSave } = openBuilder();
+    pickWaterHeaters(sheet);
+    fireEvent.click(within(sheet).getByRole("button", { name: "Add Gas input" }));
+    const auto = "Show automatic Count column";
+    expect(within(sheet).queryByLabelText(auto)).toBeNull();
+    fireEvent.click(within(sheet).getByLabelText("Combine rows"));
+    expect(within(sheet).getByLabelText(auto)).toBeChecked();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Add Serves as a sub-list" }));
+    fireEvent.click(within(sheet).getByLabelText(auto));
+    if (show) fireEvent.click(within(sheet).getByLabelText(auto));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Save schedule" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const saved = onSave.mock.calls[0]?.[0];
+    expect(saved).toMatchObject({ itemize: false, columns: [{ kind: "parameter" }, { kind: "expand" }] });
+    if (show) expect(saved).not.toHaveProperty("showAutoCount");
+    else expect(saved).toMatchObject({ showAutoCount: false });
   });
 
   it("opening from Arrange lands on Sort, group and totals", async () => {

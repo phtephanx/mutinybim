@@ -10,12 +10,9 @@ import { activeClassRegistry } from "../registry";
 import { fittingBody, fittingMesh } from "../routing/fittings/geometry";
 import { levelElevationOf } from "../routing/levels-across";
 import { sizeWidth, sizeHeight } from "../routing/rules";
-import type { Vec3 } from "../parts";
 import { elementValues } from "../store";
 import type { BimElement, ModelState, Profile, Vec2 } from "../types";
-import type { RigidContactObstacle } from "./rigid-contact";
-
-type Bounds = { min: Vec3; max: Vec3 };
+import type { TravelQuery } from "./travel-instances";
 
 // The blocks are a union. A single enclosing box around all the pieces of
 // a sloped surface would fill empty air between different elevations.
@@ -51,21 +48,22 @@ function planEnvelope(el: BimElement, elements: ModelState["elements"]): { point
 /** Candidate native solids. A rectangular column provides a contact witness.
  * Other native bodies provide exclusion only, including every component of
  * a multi-mesh class solid. IFC references are outside this native query. */
-export function nonpartTravelObstacles(model: ModelState, reach: Bounds): RigidContactObstacle[] {
-  const out: RigidContactObstacle[] = [];
+export function nonpartTravelObstacles(model: ModelState, queries: readonly TravelQuery[]) {
   for (const el of elementValues(model.elements)) {
     if (el.kind === "part" || ("deleted" in el && el.deleted)) continue;
     const floor = levelOf(model.elements, el)?.elevationMm ?? 0;
     const plan = planEnvelope(el, model.elements);
     const slabTop = el.kind === "slab" && !(el.placement?.kind === "area" && el.placement.slope) ? floor + flatSlabTopOffsetMm(el) : undefined;
-    const slabOutside = el.kind === "slab" && slabTop !== undefined &&
-      (slabTop < reach.min[2] - 0.001 || slabTop - el.thickness > reach.max[2] + 0.001);
-    if (plan && !slabOutside) {
-      if (!plan.points.length || ![0, 1].some(axis => {
-        const values = plan.points.map(p => axis === 0 ? p.x : p.y);
-        return values.every(v => v + plan.pad < reach.min[axis]! - 0.001) ||
-          values.every(v => v - plan.pad > reach.max[axis]! + 0.001);
-      })) out.push({ id: el.id });
+    if (plan) {
+      for (const { reach, obstacles } of queries) {
+        if (el.kind === "slab" && slabTop !== undefined &&
+            (slabTop < reach.min[2] - 0.001 || slabTop - el.thickness > reach.max[2] + 0.001)) continue;
+        if (!plan.points.length || ![0, 1].some(axis => {
+          const values = plan.points.map(p => axis === 0 ? p.x : p.y);
+          return values.every(v => v + plan.pad < reach.min[axis]! - 0.001) ||
+            values.every(v => v - plan.pad > reach.max[axis]! + 0.001);
+        })) obstacles.push({ id: el.id });
+      }
       // A class can add geometry beyond the default body.
     }
     const context = { elements: model.elements, floorMm: floor, whole: true };
@@ -80,7 +78,9 @@ export function nonpartTravelObstacles(model: ModelState, reach: Bounds): RigidC
       : [face ? null : elementSolid(model, el, floor)];
     for (const solid of solids) {
       if (!solid) {
-        if (cls || kindHasBody(el.kind) || el.kind === "column") out.push({ id: el.id });
+        if (cls || kindHasBody(el.kind) || el.kind === "column") {
+          for (const q of queries) q.obstacles.push({ id: el.id });
+        }
         continue;
       }
       const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -109,13 +109,14 @@ export function nonpartTravelObstacles(model: ModelState, reach: Bounds): RigidC
           }
         }
       }
-      if (lo.every(Number.isFinite) && hi.every(Number.isFinite) && [0, 1, 2].some(k =>
-        hi[k]! + pad < reach.min[k]! - 0.001 || lo[k]! - pad > reach.max[k]! + 0.001)) continue;
-      const piece = solid.pieces[0];
-      if (!cls && el.kind === "column" && piece?.r0.length === 4 && piece.r1.length === 4 && solid.pieces.length === 1 && !solid.mesh) {
-        out.push({ id: el.id, vertices: [...piece.r0, ...piece.r1].map(p => [p.x, p.y, p.z]) });
-      } else out.push({ id: el.id });
+      for (const { reach, obstacles } of queries) {
+        if (lo.every(Number.isFinite) && hi.every(Number.isFinite) && [0, 1, 2].some(k =>
+          hi[k]! + pad < reach.min[k]! - 0.001 || lo[k]! - pad > reach.max[k]! + 0.001)) continue;
+        const piece = solid.pieces[0];
+        if (!cls && el.kind === "column" && piece?.r0.length === 4 && piece.r1.length === 4 && solid.pieces.length === 1 && !solid.mesh) {
+          obstacles.push({ id: el.id, vertices: [...piece.r0, ...piece.r1].map(p => [p.x, p.y, p.z]) });
+        } else obstacles.push({ id: el.id });
+      }
     }
   }
-  return out;
 }

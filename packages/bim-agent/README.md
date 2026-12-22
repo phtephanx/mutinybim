@@ -11,7 +11,9 @@ tool call.
   their public exports (`__tests__/layer-guard.test.ts`).
 - **No new MCP tool.** It is a caller of the core pack. It never offers the
   legacy pack switch, and refuses a server with more than the core budget.
-- **Private for now** (`"private": true`).
+- **Installation.** Releases with publishing enabled include this package.
+  Follow the [GitHub Packages setup](https://github.com/permitzip/mutinybim/blob/main/docs/RELEASING.md#installing-the-packages)
+  and use a TypeScript loader such as `tsx` or a bundler.
 
 ## Use
 
@@ -40,7 +42,7 @@ The phases:
 | work | the LLM calls the core tools; each answer goes back as a tool result | `script` |
 | after an apply | the call that reads what landed | `review` |
 | done | the LLM answers without a tool call: that answer is the summary | |
-| check | when an edit was saved: one read of the model back, no LLM call | |
+| check | after saving, verify changed IDs in pages without another LLM call | |
 
 Routing, fallbacks and budgets are `bim-ai`'s router: give it a route for
 `plan`, `script` and `review`, or a `default`. A spent token or money budget
@@ -69,23 +71,35 @@ This checks common English claims in the final summary. Live text is provisional
 
 ## Evidence for a saved edit
 
-After a save, the agent makes at most one independent `bim_query_elements`
-call for IDs reported by the save. The call stays on the original project,
-model and branch. A conflicting destination or a save with no changed IDs
-skips verification. The agent never repeats the edit to get evidence.
+After a save, the agent asks `bim_query_elements` for the IDs the save
+reported. Each query stays on the final save’s project, model and branch.
+A conflicting destination or a save with no changed IDs skips verification.
+The agent never repeats the edit to get evidence.
 
-The check compares the revision and the presence of each named element.
-It cannot confirm geometry or property values. If every preview used one
-level and zone, the query keeps that scope. A missing element may have moved
-out of view, so that absence cannot confirm deletion. Unknown removal IDs,
-other branches, connection and settings writes, and IDs beyond the limit
-stay unverified. The limit is 200 IDs per read. Individual saved answers
-may list only 50.
+Each page requests up to 200 IDs. All ten possible pages share one timeout
+(`readBackMs`, default 15 seconds) and must return the same model revision.
+The check compares that revision and the presence of each named element.
+It cannot confirm geometry or property values. When all previews on that
+branch share one level and zone, the query keeps that scope. An element
+missing from that area could have moved, so absence cannot prove deletion.
+
+In `outcome.readBack`, `pages` counts calls made and `ids` counts IDs sent,
+including those in a failed call. The `unread` count covers IDs never asked
+for, including IDs omitted by the save, on another destination, or in pages
+never sent. A save may list only 50 IDs. If the second page of a 450-ID check
+fails, the agent requested 400 IDs, left 50 unread and verified none.
 
 The result carries `outcome: { applied, verified, unverified, readBack }`.
-A refusal, timeout (`readBackMs`, default 15 seconds), cancellation or
-disagreement is reported without changing the saved model. Verification
-requires no additional AI call.
+Unknown removal IDs and changes to connections or model settings remain
+unverified. A refusal, timeout, cancellation or disagreement leaves the
+saved model intact. Verification requires no additional AI call.
+
+Try [verify-saved-edit](../bim-script/examples/verify-saved-edit.ts) on
+a disposable Showcase. Set `largeEdit` to `true` and preview 60 numbered
+notes on G-025 plus one Storybook entry. After approval, the saved reply
+lists 50 of those 61 IDs. The agent reports 11 unchecked even if the server
+confirmed the save. Reopen G-025 and check notes 01 through 60. Use a fresh
+copy for each run.
 
 ### Long tool answers
 
@@ -108,23 +122,53 @@ retries identify the original answer even when providers reuse a call ID.
 If the conversation fills up, the loop can omit older read pages and
 shorten the latest one. Retries still count as AI calls.
 
+Turns the loop removes to fit the context are kept for the run too
+(`historyBytes`, default 2 MiB; oldest dropped first). The note that stands in
+for them tells the LLM it can reply with only `search history <words>`; the
+loop answers from memory with up to three short excerpts of the newest turns
+that hold every word, inside `<tool-data>` marks, and calls no tool. A run may
+search at most `maxHistorySearches` times (default 5). Either option at 0
+turns the search off.
+
+Every call sends the whole prompt again: the system prompt, the tool
+definitions and the conversation so far. The result's `promptSizes` records
+that size for each call, in characters, with tokens estimated at four
+characters a token. The estimate includes replayable provider data and tool
+signatures before routing. A provider can strip those blocks, so the count
+can exceed what it sends. Only sizes appear in the report.
+The first call sets the baseline. Starting with the
+second call, the loop warns once when a prompt reaches three times that size
+or a configured character limit. Set `promptGrowthAlert: { ratio, chars }`
+to change either threshold. The loop records the warning in `promptWarnings`,
+emits a `prompt` progress event and asks the LLM for shorter requests after
+a tool answer.
+`promptGrowthAlert: false` turns the warning off; sizes are still recorded.
+
 When two steps in a row fail the same way and nothing new succeeds (no clean
 check, preview or landed apply), the next request also asks the LLM for a
 revised plan in at most eight lines (done, remaining, what changes), listing
-what the run knows is left: failing checks first, then edits not applied, then
-polish. No extra call is made; each plan is kept in the result's `replans`,
-and a run replans at most `maxReplans` times (default 2).
-A problem the LLM cannot fix by writing a better script (a core tool returning the same error
-on three consecutive calls, an AI endpoint it cannot reach, a kit
-reference that is not there) stops the run (`reason: "problem"`, or `"error"`
-for the AI or `"refused"` for a declined request) instead of retrying until the step limit: the result lists it in
-`problems: [{ kind, what }]` (deduplicated, at most five, keys and tokens cut
-out) and the summary ends with one plain line, "The agent hit a problem: …".
-A script runner failure counts even when the server returns ordinary JSON.
-A refused script step can still be corrected.
-The third failure stops the rest of that batch. Any successful tool call,
-different tool or changed error interrupts the count. Common credentials
-are redacted in diagnostics before they enter the transcript.
+what the run knows is left. Failing checks come first, then unapplied edits,
+then polish. Each revised plan appears in the result’s `replans`. The run
+allows up to `maxReplans` revised plans (default 2, zero disables replanning).
+Every AI call still counts toward `maxSteps`.
+
+Three consecutive calls to the same core tool with the same error stop the
+rest of that batch. If that streak has already prompted a revised plan or
+the replan budget is spent, the run stops. Otherwise the next request asks
+for one revised plan and the next identical failure stops the run. A success,
+different tool or changed error breaks the streak. Only calls sent to a tool
+count. A local refusal, such as a request for another model, leaves the
+streak unchanged. A script runner failure counts even when the server returns
+ordinary JSON. A refused script step can still be corrected.
+
+Persistent tool failures and missing kit references stop the run with reason
+`problem`. An unavailable AI endpoint returns `error`, and a provider refusal
+returns `refused`. The result’s `problems` list keeps up to five distinct
+entries with `kind` and `what` fields. The loop removes common credentials
+from diagnostics before they enter the transcript and adds a short explanation
+to the summary when a problem stops the run. If the run ends before a tool
+succeeds after three identical failures, the summary keeps that diagnostic
+even if the AI ran out of steps or budget while revising its plan.
 
 ## Approval
 

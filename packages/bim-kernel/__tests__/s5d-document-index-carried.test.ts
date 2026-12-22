@@ -11,7 +11,7 @@
  * fresh build disagreed (a reader asking "does this sheet have notes?" got a
  * different answer depending on which it read).
  */
-import { DEFAULT_SETTINGS, commandSchema, documentIndex, executeCommand, planCommit, withUpgradePolicy, type ModelState } from "../src";
+import { DEFAULT_SETTINGS, commandSchema, documentIndex, executeCommand, planCommit, sheetReferenceMatches, withUpgradePolicy, type ModelState } from "../src";
 
 let n = 0;
 function commit(m: ModelState, command: Record<string, unknown> & { type: string }): ModelState {
@@ -61,4 +61,20 @@ describe("s5d: the sheet index stays exact across committed edits", () => {
     m = commit(m, { type: "delete_drawing_item", itemId: "n1" });
     expect(documentIndex(m)).toEqual(fresh(m));
   });
+});
+
+it("resolves live IDs before numbers and numbers before titles as the sheet set changes", () => {
+  let m = withSheets();
+  const ids = (ref: string) => sheetReferenceMatches(m, ref, true).map(s => s.id);
+  expect(ids("m-101")).toEqual(["s1"]);
+  m = commit(m, { type: "create_sheet", sheetId: "M-101", number: "Level 1", name: "Other" });
+  expect(ids(" M-101 ")).toEqual(["M-101"]);
+  expect(ids("level 1")).toEqual(["M-101"]);
+  expect(sheetReferenceMatches(m, "other")).toHaveLength(0);
+  m = commit(m, { type: "set_sheet_properties", sheetId: "M-101", number: "A-002", name: "Level 1" });
+  expect(ids("level 1").sort()).toEqual(["M-101", "s1"]);
+  m = commit(m, { type: "delete_sheet", sheetId: "M-101" });
+  expect(ids("M-101")).toEqual(["s1"]);
+  expect(ids("level 1")).toEqual(["s1"]);
+  expect(ids("A-002")).toEqual([]);
 });

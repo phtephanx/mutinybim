@@ -13,6 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata and the emergency role (emergencyRole: "luminaire", "emergency_heads" or "exit_sign", which wins over a guess from the fixture's name), to one or more placed luminaires or all instances of a luminaire part type.
 - [`electrical.saveDemandProfile`](#electricalsavedemandprofile): Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id.
 - [`electrical.applyLibraryDemandProfile`](#electricalapplylibrarydemandprofile): Saves a copy of a firm library's demand profile item (type demand_profile) in this project, recording the library item id and revision it came from.
+- [`electrical.setStandbyRole`](#electricalsetstandbyrole): Declare one placed electrical unit as a standby inverter or UPS.
 - [`electrical.setDemandProfile`](#electricalsetdemandprofile): Makes a panel, switchboard or transformer name its own demand profile (a rules id or a saved name), with the required reason and optionally the facts the profile reads; profile: null clears it.
 - [`electrical.runPhotometrics`](#electricalrunphotometrics): Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model.
 - [`electrical.runDaylightAnalysis`](#electricalrundaylightanalysis): Runs a CIE Sky Dome + direct solar beam daylighting and Daylight Factor (DF%) study across active spaces/rooms with 4-bounce diffuse patch radiosity, glazing visible transmittance (T_vis), and 3D wall/ceiling/roof/furniture occlusion (skyModel: "cie_overcast" | "cie_clear" | "cie_intermediate").
@@ -237,6 +238,37 @@ export default defineScript({
     const item = { id: "firm:demand:benches", revision: 1, key: "firm.benches", name: "Firm bench receptacles", trade: "electrical", edition: "2023", profile: { id: "firm.benches", label: "Project profile: bench receptacles at 100%", version: "1", base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "full" }, reason: "Bench circuits run together (example)" }] } };
     const id = electrical.applyLibraryDemandProfile(ctx, item);
     ctx.label("Applied firm demand profile " + id);
+  },
+});
+```
+
+</details>
+
+## electrical.setStandbyRole
+
+Declare one placed electrical unit as a standby inverter or UPS. Use none to exclude it or auto to restore type recognition. Read part and part_type. Check electrical.standby for the modeled connections. This does not set fixture emergency mode or establish output, runtime or capacity.
+
+```ts
+setStandbyRole(ctx: ScriptContext, equipment: string | PlacedPart, role: "auto" | "none" | "ups" | "inverter"): void
+```
+
+Topics: standby source, backup inverter, UPS, electrical.standby, electrical.standby_role, emergency lighting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["level", "part", "part_type", "service_link", "room", "space"] },
+  parameters: {},
+  run(ctx) {
+    const unit = parts.part("Inverter", { type: "Example", category: "electrical_equipment" });
+    unit.box({ length: units.in(24), width: units.in(12), height: units.in(36) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.inverter", definition: unit.build() }] });
+    const source = equipment.place(ctx, { type: "example.inverter", level: "L1", at: { x: units.ft(4), y: units.ft(4) }, mark: "INV-1" });
+    electrical.setStandbyRole(ctx, source, "inverter");
+    ctx.report("Source", ctx.read("electrical.standby", { source: source.id }));
   },
 });
 ```

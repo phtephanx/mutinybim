@@ -88,7 +88,9 @@ const linkFields: ProviderField[] = [
       if (el.kind !== "service_link" || linkAdapterId(el) !== "electrical") return null;
       const { sources, lifeSafety } = standbyReport(elements, null);
       const count = (kind: typeof sources[number]["kind"]) => sources.filter((s) => s.kind === kind).length;
-      return `${count("generator")} generators, ${count("ups")} UPS, ${count("transfer_switch")} switches, ${count("inverter")} inverters / ${lifeSafety.traced} traced, ${lifeSafety.onOwnBattery} on battery, ${lifeSafety.findings.length} untraced`;
+      const declared = sources.filter(source => source.declared).length;
+      const generators = count("generator"), switches = count("transfer_switch"), inverters = count("inverter");
+      return `${generators} generator${generators === 1 ? "" : "s"}, ${count("ups")} UPS, ${switches} switch${switches === 1 ? "" : "es"}, ${inverters} inverter${inverters === 1 ? "" : "s"}${declared ? ` / ${declared} declared` : ""} / ${lifeSafety.traced} traced, ${lifeSafety.onOwnBattery} on battery, ${lifeSafety.findings.length} untraced`;
     },
   }]),
   ...([["name", "Circuit or feeder"], ["number", "Circuit number"], ["breaker", "Breaker"], ["frame", "Frame"], ["phases", "Phases"], ["conductors", "Conductors"], ["wire_size", "Wire size"], ["material", "Conductor material"]] as const).map(

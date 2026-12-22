@@ -65,6 +65,7 @@ describe("mechanical.psychrometrics and mechanical.ventilationMultiZone (#305)",
               month: 7,
               day: 21,
             },
+            { id: "chart", label: "Chart peak", season: "summer", basis: "peak_enthalpy", dryBulb: 24, wetBulb: 16, enthalpyBtuLb: 28 },
           ],
         });
 
@@ -90,6 +91,17 @@ describe("mechanical.psychrometrics and mechanical.ventilationMultiZone (#305)",
           latentEffectiveness: 0,
         });
 
+        let rejected = false;
+        try {
+          mechanical.psychrometrics(ctx, { op: "state", dryBulb: 24, enthalpyBtuLb: 28, enthalpy: 47 });
+        } catch (error) {
+          rejected = String(error).includes("either enthalpy or enthalpyBtuLb");
+        }
+        ctx.report("conflict", { rejected });
+        const chart = mechanical.psychrometrics(ctx, { op: "siteCondition", idOrBasis: "chart" });
+        const direct = mechanical.psychrometrics(ctx, { op: "state", dryBulb: 24, enthalpyBtuLb: 28 });
+        ctx.report("chart", chart.values);
+        ctx.report("direct", direct.values);
         ctx.report("rtuPeak", rtuPeak.values);
         ctx.report("doasDp", doasDp.values);
         ctx.report("doasEnth", doasEnth.values);
@@ -117,6 +129,8 @@ describe("mechanical.psychrometrics and mechanical.ventilationMultiZone (#305)",
 
     expect(rtu.dry_bulb_f as number).toBeCloseTo(97, 0);
     expect(dp.dew_point_f as number).toBeCloseTo(77, 0);
+    expect(byLabel("conflict").rejected).toBe(true);
+    for (const label of ["direct", "chart"]) expect(byLabel(label).enthalpy_kj_per_kg).toBeCloseTo(47.264, 2);
     expect(enth.enthalpy_kj_per_kg as number).toBeCloseTo(96, 1);
     // Peak enthalpy DOAS day has higher enthalpy than sensible peak day
     expect(enth.enthalpy_kj_per_kg as number).toBeGreaterThan(rtu.enthalpy_kj_per_kg as number);

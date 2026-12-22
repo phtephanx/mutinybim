@@ -283,6 +283,10 @@ function vaporPressureFromHumidityRatio(w: number, barometricPressurePa: number)
   return (barometricPressurePa * w) / (MOLAR_MASS_RATIO + w);
 }
 
+export function dryBulbFromEnthalpyAndW(enthalpyKJPerKg: number, w: number): number {
+  return (enthalpyKJPerKg - H_FG_0C * w) / (CP_DRY_AIR + CP_VAPOR * w);
+}
+
 function enthalpyKJPerKgFromTempAndW(dryBulbC: number, w: number): number {
   return CP_DRY_AIR * dryBulbC + w * (H_FG_0C + CP_VAPOR * dryBulbC);
 }
@@ -619,7 +623,7 @@ export function mixAir(streams: readonly MixAirStream[]): MixAirResult {
   const wTotal = weightedW / totalDryAirMassFlow;
   const pMix = weightedPressure / totalDryAirMassFlow;
 
-  const tUnsat = (hMix - H_FG_0C * wTotal) / (CP_DRY_AIR + CP_VAPOR * wTotal);
+  const tUnsat = dryBulbFromEnthalpyAndW(hMix, wTotal);
   const tClamped = Math.max(MIN_PSYCHROMETRIC_TEMP_C, Math.min(MAX_PSYCHROMETRIC_TEMP_C, tUnsat));
   const pWsUnsat = saturationVaporPressurePa(tClamped);
   const wsUnsat =

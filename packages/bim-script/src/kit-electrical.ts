@@ -385,6 +385,19 @@ export const electrical = {
     });
     return item.key;
   },
+  /** Declares a standby supply on one placed unit. Auto restores classification from the equipment type. */
+  setStandbyRole(ctx: ScriptContext, equipment: string | PlacedPart, role: "auto" | "none" | "ups" | "inverter"): void {
+    const id = typeof equipment === "string" ? equipment : equipment.id;
+    if (!["auto", "none", "ups", "inverter"].includes(role)) throw new ScriptRunError("Choose auto, none, ups or inverter for the standby role.");
+    onWorking(ctx, "electrical.setStandbyRole", model => {
+      const part = model.elements[id];
+      const type = part?.kind === "part" ? model.elements[part.typeId] : null;
+      if (type?.kind !== "part_type" || type.definition.category !== "electrical_equipment") {
+        throw new ScriptRunError("Read the placed electrical equipment and its part type, then give the equipment ID.");
+      }
+    });
+    editElementValues(ctx, [id], { "electrical.standby_role": role === "auto" ? null : role });
+  },
   /**
    * Makes a panel, switchboard or transformer name its own demand profile,
    * with the reason, and optionally the facts the profile reads about it.

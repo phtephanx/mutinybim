@@ -15,6 +15,7 @@ known debts; that list may only shrink.
 ```text
  6  bim-devserver · services/bim-authority            run models, serve clients
     bim-mcp · bim-mcp-packs · bim-script-runner       serve agents, run their scripts
+    bim-agent · bim-cli                              the agent loop and the `mutiny` command
  5  bim-viewer · bim-viewer-3d · bim-ui · bim-grid    browser screens
     bim-schedules-ui
  4  bim-pack-* · bim-first-party                      trades, through bim-pack only
@@ -24,6 +25,7 @@ known debts; that list may only shrink.
     bim-pack (the add-on authoring surface)
  2  bim-kernel                                         the model engine
  1  bim-units · bim-formula · bim-geometry             pure primitives
+    bim-ai                                             the LLM layer; imports no other package
 ```
 
 The diagram is the intended shape. The rules the test enforces are:

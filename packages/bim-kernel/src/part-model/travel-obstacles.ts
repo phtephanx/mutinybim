@@ -2,13 +2,13 @@ import { partBaseMm } from "../spatial";
 import { localBounds, partToWorld, resolveDim, resolveGeometry, type ResolvedPrimitive, type Vec3 } from "../parts";
 import { placedGeometry } from "../part-placed";
 import type { ModelState, PartInstance } from "../types";
-import { elementsOfKind } from "../store";
+import { elementsOfKind, isLiveElement } from "../store";
 import { resolvePartModel } from "./resolve";
 import { boundsOf } from "./resolve-common";
 import { MESH_FILE_FORMAT, meshFileBodyOf, meshFileInfoOf, meshFileLoaded } from "./mesh-file";
 import type { RigidContactObstacle } from "./rigid-contact";
 
-type Bounds = { min: Vec3; max: Vec3 };
+import { enclosurePad, overlaps, travelCopies, type TravelBounds as Bounds, type TravelQuery } from "./travel-instances";
 const cornerOrder = [0, 1, 3, 2, 4, 5, 7, 6] as const;
 
 /** A primitive's world enclosure. Only a native box has this solid boundary. */
@@ -50,17 +50,19 @@ export function unloadedMeshBoundsMm(model: ModelState, part: PartInstance) {
   };
 }
 
-function enclosurePad(bounds: Bounds) {
-  return 0.001 + 2 ** -22 * Math.max(...bounds.min.map(Math.abs), ...bounds.max.map(Math.abs));
-}
-
 export function travelObstacles(model: ModelState, mover: PartInstance, reach: Bounds): RigidContactObstacle[] {
   const out: RigidContactObstacle[] = [];
+  collectTravelObstacles(model, mover, [{ reach, obstacles: out }]);
+  return out;
+}
+
+/** Resolve each part only once, even when many moving copies need a check. */
+export function collectTravelObstacles(model: ModelState, mover: PartInstance, queries: readonly TravelQuery[]) {
   for (const part of elementsOfKind(model.elements, "part")) {
-    if (part.id === mover.id || part.planned !== undefined) continue;
+    if (!isLiveElement(part) || part.id === mover.id || part.planned !== undefined) continue;
     const type = model.elements[part.typeId];
-    if (type?.kind !== "part_type") {
-      out.push({ id: part.id });
+    if (!isLiveElement(type) || type.kind !== "part_type") {
+      for (const q of queries) q.obstacles.push({ id: part.id });
       continue;
     }
     const def = type.definition;
@@ -70,19 +72,27 @@ export function travelObstacles(model: ModelState, mover: PartInstance, reach: B
       // one this check can't resolve (`consider`, never a contact witness).
       const unloadedMesh = !resolved.issues.length && meshFileBodyOf(def) !== null;
       if (!unloadedMesh && (resolved.issues.length || resolved.unloaded?.length || !resolved.featureBounds.length)) {
-        out.push({ id: part.id });
+        for (const q of queries) q.obstacles.push({ id: part.id });
         continue;
       }
     }
     const base = partBaseMm(model, part);
-    const consider = (p: ResolvedPrimitive, exact: boolean) => {
-      const vertices = placedBox(part, base, localBounds([p]));
+    const copies = travelCopies(model, part);
+    const check = (id: string, vertices: Vec3[], exact: boolean) => {
       const bounds = boundsOf(vertices);
       const valid = vertices.every(v => v.every(Number.isFinite));
-      // Include numeric storage error in broad-phase rejection.
       const pad = enclosurePad(bounds);
-      if (valid && [0, 1, 2].some(k => bounds.max[k]! + pad < reach.min[k]! || bounds.min[k]! - pad > reach.max[k]!)) return;
-      out.push(valid && exact && p.kind === "box" && p.size.every(v => v > 0) ? { id: part.id, vertices } : { id: part.id });
+      for (const q of queries) {
+        if (valid && !overlaps(bounds, q.reach, pad)) continue;
+        q.obstacles.push(valid && exact ? { id, vertices } : { id });
+      }
+    };
+    const consider = (p: ResolvedPrimitive, native: boolean) => {
+      const vertices = placedBox(part, base, localBounds([p]));
+      const exact = native && p.kind === "box" && p.size.every(v => v > 0);
+      check(part.id, vertices, exact);
+      // A distant original does not exclude a nearby copy.
+      for (const copy of copies) check(copy.id, vertices.map(copy.point), exact);
     };
     // Mounted legacy extrusions can be represented by a box on their side.
     // Such an enclosure is never a contact witness.
@@ -97,5 +107,4 @@ export function travelObstacles(model: ModelState, mover: PartInstance, reach: B
       }, false);
     }
   }
-  return out;
 }

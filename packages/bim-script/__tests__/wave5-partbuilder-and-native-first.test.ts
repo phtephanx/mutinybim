@@ -130,6 +130,20 @@ describe("Wave 5 PartBuilder vertical origin, unknown-key validation, and instan
     ).toThrow(/unknown .*option/i);
   });
 
+  it("records economizer installation independently of the control limits", () => {
+    const unit = () => parts.part("AHU", { type: "Test", category: "mechanical_equipment" })
+      .box({ length: units.mm(600), width: units.mm(600), height: units.mm(600) });
+    const ratings = { heating: "gas", economizerHighLimitF: 70, economizerHighLimitBtuLb: 28 } as const;
+    expect(unit().hvacRatings(ratings).build().typeValues).not.toHaveProperty("economizer");
+    for (const economizer of [true, false]) {
+      expect(unit().hvacRatings({ ...ratings, economizer }).build().typeValues).toMatchObject({
+        economizer, economizer_high_limit_f: 70, economizer_high_limit_btu_lb: 28,
+      });
+    }
+    expect(() => unit().hvacRatings({ ...ratings, economizerHighLimitF: 101 })).toThrow(/up to 100/);
+    expect(() => unit().hvacRatings({ ...ratings, economizerHighLimitBtuLb: 61 })).toThrow(/up to 60/);
+  });
+
   it("preserves declared instanceParams with PartBuilder.preserveInstanceParams", () => {
     const prev = parts
       .part("Unit", { type: "V1", category: "generic" })

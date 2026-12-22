@@ -15,6 +15,7 @@ import { building, checks, defineScript, runScript, searchReference, sliceModel,
 import { serverProtocol } from "@permitzip/bim-sync";
 import pocketExample from "../examples/beam-pocket-check";
 import blockoutExample from "../examples/double-tee-column-blockout";
+import steelExample from "../examples/steel-connectivity-check";
 import rollExample from "../examples/beam-roll";
 import precastExample from "../examples/precast-bearing-check";
 
@@ -78,6 +79,7 @@ it.each([
   ["beam roll", rollExample],
   ["beam pocket", pocketExample],
   ["double-tee blockout", blockoutExample],
+  ["steel connections", steelExample],
   ["precast bearing", precastExample],
 ] as const)("runs the %s example alongside a type-defined steel beam", async (_, example) => {
   const { model } = await exec(empty(), defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run(ctx) {
@@ -414,40 +416,50 @@ describe("#1226 struct.bearing_length", () => {
     expect(report<string[]>((await exec(empty(), raised(2))).output, "found")).toEqual([]);
   });
 
-  it("retains the short seat error but asks for a steel connection check only on explicitly steel beams", async () => {
-    const frame = (material?: string) => (ctx: ScriptContext, l: { l1: string; l2: string }) => {
+  it("holds a steel end to the seat rule only when it is said to be seated, and then asks for a steel connection check", async () => {
+    const frame = (material?: string, values?: Record<string, string>, label = "HSS8x5") => (ctx: ScriptContext, l: { l1: string; l2: string }) => {
       col(ctx, l, "C-1", 0, 0);
       building.beam(ctx, { level: l.l2, from: { x: inch(16), y: ft(0) }, to: { x: ft(12), y: ft(0) },
-        width: inch(5), depth: inch(8), baseOffset: inch(8), label: "HSS8x5", material, mark: "B-7" });
+        width: inch(5), depth: inch(8), baseOffset: inch(8), label, material, values, mark: "B-7" });
     };
     for (const material of ["steel", "architecture.steel", "struct.steel_a992", "struct.steel_primer"]) {
-      const result = (await check(frame(material)))();
+      // Not said to be seated: a connection on its centerline, never a precast seat.
+      expect(brief((await check(frame(material)))()).join(" ")).not.toContain("struct.bearing_length");
+      const result = (await check(frame(material, { "struct.end_condition_start": "seated" })))();
       expect(result.findings).toEqual(expect.arrayContaining([
         expect.objectContaining({ rule: "struct.bearing_length", severity: "error",
           message: expect.stringContaining('B-7 bears 1" on C-1 at its start'),
           fix: expect.objectContaining({ hint: expect.stringMatching(/steel connection/i) }) }),
-        expect.objectContaining({ rule: "struct.beam_end_unsupported", severity: "warning" }),
       ]));
       expect(brief(result).join(" ")).toContain('screening threshold 3"');
       expect(brief(result).join(" ")).not.toMatch(/it needs|ACI/);
     }
-    // A section label or a finish containing the word steel does not establish material.
+    // A finish containing the word steel does not establish material, and nor does a label that is no steel designation.
     for (const material of [undefined, "steel_paint", "concrete"]) {
-      expect(brief((await check(frame(material)))()).join(" ")).toContain('it needs 3"');
+      expect(brief((await check(frame(material, undefined, "Beam")))()).join(" ")).toContain('it needs 3"');
     }
+    // A hollow-section designation is steel without a catalogue entry: no precast seat.
+    expect(brief((await check(frame(undefined)))()).join(" ")).not.toContain("struct.bearing_length");
   });
 
   it("keeps connection reviews distinct from seat sizing at the same two supports", async () => {
     // Both 34 in. columns extend 17 in. past their centre. Each end engages 1 in.
-    const bay = (material: string, inset = 16) => check((ctx, l) => {
+    const bay = (material: string, inset = 16, values?: Record<string, string>) => check((ctx, l) => {
       for (const x of [0, 12]) {
         building.column(ctx, { id: `column-${x}`, level: l.l1, topLevel: l.l2, at: { x: ft(x), y: ft(0) },
           width: inch(34), depth: inch(34), columnMaterial: "concrete" });
       }
       building.beam(ctx, { id: "beam", level: l.l2, from: { x: inch(inset), y: ft(0) }, to: { x: inch(144 - inset), y: ft(0) },
-        width: inch(5), depth: inch(8), baseOffset: inch(8), material });
+        width: inch(5), depth: inch(8), baseOffset: inch(8), material, values });
     }, { compact: { onlyRules: ["struct.bearing_length"], detail: "compact" } });
-    const steel = await bay("steel");
+    // A short physical overlap needs review even though the centerline reaches the support.
+    const connected = await bay("steel");
+    for (const detail of ["structure", "compact"]) expect(connected(detail).by_severity.error).toBe(0);
+    expect(connected().findings?.map((f) => [f.rule, f.severity, f.subject]).sort()).toEqual([
+      ["struct.steel_connectivity", "warning", "steel_connection:end"],
+      ["struct.steel_connectivity", "warning", "steel_connection:start"],
+    ]);
+    const steel = await bay("steel", 16, { "struct.end_condition_start": "seated", "struct.end_condition_end": "seated" });
     const concrete = await bay("concrete");
     for (const detail of ["structure", "compact"]) {
       expect(steel(detail).by_severity.error).toBe(2);
@@ -468,7 +480,27 @@ describe("#1226 struct.bearing_length", () => {
     for (const id of allIds) expect(id).not.toMatch(/subject:(start|end)$/);
   });
 
+  it("keeps a project steel material in a partial read without treating the connection as a precast seat", async () => {
+    const frame = await exec(empty(), defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run(ctx) {
+      const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+      const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+      col(ctx, { l1, l2 }, "C-1", 0, 0);
+      ctx.edit({ type: "save_catalog_entry", entry: { type: "material", id: "project.frame", name: "Structural steel", color: "#808080" } });
+      building.beam(ctx, { id: "sample", level: l2, from: { x: inch(16), y: ft(0) }, to: { x: ft(12), y: ft(0) },
+        width: inch(5), depth: inch(8), baseOffset: inch(8), material: "project.frame" });
+    } }));
+    const inspect = (kinds: string[]) => defineScript({ kind: "check", parameters: {}, reads: { levels: true, kinds }, run(ctx) {
+      ctx.report("seats", checks.clashes(ctx, { ids: ["sample"], onlyRules: ["struct.bearing_length"] }));
+    } });
+    // The script slice always includes project assets. Both reads must use the same material.
+    const partial = await exec(frame.model, inspect(READS.kinds));
+    expect(report<Finding[]>(partial.output, "seats")).toEqual([]);
+    const { output } = await exec(frame.model, inspect([...READS.kinds, "service_catalog"]));
+    expect(report<Finding[]>(output, "seats")).toEqual([]);
+  });
+
   it("reads a steel type, respects instance overrides and withholds extension advice if the beam type is missing", async () => {
+    const seated = { "struct.end_condition_start": "seated" };
     const frame = async (type: Record<string, string>, values?: Record<string, string>) => {
       const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run(ctx) {
         const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
@@ -487,18 +519,24 @@ describe("#1226 struct.bearing_length", () => {
       return report<Finding[]>((await exec(model, script)).output, "seats");
     };
     const type = { "material.id": "struct.steel_a992" };
-    const beam = await frame(type);
+    const beam = await frame(type, seated);
     expect(await findings(beam)).toMatchObject([{ severity: "error", message: expect.stringMatching(/bears 1" on C-1 at its start.*Review the steel connection\.$/) }]);
+    // Not said to be seated, a steel type's end is a connection and this rule reports nothing.
+    expect(await findings(await frame(type))).toEqual([]);
     // Refuse an incomplete script read. A genuinely missing type in a full read still needs a warning.
     await expect(findings(beam, false)).rejects.toThrow(/member-type.*element_type/);
     const elements = { ...beam.elements };
     delete elements["member-type"];
     expect(await findings({ ...beam, elements })).toMatchObject([{ severity: "error", subject: "beam_type:start", fix: { hint: expect.stringContaining("element_type") } }]);
+    // The stored type name "Member" takes precedence over the free label.
+    // A concrete or unresolved instance assignment replaces the type's steel.
     for (const model of [
       await frame(type, { "material.id": "concrete" }),
       await frame(type, { material_id: "unregistered_paint" }),
-      await frame({ "struct.section": "12DT30" }, { "material.id": "steel" }),
     ]) expect(await findings(model)).toMatchObject([{ message: expect.stringContaining('it needs 3"') }]);
+    const conflict = await findings(await frame({ "struct.section": "12DT30" }, { "material.id": "steel" }));
+    expect(conflict).toMatchObject([{ message: expect.stringContaining("Resolve the material conflict.") }]);
+    expect(JSON.stringify(conflict)).not.toMatch(/lengthen|it needs/);
   });
 
   it("a rolled steel filler framed into a girder's web is a connection, not a seat, unless check_steel asks", async () => {

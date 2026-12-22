@@ -429,6 +429,8 @@ export type SchedulePresentation =
       readonly form?: FormScheduleDefinition;
     };
 
+export const SCHEDULE_AUTO_COUNT_FEATURE = "schedules:auto_count";
+
 export interface ScheduleDefinitionV2 {
   readonly name: string;
   readonly source: ScheduleSource;
@@ -439,6 +441,8 @@ export interface ScheduleDefinitionV2 {
   readonly grandTotals: boolean;
   /** False: rows whose shown values all match combine into one, with a count. */
   readonly itemize: boolean;
+  /** False omits the automatic Count on combined rows. Explicit count fields are always kept. */
+  readonly showAutoCount?: boolean;
   readonly presentation: SchedulePresentation;
   readonly display: { readonly profile?: string; readonly textSizeMm: number; readonly emptyText: string; readonly graphics?: SheetTableGraphics };
   readonly pins?: readonly SchedulePin[];

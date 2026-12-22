@@ -6096,6 +6096,8 @@ export default defineScript({
       // One row per stack, however many pieces it is drawn in.
       groups: [{ path: "stack.number", header: false, footer: false }],
       itemize: false,
+      // Count would list pipe pieces, not stacks. Keep each stack's total instead.
+      showAutoCount: false,
       totals: true,
     };
     const picked = documents.schedule(ctx, {
@@ -7855,7 +7857,7 @@ export default defineScript({
 
 ## Verify a saved script edit
 
-Add a draft note on Showcase G-025 or a new exercise sheet. After approval, compare the saved revision with verification.evidence and inspect any mismatch or new findings.
+Add a draft note on Showcase G-025 or a new exercise sheet. Compare the saved revision with verification.evidence. Set largeEdit to true for 60 notes and a partial agent read.
 
 Run it: `npm run example -- verify-saved-edit`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/verify-saved-edit.ts`](../../packages/bim-script/examples/verify-saved-edit.ts).
 
@@ -7867,11 +7869,23 @@ import { defineScript, documents } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { kinds: ["sheet"] },
-  parameters: {},
-  run(ctx) {
+  parameters: { largeEdit: { type: "boolean", label: "Try a partial read with 60 numbered notes", default: false } },
+  run(ctx, values) {
     const itemId = "note-saved-edit-exercise";
     const ownerId = ctx.model.ofKind("sheet").find(sheet => sheet.id === "sheet-g025-title")?.id
       ?? documents.sheet(ctx, { number: "QA-125", name: "Saved edit exercise", discipline: "general" });
+    if (values.largeEdit) {
+      ctx.note({ publicNote: "Compare the numbered notes on the reopened sheet with the IDs the agent checked." });
+      ctx.label("Add 60 numbered notes for a partial read");
+      for (let n = 1; n <= 60; n++) {
+        const number = String(n).padStart(2, "0");
+        ctx.edit({ type: "create_text_note", itemId: itemId + "-" + number, ownerId,
+          at: { x: 28 + 5 * (n - 1), y: 189 }, width: 5, textSize: 2.4,
+          paragraphs: [{ runs: [{ text: number }] }] });
+      }
+      ctx.report("Check after saving", { ownerId, notes: 60, expected: "Partial read. Reopen the sheet and check notes 01 through 60." });
+      return;
+    }
     ctx.note({ publicNote: "Place a draft note so reviewers can compare the approved edit with the independently reopened sheet." });
     ctx.label("Add one draft note for independent readback");
     ctx.edit({ type: "create_text_note", itemId, ownerId, at: { x: 28, y: 189 }, width: 290,
@@ -11946,7 +11960,7 @@ export default defineScript({
 
 ## Standby sources
 
-A one-line tree with a generator and an automatic transfer switch feeding an emergency panel, then reads ctx.read("electrical.standby") for what GEN-1 backs up and the emergency loads (an unfed exit sign, an office light on a normal panel) that no standby source reaches.
+A one-line tree with a generator and an automatic transfer switch feeding an emergency panel, then reads ctx.read("electrical.standby") for what GEN-1 backs up and the emergency loads (an unfed exit sign, an office light on a normal panel) that no standby source reaches. Try declareInverter on a disposable copy to declare a generic unit with electrical.setStandbyRole and inspect its empty load list.
 
 Run it: `npm run example -- standby-sources`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/standby-sources.ts`](../../packages/bim-script/examples/standby-sources.ts).
 
@@ -11974,9 +11988,11 @@ Run it: `npm run example -- standby-sources`, or paste it to an assistant connec
  * UPS-A1 backs up, and which emergency lights and exit signs have their
  * own battery packs. It changes nothing.
  *
+ * Set declareInverter to true on a disposable model to add a generic inverter
+ * and declare it as a standby source. It has no circuits, so it backs up no load.
  * Run it: `npm run example -- standby-sources`.
  */
-import { building, defineScript, equipment, units, type ScriptContext } from "@permitzip/bim-script";
+import { building, defineScript, electrical, equipment, parts, units, type ScriptContext } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
@@ -11994,8 +12010,22 @@ export default defineScript({
   kind: "layout",
   // The check follows every circuit up from each emergency load and down from the source.
   reads: { levels: true, kinds: ["level", "part", "part_type", "service_link", "room", "space"] },
-  parameters: { showcase: { type: "boolean", label: "Check the Showcase (what UPS-A1 backs up) instead of building a one-line tree", default: false } },
-  run(ctx, { showcase }) {
+  parameters: {
+    showcase: { type: "boolean", label: "Check Showcase UPS-A1 instead of building a one-line tree", default: false },
+    declareInverter: { type: "boolean", label: "Add a standalone inverter instead (disposable model only)", default: false },
+  },
+  run(ctx, { showcase, declareInverter }) {
+    if (declareInverter && !showcase) {
+      ctx.note({ publicNote: "Show how a declared source enters the inventory without supplying any loads." });
+      ctx.label("Declare an unconnected inverter");
+      const unit = parts.part("Inverter", { type: "Example", category: "electrical_equipment" });
+      unit.box({ length: units.in(24), width: units.in(12), height: units.in(36) });
+      ctx.edit({ type: "save_part_types", types: [{ typeId: "example.inverter", definition: unit.build() }] });
+      const source = equipment.place(ctx, { type: "example.inverter", level: "L1", at: at(4, 4), mark: "INV-1" });
+      electrical.setStandbyRole(ctx, source, "inverter");
+      ctx.report("Declared inverter", ctx.read<Standby>("electrical.standby", { source: source.id }).backedUp);
+      return;
+    }
     if (!showcase) buildTree(ctx);
 
     const r = ctx.read<Standby>("electrical.standby", { source: showcase ? "UPS-A1" : "GEN-1" });
@@ -16841,7 +16871,7 @@ export default defineScript({
 
 ## Coil load with a ceiling plenum return
 
-An open office served by a rooftop unit whose type says where its cooling coil is. As placed, the unit asks where its return air comes from. Once its return port is marked open to the ceiling plenum with parts.setConnectorDisposition, mechanical.designDayLoads gives its coil load: rooms, outdoor air and fan heat at one hour. Ducting the return to grilles gives the same load.
+An open office served by a rooftop unit whose type says where its cooling coil is. As placed, the unit asks where its return air comes from. Once its return port is marked open to the ceiling plenum with parts.setConnectorDisposition, mechanical.designDayLoads gives its coil load: rooms, outdoor air and fan heat at one hour. Ducting the return to grilles gives the same load. Compare dedicated outdoor air to the room and to the return.
 
 Run it: `npm run example -- plenum-return-coil-load --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/plenum-return-coil-load.ts`](../../packages/bim-script/examples/plenum-return-coil-load.ts).
 
@@ -16923,6 +16953,25 @@ export default defineScript({
     read("As placed");
     parts.setConnectorDisposition(ctx, unit.id, "return", { status: "open_as_designed", reason: "Open to the ceiling plenum" });
     read("With the return open to the ceiling plenum");
+
+    // Alternative to the RTU intake, with no outdoor air counted a second time.
+    // Room air equal to the fresh dry-air mass leaves the building.
+    const day = building.siteLocation(ctx).designConditions.find(d => d.id === "summer-0.4-enth");
+    if (day) {
+      for (const destination of ["room", "return"] as const) {
+        const study = mechanical.outdoorAirDelivery(ctx, {
+          spaceId: office, conditionId: day.id, destination,
+          room: { dryBulbC: 24, relativeHumidity: 0.5 }, primaryDryAirKgPerS: 1, fanHeatW: 600,
+          supply: { dryAirKgPerS: 0.2, leaving: { dryBulbC: 17, relativeHumidity: 0.65 } },
+        });
+        const row = study.netPeak;
+        ctx.report("Fixed-flow alternative, dedicated outdoor air to " + destination, {
+          primaryDryAirKgPerS: 1, outdoorDryAirKgPerS: row.exhaustKgPerS, fanHeatW: study.fanHeatW,
+          hour: row.hour, roomW: row.spaceLoad.totalW, residualW: row.residual.totalW,
+          warnings: row.warnings, inletC: row.inletDryBulbC, coilW: row.coil.totalW, upstreamW: row.upstream.totalW, netW: row.netW,
+        });
+      }
+    }
   },
 });
 ```
@@ -19571,6 +19620,35 @@ export default defineScript({
 });
 ```
 
+## Check wall fire rating metadata
+
+Compares a temporary wall named for a rating to the structured rating on M-204.
+
+Run it: `npm run example -- wall-rating-metadata --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/wall-rating-metadata.ts`](../../packages/bim-script/examples/wall-rating-metadata.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["m204-barrier"] },
+  parameters: {},
+  notes: { publicNote: "Check how a temporary wall with a rating claim is reviewed." },
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const typeId = ctx.id("review-type");
+    const elementId = ctx.id("review-wall");
+    ctx.edit({ type: "create_element_type", typeId, name: "2-hour shaft wall", forKinds: ["wall"] });
+    ctx.edit({ type: "create_element", kind: "wall", typeId, elementId, levelId,
+      placement: { kind: "line", start: { x: 310000, y: 0 }, end: { x: 313000, y: 0 } },
+      size: { heightMm: 3000, thicknessMm: 100 } });
+    ctx.report("Review rating", checks.clashes(ctx, { onlyRules: ["architecture.wall_rating_metadata"],
+      ids: [elementId, "m204-barrier"], scope: "all", includeLinked: false }));
+  },
+});
+```
+
 ## Check rated wall crossings across levels
 
 Checks the M-204 branch at both wall crossings. The duct crosses the ceiling barrier and passes above the short wall on its own level.
@@ -19650,6 +19728,30 @@ export default defineScript({
     ctx.report("Ducts", { outsideAir, exhaust, tooBig });
     ctx.report("Wall findings", found);
     ctx.label(`Ducts through wall openings: ${found.filter((f) => f.rule === "penetration").length} penetration(s), ${found.filter((f) => f.rule === "clash-hard").length} hard clash(es)`);
+  },
+});
+```
+
+## Resolve sheet numbers before titles
+
+Previews two temporary sheets. DEMO-B selects the numbered sheet even when the first title matches.
+
+Run it: `npm run example -- resolve-sheet-number --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/resolve-sheet-number.ts`](../../packages/bim-script/examples/resolve-sheet-number.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Demonstrate sheet lookup with two temporary sheets." },
+  run(ctx) {
+    const title = documents.sheet(ctx, { number: "DEMO-A", name: "DEMO-B" });
+    const number = documents.sheet(ctx, { number: "DEMO-B", name: "Number wins" });
+    const selected = documents.renderSheet(ctx, " demo-b ");
+    ctx.report("Sheet number before title", { title, number, selected: selected.targetId });
   },
 });
 ```
@@ -20620,11 +20722,11 @@ export default defineScript({
     ctx.report("Before: structure against structure", structure());
 
     // Compare a trial steel tube on C-6 with the tee above. The 1 in. overlap
-    // remains an error for connection review. Filter by subject, independent
+    // still needs a connection review. Filter by subject, independent
     // of the message wording or units. Keep the trial out of the final bay.
     const trial = building.beam(ctx, { level: l2, from: at(50, 16 / 12), to: at(50, 12),
       width: inch(5), depth: inch(8), baseOffset: inch(8), material: "steel", label: "HSS8x5", mark: "HSS-1" });
-    ctx.report("Steel connection review", checks.clashes(ctx, { ids: [trial], onlyRules: ["struct.bearing_length"] })
+    ctx.report("Steel connection review", checks.clashes(ctx, { ids: [trial], onlyRules: ["struct.bearing_length", "struct.steel_connectivity"] })
       .filter((f) => f.subject?.startsWith("steel_connection:"))
       .map((f) => [f.subject, f.message, f.fix?.hint]));
     ctx.edit({ type: "delete_elements", ids: [trial], policy: "disconnect" });
@@ -20738,6 +20840,76 @@ export default defineScript({
     const seats = checks.clashes(ctx, { onlyRules: ["struct.bearing_length"] }).filter((f) => f.elementIds.some((id) => frame.has(id)));
     ctx.report("Beam seats, by a precast concrete rule (not timber)", { findings: seats.length, messages: seats.map((f) => f.message) });
     ctx.label("Build a staged timber frame and list what its upper posts stand on");
+  },
+});
+```
+
+## Steel analytical connectivity
+
+Builds a conceptual steel bay (material steel, no catalogue section) whose beams stop short of their supports for their connections, with a filler beam 9 in. short of its girder and a cantilever said to be free. The structure check reports only struct.steel_connectivity on the short end, never a precast bearing length; the script runs the filler to the girder and checks again.
+
+Run it: `npm run example -- steel-connectivity-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/steel-connectivity-check.ts`](../../packages/bim-script/examples/steel-connectivity-check.ts).
+
+```ts
+/**
+ * Conceptual steel on its analytical centerlines. A small bay: four steel
+ * columns, two girders between their faces and a filler beam between the
+ * girders, each stopping short for its connection. Nothing states a catalogue
+ * section: `material.id: "steel"` is enough.
+ *
+ * The filler beam first stops 9 in. short of one girder. The structure check
+ * reports it under `struct.steel_connectivity`, not as a short precast seat.
+ * The script runs it to the girder and checks again.
+ *
+ * Statements a model can make when geometry isn't enough, as beam values:
+ * - `struct.end_condition_start` / `_end`: "seated" (measure the seat with
+ *   `struct.bearing_length`) or "free" (a cantilever or open end);
+ * - `struct.start_support` / `struct.end_support`: the id of the support, when two are
+ *   plausible. The configured tolerance still applies to named supports.
+ * - `struct.separation_group`: members of different names never connect.
+ *
+ * A connected end says nothing about moment restraint, capacity or the
+ * connection's design.
+ *
+ * Run locally with `npm run example -- steel-connectivity-check`.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type"] },
+  parameters: {},
+  notes: { publicNote: "Check a conceptual steel bay's connectivity, then run the short filler beam to its girder." },
+  run(ctx) {
+    // Far from anything else, so it also runs on a model that already has a building (the Showcase).
+    const X = 700, Y = 0;
+    const at = (x: number, y: number) => ({ x: ft(X + x), y: ft(Y + y) });
+    const l1 = building.level(ctx, { name: "ST Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "ST Level 2", elevation: ft(12) });
+
+    const column = (mark: string, x: number, y: number) =>
+      building.column(ctx, { level: l1, topLevel: l2, at: at(x, y), width: inch(10), depth: inch(10), columnMaterial: "steel", mark });
+    const steel = (mark: string, from: readonly [number, number], to: readonly [number, number], values: Record<string, string> = {}) =>
+      building.beam(ctx, { level: l2, from: at(from[0], from[1]), to: at(to[0], to[1]), width: inch(6), depth: inch(16), values: { "material.id": "steel", ...values }, mark });
+
+    const members = [
+      column("SC-1", 0, 0), column("SC-2", 20, 0), column("SC-3", 0, 12), column("SC-4", 20, 12),
+      steel("SG-1", [0.5, 0], [19.5, 0]),
+      steel("SG-2", [0.5, 12], [19.5, 12]),
+      // A cantilever past SC-4, said to be free at its tip.
+      steel("SB-2", [20.5, 12], [24, 12], { "struct.end_condition_end": "free" }),
+    ];
+    let filler = steel("SB-1", [7, 4 / 12], [7, 11]);
+
+    const structure = () => checks.clashReport(ctx, { ids: [...members, filler], types: ["structure"], detail: "full" });
+    ctx.report("Before: structure against structure", structure());
+
+    ctx.edit({ type: "delete_elements", ids: [filler], policy: "disconnect" });
+    filler = steel("SB-1A", [7, 4 / 12], [7, 12 - 4 / 12]);
+    ctx.report("After: structure against structure", structure());
+    ctx.label("Check steel connectivity");
   },
 });
 ```
@@ -21658,7 +21830,7 @@ export default defineScript({
 
 ## Read what an apply would really do
 
-Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's before → after values. The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show. With `showcase` on, it stages a rework of the Showcase print room under the label "Tidy the print room" (G-705): the preview still lists DELETES for wall w-l1-print-s and its door, and the move of w-l1-print-w; decline it and nothing changes.
+Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's sample, the move along y in the model’s units. The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show. With `showcase` on, it stages a rework of the Showcase print room under the label "Tidy the print room" (G-705): the preview still lists DELETES for wall w-l1-print-s and its door, and the move of w-l1-print-w along x; decline it and nothing changes.
 
 Run it: `npm run example -- apply-consequences`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/apply-consequences.ts`](../../packages/bim-script/examples/apply-consequences.ts).
 
@@ -21666,8 +21838,9 @@ Run it: `npm run example -- apply-consequences`, or paste it to an assistant con
 // SPDX-License-Identifier: Apache-2.0
 // Read what an apply would really do before it is offered for approval. ctx.consequences() reads the
 // staged steps and the working copy, never the label: added, changed and deleted elements by family
-// (delete, export, sign-off, geometry, property, create), a short before → after sample, and flags for
-// deletes, file exports and bulk changes. The preview's `consequences` and the person's approval show
+// (delete, export, sign-off, geometry, property, create), a short sample (moves with
+// lengths in the model’s units, other values before → after), and flags for deletes, file exports and bulk
+// changes. The preview's `consequences` and the person's approval show
 // the same summary. Run it once to draw two sample walls; run it again with rework to move the first
 // wall and delete the second, and read the delete flag before you ask for approval. With showcase on, it
 // stages the same kind of rework on the Showcase print room (A-101, room 105) under an understated label,
@@ -21735,7 +21908,7 @@ function report(ctx: ScriptContext): void {
     added: what.added, changed: what.changed, deleted: what.deleted,
     deletes: what.deletes, exportsFiles: what.exportsFiles, bulk: what.bulk,
     families: what.groups.map((g) => ({ family: g.family, elements: g.elements, operations: g.operations.map((o) => o.type) })),
-    sample: what.groups.flatMap((g) => g.sample.slice(0, 1).map((s) => ({ family: g.family, id: s.id, fields: s.fields ?? [] }))),
+    sample: what.groups.flatMap((g) => g.sample.slice(0, 1).map((s) => ({ family: g.family, id: s.id, ...(s.summary ? { summary: s.summary } : {}), fields: s.fields ?? [] }))),
   });
 }
 ```

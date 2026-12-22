@@ -6,6 +6,8 @@ export type RigidContactMotion =
 export interface RigidContactObstacle {
   readonly id: string;
   readonly vertices?: readonly Vec3Tuple[];
+  /** Synchronized with the query's normalized driver, e.g. another moving copy. */
+  readonly motion?: RigidContactMotion;
   readonly bounds?: { readonly min: Vec3Tuple; readonly max: Vec3Tuple };
 }
 export type RigidContactResult =
@@ -115,6 +117,20 @@ function interiorWitness(a: readonly Vec3Tuple[], b: readonly Vec3Tuple[], guard
   return clip(a, pb) || clip(b, pa);
 }
 
+function validMotion(motion: RigidContactMotion): boolean {
+  return motion.kind === "slide" ? finite(motion.delta) :
+    finite(motion.axis) && !!unit(motion.axis) && finite(motion.origin) && Math.abs(motion.angleDeg) <= 3600;
+}
+
+function motionScale(motion: RigidContactMotion): number {
+  return motion.kind === "slide" ? norm(motion.delta) : norm(motion.origin);
+}
+
+function maxSpeed(vertices: readonly Vec3Tuple[], motion: RigidContactMotion): number {
+  return motion.kind === "slide" ? norm(motion.delta) :
+    Math.max(...vertices.map(p => norm(cross(sub(p, motion.origin), unit(motion.axis)!)))) * Math.abs(motion.angleDeg) * Math.PI / 180;
+}
+
 /** Fixed-axis motion of an ordered rectangular prism. t runs from 0 to 1.
  * Walk disjoint intervals in time order. Discard one only if a midpoint
  * separating gap exceeds the maximum distance any point travels from there.
@@ -122,13 +138,12 @@ function interiorWitness(a: readonly Vec3Tuple[], b: readonly Vec3Tuple[], guard
  * and exclude every other obstacle across that entire bracket. */
 export function firstRigidContact(vertices: readonly Vec3Tuple[], motion: RigidContactMotion, obstacles: readonly RigidContactObstacle[]): RigidContactResult {
   const unknown = (reason: string) => ({ kind: "not-checked", reason } as const);
-  const motionValid = motion.kind === "slide" ? finite(motion.delta) :
-    finite(motion.axis) && !!unit(motion.axis) && finite(motion.origin) && Math.abs(motion.angleDeg) <= 3600;
-  if (!motionValid || !vertices.every(finite)) return unknown("The motion is outside the proof range.");
-  let scale = Math.max(1, ...vertices.map(norm), motion.kind === "slide" ? norm(motion.delta) : norm(motion.origin));
+  if (!validMotion(motion) || !vertices.every(finite)) return unknown("The motion is outside the proof range.");
+  let scale = Math.max(1, ...vertices.map(norm), motionScale(motion));
   for (const o of obstacles) {
     if (o.vertices?.length !== 8 || !o.vertices.every(finite)) return unknown("Unresolved obstacle: " + o.id);
-    scale = Math.max(scale, ...o.vertices.map(norm));
+    if (o.motion && !validMotion(o.motion)) return unknown("Invalid obstacle motion: " + o.id);
+    scale = Math.max(scale, ...o.vertices.map(norm), o.motion ? motionScale(o.motion) : 0);
   }
   if (!(scale <= 1e8)) return unknown("Coordinates exceed the proof range.");
   // Account for the input, pose, normalized directions and projections. Work
@@ -138,23 +153,31 @@ export function firstRigidContact(vertices: readonly Vec3Tuple[], motion: RigidC
   // solids' rounding, in addition to the double-precision predicate guard.
   const clearanceGuard = guard + scale * 2 ** -22;
   if (!boxGeometry(vertices, guard) || obstacles.some(o => !boxGeometry(o.vertices!, guard))) return unknown("A solid is not a supported rectangular prism.");
-  const solids = obstacles.map(o => ({ id: o.id, vertices: o.vertices! }));
+  const speed = maxSpeed(vertices, motion);
+  // Compare both poses at the same time. A fixed separating plane can lose
+  // at most the sum of their point speeds over the interval.
+  const solids = obstacles.map(o => {
+    const v = o.vertices!;
+    return {
+      id: o.id, vertices: v,
+      at: (t: number) => o.motion ? pose(v, o.motion, t) : v,
+      speed: speed + (o.motion ? maxSpeed(v, o.motion) : 0),
+    };
+  });
   if (solids.some(o => !(separation(vertices, o.vertices) > clearanceGuard))) return unknown("The start pose has no verified clearance.");
-  const speed = motion.kind === "slide" ? norm(motion.delta) :
-    Math.max(...vertices.map(p => norm(cross(sub(p, motion.origin), unit(motion.axis)!)))) * Math.abs(motion.angleDeg) * Math.PI / 180;
   const stack: [number, number][] = [[0, 1]];
   let budget = 16384;
   while (stack.length && --budget > 0) {
     const [lo, hi] = stack.pop()!;
     const mid = (lo + hi) / 2;
     const points = pose(vertices, motion, mid);
-    const possible = solids.filter(o => !(separation(points, o.vertices) > clearanceGuard + speed * (hi - lo) / 2));
+    const possible = solids.filter(o => !(separation(points, o.at(mid)) > clearanceGuard + o.speed * (hi - lo) / 2));
     if (!possible.length) continue;
     // hi and mid are candidate witnesses, never evidence of interval clearance.
     if (hi - lo <= 1 / 16384 && possible.length === 1) {
       const hit = possible[0]!;
       for (const t of [mid, hi]) {
-        if (interiorWitness(pose(vertices, motion, t), hit.vertices, guard)) {
+        if (interiorWitness(pose(vertices, motion, t), hit.at(t), guard)) {
           return { kind: "contact-bracket", clearT: lo, contactT: t, obstacleId: hit.id };
         }
       }
@@ -162,8 +185,8 @@ export function firstRigidContact(vertices: readonly Vec3Tuple[], motion: RigidC
       // sliver. Extend only inside the bracket tolerance, testing other solids
       // over that extension too. Previously cleared time ends exactly at lo.
       const end = Math.min(1, lo + 1 / 16384);
-      if (end > hi && solids.every(o => o === hit || separation(points, o.vertices) > clearanceGuard + speed * (end - mid))) {
-        if (interiorWitness(pose(vertices, motion, end), hit.vertices, guard)) {
+      if (end > hi && solids.every(o => o === hit || separation(points, o.at(mid)) > clearanceGuard + o.speed * (end - mid))) {
+        if (interiorWitness(pose(vertices, motion, end), hit.at(end), guard)) {
           return { kind: "contact-bracket", clearT: lo, contactT: end, obstacleId: hit.id };
         }
       }

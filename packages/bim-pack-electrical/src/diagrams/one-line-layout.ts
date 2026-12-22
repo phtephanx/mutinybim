@@ -607,7 +607,8 @@ function placeBody(b: Builder, m: Measured, left: number, entry: Vec2, parentIsB
   }
 
   // Inline equipment on the line, label to its right.
-  const symbolId = KIND_SYMBOL[node.kind];
+  // Use the visible tree so hiding or restoring the last load also updates the switch.
+  const symbolId = node.kind === "fused_disconnect" && m.children.length === 0 ? "elec_disconnect_fused_end" : KIND_SYMBOL[node.kind];
   const shape = sym(symbolId);
   let terms: Record<string, Vec2>;
   if (node.kind === "ats") {

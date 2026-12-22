@@ -1,3 +1,4 @@
+import { moistAirInputKJPerKg } from "./moist-air-input";
 import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
 import {
   asElementId,
@@ -37,7 +38,7 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
-import { DEFAULT_COOLING_SUPPLY_DELTA_T_C, DEFAULT_HEATING_SUPPLY_DELTA_T_C, thermalLoadBag, thermalLoadTargets } from "@permitzip/bim-pack-thermal";
+import { designHumidity, DEFAULT_COOLING_SUPPLY_DELTA_T_C, DEFAULT_HEATING_SUPPLY_DELTA_T_C, thermalLoadBag, thermalLoadTargets } from "@permitzip/bim-pack-thermal";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues } from "./output";
@@ -435,6 +436,8 @@ export interface PsychrometricAirInput {
   readonly humidityRatio?: Measure | number;
   /** Specific enthalpy (`Measure` of `specific_enthalpy` or kJ/kg number, SI 0 °C datum). */
   readonly enthalpy?: Measure | number;
+  /** ASHRAE chart value in Btu/lb of dry air (0 °F datum). Omit enthalpy when using this. */
+  readonly enthalpyBtuLb?: number;
 }
 
 export interface PsychrometricPressureInput {
@@ -705,6 +708,51 @@ function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, syst
 
 // ------------------------------------------------------------------ public API
 
+
+export interface DeliveryAirState { readonly dryBulbC: number; readonly relativeHumidity: number }
+export interface DeliveryAirStream { readonly dryAirKgPerS: number; readonly leaving: DeliveryAirState | "untreated" }
+export interface OutdoorAirDeliverySpec {
+  readonly spaceId: string;
+  readonly conditionId: string;
+  readonly destination: "room" | "return";
+  readonly room: DeliveryAirState;
+  readonly primaryDryAirKgPerS: number;
+  readonly fanHeatW: number;
+  readonly supply: DeliveryAirStream | readonly (DeliveryAirStream & { readonly hour: number })[];
+}
+export interface AirDeliveryLoad { readonly sensibleW: number; readonly latentW: number; readonly totalW: number }
+export interface AirDeliveryHour {
+  readonly hour: number;
+  readonly spaceLoad: AirDeliveryLoad;
+  readonly residual: AirDeliveryLoad;
+  readonly upstream: AirDeliveryLoad & { readonly waterKgPerS: number };
+  readonly delivery: AirDeliveryLoad & { readonly waterKgPerS: number };
+  readonly coil: AirDeliveryLoad;
+  readonly coilWaterKgPerS: number;
+  readonly offCoil: { readonly dryBulbC: number; readonly humidityRatioKgPerKg: number } | null;
+  readonly warnings: readonly string[];
+  readonly netW: number;
+  readonly roomSupplyKgPerS: number;
+  readonly exhaustKgPerS: number;
+  readonly recirculatedKgPerS: number;
+  readonly inletDryBulbC: number;
+  readonly inletHumidityRatio: number;
+  readonly outdoorDryBulbC: number;
+  readonly outdoorHumidityRatio: number;
+  readonly deliveredDryBulbC: number;
+  readonly deliveredHumidityRatio: number;
+}
+export interface OutdoorAirDeliveryReport {
+  readonly spaceId: string;
+  readonly conditionId: string;
+  readonly destination: "room" | "return";
+  readonly fanHeatW: number;
+  readonly barometricPa: number;
+  readonly rows: readonly AirDeliveryHour[];
+  readonly upstreamPeak: AirDeliveryHour;
+  readonly coilPeak: AirDeliveryHour;
+  readonly netPeak: AirDeliveryHour;
+}
 
 /** Options for `mechanical.designDayLoads(ctx, spec?)`. */
 export interface DesignDayLoadsSpec {
@@ -1802,11 +1850,6 @@ export const mechanical = {
       if (v.kind !== "humidity_ratio") throw new ScriptRunError(`${what} must be a humidity_ratio measure, got ${v.kind}.`);
       return measureIn(v, "kg/kg");
     };
-    const enthalpyKJ = (v: Measure | number, what: string): number => {
-      if (typeof v === "number") return v;
-      if (v.kind !== "specific_enthalpy") throw new ScriptRunError(`${what} must be a specific_enthalpy measure, got ${v.kind}.`);
-      return measureIn(v, "kJ/kg");
-    };
     const pressureInputs = (): Record<string, number> => {
       if (spec.barometricPressure !== undefined) {
         const pa =
@@ -1831,7 +1874,7 @@ export const mechanical = {
       ...(a.wetBulb !== undefined ? { wet_bulb_c: tempC(a.wetBulb, `${label} wetBulb`) } : {}),
       ...(a.dewPoint !== undefined ? { dew_point_c: tempC(a.dewPoint, `${label} dewPoint`) } : {}),
       ...(a.humidityRatio !== undefined ? { humidity_ratio_kg_per_kg: humidityRatioKgPerKg(a.humidityRatio, `${label} humidityRatio`) } : {}),
-      ...(a.enthalpy !== undefined ? { enthalpy_kj_per_kg: enthalpyKJ(a.enthalpy, `${label} enthalpy`) } : {}),
+      ...(a.enthalpy !== undefined || a.enthalpyBtuLb !== undefined ? { enthalpy_kj_per_kg: moistAirInputKJPerKg(a.enthalpy, a.enthalpyBtuLb, `${label} enthalpy`) } : {}),
     });
 
     const wrap = (res: ReturnType<ScriptContext["calc"]>): PsychrometricsResult => {
@@ -1865,15 +1908,16 @@ export const mechanical = {
           `Site design condition "${spec.idOrBasis}" wasn't found. Add it with building.setSiteLocation(ctx, { designConditions: [...] }).`,
         );
       }
+      const humidity = designHumidity(cond);
       const moisture: Record<string, number> =
-        cond.enthalpyKJPerKg !== undefined && (cond.basis === "peak_enthalpy" || (cond.wetBulbC === undefined && cond.dewPointC === undefined))
-          ? { enthalpy_kj_per_kg: cond.enthalpyKJPerKg }
-          : cond.dewPointC !== undefined && (cond.basis === "peak_dew_point" || cond.wetBulbC === undefined)
-            ? { dew_point_c: cond.dewPointC }
-            : cond.wetBulbC !== undefined
-              ? { wet_bulb_c: cond.wetBulbC }
-              : cond.relativeHumidity !== undefined
-                ? { relative_humidity: cond.relativeHumidity * 100 }
+        humidity?.kind === "enthalpy"
+          ? { enthalpy_kj_per_kg: humidity.kJPerKg }
+          : humidity?.kind === "dew_point"
+            ? { dew_point_c: humidity.tempC }
+            : humidity?.kind === "wet_bulb"
+              ? { wet_bulb_c: humidity.tempC }
+              : humidity?.kind === "relative_humidity"
+                ? { relative_humidity: humidity.fraction * 100 }
                 : { relative_humidity: cond.season === "winter" ? 80 : 50 };
       return wrap(ctx.calc({ calc: "mech.psychrometric_state", inputs: { dry_bulb_c: cond.dryBulbC, ...moisture, ...pIn } }));
     }
@@ -2090,6 +2134,11 @@ export const mechanical = {
       detail: res.run.detail,
       raw: res,
     };
+  },
+
+  /** Compare signed hourly loads for one modeled room and an explicit ventilation stream. */
+  outdoorAirDelivery(ctx: ScriptContext, spec: OutdoorAirDeliverySpec): OutdoorAirDeliveryReport {
+    return ctx.read<OutdoorAirDeliveryReport>("mechanical.outdoor_air_delivery", spec);
   },
 
   /**

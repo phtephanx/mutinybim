@@ -113,7 +113,7 @@ Postgres model server (`services/bim-authority`), the hosted app
   execution, pinned editor selections, and exact action review receipts. All
   other single-purpose MCP servers and tool packs (`packages/bim-mcp-packs`,
   `--packs`) are **deprecated** in favor of the core MCP server + scripting kit.
-- **CLI, model server & hosted web app:** `packages/bim-cli` (`mutinybim`),
+- **CLI, model server & hosted web app:** `packages/bim-cli` (`mutiny`),
   `services/bim-authority` (durable Postgres commits, WebSocket live sync,
   native OIDC sign-in and per-model RBAC), `apps/mutinybim-web`
   ([app.mutinybim.com](https://app.mutinybim.com)), and a one-command Docker
@@ -327,6 +327,13 @@ change the code, work in this workspace.
 | `packages/bim-grid` | A virtualized data grid: windowing, keyboard, ranges, clipboard, editors, frozen columns, ARIA grid. Knows nothing about BIM. |
 | `packages/bim-schedules-ui` | Schedule screens: the schedule grid, the schedule builder and the library browser. |
 
+**AI**
+
+| Package | What it does |
+| --- | --- |
+| `packages/bim-ai` | The LLM layer: vendor-neutral messages, OpenAI and Anthropic adapters, retries, routing with budgets and a data policy, and receipts. No dependencies; imports no other MutinyBIM package. |
+| `packages/bim-agent` | The bounded agent loop behind `mutiny agent`: the model writes kit scripts, and the loop checks, previews and applies them through the core tools, with an approval the host owns, budgets and receipts. Adds no MCP tool. |
+
 **Tools and servers**
 
 | Package | What it does |
@@ -340,7 +347,7 @@ change the code, work in this workspace.
 | `packages/bim-object-store` | Where a host keeps stored files (sets, exports, pictures): one small `ObjectStore` interface, an in-memory store and a disk store (`/disk`). Bucket backends plug in behind it. No dependencies. |
 | `packages/bim-site-context` | The server half of the editor's site context: one `POST /api/site-context` handler for every host (buildings, terrain and aerial imagery around a site, simulated offline or fetched live) and the `DemSource` interface for choosing where elevations come from. |
 | `packages/bim-devserver` | The dev server and demo editor: an in-memory sequencer behind the real sync protocol, seeded working copies, and local Agent Review Queue. Not a production service. |
-| `packages/bim-cli` | Local command-line interface (`mutinybim`) for model workflows, script execution, and author PDF plot verification. |
+| `packages/bim-cli` | The `mutiny` command: work with a model file without the editor (new, info, query, run, check, export IFC, render a sheet, `mcp` and `agent`), each a thin wrapper over the kit, the kernel and the local tool server. Adds no MCP tool. |
 | `apps/mutinybim-web` | The free hosted web application ([app.mutinybim.com](https://app.mutinybim.com)): accounts, saved models, sharing, editor, bring-your-own AI, and hosted `/mcp` endpoint. |
 | `services/bim-authority` | The model server: sign-in first, one lease-holding owner per model, durable commits in Postgres, live sync and live schedules over WebSocket. |
 

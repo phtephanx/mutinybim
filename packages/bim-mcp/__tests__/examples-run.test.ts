@@ -127,7 +127,8 @@ describe("examples: every showcase script runs through the core tools", () => {
     const lines = (rework.preview?.consequences as { lines: string[] }).lines;
     expect(lines[0]).toBe("DELETES 1 element (delete_elements)");
     expect(lines).toContain("Moves, reshapes or resizes: 1 element (move_elements)");
-    expect(lines.find((l) => l.startsWith("  - wall ") && l.includes("start {\"x\":0,\"y\":0} → {\"x\":0,\"y\":609.6}"))).toBeDefined();
+    expect(lines).toContain("  - wall example-apply-consequences-wall-0-1 moved 2'-0\" in y");
+    expect(lines.join("\n")).not.toContain("{");
     expect(lines).toContain("Creates: 1 element (record_determination)");
     const report = (rework.preview?.report as { value: unknown }[] | undefined)?.[0]?.value;
     expect(report).toMatchObject({ added: 0, changed: 1, deleted: 1, deletes: true, families: [{ family: "delete", elements: 1 }, { family: "geometry", elements: 1 }] });
@@ -144,7 +145,8 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(preview.lines[0]).toMatch(/^DELETES \d+ elements? \(delete_elements\)$/);
     expect(preview.lines).toContain("  - wall w-l1-print-s");
     expect(preview.lines.some((l) => l.startsWith("  - opening d-106"))).toBe(true);
-    expect(preview.lines.some((l) => l.startsWith("  - wall w-l1-print-w") && l.includes("→"))).toBe(true);
+    expect(preview.lines).toContain("  - wall w-l1-print-w moved 2'-0\" in x");
+    expect(preview.lines.join("\n")).not.toContain("{");
     // Previewed only: the Showcase keeps both walls where they were.
     expect(run.model.elements["w-l1-print-s"]).toEqual(start.elements["w-l1-print-s"]);
     expect(run.model.elements["w-l1-print-w"]).toEqual(start.elements["w-l1-print-w"]);
@@ -257,6 +259,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(value<{ room: string }[]>("Rooms that lose service").length).toBeGreaterThan(0);
   }, 120_000);
 
+  it("standby-sources declares a generic inverter without inventing any connected load", async () => {
+    const run = await runScriptThroughCoreTools(freshShowcase(), KIT_EXAMPLE_SOURCES["standby-sources"] ?? "", {
+      repoRoot: REPO_ROOT, apply: true, values: { declareInverter: true },
+    });
+    expect(run.preview?.status).toBe("previewed");
+    expect(run.preview?.report).toMatchObject([{ label: "Declared inverter", value: {
+      source: { kind: "inverter", declared: true }, equipment: [], loads: [], alsoServed: [],
+    } }]);
+    const inverter = Object.values(run.model.elements).find(el => el.kind === "part" && el.typeId === "example.inverter");
+    expect(inverter).toMatchObject({ values: { "electrical.standby_role": "inverter" } });
+  }, 120_000);
+
   // E-201's standby note sends a person here: the data hall has generators and UPS modules, and the emergency lights carry their own batteries.
   it("standby-sources with showcase checks the Showcase's emergency lights and exit signs and changes nothing", async () => {
     const start = freshShowcase();
@@ -266,6 +280,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     const report = run.preview?.report as { label: string; value: unknown }[];
     const value = <T>(label: string) => report.find((r) => r.label === label)?.value as T;
     const sources = value<{ id: string; kind: string }[]>("Standby sources");
+    expect(sources.find(s => s.id === "dc-ups-a1")).toMatchObject({ kind: "ups", declared: true });
     expect(sources.filter((s) => s.kind === "generator").map((s) => s.id).sort()).toEqual(["dc-gen-a", "dc-gen-b"]);
     expect(sources.filter((s) => s.kind === "ups").map((s) => s.id).sort()).toEqual([
       "dc-ups-a1", "dc-ups-a2", "dc-ups-b1", "dc-ups-b2",
@@ -507,6 +522,25 @@ describe("examples: every showcase script runs through the core tools", () => {
     const ys = frame.points.map((point) => point.y);
     expect(boxes[0]!.top).toBeGreaterThanOrEqual(Math.min(...ys) + 4);
     expect(boxes.at(-1)!.bottom).toBeLessThanOrEqual(Math.max(...ys) - 4);
+  }, 120_000);
+
+  it("verify-saved-edit prints all 60 numbers on G-025 when the saved answer lists only 50 ids", async () => {
+    const run = await runScriptThroughCoreTools(freshShowcase(), KIT_EXAMPLE_SOURCES["verify-saved-edit"] ?? "", {
+      repoRoot: REPO_ROOT, apply: true, values: { largeEdit: true },
+    });
+    expect(run.ok).toBe(true);
+    expect(run.applied?.changedIdCount).toBeGreaterThanOrEqual(60);
+    expect(run.applied?.changedIds).toHaveLength(50);
+    const blocks = buildSheetSceneFor(run.model, "sheet-g025-title", { projectName: "Showcase" }).textBlocks ?? [];
+    const notes = blocks.filter(b => b.itemId.startsWith("note-saved-edit-exercise-")).sort((a, b) => a.origin.x - b.origin.x);
+    expect(notes).toHaveLength(60);
+    for (const [i, note] of notes.entries()) {
+      expect(note.layout.lines).toHaveLength(1);
+      const line = note.layout.lines[0]!;
+      expect(line.pieces.map(p => p.text).join("")).toBe(String(i + 1).padStart(2, "0"));
+      expect(note.origin.x + line.right).toBeLessThan(notes[i + 1]?.origin.x ?? 336);
+      expect(note.origin.y + note.layout.height).toBeLessThan(201);
+    }
   }, 120_000);
 
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
@@ -807,6 +841,12 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(placed?.value).toEqual({ stillNeeded: "Connect the return duct, or mark the return port as open if it takes air from the rooms or the ceiling plenum." });
     const { roomsBtuh, outdoorAirBtuh, fanHeatBtuh, coilLoadBtuh } = open?.value as Record<string, number>;
     expect(open?.value).toMatchObject({ returnAirCfm: 1600, reliefAirCfm: 0, recirculatedCfm: 1600, openReturn: true });
+    const [, , direct, mixed] = result.report as readonly { value: Record<string, number> }[];
+    expect(direct?.value.inletC).toBe(24);
+    expect(mixed?.value.inletC).toBeLessThan(24);
+    expect(direct?.value.residualW).toBeLessThan(direct!.value.roomW!);
+    expect(mixed?.value.residualW).toBe(mixed?.value.roomW);
+    expect(direct?.value.netW).toBeCloseTo(mixed!.value.netW!, 5);
     // Sheet M-311 prints this room and unit.
     expect(Math.abs((coilLoadBtuh ?? 0) - 56_957)).toBeLessThanOrEqual(5);
     expect(Math.min(roomsBtuh ?? 0, outdoorAirBtuh ?? 0, fanHeatBtuh ?? 0)).toBeGreaterThan(0);
@@ -2199,6 +2239,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(others).toContain("2");
     expect(others.filter((n) => n === "1" || n === "3" || !n)).toEqual([]);
     const saved = r.model.elements["sched-picked-stacks"];
+    expect(saved?.kind === "view" && saved.props?.scheduleV2?.showAutoCount).toBe(false);
     expect(saved?.kind === "view" ? saved.props?.scheduleV2?.filters : null).toEqual([{ path: "stack.number", op: "in", value: ["1", "3"] }]);
   }, 120_000);
 

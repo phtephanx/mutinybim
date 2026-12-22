@@ -2,12 +2,13 @@
 /** @jest-environment node */
 
 import {
-  asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy,
+  asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, SITE_ID, siteBarometricPressurePa, siteOf, withUpgradePolicy,
   type BimElement, type Command, type ModelState, type PartConnector, type PartSectionLink, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 import { evaluateAnalyticalDesignDaySpaces } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 import { renderPsychrometricCoilTable } from "../src/blocks/thermal-loads-table";
+import { psychrometricState } from "../src/calc/psychrometrics/engine";
 import { unitCoolingLoad, unitsServingSpaces } from "../src/calc/unit-cooling";
 
 const WHEEL: PartTypeDefinition["sections"] = [
@@ -142,6 +143,61 @@ it("uses the SI state datum and SI loads, with the same load in either system", 
   const kw = Number(si.match(/^Coil Total Load \| ([\d.]+) \| kW/m)?.[1]);
   const btuh = Number(ip.match(/^Coil Total Load \| ([\d,]+) \| Btu\/h/m)?.[1]?.replaceAll(",", ""));
   expect(kw).toBeCloseTo(convert(btuh, "Btu/h", "W") / 1000, 1);
+});
+
+it("retains separate trial coils at connected flows without adding either to the routed peak", () => {
+  const model = building({ sections: WHEEL });
+  const { text } = render(model, "metric");
+  const row = (title: string) => Number(text.split("\n").find(line => line.startsWith(title + " | "))?.split(" | ")[1]);
+  expect(text).toContain("RTU-1 connected OA / supply | 189 / 944 | L/s");
+  expect(text).toContain("20% OA (189 L/s) / 80% RA");
+  expect(text).toContain("Trial only. No fan heat. Do not add to coil.");
+  expect(text).toContain("189 L/s OA only • Do not add to coil");
+  expect(text.indexOf("Coil Total Load")).toBeLessThan(text.indexOf("HYPOTHETICAL COIL"));
+  expect(text.match(/^Result:/gm)).toHaveLength(1);
+  expect(row("Coil Total Load")).toBeCloseTo(load(model).peak.totalW / 1000, 2);
+
+  // Independent dry-air balance. The room sum is only 1,000 cfm.
+  const barometricPressurePa = siteBarometricPressurePa(siteOf(model));
+  const oa = psychrometricState({ dryBulbC: 35, wetBulbC: 24.4, barometricPressurePa });
+  const outsideOnly = psychrometricState({ dryBulbC: 32, enthalpyKJPerKg: 80.2, barometricPressurePa });
+  const ra = psychrometricState({ dryBulbC: convert(75, "degF", "degC"), relativeHumidity: 0.5, barometricPressurePa });
+  const la = psychrometricState({ dryBulbC: convert(55, "degF", "degC"), relativeHumidity: 0.95, barometricPressurePa });
+  const kW = (from: typeof oa, cfm: number) =>
+    convert(cfm, "cfm", "m3/s") / from.specificVolumeM3PerKg * (from.enthalpyKJPerKg - la.enthalpyKJPerKg);
+  expect(row("Scenario total")).toBeCloseTo(kW(oa, 400) + kW(ra, 1600), 2);
+  expect(row("DOAS alternate")).toBeCloseTo(kW(outsideOnly, 400), 2);
+});
+
+it("can compare verified connector flows without inventing absent room airflow", () => {
+  const model = building();
+  const lp = model.elements["lp-sp-a"];
+  if (lp?.kind !== "load_point") throw new Error("Missing load");
+  const noRoomFlow = { ...lp, values: { custom: lp.values.custom } };
+  const { text } = render({ ...model, elements: { ...model.elements, [lp.id]: noRoomFlow } });
+  expect(text).toContain("RTU-1 connected OA / supply | 400 / 2,000 | CFM");
+  expect(text).toContain("MA→LA @ 2,000 CFM");
+  expect(text).not.toContain("Room sum / Scheduled");
+});
+
+it("uses the controlling outdoor datum and refuses unverified alternative moisture", () => {
+  const model = building();
+  const site = model.elements[SITE_ID];
+  if (site?.kind !== "site") throw new Error("Missing site");
+  const alternate = (enthalpyKJPerKg?: number, wetBulbC?: number) => render({
+    ...model,
+    elements: { ...model.elements, [SITE_ID]: {
+      ...site, designConditions: site.designConditions?.map(day => day.id === "doas"
+        ? { ...day, enthalpyKJPerKg, wetBulbC } : day),
+    } },
+  }, "metric").text;
+  expect(alternate(80.2, 20)).toMatch(/^OA — Peak Enthalpy \(DOAS\) .* \| 80\.2$/m);
+  for (const text of [alternate(), alternate(200)]) {
+    expect(text).toContain("DOAS alternate | — | kW | Verify alternate outdoor moisture");
+    expect(text).not.toContain("OA only");
+    expect(text).not.toContain("Coil Total Load");
+    expect(text).toContain("Specify outdoor temperature and humidity");
+  }
 });
 
 it.each([10, 1])("keeps the %i-ton nominal rating as reference only in either system", (tons) => {

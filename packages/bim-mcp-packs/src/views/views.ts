@@ -19,6 +19,7 @@ import {
   commandIssueMessage,
   commandSchema,
   documentIndex,
+  sheetReferenceMatches,
   executeCommand,
   isBatchCommand,
   isViewCommand,
@@ -138,9 +139,8 @@ export function stableId(prefix: string, extra: Extra, args: unknown): string {
 }
 
 export function findSheet(model: ModelState, sheet: string): string | null {
-  const index = documentIndex(model);
-  const key = sheet.trim().toLowerCase();
-  return index.sheets.find((s) => s.id === sheet || s.number.trim().toLowerCase() === key)?.id ?? null;
+  const matches = sheetReferenceMatches(model, sheet);
+  return matches.length === 1 ? matches[0]?.id ?? null : null;
 }
 
 export function findView(model: ModelState, view: string): string | null {

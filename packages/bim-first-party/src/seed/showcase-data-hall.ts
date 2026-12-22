@@ -996,6 +996,8 @@ export function showcaseDataHall(): readonly Command[] {
     // All 48 IT Racks + 2N Switchboards/UPS/Batteries + CRAHs/CDUs + NOC + Outdoor Generators/Transformers/Chillers
     ...equipmentCmds,
 
+    // E-201 distinguishes the designer's declaration on this instance from its three type-recognized peers.
+    { type: "set_element_values", elementIds: ["dc-ups-a1"], values: { "electrical.standby_role": "ups" } },
     // Keep wiring on the part and assign the electrical pack ratings after placement.
     ...luminaires,
     ...sconces,

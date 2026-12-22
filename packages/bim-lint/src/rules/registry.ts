@@ -172,6 +172,19 @@ export interface RuleDef {
   run(ctx: RuleContext, el: BimElement): void;
 }
 
+/** A rule that inherits metadata from its subject's named type only needs
+ * that record. Untyped instances need none. Keep missing reads distinct
+ * from a missing type in a complete catalogue. */
+export function elementTypeReadIssue(rule: string, kind: LintElementKind): NonNullable<RuleDef["partialReadIssue"]> {
+  return (model, subject, scope) => {
+    if (subject.kind === kind && "typeId" in subject && typeof subject.typeId === "string"
+      && subject.typeId && !model.elements[subject.typeId] && !scope.holdsAll("element_type")) {
+      return `To run ${rule}, include ${kind} type "${subject.typeId}" in reads.ids or add element_type to reads.kinds.`;
+    }
+    return null;
+  };
+}
+
 /** Which packs each ruleset runs. */
 export const RULESET_PACKS: Readonly<Record<Ruleset, readonly RulePack[]>> = {
   default: ["coordination", "placement", "clearance", "systems", "documents", "electrical"],

@@ -143,7 +143,7 @@ describe("the summary", () => {
       profile: null, calls: 1, tokens: { input: 900, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 940 },
       cost: { usd: null, source: "unknown", unpricedCalls: 1 }, verified: true } as const;
     const result: AgentResult = {
-      status: "done", reason: "finished", message: "Added Level 2.", problems: [], steps: 1, toolCalls: [], receipts: [receipt], agentRun, replans: [],
+      status: "done", reason: "finished", message: "Added Level 2.", problems: [], steps: 1, toolCalls: [], receipts: [receipt], agentRun, replans: [], promptSizes: [], promptWarnings: [],
       applies: [{ step: 1, modelId: "m1", status: "saved", landed: true, revision: 7, message: null, approvedBy: "ask:person", verdict: null, evidence: null, agentRun }],
       outcome: { applied: ["Rev 7: saved"], verified: [], unverified: [], readBack: null },
     };

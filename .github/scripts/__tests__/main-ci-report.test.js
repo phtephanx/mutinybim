@@ -547,5 +547,5 @@ it("previews locally and writes only for the authorized workflow without logging
 it("knows the job names and setup steps ci.yml uses", () => {
   const ci = fs.readFileSync(path.join(__dirname, "../../workflows/ci.yml"), "utf8");
   expect(ci).toMatch(/^name: CI$/m);
-  for (const line of ["name: Unit tests\n", "name: CI summary\n", "name: Unit tests (${{ matrix.shard }}/4)", "- name: Install\n", "- name: Docker build (not pushed)", "- name: gitleaks\n"]) expect(ci).toContain(line);
+  for (const line of ["name: Unit tests\n", "name: CI summary\n", "name: Unit tests (${{ matrix.shard }}/10)", "- name: Install\n", "- name: \"Docker build: download the base image\"\n", "- name: Docker build (not pushed)", "- name: gitleaks\n"]) expect(ci).toContain(line);
 });

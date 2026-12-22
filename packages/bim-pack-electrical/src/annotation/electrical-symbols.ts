@@ -72,6 +72,23 @@ const sine: Pt[] = Array.from({ length: 25 }, (_, i) => [0.22 + (0.56 * i) / 24,
 /** Line in at the top centre, load out at the bottom centre. */
 const LINE_LOAD = { line: [0.5, 1], load: [0.5, 0] } as const;
 
+// Both versions keep the same footprint so the supply and label stay put.
+const FUSED_END: Symbol2D = {
+  id: "elec_disconnect_fused_end",
+  name: "Disconnect switch, fused (ends at fuse)",
+  category: "electrical",
+  widthMm: 0.4 * IN,
+  heightMm: 0.9 * IN,
+  terminals: { line: LINE_LOAD.line },
+  prims: [
+    { k: "line", pts: [[0.3, 0.12], [0.7, 0.12], [0.7, 0.4], [0.3, 0.4], [0.3, 0.12]], pen: "medium" },
+    through(0.12, 0.5),
+    { k: "line", pts: [[0.5, 0.5], [0.92, 0.77]], pen: "medium" },
+    { k: "line", pts: [[0.32, 0.8], [0.68, 0.8]], pen: "medium" },
+    through(0.8, 1),
+  ],
+};
+
 export const ELECTRICAL_COMPONENTS: readonly Symbol2D[] = [
   {
     id: "elec_utility_source",
@@ -152,21 +169,13 @@ export const ELECTRICAL_COMPONENTS: readonly Symbol2D[] = [
     prims: [through(0, 0.3), { k: "line", pts: [[0.5, 0.3], [0.92, 0.68]], pen: "medium" }, { k: "line", pts: [[0.32, 0.72], [0.68, 0.72]], pen: "medium" }, through(0.72, 1)],
   },
   {
+    ...FUSED_END,
     id: "elec_disconnect_fused",
     name: "Disconnect switch, fused",
-    category: "electrical",
-    widthMm: 0.4 * IN,
-    heightMm: 0.9 * IN,
     terminals: LINE_LOAD,
-    prims: [
-      through(0, 0.12),
-      { k: "line", pts: [[0.3, 0.12], [0.7, 0.12], [0.7, 0.4], [0.3, 0.4], [0.3, 0.12]], pen: "medium" },
-      through(0.12, 0.5),
-      { k: "line", pts: [[0.5, 0.5], [0.92, 0.77]], pen: "medium" },
-      { k: "line", pts: [[0.32, 0.8], [0.68, 0.8]], pen: "medium" },
-      through(0.8, 1),
-    ],
+    prims: [through(0, 0.12), ...FUSED_END.prims],
   },
+  FUSED_END,
   {
     id: "elec_contactor",
     name: "Contactor, normally open",

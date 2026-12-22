@@ -11,6 +11,9 @@ import {
   type Command, type ModelState, type PartConnector, type PartSectionLink, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 import { evaluateAnalyticalDesignDaySpaces } from "@permitzip/bim-pack-thermal";
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
+import { outdoorAirDelivery, OUTDOOR_AIR_READ, type OutdoorAirStudy } from "../src/calc/psychrometrics/outdoor-air-delivery";
+import { psychrometricState } from "../src/calc/psychrometrics/engine";
 import { evaluateUnitCoolingLoad, unitsServingSpaces, type UnitCoolingCheck } from "../src/calc/unit-cooling";
 
 const id = asElementId;
@@ -180,4 +183,86 @@ describe("a return path that forks", () => {
     expect(forked(link("lost", section("coil"), section("relief_damper"), "flow")).load).toBeNull();
     expect(forked(link("lost", section("coil"), section("relief_damper"), "return")).load).toBeNull();
   });
+});
+
+const separateAir = {
+  spaceId: "sp", conditionId: "summer", room: { dryBulbC: 24, relativeHumidity: 0.5 },
+  destination: "room", primaryDryAirKgPerS: 1, fanHeatW: 150,
+  supply: { dryAirKgPerS: 0.2, leaving: { dryBulbC: 17, relativeHumidity: 0.65 } },
+} as const satisfies OutdoorAirStudy;
+
+it("attributes dry air, moisture and heat to the actual destination once at every hour", () => {
+  const model = building(rooftopUnit());
+  const direct = outdoorAirDelivery(model, separateAir);
+  const upstream = outdoorAirDelivery(model, { ...separateAir, destination: "return" });
+  const raw = outdoorAirDelivery(model, { ...separateAir, supply: { dryAirKgPerS: 0.2, leaving: "untreated" } });
+  const room = psychrometricState({ ...separateAir.room, barometricPressurePa: direct.barometricPa });
+  expect(direct.rows).toHaveLength(10);
+  for (const [i, d] of direct.rows.entries()) {
+    const r = upstream.rows[i]!;
+    expect(r.spaceLoad).toEqual(d.spaceLoad);
+    expect(r.residual).toEqual(r.spaceLoad);
+    expect(d.residual.latentW).toBeLessThan(d.spaceLoad.latentW);
+    expect(d.residual.sensibleW).toBeLessThan(d.spaceLoad.sensibleW);
+    expect(d.inletDryBulbC).toBe(24);
+    expect(r.inletDryBulbC).toBeLessThan(24);
+    expect(r.inletHumidityRatio).toBeCloseTo(0.8 * room.humidityRatioKgPerKg + 0.2 * d.deliveredHumidityRatio, 10);
+    for (const row of [r, d]) {
+      expect(row.roomSupplyKgPerS).toBeCloseTo(row.recirculatedKgPerS + row.exhaustKgPerS);
+      expect(row.delivery.waterKgPerS + row.upstream.waterKgPerS).toBeCloseTo(0.2 * (row.outdoorHumidityRatio - room.humidityRatioKgPerKg), 10);
+      // Independent ASHRAE enthalpy balance at constant dry-air mass.
+      const h = (t: number, w: number) => 1006 * t + w * (2501000 + 1860 * t);
+      const q = 0.2 * (h(row.outdoorDryBulbC, row.outdoorHumidityRatio) - h(24, room.humidityRatioKgPerKg));
+      expect(row.netW).toBeCloseTo(row.spaceLoad.totalW + q + 150, 6);
+      expect(row.netW).toBeCloseTo(raw.rows[i]!.coil.totalW, 6);
+    }
+    expect(d.roomSupplyKgPerS).toBe(1.2);
+    expect(r.roomSupplyKgPerS).toBe(1);
+    expect(r.recirculatedKgPerS).toBe(0.8);
+    expect(r.coil.totalW).toBeCloseTo(d.coil.totalW, 6);
+    expect(raw.rows[i]!.upstream.totalW).toBeCloseTo(0);
+  }
+});
+
+it("finds separate peaks and never substitutes assumed humidity, an hour or a partial model", () => {
+  const model = building(rooftopUnit());
+  const supply = Array.from({ length: 10 }, (_, i) => ({ hour: 8 + i, dryAirKgPerS: 0.2, leaving: { dryBulbC: i === 1 ? 33 : 17, relativeHumidity: 0.65 } }));
+  const result = outdoorAirDelivery(model, { ...separateAir, supply });
+  expect(result.coilPeak.hour).toBe(9);
+  expect(result.coilPeak.hour).not.toBe(result.upstreamPeak.hour);
+  expect(result.netPeak.netW).toBeLessThan(result.coilPeak.coil.totalW + result.upstreamPeak.upstream.totalW);
+  expect(() => outdoorAirDelivery(model, { ...separateAir, supply: supply.slice(1) })).toThrow(/one outdoor air state/);
+  expect(() => outdoorAirDelivery(model, { ...separateAir, supply: [...supply.slice(1), supply[1]!] })).toThrow(/duplicates/);
+  expect(() => outdoorAirDelivery(model, { ...separateAir, destination: "return", supply: { ...separateAir.supply, dryAirKgPerS: 1.1 } })).toThrow(/exceeds/);
+  expect(OUTDOOR_AIR_READ.run(model, { ...separateAir, supply: { dryAirKgPerS: 0.2, leaving: { dryBulbC: 17 } } }, WHOLE_MODEL_READ_SCOPE)).toHaveProperty("refused");
+  expect(OUTDOOR_AIR_READ.run(model, separateAir)).toHaveProperty("refused");
+  expect(OUTDOOR_AIR_READ.run(model, separateAir, { holdsAll: () => true })).toHaveProperty("refused");
+  expect(OUTDOOR_AIR_READ.run(model, separateAir, { complete: false, holdsAll: kind => kind !== "space_separator" })).toHaveProperty("refused");
+  expect(OUTDOOR_AIR_READ.run(model, separateAir, WHOLE_MODEL_READ_SCOPE)).toHaveProperty("netPeak");
+});
+
+it("keeps impossible or overdry air states visible even with positive net cooling", () => {
+  const model = building(rooftopUnit());
+  const dry = outdoorAirDelivery(model, separateAir);
+  expect(dry.rows.some(r => r.coil.totalW > 0 && r.coilWaterKgPerS < 0 && r.warnings.some(w => w.includes("humidification")))).toBe(true);
+  const tiny = outdoorAirDelivery(model, { ...separateAir, primaryDryAirKgPerS: 0.001, supply: { dryAirKgPerS: 0.2, leaving: "untreated" } });
+  for (const row of tiny.rows) {
+    expect(row.offCoil).toBeNull();
+    expect(row.warnings).toContain("Airflow too low to carry the moisture load.");
+  }
+});
+
+it("preserves legacy allowances but counts dry infiltration in an explicit air balance", () => {
+  const model = building(rooftopUnit());
+  const weather = { id: "dry", label: "Dry", season: "summer", basis: "cooling_dry_bulb", dryBulbC: 35, month: 7, day: 21 } as const;
+  const solve = (signedMoistureBalance: boolean, moisture: { wetBulbC?: number; relativeHumidity?: number }) =>
+    evaluateAnalyticalDesignDaySpaces({ model, signedMoistureBalance, infiltrationAch: 1, designConditions: [{ ...weather, ...moisture }] }).spaces[0]!.coolingHours[0]!;
+  const dry = { relativeHumidity: 0.01 };
+  const signed = solve(true, dry);
+  const prior = solve(false, dry);
+  expect(signed.outdoorAirLatentJPerM3).toBeLessThan(0);
+  expect(prior.outdoorAirLatentJPerM3).toBe(0);
+  expect(signed.roomLatentW).toBeLessThan(prior.roomLatentW);
+  expect(() => solve(true, {})).toThrow(/humidity/);
+  expect(() => solve(true, { wetBulbC: 36 })).toThrow(/moisture/);
 });

@@ -24,9 +24,13 @@ import { applyEvidence, outcomeLine, readBackOutcome, type AgentOutcome, type Ap
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
 import { AGENT_TOOLS, type AgentTools, type ToolAnswer } from "./tools";
-import { DEFAULT_MAX_REPLANS, failureWords, planOf, remainingWork, replanInstruction, StallWatch, type AgentReplan } from "./replan";
-import { boundary, excerpt, toolDataBlock, DEFAULT_KEEP_BYTES, KeptAnswers, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest } from "./kept";
+import { DEFAULT_MAX_REPLANS, failureLabel, failureWords, planOf, remainingWork, replanInstruction, StallWatch, type AgentReplan } from "./replan";
+import { boundary, excerpt, toolDataBlock, DEFAULT_KEEP_BYTES, KeptAnswers, mayBeReadRequest, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest } from "./kept";
 import { problemNote, ProblemList, redactSecrets, SAME_ERROR_LIMIT, type AgentProblem } from "./problems";
+import {
+  DEFAULT_HISTORY_BYTES, DEFAULT_MAX_HISTORY_SEARCHES, HISTORY_INSTRUCTION, HISTORY_SEARCHES_USED_UP, historySearchesIn, mayBeHistorySearch, TrimmedHistory,
+} from "./history";
+import { DEFAULT_PROMPT_GROWTH_RATIO, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
 export const AGENT_TASK_CLASSES = Object.freeze({ plan: "plan", script: "script", review: "review" } as const);
@@ -53,7 +57,8 @@ ${READ_INSTRUCTION}`;
 }
 
 export interface AgentEvent {
-  readonly type: "llm" | "tool" | "read" | "apply" | "text" | "verify" | "stopped";
+  /** prompt: the prompt sent on every call grew past the alert threshold (once a run). */
+  readonly type: "llm" | "tool" | "read" | "apply" | "text" | "verify" | "stopped" | "prompt";
   readonly step: number;
   /** One line a person reads. */
   readonly line: string;
@@ -96,6 +101,10 @@ export interface AgentResult {
   readonly outcome: AgentOutcome;
   /** The revised plans the run asked for after it stalled, in order. */
   readonly replans: readonly AgentReplan[];
+  /** The size of the prompt each LLM call sent (system prompt, tool definitions and the whole conversation), in order. */
+  readonly promptSizes: readonly AgentPromptSize[];
+  /** Prompt growth warnings: at most one a run, empty when the prompt stayed under the threshold or the alert is off. */
+  readonly promptWarnings: readonly string[];
 }
 
 export interface AgentOptions {
@@ -124,6 +133,19 @@ export interface AgentOptions {
   readonly keepBytes?: number;
   /** Reads of kept answers per run at most (default 10); past it the loop says the limit is reached. */
   readonly maxReads?: number;
+  /**
+   * Memory for the turns removed to fit the context, in bytes (UTF-16, default 2 MiB). The LLM looks things up in them
+   * with a `search history <words>` reply, answered from memory; past the cap the oldest are dropped. 0: off.
+   */
+  readonly historyBytes?: number;
+  /** History searches per run at most (default 5; 0: off). Past it the loop says the limit is reached. */
+  readonly maxHistorySearches?: number;
+  /**
+   * Warn once when the prompt one call sends (system prompt, tool definitions, the whole conversation) grows to `ratio`
+   * times the first call's (default 3), or past `chars` characters when given: a line in the result's promptWarnings,
+   * a "prompt" event, and one note to the LLM to keep its requests short. false: off.
+   */
+  readonly promptGrowthAlert?: PromptGrowthAlert | false;
   readonly signal?: AbortSignal;
   /** Live answer text only. Tool arguments and reasoning stay out of progress output. */
   readonly onText?: (delta: string) => void;
@@ -146,6 +168,9 @@ const toolLabel = (name: string) => knownTools.has(name) ? name : "tool";
 
 export const CUT_OFF_CALLS =
   "Your last reply hit the output limit, so its tool calls were cut off and none of them ran. Send them again, shorter: one call at a time, and a smaller script if it was long.";
+
+export const NOT_RUN_AFTER_REPEAT =
+  "Not run: an earlier call in the same reply failed the same way again. Write the revised plan first, then send the calls you still need.";
 
 const user = (text: string): LlmMessage => ({ role: "user", parts: [{ type: "text", text }] });
 
@@ -251,9 +276,12 @@ const isDigest = (m: LlmMessage | undefined) => m?.role === "user" && m.parts[0]
  *   2. replace the older half of the turns with one note, `digest()`, built from the run's records;
  *   3. clip the latest tool answers.
  * The first `pinned` messages (the person's request and the plan) are never touched, and a tool call is never parted
- * from its answer. What it did; null when there is nothing left to trim.
+ * from its answer. `onRemoved` receives the turns step 2 removes (the note it replaces is left out). What it did; null
+ * when there is nothing left to trim.
  */
-export function trimContext(messages: LlmMessage[], pinned: number, digest: () => string, keptAs?: KeepAnswer): "clipped" | "digested" | "clipped latest" | null {
+export function trimContext(
+  messages: LlmMessage[], pinned: number, digest: () => string, keptAs?: KeepAnswer, onRemoved?: (removed: readonly LlmMessage[]) => void,
+): "clipped" | "digested" | "clipped latest" | null {
   let lastTool = -1;
   messages.forEach((m, i) => { if (m.role === "tool") lastTool = i; });
   let cut = 0;
@@ -271,7 +299,8 @@ export function trimContext(messages: LlmMessage[], pinned: number, digest: () =
   let keep = Math.min(from + Math.ceil((messages.length - from) / 2), latest);
   while (keep < messages.length && messages[keep]?.role === "tool") keep++;
   if (keep > from && keep < messages.length) {
-    messages.splice(pinned, keep - pinned, user(`${DIGEST_HEAD} ${digest()}`));
+    const removed = messages.splice(pinned, keep - pinned, user(`${DIGEST_HEAD} ${digest()}`));
+    onRemoved?.(removed.filter((m) => !isDigest(m)));
     return "digested";
   }
 
@@ -373,6 +402,10 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   const originals = new WeakMap<Part, { tool: string; text: string; cut: ClippedAnswer | null; contextHint: string }>();
   const maxReads = options.maxReads ?? DEFAULT_MAX_READS;
   let reads = 0;
+  const historyBytes = options.historyBytes ?? DEFAULT_HISTORY_BYTES;
+  const maxHistorySearches = options.maxHistorySearches ?? DEFAULT_MAX_HISTORY_SEARCHES;
+  let searches = 0;
+  const alert = options.promptGrowthAlert === false ? null : { ratio: DEFAULT_PROMPT_GROWTH_RATIO, ...options.promptGrowthAlert };
   // No string matching on a person's messages. Only pages the loop itself wrote can be reclaimed.
   const pages = new WeakMap<LlmMessage, readonly ReadRequest[]>();
   const emit = (e: AgentEvent) => options.onEvent?.(e);
@@ -390,7 +423,12 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   const sameCalls = new Map<string, number>();
   let preview: { args: Record<string, unknown>; script: AgentScript | null } | undefined;
   const problems = new ProblemList();
-  let repeat: { tool: string; error: string; count: number } | undefined;
+  let prompts: PromptWatch | undefined;
+  // replanned: this streak already had its one revised plan, so the next identical failure stops the run.
+  let repeat: { tool: string; error: string; count: number; replanned: boolean } | undefined;
+  // A different failure can break the streak without recovering. Keep the last outage until a dispatched call succeeds.
+  let unresolved: typeof repeat;
+  const maxReplans = options.maxReplans ?? DEFAULT_MAX_REPLANS;
   const stalls = new StallWatch();
   const replans: AgentReplan[] = [];
   let replanAsked: { stalledOn: string; remaining: string[] } | undefined;
@@ -399,17 +437,30 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     ? savedOutcome(applies, library) : applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed.";
 
   const end = (status: AgentResult["status"], reason: AgentResult["reason"], said: string): LoopResult => {
+    if (unresolved) {
+      const { tool, count, error } = unresolved;
+      problems.add(tool === AGENT_TOOLS.reference ? "reference" : "tool", `${tool} failed ${count} times in a row with the same error (${error})`);
+    }
     const note = problemNote(problems.items);
     const message = note ? `${said}\n\n${note}` : said;
     if (status !== "done") emit({ type: "stopped", step: steps, line: message });
-    return { status, reason, message, problems: [...problems.items], steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun(), replans };
+    return {
+      status, reason, message, problems: [...problems.items], steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun(), replans,
+      promptSizes: prompts?.sizes ?? [], promptWarnings: prompts?.warnings ?? [],
+    };
   };
 
   try {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) return end("failed", "error", "maxSteps must be a positive whole number.");
     if (!Number.isSafeInteger(resultChars) || resultChars < 1) return end("failed", "error", "resultChars must be a positive whole number.");
+    if (!Number.isSafeInteger(maxReplans) || maxReplans < 0) return end("failed", "error", "maxReplans must be a non-negative whole number.");
     if (!Number.isSafeInteger(maxReads) || maxReads < 0) return end("failed", "error", "maxReads must be a non-negative whole number.");
     if (!Number.isSafeInteger(keepBytes) || keepBytes < 0) return end("failed", "error", "keepBytes must be a non-negative whole number.");
+    if (!Number.isSafeInteger(historyBytes) || historyBytes < 0) return end("failed", "error", "historyBytes must be a non-negative whole number.");
+    if (!Number.isSafeInteger(maxHistorySearches) || maxHistorySearches < 0) return end("failed", "error", "maxHistorySearches must be a non-negative whole number.");
+    if (alert && (!(Number.isFinite(alert.ratio) && alert.ratio > 1) || (alert.chars !== undefined && !(Number.isSafeInteger(alert.chars) && alert.chars > 0)))) {
+      return end("failed", "error", "promptGrowthAlert needs a ratio above 1 and, when given, a positive whole number of chars.");
+    }
     specs = await tools.list();
   } catch (err) {
     problems.add("tool", `the core tools could not be listed (${err instanceof Error ? err.message : String(err)})`);
@@ -417,6 +468,15 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   }
   const kept = new KeptAnswers(keepBytes);
   for (const s of specs) offered.add(s.name);
+  const historyOn = historyBytes > 0 && maxHistorySearches > 0;
+  const history = new TrimmedHistory(historyOn ? historyBytes : 0);
+  const forLoop = (text: string) => readRequestsIn(text) !== null || (historyOn && historySearchesIn(text) !== null);
+  prompts = new PromptWatch(system, specs, alert);
+  /**
+   * A growth note waiting for its turn. It follows a tool answer as a user turn of its own, never a copy of the
+   * conversation (the plan call) and never a turn the loop already wrote (a read page, a nudge), which stay as they are.
+   */
+  let promptNote: string | null = null;
 
   function readPage(requests: readonly ReadRequest[], max: number): LlmMessage {
     const answers = requests.map((r) => readKept(kept, r, max));
@@ -453,14 +513,25 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
       if (steps >= maxSteps) return end("stopped", "steps", `Stopped after ${steps} AI calls.`);
       steps++;
       // A reply that is only read lines is for the loop, not the person: its text is held back and dropped.
-      const gate = readGate(options.onText);
+      const gate = readGate(options.onText, historyOn ? (t) => mayBeReadRequest(t) || mayBeHistorySearch(t) : mayBeReadRequest);
+      const canAttach = !extra.messages && messages.at(-1)?.role === "tool";
+      if (promptNote !== null && canAttach) {
+        messages.push(user(promptNote));
+        promptNote = null;
+      }
+      const warning = (prompts as PromptWatch).see(steps, task, extra.messages ?? messages, canAttach);
+      if (warning) {
+        emit({ type: "prompt", step: steps, line: warning.line });
+        if (canAttach) messages.push(user(warning.note));
+        else promptNote = warning.note;
+      }
       try {
         const reply = await ai.complete({
           task, system, messages: extra.messages ?? messages, tools: specs, toolChoice: extra.toolChoice ?? "auto",
           maxOutputTokens: options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
           ...(options.signal ? { signal: options.signal } : {}), tag: { purpose: `agent:${task}`, runId: state.runId },
         }, gate.onText);
-        gate.end(!reply.toolCalls.length && reply.finish !== "length" && readRequestsIn(reply.text) !== null);
+        gate.end(!reply.toolCalls.length && reply.finish !== "length" && forLoop(reply.text));
         if (!state.receipts.some((r) => r.id === reply.receipt.id)) state.addReceipt(reply.receipt);
         const u = reply.usage;
         emit({ type: "llm", step: steps, receipt: reply.receipt,
@@ -482,7 +553,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
             const answer = cut ?? { id: kept.keep(text), length: text.length };
             const id = answer.id && kept.get(answer.id) === undefined ? undefined : answer.id;
             return { id, length: answer.length, contextHint: original.contextHint, source: { tool, text } };
-          })) continue;
+          }, historyOn ? (removed) => history.add(removed) : undefined)) continue;
         }
         if (isLlmError(err) && err.kind === "budget") return end("stopped", "budget", `Stopped: ${err.status === undefined ? redactSecrets(err.message) : PLAIN_WORDS.budget}`);
         if (options.signal?.aborted || (isLlmError(err) && err.kind === "aborted")) return end("stopped", "aborted", "Stopped: the run was cancelled.");
@@ -496,7 +567,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   if (options.plan !== false && maxSteps > 1) {
     const reply = await call(AGENT_TASK_CLASSES.plan, { toolChoice: "none", messages: [...messages, user(PLAN_INSTRUCTION)] });
     if ("status" in reply) return reply;
-    const plan = readRequestsIn(reply.text) ? "" : reply.text;
+    const plan = forLoop(reply.text) ? "" : reply.text;
     if (plan) emit({ type: "text", step: steps, line: plan });
     messages.push(user(PLAN_INSTRUCTION), { role: "assistant", parts: [{ type: "text", text: plan || "(no plan)" }] }, user("Go ahead."));
     pinned = messages.length;
@@ -510,7 +581,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     const revisions = landed.slice(-12).flatMap((a) => a.revision !== null && Number.isSafeInteger(a.revision) && a.revision >= 0 ? [`Rev ${a.revision}`] : []);
     return `From the run's records: ${toolCalls.length} tool call${toolCalls.length === 1 ? "" : "s"}${recent.length ? ` (latest: ${recent.join(", ")})` : ""}; `
       + `${applies.length} appl${applies.length === 1 ? "y" : "ies"}, ${landed.length} confirmed saved${revisions.length ? ` (latest: ${revisions.join(", ")})` : ""}. `
-      + "Call a tool again for anything you need from them.";
+      + "Call a tool again for anything you need from them."
+      + (historyOn ? ` ${HISTORY_INSTRUCTION}` : "");
   }
 
   for (;;) {
@@ -542,7 +614,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     // Reading details of a failure from memory does not answer a pending
     // plan request. Wait for a complete reply before recording the plan.
     const readsAsked = !reply.toolCalls.length && reply.finish !== "length" ? readRequestsIn(reply.text) : null;
-    if (replanAsked && !readsAsked && reply.finish !== "length") {
+    const searchesAsked = historyOn && !reply.toolCalls.length && reply.finish !== "length" ? historySearchesIn(reply.text) : null;
+    if (replanAsked && !readsAsked && !searchesAsked && reply.finish !== "length") {
       const plan = planOf(reply.text);
       replans.push({ step: steps, ...replanAsked, plan });
       replanAsked = undefined;
@@ -565,6 +638,21 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         messages.push(page);
         continue;
       }
+      if (searchesAsked) {
+        // A search of the turns removed to fit the context: answered here, from memory. No tool runs.
+        nudges = 0;
+        const allowed = searchesAsked.slice(0, maxHistorySearches - searches);
+        searches += allowed.length;
+        // The query is LLM text: keep it out of progress lines.
+        for (let i = 0; i < allowed.length; i++) emit({ type: "read", step: steps, line: "searching the removed turns" });
+        const answers = allowed.map((q, index) => history.search(q, index + 1));
+        if (searches >= maxHistorySearches) answers.push(HISTORY_SEARCHES_USED_UP(maxHistorySearches));
+        const page = user([...new Set(answers)].join("\n\n"));
+        // Older search pages are omitted first when the context fills; they cannot be re-read smaller.
+        pages.set(page, []);
+        messages.push(page);
+        continue;
+      }
       if (reply.text && reply.finish !== "length") {
         let message = reply.text;
         if (overstatesSaves(message, applies, library)) {
@@ -577,7 +665,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
             const rewrite = await call(AGENT_TASK_CLASSES.review, { toolChoice: "none" });
             if ("status" in rewrite) return { ...rewrite, message: `${rewrite.message}\n\n${message}` };
             if (!rewrite.toolCalls.length && rewrite.finish === "stop" && rewrite.text.trim() &&
-                !readRequestsIn(rewrite.text) && !overstatesSaves(rewrite.text, applies, library)) {
+                !forLoop(rewrite.text) && !overstatesSaves(rewrite.text, applies, library)) {
               message = rewrite.text;
             }
           }
@@ -599,12 +687,16 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     nudges = 0;
 
     const results: Part[] = [];
-    for (const tc of reply.toolCalls) {
+    // Set when a tool reached the same-error limit for the first time: the run asks for one revised plan instead of
+    // stopping, and runs nothing after the failing call in this reply.
+    let lastChance: { tool: string; error: string; times: number } | undefined;
+    for (const [index, tc] of reply.toolCalls.entries()) {
       if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
       const args = isObject(tc.input) ? tc.input : null;
       // A replacement preview supersedes the prior one even if rejected before dispatch.
       if (tc.name === AGENT_TOOLS.run) preview = undefined;
       let answer: ToolAnswer;
+      let dispatched = false;
       if (!offered.has(tc.name)) {
         answer = { body: { message: `There is no tool ${tc.name} here. Use one of: ${[...offered].join(", ")}.` }, text: "", isError: true };
       } else if (!args) {
@@ -621,6 +713,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
           meta = { [AGENT_RUN_META_KEY]: state.agentRun() };
         }
         try {
+          dispatched = true;
           answer = await tools.call(tc.name, args, meta);
           // The MCP script machine returns runner failures as normal JSON. Normalize
           // once so receipts, redaction, retry limits and progress agree. A refused
@@ -646,8 +739,11 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         if (answer.isError) {
           const error = errorOf(answer);
           if (repeat?.tool === tc.name && repeat.error === error) repeat.count++;
-          else repeat = { tool: tc.name, error, count: 1 };
-        } else repeat = undefined;
+          else repeat = { tool: tc.name, error, count: 1, replanned: false };
+        } else {
+          repeat = undefined;
+          unresolved = undefined;
+        }
         if (tc.name === AGENT_TOOLS.apply) {
           const apply = recordApply(steps, args, answer, meta?.[AGENT_RUN_META_KEY] as AgentRun);
           applies.push(apply);
@@ -666,11 +762,18 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
       ));
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status: status && redactSecrets(status) });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: redactSecrets(toolLine(tc.name, answer)) });
-      if (repeat && repeat.count >= SAME_ERROR_LIMIT) {
-        // Stop at the failed call. Never run a later edit from the same batch.
+      // A local refusal leaves the previous streak intact but cannot trigger its stop.
+      if (dispatched && repeat && repeat.count >= SAME_ERROR_LIMIT) {
+        unresolved = repeat;
         const { tool, error } = repeat;
-        problems.add(tool === AGENT_TOOLS.reference ? "reference" : "tool", `${tool} failed ${SAME_ERROR_LIMIT} times in a row with the same error (${error})`);
-        return end("stopped", "problem", `Stopped: ${tool} kept failing the same way, so trying again would not help.`);
+        if (repeat.replanned || replans.length >= maxReplans) {
+          // Stop at the failed call. Never run a later edit from the same batch.
+          const after = repeat.replanned ? ", even after a revised plan," : ",";
+          return end("stopped", "problem", `Stopped: ${tool} kept failing the same way${after} so trying again would not help.`);
+        }
+        // One revised plan before the stop. The failing answer goes back as usual; later calls in this reply do not run.
+        repeat.replanned = true;
+        lastChance = { tool, error, times: repeat.count };
       }
       const raw = answer.text || JSON.stringify(answer.body);
       const text = answer.isError ? redactSecrets(raw) : raw;
@@ -687,15 +790,30 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         originals.set(part, { tool: tc.name, text: cut ? excerpt(text, 0, boundary(text, CUT_KEEP)) : text, cut, contextHint: hintForClip(text, answer, CUT_KEEP) });
       }
       results.push(part);
+      if (lastChance) {
+        // Every call needs an answer to keep the conversation valid; these were never sent to a tool.
+        for (const skipped of reply.toolCalls.slice(index + 1)) {
+          toolCalls.push({ step: steps, name: skipped.name, ok: false, status: "not_run" });
+          emit({ type: "tool", step: steps, tool: skipped.name, line: `${toolLabel(skipped.name)}: not run, an earlier call in the reply kept failing` });
+          results.push({ type: "tool-result", callId: skipped.id, output: NOT_RUN_AFTER_REPEAT, isError: true });
+        }
+        break;
+      }
     }
     messages.push({ role: "tool", parts: results });
     const stalledOn = stalls.endStep();
-    if (stalledOn !== null && replans.length < (options.maxReplans ?? DEFAULT_MAX_REPLANS)) {
-      // A previous apply may be declined or still running. It is never
-      // an instruction to resubmit the edit. Only a current preview is open.
-      const unapplied = preview ? ["the latest preview, with its apply_with.args unchanged"] : [];
-      replanAsked = { stalledOn, remaining: remainingWork(stalls.failures(), unapplied) };
+    // A previous apply may be declined or still running. It is never
+    // an instruction to resubmit the edit. Only a current preview is open.
+    const unapplied = () => preview ? ["the latest preview, with its apply_with.args unchanged"] : [];
+    if (lastChance) {
+      const on = failureLabel(lastChance.error);
+      replanAsked = { stalledOn: on, remaining: remainingWork(stalls.failures(), unapplied()) };
+      messages.push(user(replanInstruction(on, replanAsked.remaining, { tool: lastChance.tool, times: lastChance.times })));
+    } else if (stalledOn !== null && replans.length < maxReplans) {
+      replanAsked = { stalledOn, remaining: remainingWork(stalls.failures(), unapplied()) };
       messages.push(user(replanInstruction(stalledOn, replanAsked.remaining)));
+      // The streak in progress has had its revised plan: if it reaches the same-error limit, the run stops.
+      if (repeat) repeat.replanned = true;
     }
   }
 
