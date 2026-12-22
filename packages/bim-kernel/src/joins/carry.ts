@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import type { AuthoredWrite } from "../command-core";
 import type { TrackedReader } from "../model";
 import { networkOf } from "../network";
@@ -9,6 +10,7 @@ import { elementsOfKind, recordsOfKinds } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { LINE_JOIN_POINT, type LineJoinRow } from "./contract";
 import { lineLevelId } from "./rows";
+import { rebaseWallMounts } from "./wall-mounts";
 import { lineMeetingsOf } from "./solve";
 
 /**
@@ -194,7 +196,9 @@ const isPoint = (v: unknown): v is Vec2 => typeof v === "object" && v !== null &
  * author its new line.
  */
 export function carryJoinedEndsOfMove(model: ModelState, reader: TrackedReader, working: Record<string, BimElement>, touched: { add(id: ElementId): unknown }, authored: AuthoredWrite[], moved: ReadonlyMap<string, Vec2>): void {
-  recordCarried(model, reader, working, touched, authored, carryJoinedEnds(model.elements, working, moved));
+  const carried = carryJoinedEnds(model.elements, working, moved);
+  recordCarried(model, reader, working, touched, authored, carried);
+  rebaseWallMounts(reader, working, touched, authored, carried, moved);
   recordCarried(model, reader, working, touched, authored, carryBoundaryOutlines(model.elements, working, moved));
 }
 
@@ -242,8 +246,8 @@ function areaKindsIn(set: PackSet): readonly string[] {
 
 function outlineOfArea(el: BimElement): readonly Vec2[] | undefined {
   const rec = el as BimElement & { readonly outline?: readonly Vec2[]; readonly placement?: { readonly kind: string; readonly outline?: readonly Vec2[] } };
-  if (Array.isArray(rec.outline) && rec.outline.length >= 3) return rec.outline;
-  if (rec.placement?.kind === "area" && Array.isArray(rec.placement.outline) && rec.placement.outline.length >= 3) return rec.placement.outline;
+  if (isReadonlyArray(rec.outline) && rec.outline.length >= 3) return rec.outline;
+  if (rec.placement?.kind === "area" && isReadonlyArray(rec.placement.outline) && rec.placement.outline.length >= 3) return rec.placement.outline;
   return undefined;
 }
 

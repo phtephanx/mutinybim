@@ -43,6 +43,8 @@ export {
   parseHexColor,
   materialCutGrey,
   instanceMaterial,
+  instanceMaterialId,
+  assignedMaterialId,
   resolveElementMaterial,
   resolveElementFaceMaterials,
   resolveElementSurfaceMaterial,

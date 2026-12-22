@@ -18,6 +18,14 @@ import { DEFAULT_NOTE_SIZE_MM, LINE_BREAK, type NoteAlign, type NoteParagraph, t
  * All lengths are paper mm, relative to the box's top-left corner, unrotated.
  */
 
+/** An angle on paper (degrees, clockwise) turned so words never read upside down or downward: within [-90, 90). */
+export function readableAngleDeg(deg: number): number {
+  let a = ((deg % 360) + 360) % 360;
+  if (a >= 270) a -= 360;
+  if (a >= 90) a -= 180;
+  return Math.round(a * 100) / 100;
+}
+
 export type NoteFace = keyof typeof NOTE_FONT_FACES;
 
 /** Line height as a multiple of the font size (em), before the note's line spacing. */

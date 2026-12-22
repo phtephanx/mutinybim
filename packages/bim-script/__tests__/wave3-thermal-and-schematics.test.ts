@@ -439,6 +439,29 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
     expect(out.analyses?.[0]?.options).toMatchObject({ hvacMode: "auto", annual: true, designDayOnly: false });
   });
 
+  it("sets, clears and refuses rooms' own hours for people, lights and equipment", async () => {
+    const model = createShowcaseDemoModel();
+    const script = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        ctx.label("Room hours");
+        ctx.note({ publicNote: "Room hours for the cooling load." });
+        expect(() => thermal.roomGainSchedule(ctx, { rooms: ["sp-104"], schedule: "night_shift" })).toThrow('"night_shift" isn\'t an operating schedule');
+        expect(() => thermal.roomGainSchedule(ctx, { rooms: ["rtu-1"], schedule: "always_on" })).toThrow('"rtu-1" isn\'t a room');
+        thermal.roomGainSchedule(ctx, { rooms: ["sp-104"], schedule: "always_on" });
+        thermal.roomGainSchedule(ctx, { rooms: ["sp-218"], schedule: null });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], WAVE3_SCRIPT_FEATURES), values: {}, scriptHash: "room-gain-hours" });
+    expect(out.kind).toBe("edits");
+    if (out.kind !== "edits") return;
+    const after = applyCommands(model, out.batches);
+    const hours = (id: string) => { const el = after.elements[asElementId(id)]; return el?.kind === "space" ? el.values?.["mechanical.gain_schedule"] : "not a room"; };
+    expect([hours("sp-104"), hours("sp-218")]).toEqual(["always_on", undefined]);
+  });
+
   it("compares pure-model ScenarioOverlay alternatives synchronously and applies the winner undoably via ctx.edit", async () => {
     const model = buildWave3TestModel();
     const glazingUpgrade: ScenarioOverlay = {
@@ -605,7 +628,7 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
     expect(org.operatingScheduleByKey.has("occ_showcase_office")).toBe(true);
     expect(org.performanceCurveByKey.has("chiller_eir_fplr_showcase")).toBe(true);
 
-    const rtuType = showcase.elements["showcase:rtu-carrier-50fc06@1"];
+    const rtuType = showcase.elements["showcase:rtu-design-6t@1"];
     expect(rtuType?.kind).toBe("part_type");
     if (rtuType?.kind === "part_type") {
       expect(rtuType.definition.sections?.length).toBeGreaterThanOrEqual(6);
@@ -640,7 +663,7 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
       reads: { all: true },
       parameters: {},
       run(ctx) {
-        rtuCheck = thermal.verifyEquipmentCutSheet(ctx, "showcase:rtu-carrier-50fc06@1");
+        rtuCheck = thermal.verifyEquipmentCutSheet(ctx, "showcase:rtu-design-6t@1");
         chillerCheck = thermal.verifyEquipmentCutSheet(ctx, "showcase:dc-chiller-air@1");
         ctx.report("Cut-sheet check", { rtuOk: rtuCheck.ok, chillerOk: chillerCheck.ok });
       },

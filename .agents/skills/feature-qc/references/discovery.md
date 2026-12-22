@@ -9,7 +9,7 @@ not a new CI requirement.
 
 ## Replay
 
-Use Node 22 or newer and the installed repository dependencies. Start the
+Use Node 22 and the installed repository dependencies. Start the
 [two local servers](mutiny-bim.md) on the documented ports, with the default
 pack and no custom add-ons. From the repo root run this single read-only check.
 

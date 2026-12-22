@@ -47,12 +47,12 @@ describe("Showcase M-205: copy a unit to a typical floor (#1275)", () => {
       const rows = openScheduleWithFallback(model, def, { viewId: view.id, revision: model.revision }).rows();
       return rows.rowElementIds?.flat().sort();
     };
-    const building = ["eg-1", "eg-2", "rg-1", "rg-2", "sd-1", "sd-2", "sd-3", "sd-4"];
+    const building = ["eg-1", "eg-2", "rg-1", "rg-2", "rg-3", "rg-4", "sd-1", "sd-2", "sd-3", "sd-4", "sd-5", "sd-6", "sd-7", "sd-8", "sd-9"];
     expect(members(m)).toEqual(building);
     const paper = scheduleV2Paper(m, def);
     if (paper.kind !== "list") throw new Error("expected an air device list");
     expect(paper.table.evaluated.rows.map((row) => [row[0], row[3]])).toEqual([
-      ["EG-1", "2 ea"], ["RG-1", "2 ea"], ["SD-1", "4 ea"], ["GRAND TOTAL", "8 ea"],
+      ["EG-1", "2 ea"], ["RG-1", "1 ea"], ["RG-2", "1 ea"], ["RG-3", "2 ea"], ["SD-1", "5 ea"], ["SD-2", "3 ea"], ["SD-3", "1 ea"], ["GRAND TOTAL", "15 ea"],
     ]);
 
     // Only membership changes. These devices keep their original marks, types and levels.

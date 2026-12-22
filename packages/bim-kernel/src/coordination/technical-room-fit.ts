@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalize, sha256HexOf } from "../authorship/canonical";
 import { clipSegmentToPolygon, pointInPolygon, signedPolygonArea } from "../drawing/polygon-clip";
 import { partFootprint } from "../parts";
@@ -25,7 +26,7 @@ const named = (value: string) => typeof value === "string" && value.trim().lengt
 const live = (row: BimElement | undefined) => row !== undefined && !("deleted" in row && row.deleted);
 const readable = (p: Vec2) => Number.isFinite(p.x) && Number.isFinite(p.y);
 const areaOk = (poly: readonly Vec2[]) => poly.length >= 3 && poly.every(readable) && Math.abs(signedPolygonArea(poly)) > 1e-6;
-const goodKeys = (keys: readonly string[], min: number, max: number) => Array.isArray(keys) && keys.length >= min && keys.length <= max &&
+const goodKeys = (keys: readonly string[], min: number, max: number) => isReadonlyArray(keys) && keys.length >= min && keys.length <= max &&
   keys.every(named) && new Set(keys).size === keys.length;
 
 function inside(outline: readonly Vec2[], envelope: readonly Vec2[]): boolean {
@@ -62,7 +63,7 @@ function fitClearance(model: ModelState, native: PlacedClearance, equipment: Par
 /** Compare two native regions in one unaltered model. No calculation of code clearance, fabrication fit or approval. */
 export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomFitSpec) {
   if (!goodKeys(spec.drawingBasisIds, 1, 16) || !goodKeys(spec.inletIds, 1, 32) || !goodKeys(spec.clearanceIds, 0, 64) ||
-      !Array.isArray(spec.variants) || spec.variants.length !== 2 ||
+      !isReadonlyArray(spec.variants) || spec.variants.length !== 2 ||
       !goodKeys(spec.variants.map((row) => row.name.trim().toLowerCase()), 2, 2) ||
       !goodKeys(spec.variants.map((row) => row.regionId), 2, 2)) throw new Error("Name two distinct native plan regions and variants, the shared drawing basis, and the equipment inlets and clearances to check.");
 

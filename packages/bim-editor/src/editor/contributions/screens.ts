@@ -44,7 +44,7 @@ function missing(addon: string, what: string, id: string): never {
 export function contributionsFrom(ui: AddonUiManifest, screens: AddonScreens): AddonContributions {
   const tabs = ui.tabs.map((t) => {
     const load = screens.tabs?.[t.id] ?? missing(ui.addon, 'tab', t.id)
-    return { kind: t.placement === 'contextual' ? ('contextual-tab' as const) : ('ribbon-tab' as const), addon: ui.addon, id: t.id, label: t.label, applies: (ctx: BuildingModelRibbonContext) => ctx.addonInputs?.[ui.addon] !== undefined, load, ...(t.plan ? { plan: t.plan } : {}), ...(t.scheduleStart ? { scheduleStart: t.scheduleStart } : {}) }
+    return { kind: t.placement === 'contextual' ? ('contextual-tab' as const) : ('ribbon-tab' as const), addon: ui.addon, id: t.id, label: t.label, applies: (ctx: BuildingModelRibbonContext) => ctx.addonInputs?.[ui.addon] !== undefined, load, ...(t.inheritAnalyze === false ? { inheritAnalyze: false } : {}), ...(t.plan ? { plan: t.plan } : {}), ...(t.scheduleStart ? { scheduleStart: t.scheduleStart } : {}) }
   })
   const commands = ui.commands.map((c) => {
     const load = screens.commands?.[c.id] ?? missing(ui.addon, 'command', c.id)

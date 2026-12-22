@@ -14,7 +14,7 @@ export class Elevations {
   private remaining = 1_000_000;
 
   constructor(private readonly points: readonly Probe[]) {
-    this.byOccurrence = points.map(() => new Map());
+    this.byOccurrence = points.map(() => new Map<number, Column["hits"][number]>());
     this.columns = points.map(() => ({ hits: [], partial: false }));
   }
 

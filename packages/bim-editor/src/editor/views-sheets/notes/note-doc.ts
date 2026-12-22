@@ -83,8 +83,8 @@ function runsOf(node: JSONContent): NoteRun[] {
       else if (mark.type === 'italic') run.italic = true
       else if (mark.type === 'underline') run.underline = true
       else if (mark.type === 'textStyle') {
-        const size = mark.attrs?.[NOTE_SIZE_ATTR]
-        const color = mark.attrs?.color
+        const size: unknown = mark.attrs?.[NOTE_SIZE_ATTR]
+        const color: unknown = mark.attrs?.color
         if (typeof size === 'number' && Number.isFinite(size)) run.size = size
         if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) run.color = color
       }
@@ -102,7 +102,7 @@ function runsOf(node: JSONContent): NoteRun[] {
 }
 
 function alignOf(node: JSONContent): NoteAlign | undefined {
-  const a = node.attrs?.textAlign
+  const a: unknown = node.attrs?.textAlign
   return a === 'center' || a === 'right' || a === 'justify' ? a : undefined
 }
 

@@ -1,3 +1,4 @@
+import type { StraightSliderAttachment } from "./straight-slider";
 import type { DrawingItem, SheetProps, ViewProps, ViewTemplateElement, ViewType, Viewport } from "./documents";
 import { readStoredPackPins } from "./packs/pin";
 
@@ -20,6 +21,7 @@ import type { IntakeChoice } from "./part-model/intake-hood";
 import type { MountingPlane } from "./mounting-plane";
 import type { PlannedPlacement } from "./placement/types";
 import type { GeometricPlacement } from "./placement/geometric";
+import type { PlacementAnchor } from "./placement/anchor";
 import type { DrawingUnderlay, Space, SpaceSeparator, Zone } from "./spaces/types";
 import type { PackPin } from "./packs/set";
 import type { GraphElement } from "./graph/types";
@@ -435,7 +437,7 @@ export interface Opening extends ModelElementBase, ElementCore {
   readonly offset: number;
   readonly width: number;
   readonly height: number;
-  /** Derived: world position of the centre on the host wall. */
+  /** Derived: world position of the fill centre, or the cut centre when unfilled. */
   readonly position: Vec2;
 }
 
@@ -478,11 +480,13 @@ export interface Column extends ModelElementBase, ElementCore {
   /** Unconnected or level-tied height, mm. Absent on older records (falls back to storey height). */
   readonly height?: number;
   /**
-   * Its own plan section, one closed outline with no holes (an imported I or H), in its turned axes around
+   * Its own plan section, one closed outer ring (an imported I or H), in its turned axes around
    * `position`. `size` stays its outer box, which is what a reader that can't use an outline draws. Counts only
    * while `size` matches its box (`memberSectionOutline`). Absent: a rectangle of `size`.
    */
   readonly sectionOutline?: readonly SectionPoint[];
+  /** A void inside the outline: one closed ring, in the same frame. Its interior contributes no material. */
+  readonly sectionHole?: readonly SectionPoint[];
 }
 
 /** Default cross-section width for a plain rectangular beam when neither the beam nor its type specifies one, mm. */
@@ -500,11 +504,13 @@ export interface Beam extends ModelElementBase, ElementCore {
   /** Cross-section depth, mm. Absent on older records (falls back to type size or 400 mm). */
   readonly depthMm?: number;
   /**
-   * Its own cross-section, one closed outline with no holes (an imported I, L or angle), across its line, y up. The
+   * Its own cross-section, one closed outer ring (an imported I, L or angle), across its line, y up. The
    * outline's top is placed at the beam's line, whatever height it was drawn at (`beamSectionFromTop`). `widthMm` / `depthMm` stay its outer box, which is what a reader that can't use an outline draws.
    * Counts only while they match its box (`memberSectionOutline`). Absent: a rectangle of `widthMm` × `depthMm`.
    */
   readonly sectionOutline?: readonly SectionPoint[];
+  /** A void inside the outline: one closed ring, in the same frame. Its interior contributes no material. */
+  readonly sectionHole?: readonly SectionPoint[];
 }
 
 /** One level's piece of a vertical riser. All pieces sharing `riserId` are one riser through the building. */
@@ -573,6 +579,17 @@ export interface Component extends ModelElementBase, ElementCore {
    * Absent: drawn at its category's height from the floor, as before (`elements/component-box.ts`).
    */
   readonly height?: number;
+  /**
+   * Placement: what its plan position follows (a column, a grid intersection, a grid line), plus an eccentric
+   * offset. Absent: placed by hand, as before. Written by `set_element_anchor`; resolved inside every edit
+   * (`placement/anchor-follow.ts`). Not a statement about what it supports or carries.
+   */
+  readonly anchor?: PlacementAnchor;
+  /**
+   * What it is built to carry: element ids (any class, imported ones included), geometry and bookkeeping only.
+   * Moves nothing and derives no load. Written by `set_element_supports`. Absent: none stated.
+   */
+  readonly supports?: readonly ElementId[];
 }
 
 /**
@@ -643,6 +660,8 @@ export interface ElementTypeElement extends ModelElementBase, ValuedCore {
 /** A placed instance of a part type, hosted to a level. */
 export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly kind: "part";
+  /** Optional child-owned named slider relation, separate from its actual parked geometry. */
+  readonly straightSlider?: StraightSliderAttachment;
   readonly typeId: ElementId;
   readonly levelId: ElementId;
   /** Insertion point in plan. Authored. */

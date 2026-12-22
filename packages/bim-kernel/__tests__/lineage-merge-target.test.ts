@@ -13,8 +13,8 @@
  */
 import type { Connection } from "../src";
 import { connectionChangesSinceFork } from "../src/lineages/acts";
-import { lineageChain, lineageLookup, mergeTarget } from "../src/lineages/chain";
-import type { Lineage } from "../src/lineages/types";
+import { assertLineageAncestry, lineageChain, lineageLookup, mergeTarget } from "../src/lineages/chain";
+import { LINEAGE_WORDS, LineageError, type Lineage } from "../src/lineages/types";
 import { AVERY } from "./l11-fixtures";
 
 function copy(id: string, parent: { lineageId: string; revision: number } | null, state = "open"): Lineage {
@@ -22,6 +22,40 @@ function copy(id: string, parent: { lineageId: string; revision: number } | null
 }
 
 const conn = (id: string): Connection => ({ id, a: { elementId: `${id}-a`, port: "out" }, b: { elementId: `${id}-b`, port: "in" } } as unknown as Connection);
+
+describe("validating ancestry for many copies on one model", () => {
+  it("looks up each reachable copy once in either order, including a shared closed parent", () => {
+    const rows = Array.from({ length: 4096 }, (_, i) =>
+      copy(String(i), i ? { lineageId: String(i - 1), revision: i } : null, i === 2048 ? "closed" : "open"));
+    rows.push(copy("sibling", { lineageId: "2048", revision: 2 }));
+    const lookup = lineageLookup(rows);
+    const ids = rows.filter(row => row.state === "open" && row.parent).map(row => row.id);
+    for (const order of [ids, [...ids].reverse()]) {
+      let calls = 0;
+      assertLineageAncestry(id => { calls++; return lookup(id); }, [...order, "sibling"].values());
+      expect(calls).toBe(rows.length);
+    }
+  });
+
+  it("reports the same failing copy as a single walk, even after a valid chain", () => {
+    const lookup = lineageLookup([
+      copy("root", null), copy("valid", { lineageId: "root", revision: 1 }),
+      copy("missing", { lineageId: "gone", revision: 1 }, "closed"),
+      copy("broken", { lineageId: "missing", revision: 2 }),
+      copy("a", { lineageId: "b", revision: 1 }), copy("b", { lineageId: "a", revision: 2 }),
+      copy("tail", { lineageId: "a", revision: 3 }),
+    ]);
+    for (const [id, message] of [
+      ["absent", LINEAGE_WORDS.unknownLineage("absent")],
+      ["broken", LINEAGE_WORDS.brokenChain("missing")],
+      ["tail", LINEAGE_WORDS.cycle("tail")],
+    ] as const) {
+      const expected = new LineageError(message);
+      expect(() => assertLineageAncestry(lookup, ["valid", id])).toThrow(expected);
+      expect(() => lineageChain(lookup, id)).toThrow(expected);
+    }
+  });
+});
 
 describe("mergeTarget", () => {
   // Design ← P (forked at 4) ← C (forked at 9 of P's line) ← D (forked at 12 of C's line)

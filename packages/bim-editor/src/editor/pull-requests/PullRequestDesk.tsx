@@ -147,14 +147,15 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
         reading = false
       }
     }
-    const timer = window.setInterval(refresh, 5000)
-    document.addEventListener('visibilitychange', refresh)
-    window.addEventListener('focus', refresh)
+    const onRefresh = () => void refresh()
+    const timer = window.setInterval(onRefresh, 5000)
+    document.addEventListener('visibilitychange', onRefresh)
+    window.addEventListener('focus', onRefresh)
     return () => {
       disposed = true
       window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onRefresh)
+      window.removeEventListener('focus', onRefresh)
     }
   }, [polling, port, pull?.id])
   const list = () => void request({ action: 'pullList' })
@@ -195,7 +196,7 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
           <Button size="sm" data-testid="pr-new" disabled={busy} onClick={() => navigate('create')}><Plus />New pull request</Button>
         </>}
       </header>
-      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      {error && <Alert variant="destructive"><AlertDescription className="whitespace-pre-line">{error}</AlertDescription></Alert>}
       {busy && !result && <p role="status" className="flex items-center gap-2"><Spinner />Loading pull requests…</p>}
       {result && <>
         {page === 'list' && <PullRequestList viewerId={result.viewerId} pulls={result.pulls} filters={filters} onFilter={setFilters} open={open} />}
@@ -205,7 +206,7 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
           <PullRequestForm desk={desk} preselected={preselected} result={result} pull={pull} save={save} busy={busy}
             cancel={() => navigate(pull ? 'detail' : 'list')} />}
         {page === 'detail' && pull &&
-          <PullRequestDetail port={port} key={pull.id} pull={pull} viewerId={result.viewerId} desk={desk}
+          <PullRequestDetail port={port} key={pull.id} pull={pull} viewerId={result.viewerId} canConfigure={result.canConfigure} desk={desk}
             save={save} busy={busy} edit={() => navigate('edit')} merge={merge} />}
       </>}
     </div>

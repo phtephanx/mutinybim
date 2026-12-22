@@ -41,12 +41,12 @@ function branchModel(): { model: ModelState; changed: string[] } {
   return { model, changed }
 }
 
-function open(model: ModelState, changed: readonly string[]) {
+function open(model: ModelState, changed: readonly string[], mainHead = 1) {
   const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
   const part = { discipline: 'mechanical', elementIds: changed, responsibilityIds: [], approvers: ['Rao'], lastChangedRevision: model.revision, deltaDigest: 'd'.repeat(64) }
-  const preview = { branchId: 'b', branchName: 'Option', baseRevision: 1, branchHead: model.revision, mainHead: 1, parts: [part], conflicts: [], alreadyOnMain: 0 }
+  const preview = { branchId: 'b', branchName: 'Option', baseRevision: 1, branchHead: model.revision, mainHead, parts: [part], conflicts: [], alreadyOnMain: 0 }
   const host = { ...local, data: { ...local.data, responsibilities: { ...local.data.responsibilities!,
-    merges: async () => jsonAnswer({ proposals: [], viewerId: 'u' }),
+    merges: async () => jsonAnswer({ modelId: 'site', viewerId: 'u', powers: { canName: false, canApprove: true, canPropose: true }, proposals: [] }),
   } } }
   render(
     <EditorHostProvider host={host}>
@@ -73,8 +73,12 @@ test('shows the clash and the title block error the branch makes, by severity, w
 
 test('a branch with nothing to flag says so', async () => {
   const { model } = branchModel()
-  open(model, ['lvl-1'])
+  open(model, ['lvl-1'], 7)
   expect(await screen.findByTestId('propose-merge-checks-clean')).toHaveTextContent('No findings')
+  const panel = screen.getByTestId('propose-merge-checks')
+  expect(panel).toHaveTextContent('Source branch r' + model.revision + ' only')
+  expect(panel).toHaveTextContent('target r7')
+  expect(panel).toHaveTextContent('Rebase')
 })
 
 test('a removal alone needs manual review and has no clean result for any check', async () => {

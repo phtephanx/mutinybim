@@ -10,7 +10,7 @@
 import { DEFAULT_SETTINGS, buildViewScene, builtinPartType, builtinRegistry, detailComponent, planCommit, type Command, type ModelState, type Primitive } from "../src";
 import { ELECTRICAL_COMPONENTS, ELECTRICAL_PLAN_SYMBOLS } from "@permitzip/bim-pack-electrical";
 import { MECHANICAL_DETAIL_SYMBOLS } from "@permitzip/bim-pack-mechanical";
-import { STRUCTURAL_DETAIL_SYMBOLS } from "@permitzip/bim-pack-structural";
+import { STRUCTURAL_DETAIL_SYMBOLS, STRUCTURAL_PLAN_SYMBOLS } from "@permitzip/bim-pack-structural";
 import {
   BUILTIN_SYMBOL_REGISTRY,
   activeSymbolRegistry,
@@ -54,6 +54,7 @@ describe("r5g symbol registry", () => {
       ...ELECTRICAL_PLAN_SYMBOLS.map((s) => s.id),
       ...MECHANICAL_DETAIL_SYMBOLS.map((s) => s.id),
       ...STRUCTURAL_DETAIL_SYMBOLS.map((s) => s.id),
+      ...STRUCTURAL_PLAN_SYMBOLS.map((s) => s.id),
     ]);
     for (const c of ELECTRICAL_COMPONENTS) {
       expect(detailComponent(c.id)).toBe(c);

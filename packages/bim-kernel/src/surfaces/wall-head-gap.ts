@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { organizationOf, phasesCoexist } from "../organization/model";
-import { wallBodyProfile } from "../placement/surface-bind";
-import type { BimElement, ModelState, Vec2, Wall, WallBodyPoint } from "../types";
+import { wallBodyProfile, wallProfileAt } from "../placement/wall-span";
+import type { BimElement, ModelState, Vec2, Wall } from "../types";
 import { elementLevel, surfaceFaceRow } from "./faces";
 import { slabMaterialProblem } from "./floor-junction-clearance";
 import { structureAboveAt, type StructureAbove } from "./surfaces-at";
@@ -72,19 +72,6 @@ export function structureUndersideFlat(elements: Elements, el: BimElement): bool
   return flat;
 }
 
-function profileAt(profile: readonly WallBodyPoint[], s: number): { readonly baseMm: number; readonly topMm: number } {
-  let a = profile[0] as WallBodyPoint;
-  for (let i = 1; i < profile.length; i++) {
-    const b = profile[i] as WallBodyPoint;
-    if (b.atMm - a.atMm > 1e-6 && s <= b.atMm) {
-      const t = Math.min(1, Math.max(0, (s - a.atMm) / (b.atMm - a.atMm)));
-      return { baseMm: a.baseMm + (b.baseMm - a.baseMm) * t, topMm: a.topMm + (b.topMm - a.topMm) * t };
-    }
-    a = b;
-  }
-  return { baseMm: a.baseMm, topMm: a.topMm };
-}
-
 /**
  * The structure over an unbound wall's top, read at stations along it (about
  * every 1.2 m, at most 24, each in the middle of its stretch so an end on a
@@ -114,7 +101,7 @@ export function wallHeadStations(model: Pick<ModelState, "elements" | "connectio
   for (let i = 0; i < count; i++) {
     const stationMm = ((i + 0.5) * length) / count;
     const centre = { x: wall.start.x + ux * stationMm, y: wall.start.y + uy * stationMm };
-    const { baseMm, topMm } = profileAt(profile, stationMm);
+    const { baseMm, topMm } = wallProfileAt(profile, stationMm);
     const probeMm = levelMm + baseMm;
     // The axis first; a slab edge along the wall can leave only one face under it.
     const probes = side > 0 ? [centre, { x: centre.x - uy * side, y: centre.y + ux * side }, { x: centre.x + uy * side, y: centre.y - ux * side }] : [centre];

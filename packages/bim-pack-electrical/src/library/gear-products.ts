@@ -198,6 +198,10 @@ export function gearProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
   transformers(add);
   disconnects(add);
   meters(add);
+  for (const voltage of [208, 480]) {
+    const base = bases.find(b => b.id === `builtin:wire-trough-${voltage}@1`);
+    if (base) rows.push(wireTroughOption(base, voltage));
+  }
   transfer(add);
   switchboards(add);
   serviceMain(add);
@@ -205,6 +209,22 @@ export function gearProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
   makeupAir(add);
   generators(add);
   return rows;
+}
+
+/** Keep the wire trough separate from the switchgear service allowance added by add(). */
+function wireTroughOption(base: LibraryEntry, voltage: number): LibraryEntry {
+  const { geometry, box } = productBody();
+  // Body, removable front cover and drip shield within the nominal envelope.
+  box(finish, 0, d(0.49), h(0.49), w(), d(0.98), h(0.98));
+  box(finish, 0, d(0.99), h(0.49), w(), d(0.02), h(0.98));
+  box(finish, 0, d(0.5), h(0.99), w(), d(), h(0.02));
+  return productOption(base, {
+    manufacturer: "nVent HOFFMAN", model: `A8848RT · ${voltage} V system`, material: finish, geometry, retainBase: true,
+    sheet: "https://nvent.widen.net/content/nrujg21rma/original/spec-00329.pdf",
+    reference: "Spec-00329 pp. 1–2. A8848RT, 8 × 8 × 48 in, 14-gauge steel, NEMA 3R. System voltage is a project setting. No factory knockouts. Cover, drip shield and field entry are schematic.",
+    values: { width: 1219.2, height: 203.2, depth: 203.2, enclosure: "NEMA 3R" },
+    connectors: [power("line", "Line", [0, d(0.5), 0], false, true)],
+  });
 }
 
 function meters(add: AddProduct) {

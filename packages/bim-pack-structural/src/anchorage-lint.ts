@@ -2,6 +2,7 @@
 import { unitSystemOf } from "@permitzip/bim-kernel";
 import type { BimElement, ModelState } from "@permitzip/bim-kernel/types";
 import type { RuleContext, RuleDef } from "@permitzip/bim-pack/runtime";
+import { isPedestal } from "./frame";
 import { allAnchorFindings, readAnchorAssembly, type FindingSeverity } from "./anchorage";
 
 /**
@@ -39,9 +40,13 @@ function runFor(severity: FindingSeverity, rule: string) {
 }
 
 /** The elements an assembly names: a change to one rechecks the assembly, a deleted one included. */
-const dependencyIds = (_model: ModelState, el: BimElement): readonly string[] => {
+const dependencyIds = (model: ModelState, el: BimElement): readonly string[] => {
   const a = readAnchorAssembly(el);
-  return a ? [a.columnId, a.supportId].filter((id): id is string => id !== null) : [];
+  if (!a) return [];
+  const ids = [a.columnId, a.supportId].filter((id): id is string => id !== null);
+  const host = a.supportId ? model.elements[a.supportId] : undefined;
+  if (host?.kind === "component" && isPedestal(host) && host.typeId) ids.push(host.typeId);
+  return ids;
 };
 
 export const anchorGeometryRule = (pack: string): RuleDef => ({
@@ -60,7 +65,7 @@ export const anchorGeometryRule = (pack: string): RuleDef => ({
 
 export const anchorReviewRule = (pack: string): RuleDef => ({
   id: ANCHOR_REVIEW_RULE_ID,
-  version: 1,
+  version: 2,
   pack,
   severity: "warning",
   title: "Base plate larger than the pedestal or footing it names, a column that overhangs its plate, or a rod that does not project",

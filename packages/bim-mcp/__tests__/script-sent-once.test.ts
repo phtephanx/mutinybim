@@ -619,10 +619,12 @@ describe("script-sent-once", () => {
     expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^acoustics \(\d+\): /)]));
     const acoustics = await c.call("bim_script_reference", { namespace: "acoustics" });
     expect((acoustics.functions as { name: string }[]).map((f) => f.name)).toEqual(
-      expect.arrayContaining(["acoustics.panel", "acoustics.schedule", "acoustics.takeoff"]),
+      expect.arrayContaining(["acoustics.panel", "acoustics.schedule", "acoustics.takeoff", "acoustics.response", "acoustics.paths", "acoustics.listeningMap"]),
     );
     const treatment = await c.call("bim_script_reference", { example: "acoustic-treatment" });
     expect(treatment).toMatchObject({ example: "acoustic-treatment", source: expect.stringContaining("acoustics.panel") });
+    const reflection = await c.call("bim_script_reference", { example: "reflection-paths" });
+    expect(reflection).toMatchObject({ example: "reflection-paths", source: expect.stringContaining("acoustics.listeningMap") });
 
     const routesNs = await c.call("bim_script_reference", { namespace: "routes" });
     expect(routesNs).toMatchObject({ namespace: "routes", compact: true });

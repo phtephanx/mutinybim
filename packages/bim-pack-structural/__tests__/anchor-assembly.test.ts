@@ -20,6 +20,7 @@ import {
   ANCHOR_ASSEMBLY_PLAN_GRAPHICS,
   ANCHOR_KEYS,
   ANCHOR_ROD_SCHEDULE,
+  ANCHOR_REVIEW_RULE,
   BASE_PLATE_SCHEDULE,
   allAnchorFindings,
   anchorAssemblyFindings,
@@ -285,7 +286,7 @@ describe("the two schedules read the same assemblies live", () => {
     expect(cell(rods, "anchor.rod_length")).toBe(`1'-5 11/16"`);
     expect(cell(rods, "anchor.rod_embedment")).toBe(`0'-11 13/16"`);
     expect(cell(rods, "anchor.rod_projection")).toBe(`0'-5 7/8"`);
-    expect(cell(rods, "anchor.check")).toBe("OK");
+    expect(cell(rods, "anchor.check")).toBe("Geometry OK");
     const plates = rowsOf(m.head, BASE_PLATE_SCHEDULE);
     expect(cell(plates, "mark")).toBe("BP1");
     expect(cell(plates, "plate.width")).toBe(`1'-3 3/4"`);
@@ -313,7 +314,7 @@ describe("the two schedules read the same assemblies live", () => {
   it("shows a live check status that follows the geometry", () => {
     const m = model();
     m.ok({ type: "set_element_values", elementIds: ["ab1"], values: { [ANCHOR_KEYS.rodEmbedment]: 900 } });
-    expect(cell(rowsOf(m.head, ANCHOR_ROD_SCHEDULE), "anchor.check")).toBe("1 error");
+    expect(cell(rowsOf(m.head, ANCHOR_ROD_SCHEDULE), "anchor.check")).toBe("Geometry: 1 error");
   });
 });
 
@@ -333,6 +334,23 @@ describe("references are plain ids of any class", () => {
     m.ok({ type: "delete_elements", ids: ["ped1"], policy: "disconnect" });
     m.ok({ type: "create_element", elementId: "ped1", levelId: "L1", kind: "component", category: "pedestal", placement: { kind: "point", position: { x: 1000, y: 2000 }, rotationDeg: 0 }, size: { widthMm: 450, depthMm: 450 } });
     expect(allAnchorFindings(els()["ab1"]!, els())).toEqual([]);
+  });
+
+  it("checks plate corners against the actual radius of a type-defined round pedestal", () => {
+    const m = model({ values: { [ANCHOR_KEYS.support]: "ped1" } });
+    m.ok({ type: "create_element_type", typeId: "pier-type", name: "Round pier", forKinds: ["component"],
+      values: { "struct.pedestal_height_mm": 900, "struct.pedestal_shape": "round" } });
+    m.ok({ type: "create_element", elementId: "ped1", typeId: "pier-type", levelId: "L1", kind: "component",
+      category: "pedestal", classId: "struct.pedestal", placement: { kind: "point", position: { x: 1000, y: 2000 } },
+      size: { widthMm: 450, depthMm: 450 } });
+    // Each corner of a centred 400 by 300 plate is 250 mm from the centre, 25 mm beyond the concrete.
+    const plate = m.head.elements["ab1"]!;
+    const findings = allAnchorFindings(plate, m.head.elements);
+    expect(findings).toMatchObject([{ code: "plate-exceeds-support", severity: "warning", message: expect.stringContaining("25 mm") }]);
+    expect(cell(rowsOf(m.head, ANCHOR_ROD_SCHEDULE), "anchor.check")).toBe("Geometry: 1 warning");
+    expect(ANCHOR_REVIEW_RULE.dependencyIds!(m.head, plate)).toContain("pier-type");
+    m.ok({ type: "set_element_values", elementIds: ["ped1"], values: { "struct.pedestal_shape": "rectangular" } });
+    expect(allAnchorFindings(plate, m.head.elements)).toEqual([]);
   });
 
   it("measures a turned plate against a turned pedestal", () => {

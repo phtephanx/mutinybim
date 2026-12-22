@@ -5,6 +5,7 @@ import {
   hexColorToLrv,
   isGlazingMaterial,
   materialDiffuseReflectance,
+  materialStatesSurface,
   materialVisibleTransmittance,
   pointInPolygon2D,
   resolveElementMaterial,
@@ -99,7 +100,7 @@ export function deriveSpaceReflectances(
   let floorMaterial: string | undefined;
   for (let i = 0; i < surfaces.slabs.length; i++) {
     const slab = surfaces.slabs[i]!;
-    if (!slab.material) continue;
+    if (!materialStatesSurface(slab.material)) continue;
     if (Math.abs(slab.zTop - levelElevationMm) > 450) continue;
     if (centroid.x < slab.minX || centroid.x > slab.maxX || centroid.y < slab.minY || centroid.y > slab.maxY) continue;
     if (!pointInPolygon2D(centroid.x, centroid.y, slab.outline)) continue;
@@ -114,7 +115,7 @@ export function deriveSpaceReflectances(
   let ceilingMaterial: string | undefined;
   for (let i = 0; i < surfaces.ceilings.length; i++) {
     const clg = surfaces.ceilings[i]!;
-    if (!clg.material) continue;
+    if (!materialStatesSurface(clg.material)) continue;
     const sameLevel = clg.levelId === levelId;
     if (!sameLevel && Math.abs(clg.z - levelElevationMm) > 450) continue;
     if (centroid.x < clg.minX || centroid.x > clg.maxX || centroid.y < clg.minY || centroid.y > clg.maxY) continue;
@@ -128,7 +129,7 @@ export function deriveSpaceReflectances(
     const ceilingZ = levelElevationMm + ceilingHeightMm;
     for (let i = 0; i < surfaces.slabs.length; i++) {
       const slab = surfaces.slabs[i]!;
-      if (!slab.material) continue;
+      if (!materialStatesSurface(slab.material)) continue;
       if (Math.abs(slab.zTop - ceilingZ) > 900) continue;
       if (centroid.x < slab.minX || centroid.x > slab.maxX || centroid.y < slab.minY || centroid.y > slab.maxY) continue;
       if (!pointInPolygon2D(centroid.x, centroid.y, slab.outline)) continue;
@@ -168,7 +169,8 @@ export function deriveSpaceReflectances(
     if (touching === 0) continue;
 
     const segLen = wall.lengthMm * (touching / 3);
-    const mat = wall.material;
+    // A colour shown only for display is no surface: the room keeps its standard value there.
+    const mat = materialStatesSurface(wall.material) ? wall.material : null;
     const r = wall.isGlazed ? 0.1 : mat ? materialReflectance(mat, fallback.wall) : fallback.wall;
     wallReflSum += r * segLen;
     wallWeightSum += segLen;

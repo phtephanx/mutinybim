@@ -8,9 +8,8 @@
  * its edge directions, which is everything both tests use:
  *
  * - `penetration` is the separating-axis test. For two convex polyhedra the
- *   smallest overlap over the face normals of both and the cross products of
- *   their edge directions is the exact penetration depth; a positive gap on
- *   any axis means they don't touch.
+ *   face normals of both and the cross products of their edge directions
+ *   give the axes to test. A positive gap on any axis means they don't touch.
  * - `distance` is GJK on the same points, the exact gap between two
  *   separated pieces (the separating-axis gap is only a lower bound at
  *   corners).
@@ -203,12 +202,12 @@ export function boxConvex(b: Aabb): Convex {
   if (x > 0 && y > 0 && z > 0 && Number.isFinite(x * y + x * z + y * z)) {
     const ring = (h: number) => [
       p3(min.x, min.y, h), p3(max.x, min.y, h), p3(max.x, max.y, h), p3(min.x, max.y, h),
-    ];
-    const points = [...ring(min.z), ...ring(max.z)];
-    const dx = sub(points[1]!, points[0]!);
-    const dy = sub(points[2]!, points[1]!);
-    const dz = sub(points[4]!, points[0]!);
-    const cap = unit(cross(dx, sub(points[2]!, points[0]!)));
+    ] as const;
+    const points = [...ring(min.z), ...ring(max.z)] as const;
+    const dx = sub(points[1], points[0]);
+    const dy = sub(points[2], points[1]);
+    const dz = sub(points[4], points[0]);
+    const cap = unit(cross(dx, sub(points[2], points[0])));
     const front = unit(cross(dx, dz));
     const side = unit(cross(dy, dz));
     const ex = unit(dx), ez = unit(dz), ey = unit(dy);
@@ -303,25 +302,27 @@ export function sharedCentre(a: Aabb, b: Aabb): P3 {
   return p3(mid(a.min.x, a.max.x, b.min.x, b.max.x), mid(a.min.y, a.max.y, b.min.y, b.max.y), mid(a.min.z, a.max.z, b.min.z, b.max.z));
 }
 
+type DepthMode = "intersection" | "separation";
+
 /**
- * Separating-axis test. Positive: the pieces overlap by that much along the
- * shallowest axis (the exact penetration depth). Zero or negative: they
+ * Separating-axis test. Positive: the least projected intersection width,
+ * or the shortest separating translation in separation mode. Zero or negative: they
  * don't overlap; the magnitude is a lower bound on the gap.
  */
-export function penetration(a: Convex, b: Convex): number {
+export function penetration(a: Convex, b: Convex, mode: DepthMode = "intersection"): number {
   // Same arithmetic as projecting with `dot` and normalising with `unit(cross(…))`, without allocating per axis.
   const ap = a.points;
   const bp = b.points;
   let least = Infinity;
   for (let i = 0; i < a.normals.length; i++) {
     const n = a.normals[i]!;
-    const overlap = axisOverlap(ap, bp, n.x, n.y, n.z);
+    const overlap = axisOverlap(ap, bp, n.x, n.y, n.z, mode);
     if (overlap < least) least = overlap;
     if (!(overlap > 0)) return least;
   }
   for (let i = 0; i < b.normals.length; i++) {
     const n = b.normals[i]!;
-    const overlap = axisOverlap(ap, bp, n.x, n.y, n.z);
+    const overlap = axisOverlap(ap, bp, n.x, n.y, n.z, mode);
     if (overlap < least) least = overlap;
     if (!(overlap > 0)) return least;
   }
@@ -347,7 +348,7 @@ export function penetration(a: Convex, b: Convex): number {
       }
       if (!(l > 2 * Number.EPSILON)) continue;
       const k = 1 / l;
-      const overlap = axisOverlap(ap, bp, cx * k, cy * k, cz * k);
+      const overlap = axisOverlap(ap, bp, cx * k, cy * k, cz * k, mode);
       if (overlap < least) least = overlap;
       if (!(overlap > 0)) return least;
     }
@@ -355,8 +356,8 @@ export function penetration(a: Convex, b: Convex): number {
   return least;
 }
 
-/** How far two point sets' projections on an axis overlap (negative: the gap between them). */
-function axisOverlap(ap: readonly P3[], bp: readonly P3[], x: number, y: number, z: number): number {
+/** Projected overlap on this axis (negative for a gap). */
+function axisOverlap(ap: readonly P3[], bp: readonly P3[], x: number, y: number, z: number, mode: DepthMode): number {
   let a0 = Infinity;
   let a1 = -Infinity;
   for (let i = 0; i < ap.length; i++) {
@@ -373,18 +374,24 @@ function axisOverlap(ap: readonly P3[], bp: readonly P3[], x: number, y: number,
     if (d < b0) b0 = d;
     if (d > b1) b1 = d;
   }
-  return Math.min(a1, b1) - Math.max(a0, b0);
+  // A projection wholly inside the other must travel to an outer face.
+  // The length of the intersection alone would only measure its own width.
+  return mode === "separation" ? Math.min(a1 - b0, b1 - a0) : Math.min(a1, b1) - Math.max(a0, b0);
 }
 
 // ---------------------------------------------------------------------------
 // GJK distance (Ericson, Real-Time Collision Detection §9.5, closest point on
 // the simplex by its Voronoi regions).
 
+function missingVertex(): never {
+  throw new Error("A convex piece has a missing vertex.");
+}
+
 function support(c: Convex, d: P3): P3 {
-  let best = c.points[0] as P3;
+  let best = c.points[0] ?? missingVertex();
   let bestDot = dot(best, d);
   for (let i = 1; i < c.points.length; i++) {
-    const p = c.points[i]!;
+    const p = c.points[i] ?? missingVertex();
     const v = dot(p, d);
     if (v > bestDot) {
       bestDot = v;
@@ -396,7 +403,7 @@ function support(c: Convex, d: P3): P3 {
 
 interface Closest {
   readonly point: P3;
-  readonly keep: readonly P3[];
+  readonly keep: readonly [P3] | readonly [P3, P3] | readonly [P3, P3, P3];
 }
 
 function closestOnSegment(a: P3, b: P3): Closest {
@@ -473,7 +480,7 @@ function closestOnTetra(a: P3, b: P3, c: P3, d: P3): Closest | null {
 export function distance(a: Convex, b: Convex): number {
   const minkowski = (d: P3): P3 => sub(support(a, d), support(b, scale(d, -1)));
   let v = minkowski(p3(1, 0, 0));
-  let simplex: readonly P3[] = [v];
+  let simplex: Closest["keep"] = [v];
   for (let iter = 0; iter < 64; iter++) {
     const vv = dot(v, v);
     if (vv < 1e-12) return 0;
@@ -482,9 +489,9 @@ export function distance(a: Convex, b: Convex): number {
     // The retained vertices come first. Pass the new support point last
     // without copying the simplex to append it and again to reduce it.
     let cl: Closest | null;
-    if (simplex.length === 1) cl = closestOnSegment(simplex[0]!, w);
-    else if (simplex.length === 2) cl = closestOnTriangle(simplex[0]!, simplex[1]!, w);
-    else cl = closestOnTetra(simplex[0]!, simplex[1]!, simplex[2]!, w);
+    if (simplex.length === 1) cl = closestOnSegment(simplex[0], w);
+    else if (simplex.length === 2) cl = closestOnTriangle(simplex[0], simplex[1], w);
+    else cl = closestOnTetra(simplex[0], simplex[1], simplex[2], w);
     if (!cl) return 0;
     const next = cl.point;
     if (dot(next, next) >= vv - 1e-12) return Math.sqrt(Math.min(vv, dot(next, next)));
@@ -501,12 +508,12 @@ export type PairMeasure = { readonly kind: "overlap"; readonly depthMm: number }
  * overlap of any two pieces, else the smallest gap. Gaps wider than
  * `farMm` are not measured exactly (only "farther than that").
  */
-export function measurePair(a: readonly Convex[], b: readonly Convex[], farMm: number): PairMeasure {
+export function measurePair(a: readonly Convex[], b: readonly Convex[], farMm: number, mode: DepthMode = "intersection"): PairMeasure {
   let deepest = 0;
   let nearest = Infinity;
   for (const pa of a) {
     for (const pb of b) {
-      const s = penetration(pa, pb);
+      const s = penetration(pa, pb, mode);
       if (s > 0) {
         if (s > deepest) deepest = s;
         continue;

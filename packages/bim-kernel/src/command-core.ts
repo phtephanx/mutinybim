@@ -124,6 +124,10 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
     case "endAttachments.start":
     case "endAttachments.end":
       return el.kind === "wall" ? canonicalJson(el.endAttachments?.[field === "endAttachments.start" ? "start" : "end"] ?? null) : undefined;
+    case "anchor":
+      return el.kind === "component" ? canonicalJson(el.anchor ?? null) : undefined;
+    case "supports":
+      return el.kind === "component" ? canonicalJson(el.supports ?? []) : undefined;
     case "coefficientOverride.c":
       return el.kind === "run_fitting" ? el.coefficientOverride?.c ?? "none" : undefined;
     case "design":
@@ -164,6 +168,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "part" ? (el.mount ?? "as_drawn") : undefined;
     case "intakes":
       return el.kind === "part" ? canonicalJson(el.intakes ?? null) : undefined;
+    case "straightSlider":
+      return el.kind === "part" ? canonicalJson(el.straightSlider ?? null) : undefined;
     case "connectorDispositions":
       return el.kind === "part" ? canonicalJson(el.connectorDispositions ?? null) : undefined;
     case "elevationMm":
@@ -338,12 +344,36 @@ export function directTouchedIdsOf(result: ExecuteOk): readonly ElementId[] | un
   return directTouched.get(result);
 }
 
+/** The requested records that were missing, distinct from IDs named for context.
+ * Keep this local to execution, like directTouched, without expanding wire errors. */
+interface MissingInput {
+  readonly id: ElementId;
+  readonly kind?: BimElement["kind"];
+}
+
+const missingInputs = new WeakMap<CommandError, readonly MissingInput[]>();
+
+export function missingInputsOf(error: CommandError): readonly MissingInput[] | undefined {
+  return missingInputs.get(error);
+}
+
+/** Context IDs remain in the public refusal in their original order, but are
+ * never classified as missing inputs for repair advice. */
+export function refuseMissing(message: string, inputs: readonly MissingInput[], context: readonly ElementId[] = []): never {
+  const error = new KernelError("element_not_found", message, [...context, ...inputs.map(({ id }) => id)]);
+  missingInputs.set(error, inputs);
+  throw error;
+}
+
 export function guard(fn: () => ExecuteResult): ExecuteResult {
   try {
     return fn();
   } catch (err) {
     if (err instanceof KernelError) {
-      return { ok: false, error: { code: err.code, message: err.message, elementIds: err.elementIds } };
+      const error = { code: err.code, message: err.message, elementIds: err.elementIds };
+      const missing = missingInputsOf(err);
+      if (missing) missingInputs.set(error, missing);
+      return { ok: false, error };
     }
     throw err;
   }

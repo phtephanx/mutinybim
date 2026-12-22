@@ -1,13 +1,14 @@
 import { elementsOfKind, linkAdapterId, linkServing, roomOf, serviceLinkName, type BimElement, type ElementId, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
-import { isLightingInverterType } from "../photometrics/parameters";
+import { declaredStandbyRole, standbyKindOf, type StandbyKind } from "./standby-role";
+export { standbyKindOf, type StandbyKind } from "./standby-role";
 import { emergencyModeOf, markedEmergency, outageFrom, type OutagePart } from "./outage";
-import { distributionOf, electricalConnectorIds, electricalName } from "./systems";
+import { electricalConnectorIds, electricalName } from "./systems";
 
 /**
  * Standby sources on the one-line tree (IDEA-38): what a generator, transfer
  * switch, UPS or inverter backs up, and whether every emergency or egress
  * load is traced to one. A source's kind comes from its part type: the
- * distribution kind for generators and transfer switches, the type's names
+ * distribution kind for generators and transfer switches, a declared standby role or the type's names
  * for a UPS ("UPS", "uninterruptible") or a lighting or emergency inverter. A load is
  * traced when, going up its own links (every power input, so both sides of a
  * transfer switch), it reaches a generator, UPS or inverter; a load on
@@ -18,27 +19,12 @@ import { distributionOf, electricalConnectorIds, electricalName } from "./system
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-export type StandbyKind = "generator" | "transfer_switch" | "ups" | "inverter";
-
-/** The standby kind of a part, or null when it is none of them. */
-export function standbyKindOf(elements: Elements, part: PartInstance): StandbyKind | null {
-  const d = distributionOf(elements, part);
-  if (d?.kind === "generator" || d?.kind === "transfer_switch") return d.kind;
-  const type = elements[part.typeId];
-  // Only electrical equipment can supply a circuit. An inverter-driven heat pump is a load.
-  if (type?.kind !== "part_type" || type.definition.category !== "electrical_equipment") return null;
-  const words = `${type.definition.familyName} ${type.definition.typeName}`;
-  // The Showcase stores battery cabinets separately from the UPS modules.
-  if (/\bbattery\s+(cabinet|rack)\b/i.test(words)) return null;
-  if (/\bups\b|uninterruptible/i.test(words)) return "ups";
-  if (isLightingInverterType(type.definition)) return "inverter";
-  return null;
-}
-
 export interface StandbySource {
   readonly id: ElementId;
   readonly name: string;
   readonly kind: StandbyKind;
+  /** The source role on this instance supplies the classification. */
+  readonly declared?: true;
 }
 
 export interface LifeSafetyFinding {
@@ -70,7 +56,7 @@ export interface StandbyReport {
 }
 
 const BASIS =
-  "A standby source is a generator or transfer switch (the part's distribution kind), or electrical equipment named UPS, uninterruptible supply, lighting inverter or emergency inverter. A load is traced when its links reach a generator, UPS or inverter. A transfer switch alone does not establish a supply. This is a connectivity trace only. A load with electrical.emergency_mode battery_pack carries its own source. Emergency and egress loads are the parts marked emergency, egress or with an emergency mode.";
+  "Electrical equipment can declare a UPS or backup inverter. None excludes a source. Auto uses generator or transfer switch type, UPS or uninterruptible supply names and lighting or emergency inverter names. A load is traced when its links reach a generator, UPS or inverter. A transfer switch alone does not establish a supply. This is a connectivity trace only. A load with electrical.emergency_mode battery_pack carries its own source. Emergency and egress loads are the parts marked emergency, egress or with an emergency mode.";
 
 const isElectrical = (link: ServiceLink) => linkAdapterId(link) === "electrical";
 
@@ -79,7 +65,7 @@ export function standbySources(elements: Elements): StandbySource[] {
   for (const p of elementsOfKind(elements, "part")) {
     if ("deleted" in p && p.deleted) continue;
     const kind = standbyKindOf(elements, p);
-    if (kind) out.push({ id: p.id, name: electricalName(elements, p), kind });
+    if (kind) out.push({ id: p.id, name: electricalName(elements, p), kind, ...(declaredStandbyRole(p) === kind ? { declared: true as const } : {}) });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
@@ -88,7 +74,7 @@ export function standbySources(elements: Elements): StandbySource[] {
 function servingLinks(elements: Elements, part: PartInstance): ServiceLink[] {
   return electricalConnectorIds(elements, part)
     .map((c) => linkServing(elements, part.id, c))
-    .filter((l): l is ServiceLink => Boolean(l) && isElectrical(l!));
+    .filter((l): l is ServiceLink => l != null && isElectrical(l));
 }
 
 /** Null when traced to a standby source; else what the load is fed from, top first ("MDP"), or [] when it is on no circuit. */

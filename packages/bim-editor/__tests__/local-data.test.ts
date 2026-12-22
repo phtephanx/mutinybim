@@ -29,14 +29,64 @@ describe("the standalone app's data host", () => {
     const { firmLibrary } = createLocalDataHost()
     await expect((await firmLibrary?.listOfType({ scope: 'firm', type: 'class' }))?.json()).resolves.toEqual({ items: [] })
     const scopes = (await (await firmLibrary?.scopes())?.json()) as { scopes: { id: string }[]; capabilities: { scope: string; publish: boolean; reason: string }[] }
-    expect(scopes.scopes.map((s) => s.id)).toEqual(['builtin'])
-    expect(scopes.capabilities[0]).toMatchObject({ scope: 'builtin', read: true, publish: false, reason: expect.stringContaining('no firm library') })
+    expect(scopes.scopes.map((s) => s.id)).toEqual(['firm:local', 'builtin'])
+    expect(scopes.capabilities.find((c) => c.scope === 'builtin')).toMatchObject({ scope: 'builtin', read: true, publish: false, reason: expect.stringContaining('no firm library') })
     const builtin = (await (await firmLibrary?.search({ scope: 'builtin', type: 'class' }))?.json()) as { items: { key: string }[] }
     expect(builtin.items.map((i) => i.key)).toContain('mep.water_heater')
     const publish = await firmLibrary?.publish({ scope: 'firm', item: {}, baseRevision: 0 })
     expect(publish?.status).toBe(403)
     await expect(publish?.json()).resolves.toMatchObject({ ok: false, code: 'read_only' })
     await expect((await firmLibrary?.scheduleTemplates())?.json()).resolves.toEqual({ canWrite: false, firm: [] })
+  })
+
+  describe('reusable details on this computer', () => {
+    const drawing = (id: string) => ({ id, name: 'Typical pad footing', discipline: 'structure', category: 'Footings', widthMm: 600, heightMm: 300, items: [{ id: '001', kind: 'rect', points: [{ x: 0, y: 0 }, { x: 600, y: 300 }] }] })
+    const detail = (id: string, definition: unknown = drawing(id)) => ({ type: 'detail_assembly', body: { id, revision: 1, key: id, name: 'Typical pad footing', discipline: 'structure', category: 'Footings', definition } })
+    type Json = { ok?: boolean; code?: string; message?: string; items?: { id: string }[]; item?: { body: { id: string; definition?: { items: unknown[] } } }; scopes?: { id: string }[]; capabilities?: { scope: string; publish: boolean }[] }
+    const read = async (a: Promise<{ json(): Promise<unknown> }> | undefined): Promise<Json> => (await (await a)?.json()) as Json
+
+    it('keeps a saved detail in the firm library, lists it, reads its whole drawing back and offers it to every project', async () => {
+      const { firmLibrary } = createLocalDataHost()
+      const id = `firm:detail_assembly:persist-${Date.now()}`
+      const saved = await firmLibrary?.publish({ scope: 'firm:local', item: detail(id), baseRevision: 0 })
+      expect(saved?.status).toBe(200)
+      const reopened = createLocalDataHost().firmLibrary
+      expect((await read(reopened?.listOfType({ scope: 'firm:local', type: 'detail_assembly' }))).items?.map((i) => i.id)).toContain(id)
+      const whole = await read(reopened?.get?.({ id, projectId: 'other-project' }))
+      expect(whole.item?.body.definition?.items).toHaveLength(1)
+      const scopes = await read(reopened?.scopes({ projectId: 'other-project' }))
+      expect(scopes.capabilities?.find((c) => c.scope === 'firm:local')?.publish).toBe(true)
+    })
+
+    it('keeps a project detail in that project only', async () => {
+      const { firmLibrary } = createLocalDataHost()
+      const id = `project:detail_assembly:mine-${Date.now()}`
+      const saved = await firmLibrary?.publish({ scope: 'project:p-one', item: detail(id), baseRevision: 0 })
+      expect(saved?.status).toBe(200)
+      expect((await read(firmLibrary?.scopes({ projectId: 'p-one' }))).scopes?.map((s) => s.id)).toContain('project:p-one')
+      expect((await read(firmLibrary?.scopes({ projectId: 'p-two' }))).scopes?.map((s) => s.id)).not.toContain('project:p-one')
+      expect((await read(firmLibrary?.listOfType({ scope: 'project:p-one', type: 'detail_assembly' }))).items?.map((i) => i.id)).toContain(id)
+      expect((await read(firmLibrary?.listOfType({ scope: 'project:p-two', type: 'detail_assembly' }))).items ?? []).toEqual([])
+    })
+
+    it('does not overwrite an item that already has the id', async () => {
+      const { firmLibrary } = createLocalDataHost()
+      const id = `firm:detail_assembly:twice-${Date.now()}`
+      expect((await firmLibrary?.publish({ scope: 'firm:local', item: detail(id), baseRevision: 0 }))?.status).toBe(200)
+      const again = await firmLibrary?.publish({ scope: 'firm:local', item: detail(id), baseRevision: 0 })
+      expect(again?.ok).toBe(false)
+      expect(again?.status).toBe(409)
+    })
+
+    it('refuses a detail whose drawing is not valid, and any other kind of item', async () => {
+      const { firmLibrary } = createLocalDataHost()
+      const id = `firm:detail_assembly:bad-${Date.now()}`
+      const bad = await firmLibrary?.publish({ scope: 'firm:local', item: detail(id, { id, name: 'x', widthMm: 1 }), baseRevision: 0 })
+      expect(bad?.ok).toBe(false)
+      expect((await read(firmLibrary?.listOfType({ scope: 'firm:local', type: 'detail_assembly' }))).items?.map((i) => i.id) ?? []).not.toContain(id)
+      const other = await firmLibrary?.publish({ scope: 'firm:local', item: { type: 'class', body: {} }, baseRevision: 0 })
+      expect(other?.status).toBe(403)
+    })
   })
 
   it('keeps layout, schedule widths and Route defaults for this visit', async () => {
@@ -80,10 +130,11 @@ describe("the standalone app's data host", () => {
 
 describe('"not available here"', () => {
   it('says what is missing, where, and what to do', () => {
-    expect(unavailableWords('Linked models', { hostName: 'this computer', connectHint: null })).toBe("Linked models: not available here, because this computer doesn't provide it. Open this model in an app that has it set up.")
+    expect(unavailableWords('Linked models', { hostName: 'this computer', connectHint: null })).toBe("Linked models: not available here, because this computer doesn't provide it.")
     expect(unavailableWords('Linked models', { hostName: 'Acme', connectHint: 'Settings › Integrations' })).toContain('Connect it in Settings › Integrations')
+    expect(unavailableWords('Export IFC', { hostName: 'MutinyBIM', connectHint: null })).toBe("Export IFC: not available here, because MutinyBIM doesn't provide it.")
     const err = new EditorServiceUnavailableError('The code study')
     expect(isEditorServiceUnavailable(err)).toBe(true)
-    expect(err.message).toBe("The code study: not available here, because this app doesn't provide it. Open this model in an app that has it set up.")
+    expect(err.message).toBe("The code study: not available here, because this app doesn't provide it.")
   })
 })

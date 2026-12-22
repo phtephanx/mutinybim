@@ -1,3 +1,5 @@
+import { isReadonlyArray } from "./is-readonly-array";
+import type { DetailSource } from "./annotation/detail-source";
 import type { LengthLabel } from "./length-label";
 import type { DimSpec, TagSpec } from "./annotation/annotations";
 import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type DraftingCategory, type LineStyle, type RegionFill } from "./annotation/detailing";
@@ -14,6 +16,7 @@ import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
 import type { ViewGraphicsHints } from "./layout/view-graphics-point";
+import type { GridHeadSettings } from "./annotation/grid-heads";
 import type { TitleBlockRow } from "./drawing/title-block-definition";
 
 /**
@@ -265,6 +268,9 @@ export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
 /** Peers that store and draw a plan's site aerial/ortho imagery underlay (`ViewProps.siteImagery`). */
 export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
 
+/** Peers that store and draw a plan's grid head settings (`ViewProps.gridHeads`: automatic jogs and hand-placed heads). */
+export const VIEW_GRID_HEADS_FEATURE = "views:grid_heads";
+
 /**
  * Peers that store a locked saved 3D view (`ViewProps.locked`) and the notes,
  * tags and dimensions it owns, whose anchors are model points
@@ -314,14 +320,14 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"],
   visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
-  annotations: ["hideDeviceMarks", "showClearanceLabels"],
+  annotations: ["hideDeviceMarks", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
 };
 
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
+  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -365,8 +371,10 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "discipline",
   "hiddenCategories",
   "hiddenElementIds",
+  "detailSource",
   "showClearanceLabels",
   "hideDeviceMarks",
+  "gridHeads",
   "hiddenDraftingCategories",
   "references",
   "linkedHiddenLines",
@@ -379,6 +387,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "stackedRunSpacingMm",
   "stackedRunCallout",
   "showReferenceDisciplines",
+  "gridHeadOffsetsMm",
   "symbolScale",
   "visualStyle",
   "showHiddenLines",
@@ -419,11 +428,11 @@ function isPlainTemplateRecord(value: unknown): value is Record<string, unknown>
 }
 
 function cloneTemplateValue<T>(value: T): T {
-  if (Array.isArray(value)) return value.map((item) => cloneTemplateValue(item)) as unknown as T;
+  if (isReadonlyArray(value)) return value.map(cloneTemplateValue) as T;
   if (isPlainTemplateRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) out[k] = cloneTemplateValue(v);
-    return out as unknown as T;
+    return out as T;
   }
   return value;
 }
@@ -603,10 +612,17 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly hiddenCategories?: readonly ViewCategory[];
   /** Individual element ids hidden in this view only; cleared by removing them from the list. Stored only when peers advertise `views:hidden_elements`. */
   readonly hiddenElementIds?: readonly string[];
+  /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
+  readonly detailSource?: DetailSource;
   /** Plans: draw text labels inside clearance zones (dashed outlines always draw). Absent: on. */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (outlets, switches, luminaires) while keeping equipment & manual tags visible. Absent: off. */
   readonly hideDeviceMarks?: boolean;
+  /**
+   * Plans: how grid heads (the bubbles) print in this view. The grid lines never move: heads that would overlap are jogged
+   * sideways on their own (`auto` is enabled on new plans only), and `manual` keeps a head where a person put it, in paper mm from its line.
+   */
+  readonly gridHeads?: GridHeadSettings;
   /** Drafting categories this view hides (detail lines, hatching, components, insulation…); the model's categories are `hiddenCategories`. */
   readonly hiddenDraftingCategories?: readonly DraftingCategory[];
   /** Per linked model id. Absent: visible, halftone. */
@@ -635,6 +651,8 @@ export interface ViewProps extends ViewGraphicsHints {
    * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
    */
   readonly showReferenceDisciplines?: readonly string[];
+  /** Per-plan paper offsets keyed by grid ID. Positive is right looking from start to end. */
+  readonly gridHeadOffsetsMm?: Readonly<Record<string, number>>;
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
   /** Absent: hidden line. */
@@ -763,6 +781,7 @@ export function viewportHasTitle(title: ViewportTitle | undefined): boolean {
 }
 /** Peers that store per-view hidden element lists (`ViewProps.hiddenElementIds`). */
 export const VIEW_HIDDEN_ELEMENTS_FEATURE = "views:hidden_elements";
+export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {
@@ -812,6 +831,7 @@ export interface SheetProps {
    * built-in `titleBlock`, drawn exactly as before.
    */
   readonly titleBlockRow?: TitleBlockRow;
+  readonly showAlignmentGuides?: boolean;
   readonly fields?: Readonly<Record<string, string>>;
   /** The revision table, oldest first. Prints in the title block above the sheet number. */
   readonly revisions?: readonly SheetRevision[];
@@ -819,7 +839,7 @@ export interface SheetProps {
   readonly discipline?: string;
   /** Optional custom folder/group label for browser grouping (e.g. `"General"`, `"Life Safety"`). */
   readonly group?: string;
-  /** Optional explicit sort order within its group or sheet list (lower sorts first; falls back to sheet number). */
+  /** Optional explicit order for reports and scripts. The browser and printed set always use sheet numbers. */
   readonly sortOrder?: number;
 }
 

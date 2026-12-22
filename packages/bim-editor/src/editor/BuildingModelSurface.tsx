@@ -8,8 +8,17 @@ import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import { toast } from 'sonner'
 import type { SampledCameraPose } from '@permitzip/bim-kernel'
-import { Check, ChevronDown, Compass, Focus, RefreshCw, Sparkles, TableProperties, Wind, X, ArrowLeft } from 'lucide-react'
-import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
+import Check from 'lucide-react/icons/check'
+import ChevronDown from 'lucide-react/icons/chevron-down'
+import Compass from 'lucide-react/icons/compass'
+import Focus from 'lucide-react/icons/focus'
+import RefreshCw from 'lucide-react/icons/refresh-cw'
+import Sparkles from 'lucide-react/icons/sparkles'
+import TableProperties from 'lucide-react/icons/table-properties'
+import Wind from 'lucide-react/icons/wind'
+import X from 'lucide-react/icons/x'
+import ArrowLeft from 'lucide-react/icons/arrow-left'
+import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, disciplineLabel, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
 import { siteContextImportCommand } from './lighting/site-context-import-command'
 import type { AtmosphereControlsValue } from './lighting/AtmosphereControlsPopover'
 import { atmosphereControlsFromView, viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
@@ -25,7 +34,9 @@ import { Avatar, AvatarFallback } from '../ui/avatar'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Spinner } from '../ui/spinner'
-import { GitCompare, Inbox, ShieldCheck } from 'lucide-react'
+import GitCompare from 'lucide-react/icons/git-compare'
+import Inbox from 'lucide-react/icons/inbox'
+import ShieldCheck from 'lucide-react/icons/shield-check'
 import { useAgentProposalQueue } from './proposals/use-agent-proposal-queue'
 import { usePendingMergeApprovals } from './checklist/usePendingMergeApprovals'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
@@ -84,6 +95,7 @@ const DrawingCanvas = dynamic(() => import('./views-sheets/DrawingCanvas').then(
 const PublishedModelReviewPanel = dynamic(() => import('./proposals/PublishedModelReview').then((m) => m.PublishedModelReviewPanel), { ssr: false })
 const RedlineReview3D = dynamic(() => import('./views-sheets/RedlineReview3D').then((m) => m.RedlineReview3D), { ssr: false })
 import type { PinnedBranchComparison } from './branches/VisualBranchDiff'
+import { mergeResultWords } from '../contracts/bim/merge/model'
 import { recordLandedFrom } from '../contracts/bim/responsibilities/client'
 const VisualBranchDiff = dynamic(() => import('./branches/VisualBranchDiff').then((m) => m.VisualBranchDiff), { ssr: false })
 const AgentProposalQueueDrawer = dynamic(() => import('./proposals/AgentProposalQueue').then((m) => m.AgentProposalQueueDrawer), { ssr: false })
@@ -103,7 +115,10 @@ const TextStylesDialog = dynamic(() => import('./organization/TextStylesDialog')
 const ManageGroupsDialog = dynamic(() => import('./organization/ManageGroupsDialog').then((m) => m.ManageGroupsDialog), { ssr: false })
 const ManageMembersDialog = dynamic(() => import('./membership/ManageMembersDialog').then((m) => m.ManageMembersDialog), { ssr: false })
 const NewListScheduleDialog = dynamic(() => import('./schedules/NewListScheduleDialog').then((m) => m.NewScheduleWindow), { ssr: false })
+const SheetPdfDialog = dynamic(() => import('./views-sheets/SheetPdf').then(m => m.SheetPdfDialog), { ssr: false })
 const SheetFigureDialog = dynamic(() => import('./views-sheets/SheetFigureDialog').then((m) => m.SheetFigureDialog), { ssr: false })
+const DetailRevisionDialog = dynamic(() => import('./views-sheets/DetailRevisionDialog').then((m) => m.DetailRevisionDialog), { ssr: false })
+const SaveDetailDialog = dynamic(() => import('./views-sheets/SaveDetailDialog').then((m) => m.SaveDetailDialog), { ssr: false })
 const SheetContentLibraryDialog = dynamic(() => import('./views-sheets/SheetContentLibraryDialog').then((m) => m.SheetContentLibraryDialog), { ssr: false })
 const InsertCalculationDialog = dynamic(() => import('./calc-sheets/InsertCalculationDialog').then((m) => m.InsertCalculationDialog), { ssr: false })
 // The one-time trackpad tip reads the person's saved preferences (the database client): on demand, never on the first download.
@@ -172,6 +187,7 @@ import type { SaveLabel } from './PartProperties'
 import { LoadingLine } from './LoadingLine'
 import { DEFAULT_ROUTE, routeFittings, routeSize, systemKindsFor, type ExistingSystem, type RouteChoices } from './route-config'
 import { choicesWithDefaults } from './route-defaults'
+import { useRoofOff } from './use-roof-off'
 import { useRouteDefaultsFrom } from './use-route-defaults'
 import { routeInsulationChoice } from './route-design'
 import { axisLockHint, type AxisLock } from './route-axis'
@@ -195,11 +211,14 @@ import { pruneViewBackgroundCache, sheetBackgroundNotice, sheetPrintBackgrounds,
 import { ConnectionStatusChip } from './connection-status/ConnectionStatusChip'
 import { ViewerStatsFeed, ViewerStatsReadout } from './ViewerStatsReadout'
 import { CropBoxOverlay } from './views-sheets/CropBoxOverlay'
+import { placeStandardNoteSet } from './views-sheets/notes/place-standard-notes'
 import { useCrop3d } from './views-sheets/use-crop-3d'
 import { linkDescription, linkSourcesOf, linkUnavailableReason } from './linked-api'
 import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host-capability-reasons'
 import { useLinkedDisplay } from './linked-display/use-linked-display'
+import { clearLinkedReference, setLinkedReferenceError, setLinkedReferenceLoading } from './linked-reference/linked-reference-store'
 import { linkedPickVisibility } from './linked-display/linked-pick-visibility'
+import { contextMenuSurface } from './views-sheets/context-menu-surface'
 import { useLinkedReferenceLoader } from './linked-reference/use-linked-reference'
 import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rememberClip, subscribeClip, typingIn } from './views-sheets/draft/copy-paste'
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
@@ -389,6 +408,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const linkedModelsPort = host.data.linkedModels
   const linkSources = useMemo(() => linkSourcesOf(linkedModelsPort), [linkedModelsPort])
   const firmLibraryPort = host.data.firmLibrary
+  const detailLibrary = useMemo(() => ({ port: firmLibraryPort, projectId }), [firmLibraryPort, projectId])
+  const [saveDetailView, setSaveDetailView] = useState<ViewElement | null>(null)
+  const [revisionView, setRevisionView] = useState<ViewElement | null>(null)
   const [membersOpen, setMembersOpen] = useState(false)
   const mainModelId = (rawModelId: string): string => parseBranchModelId(rawModelId)?.baseModelId ?? rawModelId
   const membersModelId = mainModelId(projectId)
@@ -907,18 +929,30 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [live, projectId, firmLibraryPort])
 
   /** A linked model became ready, switched version, moved or was unlinked: update the 3D view in place. */
+  const refreshRequest = useRef(0)
+  const [referenceGeneration, setReferenceGeneration] = useState(0)
   const refreshReferences = useCallback(() => {
+    // Withdraw old evidence before awaiting config. Same-URL replacements and
+    // placement changes still require a new coordination read.
+    const request = ++refreshRequest.current
+    setLinkedReferenceLoading()
     openModelConfig(projectId, { fresh: true })
       .then(async (body: unknown) => {
         if (!isSurfaceConfig(body)) throw new Error('The model service sent an unexpected answer.')
+        if (request !== refreshRequest.current) return
+        if (!body.references.length) clearLinkedReference()
+        setReferenceGeneration(request)
         setReferenceList(body.references)
         await sessionRef.current?.syncReferences(body.references)
       })
       .catch((err: unknown) => {
+        if (request !== refreshRequest.current) return
+        setLinkedReferenceError('The linked model changed. Reload to check its geometry.')
         console.error('[BuildingModelSurface] reference refresh failed', err)
         toast.error("The linked models changed, but the 3D view couldn't update. Reload the page to see them.")
       })
   }, [projectId, openModelConfig])
+  useEffect(() => () => { refreshRequest.current++ }, [projectId])
 
   /** Views, sheets and what is placed on them: unchanged (same object) while an edit touches no document. */
   const documentsModel = useDocumentsModel(modelStore)
@@ -954,8 +988,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     lastAppliedViewAtmKeyRef.current = openViewAtmosphereKey
     applyAtmosphereControls(atmosphereControlsFromView(openViewAtmosphere))
   }, [openViewAtmosphereKey, openViewAtmosphere, applyAtmosphereControls])
-  const sheetImages = useSheetImagesFrom(host.data.sheetImages, projectId, documentsModel)
-  const [figureDialog, setFigureDialog] = useState<'chart' | 'picture' | null>(null)
+  const sheetImages = useSheetImagesFrom(host.data.sheetImages, projectId, documentsModel, host.data.drawingFiles)
+  const [figureDialog, setFigureDialog] = useState<'chart' | 'picture' | 'pdf' | null>(null)
   const [contentLibraryDialog, setContentLibraryDialog] = useState(false)
   const [calcDialog, setCalcDialog] = useState(false)
   const [placedFigure, setPlacedFigure] = useState<{ readonly id: string } | null>(null)
@@ -1473,22 +1507,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (modelOpen) void sessionRef.current?.viewer?.isolateLevel(level === 'all' ? null : level)
   }, [level, modelOpen])
 
-  useEffect(() => {
-    const viewer = sessionRef.current?.viewer
-    if (!viewer) return
-    if (!sectionOn) {
-      viewer.setSectionBox(null)
-      return
-    }
-    // Lift the roof off: cut just above the new ductwork (or one storey up) around the work area.
-    void viewer.workBox().then((box) => {
-      const work = viewer.authoredBox()
-      const cut = box.clone()
-      cut.max.y = work.isEmpty() ? box.min.y + 3.6 : work.max.y + 0.9
-      viewer.setSectionBox(cut)
-      void viewer.frame(cut)
-    })
-  }, [sectionOn])
+  useRoofOff(sessionRef, sectionOn, setSectionOn)
 
   const referenceLevels = useMemo(() => {
     const names = new Set<string>()
@@ -1904,6 +1923,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     sessionRef.current?.setVisibleReferences(visibleIds)
   }, [])
   const linkedDisplay = useLinkedDisplay({
+    scopeKey: openScopeKey,
     viewer,
     references: currentReferences,
     openView: openView ?? null,
@@ -1918,6 +1938,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     cachedExtent: () => sceneExtent ?? undefined,
     onVisibilityChange: handleReferenceVisibilityChange,
   })
+  /** What a right-click on the canvas opens: the 3D menu, the plan's (no crop), or nothing. */
+  const menuSurface = contextMenuSurface({ crop3dActive: crop3d.active, planViewOpen: planOpen, tool })
   const crop3dRef = useRef(crop3d)
   useEffect(() => {
     crop3dRef.current = crop3d
@@ -1951,8 +1973,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     }
   }, [viewer, crop3d.shown, references])
   /** Right-click on the canvas without dragging: the selection's menu. */
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
-  const rightDownAt = useRef<{ x: number; y: number } | null>(null)
+  // A delayed pick from another view must never offer actions against this one.
+  const menuScope = useMemo(() => ({ openScopeKey, viewId: openView?.id, menuSurface }), [openScopeKey, openView?.id, menuSurface])
+  type MenuPoint = { x: number; y: number; scope: typeof menuScope }
+  const [contextMenu, setContextMenu] = useState<MenuPoint | null>(null)
+  const rightDownAt = useRef<MenuPoint | null>(null)
   /** This press became a left + right chord pan: its release opens no menu. */
   const chordPressRef = useRef(false)
 
@@ -2065,7 +2090,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         const refusal = submitWithUndo({ type: 'duplicate_view', viewId: r.view.id, newViewId: id }, `duplicate ${r.view.name}`)
         if (refusal) toast.error(refusal)
         else openItem({ kind: 'view', id })
-      } else if (r.kind === 'set_sheet_discipline') {
+      } else if (r.kind === 'save_detail') setSaveDetailView(r.view)
+      else if (r.kind === 'detail_revision') setRevisionView(r.view)
+      else if (r.kind === 'set_sheet_discipline') {
         const refusal = submitWithUndo({ type: 'set_sheet_properties', sheetId: r.sheet.id, discipline: r.discipline }, r.discipline ? `categorize sheet ${r.sheet.number}` : `clear sheet ${r.sheet.number} category`)
         if (refusal) toast.error(refusal)
       } else setRequest(r)
@@ -2119,8 +2146,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [arbiter, viewer])
   const [orbitClicks] = useState(() => new OrbitPointClicks())
 
-  const orbitPointClicked = useCallback((hit: ViewerPick | null) => {
-    orbitClicks.clicked(sessionRef.current?.viewer, hit, { tool, planOpen })
+  const orbitPointClicked = useCallback((hit: ViewerPick | null | undefined) => {
+    orbitClicks.clicked(sessionRef.current?.viewer, hit ?? null, { tool, planOpen })
   }, [orbitClicks, tool, planOpen])
 
   // Off the canvas, the hover hint no longer describes anything (it named the duct last hovered while the pointer sat on Properties).
@@ -2312,6 +2339,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (tool === 'route' && offsetArmed) {
       setOffsetArmed(false)
       void session.offsetAround(e.clientX, e.clientY).then((hint) => {
+        if (toolRef.current !== 'route') return
         setToolHint(hint)
         setRoutePoints(session.routePointCount())
       })
@@ -3235,6 +3263,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             ...(input.level ? { level: input.level } : {}),
             ...(levelElevationMm !== undefined ? { levelElevationMm } : {}),
             ...(input.discipline ? { discipline: input.discipline } : {}),
+            // A new structural floor plan starts on the compact beam and column key; the view's properties turn it off.
+            ...(input.discipline === 'structure' && viewType === 'floor_plan' ? { structuralAnnotation: { notation: 'compact' as const, references: [] } } : {}),
           },
         },
         `create ${input.name}`,
@@ -3350,7 +3380,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const others = [...people.entries()].filter(([, p]) => p.actor.id !== userId)
   // The linked models as reference geometry: Wall, Draw space, Route, Place and Dimension snap to their walls; Find rooms uses them.
-  useLinkedReferenceLoader({ port: host.data.coordination, projectId, modelId: authorityModelId ?? model?.modelId ?? null, model, linkedKey: currentReferences.map((r) => `${r.id}:${r.url}`).join('|') })
+  useLinkedReferenceLoader({ port: host.data.coordination, projectId, modelId: authorityModelId ?? model?.modelId ?? null, model, linkedKey: currentReferences.length ? JSON.stringify([referenceGeneration, currentReferences.map(r => [r.id, r.url, r.ifcPlacement])]) : '' })
   const fixtureReferences = currentReferences.filter((r) => r.source === 'fixture')
   const editBlocked = canEdit ? null : blockedReason
   useEffect(() => {
@@ -3495,7 +3525,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       const word = groupSelection.scope === 'box' ? 'Box selection' : groupSelection.scope === 'run' ? 'Run' : groupSelection.scope === 'branch' ? 'Branch' : 'System'
       const movable = groupSelection.ids.filter((id) => {
         const k = selectionModel?.elements[id]?.kind
-        return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component'
+        return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component' || k === 'column' || k === 'beam'
       }).length
       return { kind: 'group', label: `${word} (${groupSelection.ids.length})`, count: groupSelection.ids.length, runs: groupTotals?.summary.segments ?? 0, movable }
     }
@@ -3600,6 +3630,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     choosePlace: () => chooseTool('place'),
     routeAs,
     previewParts: previewProposal,
+    ...(live3dOpen && viewer && !scheduleGridOpen ? { view3d: viewer } : {}),
     setScalarHeatmap: setViewerScalarHeatmap,
     setLightEmitters: setViewerLightEmitters,
     setLightingPreset: applyLightingPreset,
@@ -3757,29 +3788,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const placeStandardNotes = standardNotesOwnerId
     ? {
         disabledReason: editBlocked,
-        run: (setId: string) => {
-          const isSheet = drawingOpen === 'sheet'
-          const ownerId = standardNotesOwnerId
-          // Dynamic import keeps @permitzip/bim-library (~252 KB) off the editor's first chunk.
-          void import('@permitzip/bim-library').then(({ getStandardNoteSet, standardNoteParagraphs }) => {
-            const set = getStandardNoteSet(setId)
-            if (!set) return
-            const at = isSheet ? { x: 45, y: 55 } : { x: 0, y: 0 }
-            const refusal = submitWithUndo(
-              {
-                type: 'create_text_note',
-                itemId: newId('note'),
-                ownerId,
-                at,
-                width: isSheet ? 170 : 120,
-                paragraphs: standardNoteParagraphs(setId),
-              },
-              `place ${set.title.toLowerCase()}`,
-            )
-            if (refusal) toast.error(refusal)
-            else toast(`Placed ${set.title} (${set.notes.length} notes) — drag it into position.`)
-          })
-        },
+        run: (setId: string) => void placeStandardNoteSet(setId, { id: standardNotesOwnerId, isSheet: drawingOpen === 'sheet' }, submitWithUndo),
       }
     : null
 
@@ -4004,6 +4013,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           arrange: () => setRequest({ kind: 'arrange_sheet', sheet: openSheet }),
           revisions: () => setRequest({ kind: 'sheet_revisions', sheet: openSheet }),
           chart: () => setFigureDialog('chart'),
+          pdf: () => setFigureDialog('pdf'),
           picture: () => setFigureDialog('picture'),
           contentLibrary: () => setContentLibraryDialog(true),
           calculation: () => setCalcDialog(true),
@@ -4353,6 +4363,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           props: {
             levelId: spacesLevelId,
             levelName: spacesLevelName,
+            selectedIds,
             onSelectSpace: selectSpace,
             onOpenSpaces: () => setSpacesOpen(true),
             onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),
@@ -4777,7 +4788,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             }}
             onPointerDownCapture={(e) => {
               if (panButtonOf(e.nativeEvent) === null) chordPressRef.current = false
-              if (e.button === 2) rightDownAt.current = { x: e.clientX, y: e.clientY }
+              if (e.button === 2) rightDownAt.current = { x: e.clientX, y: e.clientY, scope: menuScope }
             }}
             onPointerMoveCapture={(e) => {
               // Left + right held together pans (the camera does it); whatever the left press started gives way, nothing is selected or moved.
@@ -4791,11 +4802,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const from = rightDownAt.current
               rightDownAt.current = null
               // A right-drag or a chord pans; only a right-click opens the menu.
-              if (chordPressRef.current || !from || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 4 || !crop3d.active || tool !== 'select') return
+              if (chordPressRef.current || from?.scope !== menuScope || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 4 || !menuSurface) return
               const rect = e.currentTarget.getBoundingClientRect()
-              const at = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+              const at = { x: e.clientX - rect.left, y: e.clientY - rect.top, scope: menuScope }
               if (selection) setContextMenu(at)
-              else void sessionRef.current?.selectAt(e.clientX, e.clientY).then(() => setContextMenu(at))
+              else void sessionRef.current?.selectAt(e.clientX, e.clientY).then((hit) => {
+                if (hit !== undefined) setContextMenu(at)
+              })
             }}
             onWheelCapture={(e) => {
               // Right-button + scroll adjusts walk speed while walking: release must not open the right-click menu.
@@ -4835,12 +4848,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           <SelectionContextMenu
-            at={contextMenu}
+            at={contextMenu?.scope === menuScope ? contextMenu : null}
             onClose={() => setContextMenu(null)}
             selectionLabel={selection?.kind === 'authored' && selectionModel ? describeElement(selectionModel, selection.element) : selection?.kind === 'group' ? `${selection.ids.length} selected` : selection?.kind === 'reference' ? selection.referenceLabel : null}
             blocked={crop3d.selectionBlocked ?? (canEdit ? null : blockedReason)}
-            onCrop={() => void crop3d.toSelection()}
-            onNewView={() => void crop3d.newViewOfSelection()}
+            onCrop={menuSurface === '3d' ? () => void crop3d.toSelection() : undefined}
+            onNewView={menuSurface === '3d' ? () => void crop3d.newViewOfSelection() : undefined}
             visibility={(() => {
               if (selection?.kind === 'reference') return linkedPickVisibility(selection, linkedDisplay, () => void sessionRef.current?.clearSelection(), (message) => toast.info(message))
               const authoredIds =
@@ -5227,6 +5240,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 backgroundNotice={openSheet ? sheetBackgroundNotice(drawingViews, backgroundStates) : undefined}
                 printedPreview
                 sheetImages={sheetImages}
+                pdfProject={{ projectId, files: host.data.drawingFiles }}
                 focusItem={placedFigure}
                 modelEdit={modelEdit}
                 placing={drawingPlacing}
@@ -5438,9 +5452,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                           throw new Error('The target changed. Reopen it to confirm the saved merge before trying again.')
                         }
                       }
-                      if (!result.allLanded) throw new Error(result.landed.length
-                        ? 'Some changes merged. Review the remaining changes before merging again.'
-                        : 'No changes merged. Refresh the review and check the remaining requirements.')
+                      if (!result.allLanded) throw new Error(mergeResultWords({
+                        landed: result.landed.map(p => disciplineLabel(p.discipline)),
+                        waiting: result.waiting.map(p => ({ part: p.discipline && disciplineLabel(p.discipline), words: p.words })),
+                      }))
                     }}
                     onCompareBranch={(branchId) => {
                       setPinnedComparison(null)
@@ -5554,12 +5569,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {problem && status !== 'read_only' && status !== 'live' && !showDrawing && (
             <div className="absolute bottom-3 left-3 max-w-md" data-testid="building-model-connection-problem">
-              <Alert variant={problem.kind === 'no_model' ? 'default' : 'destructive'}>
+              <Alert variant={problem.kind === 'no_model' || problem.kind === 'loading' ? 'default' : 'destructive'}>
                 <Wind />
                 <AlertTitle>{problem.title}</AlertTitle>
                 <AlertDescription>
                   <p>{problem.message}</p>
-                  {problem.kind !== 'no_model' && (
+                  {problem.kind !== 'no_model' && problem.kind !== 'loading' && (
                     <Button size="sm" variant="outline" className="mt-2" onClick={() => sessionRef.current?.retry()}>
                       <RefreshCw data-icon="inline-start" />
                       Try again
@@ -6411,11 +6426,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const old = request.sheet.props?.fields ?? {}
               const fields: Record<string, string> = { ...input.fields }
               for (const key of Object.keys(old)) if (!(key in fields)) fields[key] = ''
-              return submitWithUndo({ type: 'set_sheet_properties', sheetId: request.sheet.id, number: input.number, name: input.name, titleBlock: input.titleBlock, titleBlockRow: input.titleBlockRow, fields, ...sheetCategoryCommandFields(input, 'edit') }, `update sheet ${input.number}`)
+              return submitWithUndo({ type: 'set_sheet_properties', sheetId: request.sheet.id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.showAlignmentGuides !== undefined ? { showAlignmentGuides: input.showAlignmentGuides } : {}), titleBlockRow: input.titleBlockRow, fields, ...sheetCategoryCommandFields(input, 'edit') }, `update sheet ${input.number}`)
             }
             const id = newId('sheet')
             const fields = Object.fromEntries(Object.entries(input.fields).filter(([, v]) => v.trim() !== ''))
-            const refusal = submitWithUndo({ type: 'create_sheet', sheetId: id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.titleBlockRow ? { titleBlockRow: input.titleBlockRow } : {}), fields, ...sheetCategoryCommandFields(input, 'create') }, `create sheet ${input.number}`)
+            const refusal = submitWithUndo({ type: 'create_sheet', sheetId: id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.showAlignmentGuides !== undefined ? { showAlignmentGuides: input.showAlignmentGuides } : {}), ...(input.titleBlockRow ? { titleBlockRow: input.titleBlockRow } : {}), fields, ...sheetCategoryCommandFields(input, 'create') }, `create sheet ${input.number}`)
             if (!refusal) openItem({ kind: 'sheet', id })
             return refusal
           }}
@@ -6424,11 +6439,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       {projectInfoOpen && model && (
         <ProjectInfoDialog model={model} host={{ projectName, ...(projectNumber ? { projectNumber } : {}) }} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setProjectInfoOpen(false)} />
       )}
-      {figureDialog && openSheet && (
+      {figureDialog === 'pdf' && openSheet && (
+        <SheetPdfDialog sheet={openSheet} projectId={projectId} files={host.data.drawingFiles}
+          submit={submitWithUndo} close={() => setFigureDialog(null)}
+          placed={id => { setFigureDialog(null); setPlacedFigure({ id }) }} />
+      )}
+      {figureDialog && figureDialog !== 'pdf' && openSheet && (
         <ModelFromStore store={modelStore}>
           {(shown) =>
             shown && (
               <SheetFigureDialog
+                key={JSON.stringify([projectId, shown.modelId, openSheet.id, figureDialog])}
+                canEdit={canEdit}
                 mode={figureDialog}
                 sheet={openSheet}
                 model={shown}
@@ -6445,11 +6467,52 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           }
         </ModelFromStore>
       )}
+      {revisionView && (
+        <ModelFromStore store={modelStore}>
+          {(shown) =>
+            shown && (
+              <DetailRevisionDialog
+                model={shown}
+                view={revisionView}
+                getServerFeatures={() => sessionRef.current?.serverFeatures()}
+                blockedReason={editBlocked}
+                library={detailLibrary}
+                submit={submitWithUndo}
+                onClose={() => setRevisionView(null)}
+                onDone={(message) => {
+                  setRevisionView(null)
+                  toast.success(message)
+                }}
+              />
+            )
+          }
+        </ModelFromStore>
+      )}
+      {saveDetailView && (
+        <ModelFromStore store={modelStore}>
+          {(shown) =>
+            shown && (
+              <SaveDetailDialog
+                model={shown}
+                view={saveDetailView}
+                library={detailLibrary}
+                onClose={() => setSaveDetailView(null)}
+                onSaved={(message) => {
+                  setSaveDetailView(null)
+                  toast.success(message)
+                }}
+              />
+            )
+          }
+        </ModelFromStore>
+      )}
       {contentLibraryDialog && openSheet && (
         <ModelFromStore store={modelStore}>
           {(shown) =>
             shown && (
               <SheetContentLibraryDialog
+                getServerFeatures={() => sessionRef.current?.serverFeatures()}
+                detailLibrary={detailLibrary}
                 sheet={openSheet}
                 model={shown}
                 submit={submitWithUndo}

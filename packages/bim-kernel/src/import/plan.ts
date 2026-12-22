@@ -17,11 +17,12 @@ import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext,
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
-import { CAVITY_LINKED_HOST, hostFinder } from "./host-from-shape";
+import { hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
 import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
@@ -453,6 +454,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     l.linked.set(reason, (l.linked.get(reason) ?? 0) + count);
   };
 
+  const depthFills = new Map<string, ImportProduct[]>();
   const chosen: Array<{ product: ImportProduct; choice: Extract<ReturnType<typeof map.choose>, { ok: true }>["choice"] }> = [];
   // Parts no class takes on their own (a stair's flights): they come in with their whole, or stay with the reason given here.
   const partIds = new Set(source.products.flatMap((p) => p.parts ?? []));
@@ -473,6 +475,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     if (answer.ok) {
       chosen.push({ product, choice: answer.choice });
+      // A host cannot convert as a solid when its displaced fill has no reproducible cut.
+      if (product.hostId && typeof answer.choice.options.fillDepthField === "string") {
+        const fills = depthFills.get(product.hostId);
+        if (fills) fills.push(product);
+        else depthFills.set(product.hostId, [product]);
+      }
       continue;
     }
     const leave = () => {
@@ -510,7 +518,6 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     chosen.flatMap((c) => (c.choice.rule.forKinds?.includes("opening") ? [c.product] : [])),
   );
   const hostedByShape = new Set<string>();
-  const hostedInCavity = new Set<string>();
   // The doors and windows in each wall, by the file's link or else by where they are: a wall written as pieces
   // converts only when its gaps are these (`kernel.wall`). Read once, before any wall converts.
   let inWall: Map<string, ImportProduct[]> | null = null;
@@ -520,9 +527,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       for (const { product, choice } of chosen) {
         if (!choice.rule.forKinds?.includes("opening")) continue;
         const at = product.hostId ? null : hostOf(product);
-        // One standing in a cavity in front of a wall isn't in its line: as one of a wall's pieces' gaps it would be
+        // One standing in a cavity in front of a wall names no wall: counted among a wall's pieces' gaps it would be
         // one too many, and the wall (and its door) would stay linked.
-        if (at && "reason" in at && at.reason === CAVITY_LINKED_HOST) continue;
         const host = product.hostId ?? (at && ("wall" in at ? at.sourceId : at.linked));
         if (host) found.set(host, [...(found.get(host) ?? []), product]);
       }
@@ -532,7 +538,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
   const hostFromShape = (p: ImportProduct) => {
     const found = hostOf(p);
-    if ("wall" in found) (found.standsOffMm === undefined ? hostedByShape : hostedInCavity).add(p.sourceId);
+    if ("wall" in found) hostedByShape.add(p.sourceId);
     return found;
   };
 
@@ -590,6 +596,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       note,
       hostFromShape,
       openingsIn,
+      depthFills: depthFills.get(product.sourceId),
     };
     let result;
     try {
@@ -655,8 +662,6 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   }
   const inferred = [...hostedByShape].filter((id) => converted.has(id)).length;
   if (inferred > 0) note(`${inferred === 1 ? "1 door or window" : `${inferred} doors or windows`}: the file doesn't say which wall ${inferred === 1 ? "it is" : "each is"} in, so it was put in the one wall it sits inside; check ${inferred === 1 ? "it" : "them"}`);
-  const inCavity = [...hostedInCavity].filter((id) => converted.has(id)).length;
-  if (inCavity > 0) note(`${inCavity === 1 ? "1 door or window" : `${inCavity} doors or windows`}: the file doesn't say which wall ${inCavity === 1 ? "it is" : "each is"} in, and ${inCavity === 1 ? "it stands" : "each stands"} in a wall's cavity, so it was put in the leaf it stands in front of; check ${inCavity === 1 ? "it" : "them"}`);
   joinRuns({ source, record: planned, replace, converted: convertedRecord, joinedTo, level: levelFor, note, toleranceMm: opts.model.settings.connectorToleranceMm });
 
   // A wall's end cut at an angle isn't kept on the wall: the model draws it again where the wall meets its neighbour.
@@ -915,6 +920,12 @@ function mappedValues(registry: Registry, classId: string, p: ImportProduct, not
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
     // A choice as the file spells it, when it is one of the field's choices but for letter case.
     else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) out[f.key] = v;
+  }
+  // A section the file gives with its own dimensions is none of the listed choices, but its catalogue can read it.
+  for (const f of registry.fieldsFor(classId)) {
+    if (!f.key || f.valueType !== "choice" || f.binding !== "instance" || out[f.key] !== undefined || !f.ifc || !("pset" in f.ifc)) continue;
+    const v = p.properties[f.ifc.pset]?.[f.ifc.property];
+    if (typeof v === "string" && namesCatalogueSection(f.key, v, out)) out[f.key] = v;
   }
   // Some classes store a catalogue section in the IFC type or object name. Only an exact choice
   // named by their own field is evidence, never a generic entity or an arbitrary description.

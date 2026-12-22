@@ -7,6 +7,7 @@
  * outside face), ducted to an ERV that one service link says serves them.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { hvacSystemSchematicGraph, resolveAirTerminalFlow } from "@permitzip/bim-pack-mechanical";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { buildSheetSceneFor, sceneToSvg, sheetProof, validateModel, type BimElement, type PartInstance, type RunSegment } from "@permitzip/bim-kernel";
 import {
@@ -16,6 +17,7 @@ import {
   SMALL_AIR_TERMINALS_LINK,
   SMALL_AIR_TERMINALS_PLAN,
   SMALL_AIR_TERMINALS_SCHEDULE,
+  SMALL_AIR_TERMINALS_SCHEMATIC,
   SMALL_AIR_TERMINALS_SHEET,
 } from "../src/seed/showcase-small-air-terminals";
 
@@ -33,6 +35,16 @@ describe("Showcase M-403: small air terminals, exterior wall caps and intake hoo
       const part = get<PartInstance>(t.id);
       expect(part).toMatchObject({ kind: "part", typeId: t.type, mark: t.mark });
       expect(part.values).toMatchObject(t.values);
+    }
+  });
+
+  it("keeps a directed transfer independent of the ERV", () => {
+    const { transferFrom, transferTo } = SMALL_AIR_TERMINALS;
+    for (const [part, flowDirection] of [[transferFrom, "out"], [transferTo, "in"]] as const) {
+      expect(resolveAirTerminalFlow(m.elements, part.id)).toMatchObject({
+        usable: true, connectors: [{ role: "mechanical.transfer_air", flowDirection, flowStatus: "present" }],
+      });
+      expect(get<PartInstance>(part.id).served?.neck).toBeUndefined();
     }
   });
 
@@ -74,24 +86,44 @@ describe("Showcase M-403: small air terminals, exterior wall caps and intake hoo
     expect(errors).toEqual([]);
   });
 
+  it("draws the room exhaust and outdoor air into the ERV, and the supply and exhaust out of it, from one service link", () => {
+    const arrows = (elements: typeof m.elements) => {
+      const { edges = [] } = hvacSystemSchematicGraph(elements, { systemScope: "ERV-1", showControls: false });
+      return edges.map((e) => [e.fromNodeId, e.toNodeId].join(" > ")).sort();
+    };
+    // Physical routes take precedence. Also prove the service link alone gives the same directions.
+    const ends = arrows(m.elements);
+    const unrouted = Object.fromEntries(Object.entries(m.elements).filter(([, e]) => e.kind !== "run_segment" && e.kind !== "run_fitting"));
+    expect(arrows(unrouted)).toEqual(ends);
+    const { bath, bedroom, cap, hood } = SMALL_AIR_TERMINALS;
+    expect(ends).toEqual([`${bath.id} > ${SMALL_AIR_TERMINALS_ERV}`, `${SMALL_AIR_TERMINALS_ERV} > ${bedroom.id}`, `${SMALL_AIR_TERMINALS_ERV} > ${cap.id}`, `${hood.id} > ${SMALL_AIR_TERMINALS_ERV}`].sort());
+  });
+
   it("uses the same airflow units on the plan and in the schedule after a units change", () => {
     const metric = { ...m, settings: { ...m.settings, unitSystem: "metric" as const } };
     const svg = sceneToSvg(buildSheetSceneFor(metric, SMALL_AIR_TERMINALS_SHEET, { projectName: "Showcase" }));
     expect(svg).not.toContain("CFM");
     expect(svg).not.toContain("GRAND TOTAL");
+    expect(svg).toMatch(/Reconcile\s+both\s+paths\s+before\s+sizing/);
+    expect(svg).toMatch(/To\s+outdoors/);
     expect(svg).toContain("L/S");
+    expect(svg).toMatch(/EA\s·\s47\sL\/s/);
     expect(svg.match(/212 L\/s/g)?.length).toBeGreaterThanOrEqual(2);
     expect(sheetProof(metric, SMALL_AIR_TERMINALS_SHEET).findings).toEqual([]);
   });
 
   it("M-403 prints the plan, the tags and the air device schedule; the terminals stay off the building sheets", () => {
     expect(m.elements[SMALL_AIR_TERMINALS_SHEET]).toMatchObject({ kind: "sheet", number: "M-403" });
-    for (const view of [SMALL_AIR_TERMINALS_PLAN, SMALL_AIR_TERMINALS_SCHEDULE]) {
+    for (const view of [SMALL_AIR_TERMINALS_PLAN, SMALL_AIR_TERMINALS_SCHEDULE, SMALL_AIR_TERMINALS_SCHEMATIC]) {
       expect(Object.values(m.elements).some((el) => el.kind === "viewport" && (el as { sheetId?: string }).sheetId === SMALL_AIR_TERMINALS_SHEET && (el as { viewId?: string }).viewId === view)).toBe(true);
     }
     const print = (id: string) => sceneToSvg(buildSheetSceneFor(m, id, { projectName: "Showcase" }));
     const sheet = print(SMALL_AIR_TERMINALS_SHEET);
     expect(sheet).toContain("SMALL AIR TERMINALS");
+    expect(sheet).toContain("TG-1");
+    expect(sheet).toContain("TG-2");
+    expect(sheet).toMatch(/Count\s+TG-1\s+and\s+TG-2\s+once/);
+    expect(segments("m403-ta-").map((segment) => segment.flow)).toEqual([50, 50, 50]);
     for (const text of ["WC-1", "IH-1", "SR-1", "RG-1", "Exterior wall cap, hooded", "Exterior intake hood", "Return filter grille", "450"]) expect(sheet).toContain(text);
     // The building's plan, air device schedule and schematics leave the demo out.
     for (const building of ["sheet-m101", "sheet-m201", "sheet-m202"]) {

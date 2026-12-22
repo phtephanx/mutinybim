@@ -62,6 +62,10 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 // bim-kernel/__tests__/golden/one-line-{example,horizontal-box3d}.svg.
 const WINDINGS: Readonly<Record<string, Golden>> = JSON.parse(readFileSync(path.join(__dirname, "fixtures/transformer-winding-goldens.json"), "utf8"));
 
+// FD-1 ends at the fuse. Only its component id changes in the two all-kind layouts.
+// The inline fused switch feeding the RTU still has both leads.
+const FUSED_END: Readonly<Record<string, Golden>> = JSON.parse(readFileSync(path.join(__dirname, "fixtures/fused-disconnect-goldens.json"), "utf8"));
+
 // Keep the round 11 circuit scenes intact too. Automatic mark placement moves RTU-2,
 // MUA-1 and lta1 in each reference plan. The synthetic plan also gains one LT-20
 // mark and leader at the crop edge. Circuit strokes and home runs are unchanged.
@@ -175,8 +179,19 @@ describe("e12: old models open identically after Electrical leaves the kernel", 
   });
 
   it("one-line: the layout of every equipment kind, both orientations", () => {
-    expectGolden("one_line.vertical", canonicalJson(layoutOneLine(SPEC)));
-    expectGolden("one_line.horizontal", canonicalJson(layoutOneLine(SPEC, { orientation: "horizontal" })));
+    for (const orientation of ["vertical", "horizontal"] as const) {
+      const layout = orientation === "vertical" ? layoutOneLine(SPEC) : layoutOneLine(SPEC, { orientation });
+      // The future breaker now follows its dashed feeder. Check this single
+      // addition explicitly and compare every other byte with the old layout.
+      const future = layout.items.filter(item => item.nodeId === "sp" && item.shape === "component");
+      expect(future).toEqual([expect.objectContaining({ symbolId: "elec_breaker", dashed: true })]);
+      const items = layout.items.map(item => {
+        if (item !== future[0] || item.shape !== "component") return item;
+        const { dashed: _dashed, ...original } = item;
+        return original;
+      });
+      expectGolden(`one_line.${orientation}`, canonicalJson({ ...layout, items }), FUSED_END);
+    }
   });
 
   it("one-line: the reference building's evaluated diagram and its printed primitives", () => {

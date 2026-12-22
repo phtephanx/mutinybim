@@ -1,11 +1,13 @@
 import { z } from "zod";
+import { PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, sliderPlacementAt, straightSliderAttachmentSchema } from "./straight-slider";
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
+import { packParameterByKey } from "./fields/pack-parameters";
 import { canonicalJson } from "./canonical";
 import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
 import { MESH_FILE_KIND, meshFileIdsOf } from "./part-model/mesh-file";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
-import { TrackedReader, requireKind } from "./model";
+import { TrackedReader, openingPosition, requireKind } from "./model";
 import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { carryJoinedEndsOfMove } from "./joins/carry";
@@ -13,6 +15,7 @@ import { hasOpeningCut, openingCutOf, openingHoleSpan } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
+import { isAttached, type PlacementAnchor } from "./placement/anchor";
 import {
   connectorDispositionSchema,
   disciplineOfCategory,
@@ -27,13 +30,17 @@ import { GLOBAL_PARTITION, disciplineSchema } from "./partition";
 import { authoredFieldValue, directTouchedIdsOf, finish, recordDirectTouched, refuse, withReportingSettings, type AuthoredWrite, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "./command-core";
 import { elementKindTable, type ElementKindItem, type ElementKindValue } from "./registry/element-kind-point";
 import { kindRowOf, storedField, writeKindValue } from "./kinds";
+import { describedRecordList, descriptionIndex, descriptionsOf, recordsDescribing } from "./kinds/describes";
 import { isEmptyStarterLevel } from "./commands/levels";
 import { applyTextReplaces, textReplaceOpsSchema } from "./annotation/text-patch";
 import {
   MARK_MAX_LENGTH,
   asElementId,
   readModelSettings,
+  type Beam,
   type BimElement,
+  type Column,
+  type Component,
   type Connection,
   type ElementId,
   type Level,
@@ -62,7 +69,7 @@ import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
 import { elementCoreWritable, peerReads } from "./elements/feature";
-import { documentIndex } from "./commands/views";
+import { documentIndex, documentRestoreRefusal } from "./commands/views";
 import { fieldText } from "./fields/resolver";
 import { DOCUMENT_FIELDS } from "./document-fields";
 import { boundScheduleViewRenames } from "./schedules/bound-view-name";
@@ -85,6 +92,16 @@ const PARAM_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 
 /** Commands that work on any part, in any discipline. */
 export const partCommandSchemas = [
+  z.object({
+    type:z.literal("set_straight_slider"),
+    childId:idSchema,
+    attachment:straightSliderAttachmentSchema.nullable().describe("The child's saved named slider or null to detach. Does not reposition it."),
+  }),
+  z.object({
+    type:z.literal("park_straight_slider"),
+    childId:idSchema,
+    at:z.string().min(1).max(48).optional().describe("A named pose; omit to realign the already selected pose."),
+  }),
   z.object({
     type: z.literal("place_part"),
     /** Chosen by the sender so a retried request places the same part, not a second one. */
@@ -144,9 +161,9 @@ export const partCommandSchemas = [
     ids: z.array(idSchema).min(1).max(500),
     /**
      * What happens to things that depend on what you delete:
-     * refuse: nothing is deleted and the dependents are listed (zones it serves or that hold it among them);
-     * disconnect: connections are cut and zones stop naming it, other dependents still refuse;
-     * cascade: dependents (tags, hosted parts, a type's parts) are deleted too, connections cut and zones stop naming it.
+     * refuse: nothing is deleted and the dependents are listed (zones it serves or that hold it, and records about it, among them);
+     * disconnect: connections are cut, zones stop naming it and records about it stay and are listed, other dependents still refuse;
+     * cascade: dependents (tags, hosted parts, a type's parts, records about it) are deleted too, connections cut and zones stop naming it.
      */
     policy: z.enum(["refuse", "disconnect", "cascade"]),
   }),
@@ -600,7 +617,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         // On a short wall centre the whole hole if both 50 mm margins cannot fit.
         const margin = Math.min(50, (len - left - right) / 2);
         const nextOffset = round(Math.max(left + margin, Math.min(len - right - margin, el.offset + along)));
-        const nextPos = roundVec({ x: host.start.x + ux * nextOffset, y: host.start.y + uy * nextOffset });
+        const nextPos = roundVec(openingPosition(host, nextOffset, el));
         const flipSide = Math.abs(across) > host.thickness * 1.1 && Math.abs(across) > Math.abs(along) * 1.5;
         const currentSide = el.values?.["host.side"] === -1 ? -1 : 1;
         const nextSide: 1 | -1 = flipSide ? (currentSide === -1 ? 1 : -1) : currentSide;
@@ -618,14 +635,24 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         if (flipSide) authored.push({ elementId: id, field: "values.host.side", value: nextSide });
         break;
       }
+      case "column":
       case "component": {
         const position = roundVec({ x: el.position.x + d.x, y: el.position.y + d.y });
-        if (el.placement?.kind === "area" && (d.x !== 0 || d.y !== 0)) {
-          if (!elementCoreWritable()) refuse("invalid_value", "Moving an area component requires a server that supports element placements", [id]);
-          p.set({ ...el, position, placement: translatedPlacement(el.placement, d) });
-        } else {
-          p.set({ ...el, position });
-        }
+        // A line, path or area placement is where the piece really is (a strip footing's line); `position` only anchors it.
+        const shaped = el.placement !== undefined && el.placement.kind !== "point";
+        const moved = d.x !== 0 || d.y !== 0;
+        if (shaped && moved && !elementCoreWritable()) refuse("invalid_value", `Moving ${label(el)} requires a server that supports element placements`, [id]);
+        const placement = el.placement && elementCoreWritable() ? translatedPlacement(el.placement, d) : el.placement;
+        p.set({ ...el, position, ...(placement ? { placement } : {}) });
+        if (el.kind === "column") authored.push({ elementId: id, field: "position", value: position });
+        break;
+      }
+      case "beam": {
+        if (el.placement && !elementCoreWritable()) refuse("invalid_value", `Moving ${label(el)} requires a server that supports element placements`, [id]);
+        // Both ends move by the same amount, so length and direction stay as they were.
+        const next = translatedFlatLine(el, d, 0);
+        p.set(next);
+        authored.push({ elementId: id, field: "start", value: next.start }, { elementId: id, field: "end", value: next.end });
         break;
       }
       default:
@@ -705,19 +732,113 @@ export function unlinkedCopyValues(values: PartInstance["values"]): PartInstance
   return rest;
 }
 
+/** Keep only declared references to elements in the same paste. Never infer a link from a label or free-form JSON. */
+function copiedValues(values: Readonly<Record<string, ParamValue>>, idMap: ReadonlyMap<string, ElementId>): Record<string, ParamValue> {
+  const parameters = packParameterByKey();
+  const out: Record<string, ParamValue> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (key === "mark") continue;
+    const reference = parameters.get(key)?.copyReference;
+    if (!reference) {
+      out[key] = value;
+      continue;
+    }
+    if (typeof value !== "string") continue;
+    if (reference === "elementId") {
+      const id = idMap.get(value);
+      if (id !== undefined) out[key] = id;
+      continue;
+    }
+    // An explicitly declared id list in a structured text parameter can retain some links even if others were omitted.
+    let data: unknown;
+    try {
+      data = JSON.parse(value);
+    } catch {
+      continue;
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) continue;
+    const ids: unknown = (data as Record<string, unknown>)[reference.idsIn];
+    if (!Array.isArray(ids)) continue;
+    const mapped = ids.flatMap((id: unknown) => typeof id === "string" ? idMap.get(id) ?? [] : []);
+    if (mapped.length) out[key] = JSON.stringify({ ...data, [reference.idsIn]: mapped });
+  }
+  return out;
+}
+
+/** A component's anchor on its copy: kept only when everything it follows is copied with it. */
+function copiedAnchor(anchor: PlacementAnchor, idMap: ReadonlyMap<string, ElementId>): PlacementAnchor | undefined {
+  if (!isAttached(anchor)) return undefined;
+  const to = (id: ElementId) => idMap.get(id);
+  switch (anchor.kind) {
+    case "element": {
+      const id = to(anchor.id);
+      return id && { ...anchor, id };
+    }
+    case "centroid": {
+      const ids = anchor.ids.map(to);
+      return ids.every((x): x is ElementId => x !== undefined) ? { ...anchor, ids } : undefined;
+    }
+    default:
+      // Grids aren't copied, so a copy at another spot no longer sits on them.
+      return undefined;
+  }
+}
+
+/**
+ * A copy of a beam, column or component `d` away: the same level, offsets,
+ * type, section, material and properties. It starts unlocked, with no mark, no
+ * source identity (an IFC GlobalId names one element) and only the
+ * relationships to elements copied with it.
+ */
+function copyMember(src: Beam | Column | Component, newId: ElementId, d: Vec2, idMap: ReadonlyMap<string, ElementId>): BimElement {
+  if (src.placement && !elementCoreWritable()) refuse("invalid_value", `Copying ${label(src)} requires a server that supports element placements`, [src.id]);
+  const { locked: _locked, provenance, values, placement, ...kept } = src;
+  const basis = provenance?.basis;
+  const base = {
+    ...kept,
+    id: newId,
+    version: 0,
+    authoredRev: {},
+    ...(basis !== undefined ? { provenance: { basis } } : {}),
+    ...(values ? { values: copiedValues(values, idMap) } : {}),
+    ...(placement ? { placement: translatedPlacement(placement, d) } : {}),
+  };
+  const shift = (p: Vec2): Vec2 => roundVec({ x: p.x + d.x, y: p.y + d.y });
+  if (base.kind === "beam") {
+    // The same move `move_elements` makes, from the source's flat line.
+    const line = translatedFlatLine(src as Beam, d, 0);
+    return { ...base, start: line.start, end: line.end, ...(line.placement ? { placement: line.placement } : {}) } as Beam;
+  }
+  if (base.kind === "column") return { ...base, position: shift((src as Column).position) } as Column;
+  const { anchor, supports, ...component } = base as Component;
+  const nextAnchor = anchor && copiedAnchor(anchor, idMap);
+  const nextSupports = supports?.flatMap((id) => idMap.get(id) ?? []);
+  return {
+    ...component,
+    position: shift((src as Component).position),
+    ...(nextAnchor ? { anchor: nextAnchor } : {}),
+    ...(nextSupports?.length ? { supports: nextSupports } : {}),
+  };
+}
+
 function copyElements(model: ModelState, command: Extract<PartCommand, { type: "copy_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "copy");
   const newIds = uniqueIds(command.newIds, "copy's new ids");
-  if (newIds.length !== ids.length) refuse("invalid_value", `Give one new id per part copied (${ids.length} parts, ${newIds.length} ids)`);
+  if (newIds.length !== ids.length) refuse("invalid_value", `Give one new id per element copied (${ids.length} elements, ${newIds.length} ids)`);
   const d = roundVec(command.delta);
   const working = draftElements(model.elements);
+  const idMap = new Map<string, ElementId>(ids.map((id, i) => [id, newIds[i] as ElementId]));
   ids.forEach((id, i) => {
     const src = reader.get(id);
-    if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts`, [id]);
     const newId = newIds[i] ?? refuse("invalid_value", "Missing new id");
-    if (reader.find(newId) || ids.includes(newId)) refuse("already_exists", `${newId} already exists; choose a new id for the copy`, [newId]);
-    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, ...unconnected } = src;
+    if (reader.find(newId) || idMap.has(newId)) refuse("already_exists", `${newId} already exists; choose a new id for the copy`, [newId]);
+    if (src.kind === "beam" || src.kind === "column" || src.kind === "component") {
+      working[newId] = copyMember(src, newId, d, idMap);
+      return;
+    }
+    if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts, beams, columns and components`, [id]);
+    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
     working[newId] = {
       ...unconnected,
@@ -740,7 +861,7 @@ interface DeletePlan {
   readonly blocking: ElementId[];
 }
 
-function planDelete(reader: TrackedReader, requested: readonly ElementId[], policy: "refuse" | "disconnect" | "cascade"): DeletePlan {
+function planDelete(reader: TrackedReader, requested: readonly ElementId[], policy: "refuse" | "disconnect" | "cascade", descriptions: ReturnType<typeof descriptionIndex>): DeletePlan {
   const model = reader.model;
   const net = networkOf(model);
   const removed = new Set<ElementId>(requested);
@@ -748,6 +869,8 @@ function planDelete(reader: TrackedReader, requested: readonly ElementId[], poli
   const dependentsOf = (id: ElementId): ElementId[] => {
     const el = model.elements[id];
     const out: ElementId[] = [...net.dependents(id)];
+    // A record can itself have dependents. Use the same visited set and frontier for all of them.
+    if (policy === "cascade") for (const record of descriptions.get(id) ?? []) out.push(record.id);
     // Records hosted on it (openings, hosted items with hostId, branch takeoffs) go with it.
     for (const hosted of hostedIds(model.elements, id)) {
       if (model.elements[hosted]) out.push(asElementId(hosted));
@@ -872,7 +995,8 @@ function refuseNamedMeshFiles(model: ModelState, removed: ReadonlySet<ElementId>
 function deleteElements(model: ModelState, command: Extract<PartCommand, { type: "delete_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "delete");
-  const plan = planDelete(reader, ids, command.policy);
+  const descriptions = descriptionIndex(model.elements);
+  const plan = planDelete(reader, ids, command.policy, descriptions);
   // The starter Level 1 is the empty model's only floor: it goes once there is another level to draw on.
   for (const id of plan.removed) {
     const el = model.elements[id];
@@ -892,7 +1016,9 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   ];
   // Zones that stay but name something going: the unit serving them, or a member space.
   const zoneRefs = zonesNaming(model, plan.removed);
-  if (plan.blocking.length > 0 || (command.policy === "refuse" && (cutsOutside.length > 0 || zoneRefs.length > 0))) {
+  const described = descriptionsOf(descriptions, plan.removed, new Set(ids));
+  const recordRefs = described.filter((el) => !plan.removed.has(el.id));
+  if (plan.blocking.length > 0 || (command.policy === "refuse" && (cutsOutside.length > 0 || zoneRefs.length > 0 || recordRefs.length > 0))) {
     const what: string[] = [];
     if (plan.blocking.length > 0) {
       const names = plan.blocking.slice(0, 5).map((id) => label(reader.get(id)));
@@ -903,8 +1029,11 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
       const names = zoneRefs.slice(0, 5).map((z) => z.name);
       what.push(`${plural(zoneRefs.length, "zone")} that ${zoneRefs.length === 1 ? "names" : "name"} it (${names.join(", ")}${zoneRefs.length > 5 ? ", …" : ""})`);
     }
+    if (command.policy === "refuse" && recordRefs.length > 0) {
+      what.push(`${plural(recordRefs.length, "record")} that ${recordRefs.length === 1 ? "describes" : "describe"} it (${describedRecordList(recordRefs)})`);
+    }
     const options = command.policy === "refuse" ? "Delete them too, or cut the connections and keep the rest" : "Delete them too";
-    const zoneIds = command.policy === "refuse" ? zoneRefs.map((z) => z.id) : [];
+    const zoneIds = command.policy === "refuse" ? [...zoneRefs, ...recordRefs].map((el) => el.id) : [];
     refuse("has_dependents", `Nothing deleted: this would leave ${what.join(" and ")} pointing at nothing. ${options}.`, [...plan.blocking, ...zoneIds, ...ids]);
   }
   const prunedFittings = expandOrphanedFittings(reader, plan.removed, runPlan.cuts);
@@ -956,10 +1085,13 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   }
   // Parts that stood on a deleted slab stay where they are; their host now names a slab that is gone.
   const stranded = partsHostedOn(model, plan.removed);
+  const recordsGone = described.filter((el) => plan.removed.has(el.id));
   const summary = [
     ...runs.summary,
     ...(prunedFittings.length > 0 ? [`Pruned ${plural(prunedFittings.length, "orphaned fitting")}`] : []),
     ...(unservedZones.length > 0 ? [`${plural(unservedZones.length, "zone")} no longer ${unservedZones.length === 1 ? "names" : "name"} what was deleted`] : []),
+    ...(recordRefs.length > 0 ? [`${plural(recordRefs.length, "record")} still ${recordRefs.length === 1 ? "names" : "name"} what was deleted (${describedRecordList(recordRefs)})`] : []),
+    ...(recordsGone.length > 0 ? [`Deleted ${plural(recordsGone.length, "record")} that described it (${describedRecordList(recordsGone)})`] : []),
     ...(stranded.length > 0 ? [`${plural(stranded.length, "part")} stood on it and now ${stranded.length === 1 ? "has" : "have"} nothing under ${stranded.length === 1 ? "it" : "them"}`] : []),
   ];
   const done = finish(reader, working, [...runs.touched, ...served, ...sheetsTouched, ...unservedZones], [], NO_INTENTS, { removedIds: [...plan.removed], removedConnections: plan.connections, ...(summary.length > 0 ? { summary } : {}) });
@@ -1416,7 +1548,8 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
       }
       continue;
     }
-    reader.find(id);
+    const refusal = documentRestoreRefusal(prior, reader.find(id));
+    if (refusal) refuse("undo_refused", refusal, [id]);
     working[id] = prior;
     restored.push(id);
   }
@@ -1438,6 +1571,10 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
   const organizationHolders = organizationUsers(model, removed);
   if (organizationHolders.length > 0) {
     refuse("undo_refused", `${plural(organizationHolders.length, "element or view", "elements or views")} now use${organizationHolders.length === 1 ? "s" : ""} the group, phase or filter this change added; undo would leave them without it`, organizationHolders.slice(0, 50));
+  }
+  const records = recordsDescribing(working, new Set(removed));
+  if (records.length > 0) {
+    refuse("undo_refused", `${plural(records.length, "record")} added since ${records.length === 1 ? "describes" : "describe"} what this change added (${describedRecordList(records)}); undo or delete ${records.length === 1 ? "it" : "them"} first`, records.slice(0, 50).map((el) => el.id));
   }
   const authored: AuthoredWrite[] = [];
   for (const w of target.authored) {
@@ -1489,8 +1626,63 @@ function setPartType(model: ModelState, command: Extract<PartCommand, { type: "s
   return finish(reader, working, touched, [], NO_INTENTS, { summary: [`Changed ${who} to ${type.definition.familyName}, ${type.definition.typeName}`] });
 }
 
+/** Track the placement dependencies used to name/resolve an explicit authored layout operation. */
+function trackSliderOwners(reader: TrackedReader, child: PartInstance, parentId: string): void {
+  const parent = reader.find(asElementId(parentId));
+  reader.find(child.typeId);
+  reader.find(child.levelId);
+  if (parent?.kind === "part") {
+    reader.find(parent.typeId);
+    reader.find(parent.levelId);
+  }
+}
+
+function setStraightSlider(model: ModelState, command: Extract<PartCommand,{type:"set_straight_slider"}>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const child = requireKind(reader.get(asElementId(command.childId)),"part");
+  if (!peerReads(PARTS_SAVED_SLIDER_FEATURE)) refuse("invalid_value","This model version cannot store named slider relations. Update the server and connected peers.",[child.id]);
+  const { straightSlider: prior, ...rest } = child;
+  const working = draftElements(model.elements);
+  const next = command.attachment;
+  if (canonicalJson(prior ?? null) === canonicalJson(next)) return finish(reader,working,[],[],NO_INTENTS);
+  working[child.id] = next ? {...rest,straightSlider:next} : rest;
+  if (next) {
+    trackSliderOwners(reader,child,next.parent.partId);
+    const result = savedSliderStatus({...model,elements:working},child.id);
+    if (result.state === "unresolved") refuse("invalid_value",`Can't save this slider: ${result.problem.reason}`,[child.id,asElementId(next.parent.partId)]);
+  }
+  const authored = [{elementId:child.id,field:"straightSlider",value:canonicalJson(next)}];
+  return finish(reader,working,[child.id],authored,fieldIntents(authored));
+}
+
+function parkStraightSlider(model: ModelState, command: Extract<PartCommand,{type:"park_straight_slider"}>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const child = requireKind(reader.get(asElementId(command.childId)),"part");
+  if (!peerReads(PARTS_SAVED_SLIDER_FEATURE)) refuse("invalid_value","This model version cannot park a saved named slider. Update the server and connected peers.",[child.id]);
+  const status = savedSliderStatus(model,child.id);
+  if (status.state === "absent") refuse("invalid_value","This part has no saved slider.",[child.id]);
+  if (status.state === "unresolved") refuse("invalid_value",`Can't park this slider: ${status.problem.reason}`,[child.id]);
+  trackSliderOwners(reader,child,status.attachment.parent.partId);
+  const at = command.at ?? status.attachment.parked;
+  const pose = sliderPlacementAt(status.resolution,at);
+  if (!pose || Math.abs(pose.offsetMm - child.offsetMm) > 100_000) refuse("invalid_value","Choose an available named pose within the usual layout move limits.",[child.id]);
+  const next = {...status.attachment,parked:at};
+  const changes: [string,AuthoredWrite["value"]][] = [];
+  if (pose.position.x !== child.position.x || pose.position.y !== child.position.y) changes.push(["position",pose.position]);
+  if (pose.offsetMm !== child.offsetMm) changes.push(["offsetMm",pose.offsetMm]);
+  if (pose.rotationDeg !== status.actual.rotationDeg) changes.push(["rotationDeg",pose.rotationDeg]);
+  if (at !== status.attachment.parked) changes.push(["straightSlider",canonicalJson(next)]);
+  const working = draftElements(model.elements);
+  if (changes.length === 0) return finish(reader,working,[],[],NO_INTENTS);
+  working[child.id] = {...child, ...pose, straightSlider:next};
+  const authored = changes.map(([field,value])=>({elementId:child.id,field,value}));
+  return finish(reader,working,[child.id],authored,fieldIntents(authored));
+}
+
 export function executePartCommand(model: ModelState, command: PartCommand, context: CommandContext): ExecuteResult {
   switch (command.type) {
+    case "set_straight_slider": return setStraightSlider(model,command);
+    case "park_straight_slider": return parkStraightSlider(model,command);
     case "place_part":
       return placePart(model, command);
     case "set_part_type":

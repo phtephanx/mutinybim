@@ -52,6 +52,8 @@ export interface MergePreview {
   readonly branchHead: number;
   readonly mainHead: number;
   readonly parts: readonly PreviewPart[];
+  /** Surviving hosts to recheck after cuts were removed. Never part of the writes or approvals. */
+  readonly removedOpeningHostIds?: readonly string[];
   readonly conflicts: readonly MergeConflict[];
   /** Branch changes Main already has the same way (nothing to do). */
   readonly alreadyOnMain: number;
@@ -88,7 +90,8 @@ export const MERGE_WORDS = {
   noEdit: "Merging into Main needs edit access to this project's model.",
   wrongProposal: "That merge proposal is for a different branch. Reload and try again.",
   proposalClosed: "This merge is no longer open.",
-  notProposer: "Only the person who proposed this merge can land it. Ask them to press Merge approved parts.",
+  notProposer: "Ask the author to merge, or open Pull requests to check your merge access.",
+  waitingForReview: "All parts must be approved and free of conflicts before someone else can merge.",
   hostUnavailable: "Couldn't read the approvals right now. Try again in a moment.",
   nothingToLand: "Nothing can land yet. Each part says what it is waiting for.",
   mainMoved: "Main changed while merging. Preview the merge again, then merge.",

@@ -61,7 +61,9 @@ export interface FlowTree {
   readonly own: NodeValues;
   /** Each node's total before rounding: its children's totals folded, plus its own. */
   readonly total: NodeValues;
-  /** A water heater joins this system to another: its loads aren't local to one walk. */
+  /** Balanced design flow at the busiest section, signed along the segment axis. */
+  readonly peaks?: ReadonlyMap<Node, number>;
+  /** A coupling or multiple sources require more than a single path refold. */
   readonly coupled: boolean;
 }
 

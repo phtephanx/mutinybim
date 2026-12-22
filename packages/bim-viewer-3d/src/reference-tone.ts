@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isMesh } from "./scene-objects";
 import type { ReferenceBaseTone, ReferenceOverlay, ReferenceTone } from "./reference-tone-plan";
 
 /**
@@ -112,7 +113,7 @@ export function toneMaterial(material: THREE.Material, tone: ReferenceBaseTone |
 export function baseMaterials(root: THREE.Object3D): THREE.Material[] {
   const out = new Set<THREE.Material>();
   root.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
+    if (!isMesh(o)) return;
     const list: THREE.Material[] = Array.isArray(o.material) ? o.material.slice(0, 2) : [o.material];
     for (const m of list) out.add(m);
   });

@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { GLOBAL_PARTITION, asElementId, recordedModelCode, type DeterminationElement } from "../src";
+import { GLOBAL_PARTITION, asElementId, readActiveCodeAdoptions, recordedModelCode, type DeterminationElement } from "../src";
 
 const record = (id: string, patch: Partial<DeterminationElement["determination"]> = {}): DeterminationElement => ({
   id: asElementId(id), kind: "determination", version: 1, authoredRev: {}, partition: GLOBAL_PARTITION,
@@ -19,6 +19,19 @@ describe("recorded model code", () => {
     expect(read(...unrelated)).toBeNull();
     expect(read(...unrelated, record("current"))).toEqual({ code: "Code", edition: "2021" });
     expect(read(record("title", { value: "Code 2021", edition: undefined }))).toEqual({ code: "Code 2021", edition: "" });
+  });
+
+  it("uses only model-wide recorded decisions for both the code and the project place", () => {
+    const rows = [
+      record("draft", { status: "draft", value: "Proposed code" }),
+      record("site", { key: "jurisdiction", value: "US-VA", status: "draft" }),
+      record("local", { subject: { kind: "element", id: "example" }, value: "Local code" }),
+      record("current"),
+      record("place", { key: "jurisdiction", value: "US-MD" }),
+    ];
+    const active = readActiveCodeAdoptions({ elements: Object.fromEntries(rows.map((r) => [r.id, r])) });
+    expect(active.jurisdiction).toBe("US-MD");
+    expect(active.byDomain.example).toMatchObject({ codeName: "Code", edition: "2021", status: "confirmed" });
   });
 
   it("leaves conflicting or incomplete decisions unresolved in either order", () => {

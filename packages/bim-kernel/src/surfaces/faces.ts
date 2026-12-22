@@ -36,6 +36,8 @@ export interface SurfaceFaceRow {
   readonly kind: string;
   readonly label: string;
   readonly role: SurfaceFaceRole;
+  /** A local support may be named by a binding without defining a floor, roof or room boundary. */
+  readonly bindingOnly?: boolean;
   /** Its plan outline (for indexes and for which bound elements a change reaches); null when it has none. */
   footprint(el: BimElement, elements: Elements): readonly Vec2[] | null;
   /**
@@ -150,6 +152,7 @@ export function surfaceFaceRowProblems(rows: readonly SurfaceFaceRow[]): string[
     if (row.label.trim().length === 0) out.push(`surface face ${row.kind} has no label`);
     if (!(SURFACE_FACE_ROLES as readonly string[]).includes(row.role)) out.push(`surface face ${row.kind}: unknown role ${String(row.role)}`);
     for (const face of ["footprint", "faceAt"] as const) if (typeof row[face] !== "function") out.push(`surface face ${row.kind}: ${face} must be a function`);
+    if (row.bindingOnly !== undefined && typeof row.bindingOnly !== "boolean") out.push(`surface face ${row.kind}: bindingOnly must be a boolean`);
     if (row.planarFacets !== undefined && typeof row.planarFacets !== "function") out.push(`surface face ${row.kind}: planarFacets must be a function`);
   }
   return out;
@@ -157,11 +160,22 @@ export function surfaceFaceRowProblems(rows: readonly SurfaceFaceRow[]): string[
 
 const tableOf = (set: PackSet): ReadonlyMap<string, SurfaceFaceRow> => new Map(set.items(SURFACE_FACE_POINT).map((r) => [r.kind, r] as const));
 
-export function surfaceFaceRow(kind: string, set: PackSet = activePackSet()): SurfaceFaceRow | null {
+/** Named hosts include local supports excluded from automatic surface searches. */
+export function bindingFaceRow(kind: string, set: PackSet = activePackSet()): SurfaceFaceRow | null {
   return set.memo("kernel.surface_face#table", tableOf).get(kind) ?? null;
 }
 
-/** Every kind that offers faces in the pack set in force. */
-export function surfaceFaceKinds(set: PackSet = activePackSet()): readonly string[] {
+/** Include explicit hosts when following edits to a named support. */
+export function bindingFaceKinds(set: PackSet = activePackSet()): readonly string[] {
   return [...set.memo("kernel.surface_face#table", tableOf).keys()];
+}
+
+/** Faces discoverable by position, including the ones defining the building footprint. */
+export function surfaceFaceRow(kind: string, set: PackSet = activePackSet()): SurfaceFaceRow | null {
+  const row = bindingFaceRow(kind, set);
+  return row?.bindingOnly ? null : row;
+}
+
+export function surfaceFaceKinds(set: PackSet = activePackSet()): readonly string[] {
+  return bindingFaceKinds(set).filter((kind) => !bindingFaceRow(kind, set)?.bindingOnly);
 }

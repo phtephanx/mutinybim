@@ -3,7 +3,12 @@
 import type { ReactNode } from 'react'
 import type { BranchRef } from '@permitzip/bim-kernel'
 import { Badge } from '@permitzip/bim-ui'
-import { CheckIcon, ChevronDownIcon, GitBranchIcon, GitPullRequestIcon, PlusIcon, RotateCwIcon } from 'lucide-react'
+import CheckIcon from 'lucide-react/icons/check'
+import ChevronDownIcon from 'lucide-react/icons/chevron-down'
+import GitBranchIcon from 'lucide-react/icons/git-branch'
+import GitPullRequestIcon from 'lucide-react/icons/git-pull-request'
+import PlusIcon from 'lucide-react/icons/plus'
+import RotateCwIcon from 'lucide-react/icons/rotate-cw'
 import { Button } from '../../ui/button'
 import {
   DropdownMenu,

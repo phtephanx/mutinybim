@@ -38,8 +38,8 @@ export default defineScript({
     const view = documents.view3d(ctx, { name: "Structural work with discipline context", projection: "orthographic", lookFrom: "south_west" });
     documents.setView(ctx, view, { discipline: "structure" });
     ctx.report("Structural 3D discipline", {
-      beam: beam.id,
-      architectureContext: wall.id,
+      beam,
+      architectureContext: wall,
       mechanicalContext: unit.id,
       view: documents.viewSettings(ctx, view),
       note: "The beam is in ink; the wall and packaged unit remain visible as halftone context. This demonstrates view display only, not a design check.",

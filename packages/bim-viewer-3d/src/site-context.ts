@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isInstancedMesh, isLine, isMaterial, isMesh, isPoints } from "./scene-objects";
 import {
   materialOf,
   parseHexColor,
@@ -153,16 +154,16 @@ function disposeObjectSubtree(root: THREE.Object3D): void {
   const instancedMeshes: THREE.InstancedMesh[] = [];
 
   root.traverse((obj) => {
-    if (obj instanceof THREE.InstancedMesh) {
+    if (isInstancedMesh(obj)) {
       instancedMeshes.push(obj);
     }
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+    if (isMesh(obj) || isLine(obj) || isPoints(obj)) {
       if (obj.geometry instanceof THREE.BufferGeometry) {
         geometries.add(obj.geometry);
       }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (m instanceof THREE.Material) {
+        if (isMaterial(m)) {
           materials.add(m);
         }
       }
@@ -220,7 +221,7 @@ function buildInstancedMeshesFromPrototype(
   prototypeRoot.updateMatrixWorld(true);
   const protoMeshes: THREE.Mesh[] = [];
   prototypeRoot.traverse((obj) => {
-    if (obj instanceof THREE.Mesh && obj.geometry instanceof THREE.BufferGeometry) {
+    if (isMesh(obj) && obj.geometry instanceof THREE.BufferGeometry) {
       protoMeshes.push(obj);
     }
   });

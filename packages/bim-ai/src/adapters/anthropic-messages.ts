@@ -10,7 +10,7 @@ import { LlmError, PLAIN_WORDS, streamError } from "../errors";
 import { setPath, type ShapedRequest } from "../shape";
 import { readSse, type ByteSource } from "../sse";
 import type { FinishReason, LlmMessage, Opaque, Part, Usage } from "../types";
-import { isObject, num, parseToolInput, type DialectAdapter, type AdapterContext, type AdapterEvent } from "./adapter";
+import { isObject, num, parseStreamObject, parseToolInput, type DialectAdapter, type AdapterContext, type AdapterEvent } from "./adapter";
 
 type Json = Record<string, unknown>;
 
@@ -118,8 +118,8 @@ export const anthropicMessagesAdapter: DialectAdapter = {
     let stop: string | null = null;
     let ended = false;
     for await (const { event, data } of readSse(source)) {
-      let payload: Json;
-      try { payload = JSON.parse(data) as Json; } catch { continue; }
+      const payload = parseStreamObject(data);
+      if (!payload) continue;
       const type = typeof payload.type === "string" ? payload.type : event;
       if (type === "error") throw streamError(isObject(payload.error) ? payload.error : payload, ctx.endpoint.id);
       if (type === "message_start" && isObject(payload.message)) {

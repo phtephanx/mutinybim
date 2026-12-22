@@ -1,4 +1,4 @@
-import { convexBoundary, measurePair, penetration, planarGap, plateSolid } from "../src";
+import { convexBoundary, measurePair, penetration, planarGap, plateSolid, plateSolids } from "../src";
 
 const plate = (points: readonly number[][]) => ({
   outline: convexBoundary(points.map(([x, y]) => ({ x: x!, y: y! })))!,
@@ -75,4 +75,30 @@ it("does not classify a narrow air gap as a clash in either order", () => {
   const { lower, upper } = longPlates();
   expect(measurePair([lower], [upper(1e-5)], 1).kind).toBe("gap");
   expect(measurePair([upper(1e-5)], [lower], 1).kind).toBe("gap");
+});
+
+it("clips openings on both faces once, including a hole wholly inside the inspected patch", () => {
+  const panel = plate([[0, 0], [1000, 0], [1000, 1000], [0, 1000]]);
+  const hole = (left: number) => plate([[left, 200], [left + 200, 200], [left + 200, 800], [left, 800]]).outline;
+  const top = { ...panel, holes: [hole(200)] };
+  const low = { ...panel, holes: [hole(300).reverse()], z0: -120, z1: -20 };
+  expect(planarGap(top, low, "underside", panel.outline)).toMatchObject({
+    fullCoverage: false, coverage: expect.closeTo(0.82), minGapMm: 20, maxGapMm: 20,
+  });
+  const strip = plate([[250, 250], [300, 250], [300, 750], [250, 750]]).outline;
+  expect(planarGap(top, low, "underside", strip)).toEqual({
+    fullCoverage: false, coverage: 0, interfaceAreaM2: 0.025, coveredAreaM2: 0,
+  });
+});
+
+it("keeps a bore clear but detects the same object clipping its rim", () => {
+  const panel = plate([[0, 0], [1000, 0], [1000, 1000], [0, 1000]]);
+  const opening = plate([[200, 200], [800, 200], [800, 800], [200, 800]]).outline;
+  const material = plateSolids({ ...panel, holes: [opening] });
+  if (!material?.length) throw new Error("Missing plate material");
+  const probe = (x: number) => plateSolid(plate([[x, 300], [x + 100, 300], [x + 100, 500], [x, 500]]));
+  const depth = (x: number) => Math.max(...material.map(piece => penetration(piece, probe(x))));
+  expect(depth(250)).toBeLessThan(0);
+  expect(depth(190)).toBeCloseTo(10);
+  expect(plateSolids({ ...panel, holes: [opening, opening] })).toBeNull();
 });

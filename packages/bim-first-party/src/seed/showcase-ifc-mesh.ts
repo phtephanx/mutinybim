@@ -174,6 +174,6 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
     },
     { type: "place_viewport", viewportId: "vp-g921-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 100, y: 130 }, title: "none" },
     { type: "place_viewport", viewportId: "vp-g921-plan", sheetId: SHEET, viewId: PLAN, center: { x: 240, y: 185 } },
-    { type: "place_viewport", viewportId: "vp-g921-section", sheetId: SHEET, viewId: SECTION, center: { x: 240, y: 85 } },
+    { type: "place_viewport", viewportId: "vp-g921-section", sheetId: SHEET, viewId: SECTION, center: { x: 240, y: 75 } },
   ];
 }

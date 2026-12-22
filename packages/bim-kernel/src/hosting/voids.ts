@@ -1,10 +1,12 @@
 import { signedPolygonArea } from "../drawing/polygon-clip";
+import { planRings } from "../placement/plan-rings";
 import { areaConvexPieces } from "../placement/area-pieces";
 import { lineJoinsOf, type LineJoins } from "../joins/solve";
 import { wallBaseAtMm, wallBodyProfile } from "../placement/surface-bind";
 import { hostedIds } from "../qto/hosted";
 import type { Tilt } from "../geometry";
-import type { BimElement, Vec2, Wall, WallBodyPoint } from "../types";
+import type { BimElement, Opening, Vec2, Wall, WallBodyPoint } from "../types";
+import { openingSillMm } from "./rows";
 import { hostVoidRow, type HostVoid } from "./contract";
 
 /**
@@ -16,8 +18,22 @@ import { hostVoidRow, type HostVoid } from "./contract";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
+/** Bottom of the opening itself above the host level, excluding any extra reach of the rough cut. */
+export function openingBottomOffsetMm(opening: Opening, elements: Elements): number {
+  const host = elements[opening.hostId];
+  return (host ? wallBaseAtMm(host, opening.offset) : 0) + openingSillMm(opening, elements);
+}
+
 /** Plans cut through hosts at this height above their base: a void that spans it is a gap in plan. */
 export const PLAN_CUT_HEIGHT_MM = 1219;
+
+/** Plan cuts through an area host, including both drawn rings and hosted
+ * elements. Pass all profiles to areaConvexPieces so overlaps cut only once. */
+export function planHostHoles(elements: Elements, host: BimElement): readonly (readonly Vec2[])[] {
+  const native = planRings(host)?.holes ?? [];
+  const hosted = hostVoidsOf(elements, host.id);
+  return hosted.length ? [...native, ...hosted.map(v => v.profile)] : native;
+}
 
 /** The voids cut in `hostId` by the elements hosted on it, in id order. */
 export function hostVoidsOf(elements: Elements, hostId: string): HostVoid[] {

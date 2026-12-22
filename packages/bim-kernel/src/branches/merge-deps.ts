@@ -7,10 +7,15 @@
  * trade's fields: an element's host (`hostId`, `host.segmentId`,
  * `host.elementId`), a service link's source, members and the runs that
  * realise it, a placed point's anchor, and connections through the caller's
- * topology index (`connectionsOf`). Cost: the changed set and their
- * connections; never a model scan.
+ * topology index (`connectionsOf`). A removal is ordered by what the
+ * receiving side still stands on (`targetOf`). Cost: the changed set, what it
+ * names and its connections; never a model scan.
  */
+import { serviceNeighbours } from "../connections/links";
 import { networkOf } from "../network";
+import { linksOf } from "../routing/geometry";
+import { routingNeighbours } from "../routing/validate";
+import { isLiveElement } from "../store";
 import type { BimElement, Connection, ElementId, ModelState } from "../types";
 import { asElementId } from "../types";
 import { MODEL_SETTINGS_DISCIPLINE, type LandingGroup, type LandingPlan, type MergeConflict, type MergePart, type PartVerdict, type PartWait } from "./merge-types";
@@ -18,6 +23,11 @@ import { MODEL_SETTINGS_DISCIPLINE, type LandingGroup, type LandingPlan, type Me
 export interface DependencyContext {
   /** Connections of an element on the branch head (the topology index). */
   connectionsOf(id: ElementId): readonly Connection[];
+  /**
+   * A changed element's record on the receiving side now (Main), null when it has none.
+   * Absent: only what the branch's records need is ordered, not what a removal would strand.
+   */
+  targetOf?(id: ElementId): BimElement | null;
   /** A pack's own references, beyond the generic ones. */
   extraRefsOf?(el: BimElement): readonly ElementId[];
 }
@@ -94,8 +104,24 @@ export function mergeReferencedIds(el: BimElement): ElementId[] {
   return [...out];
 }
 
-/** The elements a record stands on or serves through: hosts, a link's ends, an anchor. */
-export function recordRefs(el: BimElement): ElementId[] {
+/**
+ * The drawing a paper record sits on. The kernel keeps the record as an
+ * orphan when that drawing goes (#1180), so it orders what lands, never what is removed.
+ */
+function paperRefs(el: BimElement): ElementId[] {
+  const out: ElementId[] = [];
+  for (const key of ["viewId", "sheetId"]) {
+    const id = idAt(el, key);
+    if (id) out.push(id);
+  }
+  // A paper markup can have a different reviewer from its parent sheet.
+  // Do not land it before its drawing exists on Main.
+  if (el.kind === "drawing_item") out.push(el.ownerId);
+  return out;
+}
+
+/** What a record stands on or serves through in the model: hosts, a link's ends, an anchor. */
+function modelRefs(el: BimElement): ElementId[] {
   const out = hostRefs(el);
   const source: unknown = "source" in el ? Reflect.get(el, "source") : undefined;
   const sourceId = idAt(source, "elementId");
@@ -104,45 +130,99 @@ export function recordRefs(el: BimElement): ElementId[] {
   const at: unknown = "at" in el ? Reflect.get(el, "at") : undefined;
   const anchor = idAt(at, "elementId");
   if (anchor) out.push(anchor);
-  for (const key of ["targetId", "parentId", "viewId", "sheetId", "servedBy"]) {
+  for (const key of ["targetId", "parentId", "servedBy"]) {
     const id = idAt(el, key);
     if (id) out.push(id);
   }
-  // A paper markup can have a different reviewer from its parent sheet.
-  // Do not land it before its drawing exists on Main.
-  if (el.kind === "drawing_item") out.push(el.ownerId);
   out.push(...idsAt(el, "feeds"), ...idsAt(el, "served"));
-  return out.filter((id) => id !== el.id);
+  return out;
 }
+
+/** The elements a record stands on or serves through: hosts, a link's ends, an anchor, the drawing it is on. */
+export function recordRefs(el: BimElement): ElementId[] {
+  return [...modelRefs(el), ...paperRefs(el)].filter((id) => id !== el.id);
+}
+
+/** Joints stored on both ends (a run and what it connects to, a service link and what it serves): the kernel refuses one end that names the other alone. */
+function pairedIds(el: BimElement | null): Set<ElementId> {
+  return new Set(el ? [...routingNeighbours(el), ...serviceNeighbours(el)] : []);
+}
+
+/** A change of socket on the same neighbour also replaces a joint. A
+ * route records the ports at both ends. A logical link records its member's
+ * connector in the part's served map. Check both sides of a reassignment,
+ * even when the set of neighbour IDs didn't change. */
+function changedPorts(before: BimElement, after: BimElement, bind: (other: ElementId) => void): void {
+  const previous = new Map(linksOf(before));
+  for (const [port, next] of linksOf(after)) {
+    const prior = previous.get(port);
+    previous.delete(port);
+    if (prior?.elementId === next.elementId && prior.port === next.port) continue;
+    if (prior) bind(prior.elementId);
+    bind(next.elementId);
+  }
+  for (const prior of previous.values()) bind(prior.elementId);
+  if (before.kind !== "part" || after.kind !== "part") return;
+  for (const [port, id] of Object.entries(before.served ?? {})) {
+    if (after.served?.[port] !== id) bind(id);
+  }
+  for (const [port, id] of Object.entries(after.served ?? {})) {
+    if (before.served?.[port] !== id) bind(id);
+  }
+}
+
+const liveOrNull = (el: BimElement | null | undefined): BimElement | null => (el && isLiveElement(el) ? el : null);
 
 /**
  * For each changed element, the other changed elements it depends on.
- * `records`: each changed element's branch record (null when the branch
- * removed it). A removed element depends on nothing; what depended on it
- * does. Connections between two changed elements bind both ways.
+ * `records`: each changed element's branch record (null, or `deleted`, when
+ * the branch removed it). Connections between two changed elements bind both
+ * ways.
+ *
+ * A removed element's own references bind nothing, but with `targetOf` it
+ * waits for every changed element that stands on it on the receiving side
+ * and no longer does on the branch: landing the removal first would strand
+ * that record. A joint stored on both ends that the branch made or cut binds
+ * both ends. A joint both sides already have binds nothing new, so either
+ * end can still land alone.
  */
 export function mergeDependencies(records: ReadonlyMap<ElementId, BimElement | null>, ctx: DependencyContext): Map<ElementId, ElementId[]> {
-  const deps = new Map<ElementId, ElementId[]>();
+  const deps = new Map<ElementId, Set<ElementId>>();
   const add = (from: ElementId, to: ElementId) => {
     if (from === to || !records.has(to)) return;
-    const list = deps.get(from);
-    if (!list) deps.set(from, [to]);
-    else if (!list.includes(to)) list.push(to);
+    const on = deps.get(from);
+    if (on) on.add(to);
+    else deps.set(from, new Set([to]));
   };
-  for (const [id, record] of records) {
-    if (record) {
-      for (const ref of recordRefs(record)) add(id, ref);
-      // Require the same physical supports that a removal would otherwise strand.
-      for (const ref of mergeReferencedIds(record)) add(id, ref);
-      for (const ref of ctx.extraRefsOf?.(record) ?? []) add(id, ref);
-    }
+  for (const [id, written] of records) {
+    const record = liveOrNull(written);
+    // Require the same physical supports that a removal would otherwise strand.
+    const needs = new Set(record ? [...recordRefs(record), ...mergeReferencedIds(record), ...(ctx.extraRefsOf?.(record) ?? [])] : []);
+    for (const ref of needs) add(id, ref);
     for (const c of ctx.connectionsOf(id)) {
       const other = c.a.elementId === id ? c.b.elementId : c.a.elementId;
       add(id, other);
       add(other, id);
     }
+    if (!ctx.targetOf) continue;
+    const target = liveOrNull(ctx.targetOf(id));
+    if (target) {
+      for (const ref of [...modelRefs(target), ...mergeReferencedIds(target), ...(ctx.extraRefsOf?.(target) ?? [])]) {
+        if (!needs.has(ref) && records.has(ref) && !liveOrNull(records.get(ref))) add(ref, id);
+      }
+    }
+    const bind = (other: ElementId) => {
+      if (!records.has(other)) return;
+      add(id, other);
+      add(other, id);
+    };
+    const was = pairedIds(target);
+    const now = pairedIds(record);
+    for (const other of was) if (!now.has(other)) bind(other);
+    for (const other of now) if (!was.has(other)) bind(other);
+    if (target && record && was.size && now.size) changedPorts(target, record, bind);
   }
-  return deps;
+  return new Map([...deps].map(([id, on]) => [id, [...on]]));
 }
 
 /**

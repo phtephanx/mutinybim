@@ -17,6 +17,8 @@ import { approvalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
+import { ConsequencesCard } from "./consequences-card";
+import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
 import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRow, UserRow } from "./db";
 import type { LinkedProvider, LinkedView } from "./linked-hosts";
 import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, type ModelSummary, type PrivateCopySharing, type StarterPreview } from "./models";
@@ -1755,7 +1757,7 @@ export function assistantConsentPage(_config: WebConfig, user: UserRow, consent:
 
 const APPROVAL_STATE_WORDS: Record<PendingApproval["state"], string> = {
   waiting: "Waiting for you",
-  approved: "Approved, not applied yet",
+  approved: "Approved",
   declined: "Declined",
   landed: "Applied",
   failed: "Couldn't apply",
@@ -1860,6 +1862,14 @@ export function hostedApprovalPage(config: WebConfig, user: UserRow, item: Hoste
   </Card>, { title: item.title, user: frameUser(user), quote: config.quote, current: "approvals" });
 }
 
+function ApprovalWords({ lines, label }: { readonly lines: readonly string[]; readonly label: string }) {
+  return (
+    <pre className="max-h-80 overflow-auto rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-canvas) p-3 text-xs/relaxed whitespace-pre-wrap" aria-label={label}>
+      <code>{lines.join("\n")}</code>
+    </pre>
+  );
+}
+
 export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false, standing?: ApprovalStanding): string {
   const title = approvalTitle(item);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
@@ -1868,6 +1878,12 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
   const modelHref = baseId ? `/m/${encodeURIComponent(baseId)}${copyId ? `?branch=${encodeURIComponent(copyId)}` : ""}` : null;
   // The request word for word, as the assistant sent it, under the plain title.
   const details = item.summary === title ? item.details : [item.summary, ...item.details];
+  // What the apply really does (read from its staged steps) is drawn as a card between the assistant's words and anything after.
+  // Only the server's leading retry details carry computed consequences.
+  // An assistant summary or a trailing free-text line cannot start a card.
+  const read = item.kind === "retry" && item.details[0] === CONSEQUENCES_HEADING
+    ? { ...readConsequenceLines(item.details), before: item.summary === title ? [] : [item.summary] }
+    : { before: details, block: null, after: [] };
   return page(
     <Card>
       <CardHeader>
@@ -1878,11 +1894,9 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
           {item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.
         </CardDescription>
       </CardHeader>
-      {details.length > 0 ? (
-        <pre className="max-h-80 overflow-auto rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-canvas) p-3 text-xs/relaxed whitespace-pre-wrap" aria-label="Exactly what changes">
-          <code>{details.join("\n")}</code>
-        </pre>
-      ) : null}
+      {read.before.length > 0 ? <ApprovalWords lines={read.before} label={read.block ? "What the assistant sent" : "Exactly what changes"} /> : null}
+      {read.block ? <ConsequencesCard block={read.block} /> : null}
+      {read.after.length > 0 ? <ApprovalWords lines={read.after} label="Also" /> : null}
       {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} canReturn={canReturn} /> : null}
       {item.state === "waiting" && standing?.state === "rebased" ? (
         <Alert role="status" data-testid="approval-rebased">

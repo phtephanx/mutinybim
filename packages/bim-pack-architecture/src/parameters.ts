@@ -11,12 +11,16 @@ export { ROOM_BOUNDING_INSTANCE_KEY as ROOM_BOUNDING_KEY } from "@permitzip/bim-
  * redefined. Enumerated values are IFC schema identifiers.
  */
 
+export const FRAME_DEPTH_KEY = "architecture.frame_depth";
 export const SMOKE_BARRIER_KEY = "architecture.smoke_barrier";
 export const DOOR_OPERATION_KEY = "architecture.door_operation";
 export const GLAZED_LEAF_KEY = "architecture.glazed_leaf";
 export const GLAZING_DIVIDERS_KEY = "architecture.glazing_dividers";
 export const DOOR_SWING_KEY = "architecture.door_swing";
 export const DOOR_HANDING_KEY = "architecture.door_handing";
+/** A sliding door whose leaf runs into a pocket inside its wall. IFC has no pocket operation: the door stays SLIDING_TO_LEFT / RIGHT and this rides beside it. */
+export const DOOR_POCKET_KEY = "architecture.door_pocket";
+export const POCKET_OPERATIONS: readonly string[] = ["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING"];
 export const WINDOW_PARTITIONING_KEY = "architecture.window_partitioning";
 
 const WALL_FUNCTIONS = ["STANDARD", "PARTITIONING", "PLUMBINGWALL", "SHEAR", "PARAPET", "CURTAIN", "MOVABLE", "SOLIDWALL", "ELEMENTEDWALL", "POLYGONAL", "RETAININGWALL", "WAVEWALL", "USERDEFINED", "NOTDEFINED"];
@@ -57,6 +61,17 @@ export const ARCHITECTURE_PARAMETER_SET: PackParameterSet = {
   parameters: [
     { key: "architecture.insulation_thickness_mm", label: "Insulation thickness", classes: ["arch.rafter_insulation"], valueType: "quantity", kind: "length", unit: "mm", group: "Dimensions", description: "Thickness measured perpendicular to the roof face." },
     { key: "architecture.wall_function", label: "Wall function", classes: ["arch.wall"], valueType: "choice", choices: WALL_FUNCTIONS, group: "Identity", description: "What the wall is for (a plumbing wall, a shear wall); its IFC wall type.", ifc: { pset: OWN_PSET, property: "WallFunction" } },
+    { key: "architecture.sectional_track_radius_mm", label: "Track radius", classes: ["arch.sectional_door"], valueType: "quantity", kind: "length", unit: "mm", group: "Door operation", description: "Nominal track radius used by this generic sectional-door type." },
+    { key: "architecture.sectional_lift_type", label: "Lift type", classes: ["arch.sectional_door"], valueType: "choice", choices: ["standard", "high_lift"], group: "Door operation", description: "Vertical travel arrangement for the track. Confirm required clearances with the selected door manufacturer." },
+    { key: "architecture.sectional_high_lift_mm", label: "High lift", classes: ["arch.sectional_door"], valueType: "quantity", kind: "length", unit: "mm", group: "Door operation", description: "How far the vertical track continues above the head before it curves (high-lift doors only)." },
+    { key: "architecture.sectional_section_count", label: "Door sections", classes: ["arch.sectional_door"], valueType: "quantity", kind: "count", unit: "ea", group: "Door operation", description: "Number of horizontal door sections across the door height." },
+    { key: "architecture.sectional_operator", label: "Operator", classes: ["arch.sectional_door"], valueType: "choice", choices: ["trolley", "jackshaft"], group: "Door operation", description: "Generic operator arrangement for service-side planning." },
+    { key: "architecture.keep_out_headroom_mm", label: "Required headroom", classes: ["arch.sectional_door"], valueType: "quantity", kind: "length", unit: "mm", group: "Clearance zones", description: "Generic clearance from the top of the opening to the lowest obstruction, over the whole track run. Confirm the value against the selected door manufacturer." },
+    { key: "architecture.keep_out_backroom_mm", label: "Required backroom", classes: ["arch.sectional_door"], valueType: "quantity", kind: "length", unit: "mm", group: "Clearance zones", description: "Generic depth of the overhead track run into the building, from the inside face of the host wall, at track height. Confirm the value against the selected door manufacturer." },
+    { key: "architecture.keep_out_sideroom_left_mm", label: "Left sideroom", classes: ["arch.sectional_door"], valueType: "quantity", kind: "length", unit: "mm", group: "Clearance zones", description: "Generic required width to the left of the opening." },
+    { key: "architecture.keep_out_sideroom_right_mm", label: "Right sideroom", classes: ["arch.sectional_door"], valueType: "quantity", kind: "length", unit: "mm", group: "Clearance zones", description: "Generic required width to the right of the opening." },
+    { key: "architecture.keep_out_operator_service_mm", label: "Operator service depth", classes: ["arch.sectional_door"], valueType: "quantity", kind: "length", unit: "mm", group: "Clearance zones", description: "Depth reserved for access to the operator on its jamb side." },
+    { key: "architecture.keep_out_operator_side", label: "Operator side", classes: ["arch.sectional_door"], valueType: "choice", choices: ["left", "right"], group: "Clearance zones", description: "The jamb side reserved for operator service access." },
     { key: "architecture.total_thickness", label: "Total thickness", classes: ["arch.wall"], valueType: "quantity", kind: "length", unit: "mm", group: "Dimensions", description: "The type's thickness, from its layers when it has them.", ifc: { qto: "Qto_WallBaseQuantities", quantity: "Width" } },
     { key: "architecture.is_external", label: "External", classes: ["arch.wall", "arch.door", "arch.window", "arch.slab"], valueType: "boolean", group: "Identity", ifc: { pset: "Pset_WallCommon", property: "IsExternal" } },
     { key: "architecture.load_bearing", label: "Load bearing", classes: ["arch.wall", "arch.slab"], valueType: "boolean", group: "Identity", ifc: { pset: "Pset_WallCommon", property: "LoadBearing" } },
@@ -67,7 +82,8 @@ export const ARCHITECTURE_PARAMETER_SET: PackParameterSet = {
     { key: GLAZING_DIVIDERS_KEY, label: "Glazing dividers", classes: ["arch.door"], valueType: "text", group: "Identity", description: "Horizontal and vertical divider positions as fractions of the clear glass in a single swing leaf.", ifc: { pset: OWN_PSET, property: "GlazingDividers" } },
     { key: DOOR_SWING_KEY, label: "Swing direction", classes: ["arch.door"], valueType: "choice", choices: [...DOOR_SWING_DIRECTIONS], group: "Identity", description: "Which side of the host wall the door opens toward (INWARD = wall left face +1, OUTWARD = wall right face -1; overridden by explicit host.side).", ifc: { pset: OWN_PSET, property: "SwingDirection" } },
     { key: DOOR_HANDING_KEY, label: "Handing", classes: ["arch.door"], valueType: "choice", choices: [...DOOR_HANDINGS], group: "Identity", description: "Standard hardware handing (LH, RH, LHR, RHR); defaults hinge and swing side when operation/side are unset.", ifc: { pset: OWN_PSET, property: "Handing" } },
-    { key: "architecture.frame_depth", label: "Frame depth", classes: ["arch.door", "arch.window"], valueType: "quantity", kind: "length", unit: "mm", group: "Dimensions", description: "How deep the frame is across the wall; blank: as deep as the wall." },
+    { key: DOOR_POCKET_KEY, label: "Pocket", classes: ["arch.door"], valueType: "boolean", group: "Identity", description: "A sliding door (SLIDING_TO_LEFT, SLIDING_TO_RIGHT or DOUBLE_DOOR_SLIDING) whose leaf slides into a pocket inside the wall; the plan draws the pocket.", ifc: { pset: OWN_PSET, property: "Pocket", trueWhen: { key: DOOR_OPERATION_KEY, oneOf: POCKET_OPERATIONS } } },
+    { key: FRAME_DEPTH_KEY, label: "Frame depth", classes: ["arch.door", "arch.window", "arch.cased_opening"], valueType: "quantity", kind: "length", unit: "mm", group: "Dimensions", description: "How deep the frame is across the wall; blank: as deep as the wall." },
     { key: WINDOW_PARTITIONING_KEY, label: "Partitioning", classes: ["arch.window"], valueType: "choice", choices: [...WINDOW_PARTITIONING], group: "Identity", ifc: { pset: OWN_PSET, property: "PartitioningType", readAttribute: "PartitioningType" } },
     { key: "architecture.slab_function", label: "Floor function", classes: ["arch.slab"], valueType: "choice", choices: SLAB_FUNCTIONS, group: "Identity", description: "A floor, a roof, a landing or a base slab; its IFC slab type.", ifc: { pset: OWN_PSET, property: "SlabFunction" } },
     { key: "architecture.roof_form", label: "Roof form", classes: ["arch.roof"], valueType: "choice", choices: ROOF_FORMS, group: "Identity", description: "Flat, single-slope shed, pitched gable, or four-slope hip roof.", ifc: { pset: OWN_PSET, property: "RoofForm" } },

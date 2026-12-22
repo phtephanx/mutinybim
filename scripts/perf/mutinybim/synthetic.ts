@@ -143,7 +143,7 @@ function participant(hub: SyncHub, name: string, interest: Interest): Participan
 /** Join and wait for the welcome. Returns hello -> welcome-applied milliseconds. */
 async function join(hub: SyncHub, p: Participant): Promise<number> {
   hub.join(p.conn);
-  const welcomed = waitFor(p, (d) => startsWithType(d, "welcome"), "welcome");
+  const welcomed = waitFor(p, () => !p.client.awaitingModel && p.client.confirmedModel() !== null, "welcome");
   const t0 = performance.now();
   p.client.opened();
   return (await welcomed) - t0;

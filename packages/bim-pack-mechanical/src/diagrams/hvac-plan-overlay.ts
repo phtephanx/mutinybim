@@ -2,12 +2,10 @@
 import { z } from "zod";
 import {
   VIEW_ANALYSIS_OVERLAY_FEATURE,
-  bagMeasure,
   elementsOfKind,
   fittingBody,
   liftTextOverColour,
   overlayLabelWriter,
-  loadAnchorOf,
   peerReads,
   spaceOutlines,
   spacesOfZone,
@@ -23,7 +21,7 @@ import {
   type ViewGraphicsContext,
   type ViewGraphicsRow,
 } from "@permitzip/bim-kernel";
-import { convert } from "@permitzip/bim-units";
+import { loadDensityBasisNote, spaceDensityLoads } from "../blocks/thermal-loads-table";
 import { netCfm, pressurizationOf } from "../balance/pressurization";
 import { ductPerformance, systemPressure, type SystemPressureReport } from "../routing/pressure";
 
@@ -273,29 +271,6 @@ function rectRibbonPolygon(a: Vec2, b: Vec2, halfWidthMm: number): readonly Vec2
   ];
 }
 
-function spaceLoadDensityBtuhPerFt2(
-  model: ModelState,
-  space: Space,
-  kind: "cooling" | "heating",
-  floorAreaFt2: number,
-): number | null {
-  if (floorAreaFt2 <= 0.1) return null;
-  const channel = kind === "cooling" ? "hvac.cooling_total" : "hvac.heating_total";
-  let totalW = 0;
-  let found = false;
-  for (const lp of elementsOfKind(model.elements, "load_point")) {
-    const anchor = loadAnchorOf(lp);
-    if (anchor?.kind !== "space" || anchor.id !== space.id) continue;
-    const ch = bagMeasure(lp.values, channel, "thermal_power");
-    if (ch && Number.isFinite(ch.value) && ch.value > 0) {
-      totalW += ch.value;
-      found = true;
-    }
-  }
-  if (!found || totalW <= 0) return null;
-  return convert(totalW, "W", "Btu/h") / floorAreaFt2;
-}
-
 interface LegendSpec {
   readonly title: string;
   readonly unit?: string;
@@ -498,6 +473,7 @@ function drawHvacPlanUnder(ctx: ViewGraphicsContext, rawHints: unknown): void {
 
   if (hints.mode === "cooling_density" || hints.mode === "heating_density") {
     const kind = hints.mode === "cooling_density" ? "cooling" : "heating";
+    const loads = spaceDensityLoads(ctx.model.elements, kind);
     const spaces = elementsOfKind(ctx.model.elements, "space").filter((s) => !levelId || s.levelId === levelId);
     const items: { space: Space; outlines: readonly (readonly Vec2[])[]; density: number }[] = [];
     let minVal = Number.POSITIVE_INFINITY;
@@ -507,8 +483,9 @@ function drawHvacPlanUnder(ctx: ViewGraphicsContext, rawHints: unknown): void {
       if (outlines.length === 0) continue;
       const areaMm2 = outlines.reduce((acc, o) => acc + polygonAreaMm2(o), 0);
       const areaFt2 = areaMm2 / (304.8 * 304.8);
-      const density = spaceLoadDensityBtuhPerFt2(ctx.model, sp, kind, areaFt2);
-      if (density === null) continue;
+      const load = loads.get(sp.id);
+      if (!load || areaFt2 <= 0.1) continue;
+      const density = load.btuh / areaFt2;
       items.push({ space: sp, outlines, density });
       if (density < minVal) minVal = density;
       if (density > maxVal) maxVal = density;
@@ -580,16 +557,20 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
 
   if (hints.mode === "cooling_density" || hints.mode === "heating_density") {
     const kind = hints.mode === "cooling_density" ? "cooling" : "heating";
+    const loads = spaceDensityLoads(ctx.model.elements, kind);
     const spaces = elementsOfKind(ctx.model.elements, "space").filter((s) => !levelId || s.levelId === levelId);
     let minVal = Number.POSITIVE_INFINITY;
     let maxVal = 0;
+    let calculatedPeaks = true;
     const labels: { pt: Vec2; text: string; outline: readonly Vec2[] }[] = [];
     for (const sp of spaces) {
       const outlines = spaceOutlines(ctx.model.elements, sp).filter((o) => o.length >= 3);
       if (outlines.length === 0) continue;
       const areaFt2 = outlines.reduce((acc, o) => acc + polygonAreaMm2(o), 0) / (304.8 * 304.8);
-      const density = spaceLoadDensityBtuhPerFt2(ctx.model, sp, kind, areaFt2);
-      if (density === null) continue;
+      const load = loads.get(sp.id);
+      if (!load || areaFt2 <= 0.1) continue;
+      const density = load.btuh / areaFt2;
+      if (!load.calculatedPeak) calculatedPeaks = false;
       if (density < minVal) minVal = density;
       if (density > maxVal) maxVal = density;
       const c = polygonCentroid(outlines[0]!);
@@ -620,6 +601,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
         minLabel: `${lo}`,
         midLabel: `${Math.round((lo + hi) * 0.5)}`,
         maxLabel: `${hi}`,
+        note: loadDensityBasisNote(calculatedPeaks),
         lighten: 0.56,
       });
     }
@@ -691,7 +673,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
     if (rep) {
       reportBySystemId.set(sys.id, rep);
       // Exclude uncalculated / zero-flow combustion vents (e.g. WH-2 intake/flue) from HVAC air overlays.
-      if (rep.calculable && rep.requiredEspPa > 0) activeSystemIds.add(sys.id);
+      if (rep.calculable && rep.totalPa > 0) activeSystemIds.add(sys.id);
     }
   }
   const segments = elementsOfKind(ctx.model.elements, "run_segment").filter((seg) => {
@@ -893,8 +875,8 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
 
     const reports = [...visibleSys]
       .map((id) => reportBySystemId.get(id))
-      .filter((r): r is SystemPressureReport => Boolean(r && r.calculable && r.requiredEspPa > 0))
-      .sort((a, b) => b.requiredEspPa - a.requiredEspPa);
+      .filter((r): r is SystemPressureReport => Boolean(r && r.calculable && r.totalPa > 0))
+      .sort((a, b) => b.totalPa - a.totalPa);
     const gov = reports[0] ?? null;
     // The size labels sitting on the ducts stay readable.
     liftTextOverColour(ctx.prims, colourFrom);
@@ -904,10 +886,10 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
         title: "Duct Critical Path",
         unit: "in. w.g.",
         note: gov
-          ? `Governing: ${gov.rootLabel || gov.systemName} ${gov.systemName} · REQ ESP ${gov.requiredEspInWc.toFixed(2)} in. w.g.`
+          ? `Governing: ${gov.rootLabel || gov.systemName} ${gov.systemName} · ${gov.hasFan ? "REQ ESP" : "EST. LOSS"} ${gov.totalInWc.toFixed(2)} in. w.g.`
           : "Static-pressure critical path",
         swatches: [
-          { color: "#fca5a5", label: "Critical Path (Governing ESP)" },
+          { color: "#fca5a5", label: gov?.hasFan ? "Critical Path (Governing ESP)" : "Critical Path (Estimated Loss)" },
           { color: "#bbf7d0", label: "Non-Critical Branch / Trunk" },
         ],
       });

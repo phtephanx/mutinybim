@@ -73,7 +73,7 @@ function itemModelBounds(model: ModelState, view: ViewElement, item: DrawingItem
   if (item.shape === "text") {
     return mergeBounds(null, noteCornersInModel(item, scale, unitSystemOf(model)));
   }
-  const detailBox = detailItemBounds(item, (p) => p);
+  const detailBox = detailItemBounds(item, (p) => p, unitSystemOf(model));
   if (detailBox) return detailBox;
   if (item.shape === "dimension" && item.dim) {
     const resolved = dimensionPoints(model, view, item);

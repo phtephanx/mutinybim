@@ -1,30 +1,28 @@
-import {
-  AlignHorizontalJustifyCenter,
-  ArrowRightLeft,
-  CircleDot,
-  ClipboardCopy,
-  ClipboardPaste,
-  CopyPlus,
-  CornerDownRight,
-  CornerRightUp,
-  FlipHorizontal2,
-  Grid3x3,
-  ListEnd,
-  MoreHorizontal,
-  Move,
-  Paintbrush,
-  Pin,
-  PinOff,
-  RotateCw,
-  Ruler,
-  Scaling,
-  Scissors,
-  SeparatorVertical,
-  Slash,
-  SquareRoundCorner,
-  Trash2,
-  X,
-} from 'lucide-react'
+import AlignHorizontalJustifyCenter from 'lucide-react/icons/align-horizontal-justify-center'
+import ArrowRightLeft from 'lucide-react/icons/arrow-right-left'
+import CircleDot from 'lucide-react/icons/circle-dot'
+import ClipboardCopy from 'lucide-react/icons/clipboard-copy'
+import ClipboardPaste from 'lucide-react/icons/clipboard-paste'
+import CopyPlus from 'lucide-react/icons/copy-plus'
+import CornerDownRight from 'lucide-react/icons/corner-down-right'
+import CornerRightUp from 'lucide-react/icons/corner-right-up'
+import FlipHorizontal2 from 'lucide-react/icons/carets-to-axis-dashed-horizontal'
+import Grid3x3 from 'lucide-react/icons/grid-3x3'
+import ListEnd from 'lucide-react/icons/list-end'
+import MoreHorizontal from 'lucide-react/icons/ellipsis'
+import Move from 'lucide-react/icons/move'
+import Paintbrush from 'lucide-react/icons/paintbrush'
+import Pin from 'lucide-react/icons/pin'
+import PinOff from 'lucide-react/icons/pin-off'
+import RotateCw from 'lucide-react/icons/rotate-cw'
+import Ruler from 'lucide-react/icons/ruler'
+import Scaling from 'lucide-react/icons/scaling'
+import Scissors from 'lucide-react/icons/scissors'
+import SeparatorVertical from 'lucide-react/icons/separator-vertical'
+import Slash from 'lucide-react/icons/slash'
+import SquareRoundCorner from 'lucide-react/icons/square-round-corner'
+import Trash2 from 'lucide-react/icons/trash'
+import X from 'lucide-react/icons/x'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from './types'
 import { MODIFY_LABEL, PICK_ELEMENT_OPS, type ModifyOpName } from '../views-sheets/draft/draft-defaults'
 import type { BuildingModelRibbonContext } from '../building-model-ribbon'
@@ -285,13 +283,13 @@ function pinCommand(ctx: BuildingModelRibbonContext): RibbonCommand {
   return { ...face, id: 'draft-pin-menu', split: true, children: [face, draftOp(ctx, 'unpin')], testId: 'ribbon-draft-pin-menu' }
 }
 
-/** Copy (Ctrl+C) and Paste (Ctrl+V) of placed parts, in Modify › More so the group keeps five faces. */
+/** Copy (Ctrl+C) and Paste (Ctrl+V) of placed parts and structural members, in Modify › More so the group keeps five faces. */
 function clipboardCommands(ctx: BuildingModelRibbonContext): RibbonCommand[] {
   const c = ctx.clipboard
   if (!c) return []
   return [
-    { id: 'clipboard-copy', label: 'Copy parts', icon: ClipboardCopy, description: 'Remember the selected devices, fixtures and equipment to paste them elsewhere', shortcut: '⌘C', keywords: ['copy', 'clipboard', 'duplicate'], disabledReason: c.copyBlocked, run: c.copy, testId: 'ribbon-clipboard-copy' },
-    { id: 'clipboard-paste', label: 'Paste parts', icon: ClipboardPaste, description: 'Put a copy of what you copied under the pointer: one edit, one undo, on no circuit and with no mark', shortcut: '⌘V', keywords: ['paste', 'clipboard'], disabledReason: c.pasteBlocked, run: c.paste, testId: 'ribbon-clipboard-paste' },
+    { id: 'clipboard-copy', label: 'Copy', icon: ClipboardCopy, description: 'Remember the selected devices, equipment, beams, columns and footings to paste them elsewhere', shortcut: '⌘C', keywords: ['copy', 'clipboard', 'duplicate'], disabledReason: c.copyBlocked, run: c.copy, testId: 'ribbon-clipboard-copy' },
+    { id: 'clipboard-paste', label: 'Paste', icon: ClipboardPaste, description: 'Put a copy of what you copied under the pointer: one edit, one undo, on no circuit and with no mark', shortcut: '⌘V', keywords: ['paste', 'clipboard'], disabledReason: c.pasteBlocked, run: c.paste, testId: 'ribbon-clipboard-paste' },
   ]
 }
 

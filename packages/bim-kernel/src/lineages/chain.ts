@@ -32,20 +32,38 @@ export interface LineageChainLink {
  * Throws LineageError for an unknown id, a missing parent or a cycle.
  */
 export function lineageChain(lookup: LineageLookup, id: string): readonly LineageChainLink[] {
+  const links: LineageChainLink[] = [];
+  walkLineage(lookup, id, new Map(), links);
+  return links;
+}
+
+/** Validate the given starts against one model snapshot, looking up each reachable
+ * lineage once. A closed copy can still be part of an open copy's ancestry. */
+export function assertLineageAncestry(lookup: LineageLookup, starts: Iterable<string>): void {
+  const visitedBy = new Map<string, string>();
+  for (const id of starts) walkLineage(lookup, id, visitedBy);
+}
+
+/** A repeat within this walk is a cycle. A previous walk already checked the
+ * remainder of the chain. Only callers reading a chain need the pinned links. */
+function walkLineage(lookup: LineageLookup, id: string, visitedBy: Map<string, string>, links?: LineageChainLink[]): void {
+  if (visitedBy.has(id)) return;
   const start = lookup(id);
   if (!start) throw new LineageError(LINEAGE_WORDS.unknownLineage(id));
-  const links: LineageChainLink[] = [{ lineage: start, pinnedAt: null }];
-  const seen = new Set<string>([start.id]);
+  visitedBy.set(id, id);
+  links?.push({ lineage: start, pinnedAt: null });
   let at: Lineage = start;
   while (at.parent) {
-    const parent = lookup(at.parent.lineageId);
+    const { lineageId, revision } = at.parent;
+    const previous = visitedBy.get(lineageId);
+    if (previous === id) throw new LineageError(LINEAGE_WORDS.cycle(start.id));
+    if (previous !== undefined) return;
+    const parent = lookup(lineageId);
     if (!parent) throw new LineageError(LINEAGE_WORDS.brokenChain(at.id));
-    if (seen.has(parent.id)) throw new LineageError(LINEAGE_WORDS.cycle(start.id));
-    seen.add(parent.id);
-    links.push({ lineage: parent, pinnedAt: at.parent.revision });
+    visitedBy.set(lineageId, id);
+    links?.push({ lineage: parent, pinnedAt: revision });
     at = parent;
   }
-  return links;
 }
 
 /** The ids of `id`'s ancestors, nearest first (not `id` itself). */

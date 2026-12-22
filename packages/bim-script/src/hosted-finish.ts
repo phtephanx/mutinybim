@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  isReadonlyArray,
   asElementId, axisRectangle, boxOf, canonicalBytes, ceilingStructureProblem, contentDigestOfSync, elementsOfKind, executeCommand, hostedIds, isBuildingStoryLevel, parseContentDigest, slabCutKinds, storedCeilingThicknessMm,
   type Box, type Command, type ModelState, type Vec2,
 } from "@permitzip/bim-kernel";
@@ -53,7 +54,7 @@ const lengthMm = (v: Measure | undefined) => v?.kind === "length" && Number.isFi
 const sane = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e9;
 // Guard the review's coordinate range before using the same geometry as floor coverage.
 function readable(points: readonly Vec2[]): boolean {
-  if (!Array.isArray(points) || !points.length) return false;
+  if (!isReadonlyArray(points) || !points.length) return false;
   for (const p of points) if (!p || !sane(p.x) || !sane(p.y)) return false;
   return true;
 }
@@ -76,7 +77,7 @@ export function prepareHostedFinish(model: ModelState, spec: HostedFinishSpec): 
   const pin = typeof confirm === "string" ? parseContentDigest(confirm) : null;
   if (confirm !== undefined && !pin)
     return withheld("Use the exact reviewed receipt digest to confirm.");
-  if (!Array.isArray(spec.outline) || spec.outline.length !== 4)
+  if (!isReadonlyArray(spec.outline) || spec.outline.length !== 4)
     return withheld("Draw exactly four corners of a single axis-aligned rectangle.");
   const outline = spec.outline.map((p) => ({ x: lengthMm(p?.x), y: lengthMm(p?.y) }));
   const patch = rectangle(outline);

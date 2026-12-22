@@ -371,7 +371,13 @@ export class BranchService {
         const mainFrom = Math.max(0, mainTo - limit);
         const rawMain = mainTo > mainFrom ? await main.changesBetween(mainFrom, mainTo) : [];
         let hasOlder = mainFrom > 0 && rawMain.length === limit;
-        const mainCommits = rawMain.slice(-limit).map((cs) => summarizeChangeset(cs, HISTORY_MAIN_LINEAGE_ID));
+        // The requested lanes are a filter, never a grant. Resolve visibility
+        // once for both history lanes and the source fields on landing rows.
+        const permitted = who.lineage && isLineageStore(registry)
+          ? await this.readableBranches(registry, who.lineage, lanes !== undefined && this.servesMergeInto())
+          : undefined;
+        const sources = permitted && new Set(permitted.map(b => b.branchId));
+        const mainCommits = rawMain.slice(-limit).map((cs) => summarizeChangeset(cs, HISTORY_MAIN_LINEAGE_ID, sources));
         const branchCommits: Record<string, readonly HistoryCommitSummary[]> = {};
         if (includeBranches) {
           const readBranchOwn = async (branch: BranchRef, history: HistoryReader): Promise<readonly HistoryCommitSummary[]> => {
@@ -384,12 +390,10 @@ export class BranchService {
             return rawB
               .filter((cs) => Number(cs.revision) > branch.baseRevision)
               .slice(-limit)
-              .map((cs) => summarizeChangeset(cs, branch.branchId));
+              .map((cs) => summarizeChangeset(cs, branch.branchId, sources));
           };
           if (this.opts.historyOfBranch) {
-            const visible = who.lineage && isLineageStore(registry)
-              ? await this.readableBranches(registry, who.lineage, lanes !== undefined && this.servesMergeInto())
-              : await registry.list(this.baseModelId);
+            const visible = permitted ?? await registry.list(this.baseModelId);
             for (const b of visible) {
               if (lanes && !lanes.has(b.branchId)) continue;
               try {

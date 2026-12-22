@@ -5,7 +5,7 @@
  * thickness and outline; concrete hangs below their undersides along some
  * edges, measured once, with the slab's own concrete and the edges' beside it.
  */
-import { buildSheetSceneFor, buildViewScene, evaluateScheduleV2, fieldProviderRegistry, measureElement, readSlabEdgeThickenings, sceneToSvg, sheetProof, type ModelState, type Slab } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, evaluateScheduleV2, executeCommand, fieldProviderRegistry, measureElement, readSlabEdgeThickenings, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState, type Slab } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
 import { SLAB_EDGE_CONCRETE_SCHEDULE, SLAB_EDGE_EXPECTED_CF, SLAB_EDGE_IDS, SLAB_EDGE_L_SLAB, SLAB_EDGE_RECT_SLAB, SLAB_EDGES_PLAN_VIEW, SLAB_EDGES_SCHEDULE_VIEW, SLAB_EDGES_SECTION_EW_VIEW, SLAB_EDGES_SHEET } from "../src/seed/showcase-slab-edges";
@@ -44,6 +44,36 @@ it("schedules both slabs with the edges' concrete beside the total, and a grand 
   expect(evaluateScheduleV2(rows, SLAB_EDGE_CONCRETE_SCHEDULE).elementIds.flat().sort()).toEqual([...SLAB_EDGE_IDS].sort());
   const page = sceneToSvg(buildSheetSceneFor(model, SLAB_EDGES_SHEET, { projectName: "Showcase" }));
   for (const text of ["SLAB EDGE CONCRETE TAKEOFF", "ET-1", "ET-2", "EDGE CONCRETE", "GRAND TOTAL"]) expect(page).toContain(text);
+});
+
+it("keeps its thickness, area, edge concrete and total columns and adds each slab's type, quantities unchanged", () => {
+  expect(SLAB_EDGE_CONCRETE_SCHEDULE.columns.map((c) => c.id)).toEqual(["mark", "slab_type", "thickness", "qto.area", "qto.volume_edge_thickening", "qto.volume"]);
+  // Typing the slabs leaves their thickness and measured concrete as the hand values.
+  expect(slabOf(SLAB_EDGE_L_SLAB).thickness).toBe(Math.round(6 * 25.4));
+  expect(slabOf(SLAB_EDGE_RECT_SLAB).thickness).toBe(Math.round(8 * 25.4));
+  for (const [id, want] of [[SLAB_EDGE_L_SLAB, SLAB_EDGE_EXPECTED_CF.lSlab], [SLAB_EDGE_RECT_SLAB, SLAB_EDGE_EXPECTED_CF.rectSlab]] as const) {
+    expect(Math.abs(q(id)["qto.volume"]! / CF - (want.slab + want.edges))).toBeLessThan(want.slab * 0.01 + 0.3);
+  }
+  const page = sceneToSvg(buildSheetSceneFor(model, SLAB_EDGES_SHEET, { projectName: "Showcase" }));
+  for (const text of ["SLAB TYPE", ">S3<", ">S4<"]) expect(page).toContain(text);
+});
+
+it("prints net concrete in model units and excludes a slab changed to timber", () => {
+  const metric = executeCommand(model, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+  if (!metric.ok) throw new Error(metric.error.message);
+  const print = (m: ModelState) => sceneToSvg(buildSheetSceneFor(m, SLAB_EDGES_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+  const page = print(metric.model);
+  for (const text of ["116.0 m²", "7.91 m³", "27.36 m³"]) expect(page).toContain(text);
+  expect(sheetProof(metric.model, SLAB_EDGES_SHEET).findings).toEqual([]);
+  const timber = withUpgradePolicy(() => true, () => executeCommand(metric.model, {
+    type: "set_element_values", elementIds: [SLAB_EDGE_L_SLAB], values: { "material.id": "architecture.wood_oak" },
+  }));
+  if (!timber.ok) throw new Error(timber.error.message);
+  const edited = print(timber.model);
+  expect(edited).not.toContain(">S3<");
+  expect(edited).toContain(">S4<");
+  expect(edited).not.toContain("27.36 m³");
+  expect(edited).toContain("9.33 m³");
 });
 
 it("draws the plan with the edges dashed and cuts them in the section", () => {

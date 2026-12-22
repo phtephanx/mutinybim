@@ -5,6 +5,7 @@ import {
   dimensionPoints,
   endsOf,
   figureFrame,
+  pdfAspect,
   modifyCommand,
   noteAutoShoulderPaper,
   paperToBox,
@@ -328,6 +329,15 @@ export function gripCommand(input: {
       const a = toStored(to)
       const b = toStored(toPaper(fixed))
       if (Math.abs(a.x - b.x) < 5 || Math.abs(a.y - b.y) < 5) return 'Too small: keep the frame at least 5 mm each way.'
+      if (item.figure?.kind === 'pdf') {
+        const ratio = pdfAspect(item.figure.pdf)
+        const width = Math.min(Math.abs(a.x - b.x), Math.abs(a.y - b.y) * ratio)
+        const height = width / ratio
+        if (Math.min(width, height) < 5) return 'Keep the PDF at least 5 mm each way.'
+        const x = a.x < b.x ? b.x - width : b.x
+        const y = a.y < b.y ? b.y - height : b.y
+        return { type: 'update_drawing_item', itemId: item.id, points: [{ x, y }, { x: x + width, y: y + height }] }
+      }
       const min = { x: Math.round(Math.min(a.x, b.x) * 10) / 10, y: Math.round(Math.min(a.y, b.y) * 10) / 10 }
       const max = { x: Math.round(Math.max(a.x, b.x) * 10) / 10, y: Math.round(Math.max(a.y, b.y) * 10) / 10 }
       return { type: 'update_drawing_item', itemId: item.id, points: [min, max] }

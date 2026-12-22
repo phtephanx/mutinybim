@@ -5,7 +5,7 @@
 // Recorded replies only.
 
 import { anthropicMessagesAdapter, createAiClient, findProfile, type AdapterEvent, type AiEndpoint, type LlmMessage } from "../src";
-import { endpoint, fakeFetch, messagesSse, messagesText, resolveSecret } from "./fixtures";
+import { bytes, endpoint, fakeFetch, messagesSse, messagesText, resolveSecret } from "./fixtures";
 
 const ANTHROPIC: AiEndpoint = endpoint({
   id: "anthropic", stack: "anthropic", aiVendor: "anthropic", dialects: ["anthropic-messages"], baseUrl: "https://api.anthropic.com/v1",
@@ -42,6 +42,12 @@ const TOOLS = [
 const ASK: LlmMessage = { role: "user", parts: [{ type: "text", text: "How many walls?" }] };
 
 describe("anthropic-messages stream", () => {
+  it("skips non-object event data even when the SSE name would otherwise end the stream", async () => {
+    const ctx = { endpoint: ANTHROPIC, profile: findProfile("anthropic", "claude-opus-5-5"), upstreamId: "claude-opus-5-5" };
+    const stream = bytes('event: message_stop\ndata: null\n\nevent: message_stop\ndata: []\n\n');
+    await expect(anthropicMessagesAdapter.parse(stream, ctx).next()).rejects.toMatchObject({ kind: "network" });
+  });
+
   it("parses thinking, signatures, redacted thinking, text and streamed tool input", async () => {
     const ctx = { endpoint: ANTHROPIC, profile: findProfile("anthropic", "claude-opus-5-5"), upstreamId: "claude-opus-5-5" };
     const events: AdapterEvent[] = [];

@@ -3,6 +3,7 @@ import type { ScriptManifest, ScriptValue } from "@permitzip/bim-library";
 import { runScript, type RunScriptInput } from "./context";
 import type { ScriptDefinition } from "./define";
 import type { ScriptDecisionImpact, ScriptDetailImpact, ScriptOutput } from "./output";
+import type { RefusalRepair } from "./next-step";
 import type { ScriptRefusal } from "./refusal";
 import { evaluateSelfClashes, selfClashFailureMessage, type SelfClashOptions, type SelfClashReport } from "./self-clash";
 import { type ScriptAddOn, sliceAsModel, type ModelSlice } from "./slice";
@@ -85,7 +86,7 @@ export type ScriptRunResult =
       readonly selfClashes?: SelfClashReport;
     }
   | ({ readonly ok: false; readonly message: string; readonly ms: number; readonly manifest?: ScriptManifest; readonly selfClashes?: SelfClashReport } &
-      (({ readonly code: "step_refused" } & ScriptRefusal) | { readonly code: Exclude<RunnerFailureCode, "step_refused"> }));
+      (({ readonly code: "step_refused"; readonly repair?: RefusalRepair } & ScriptRefusal) | { readonly code: Exclude<RunnerFailureCode, "step_refused"> }));
 
 export interface ScriptRunner {
   /** Stable id (`laptop`, `vercel-sandbox`, `acme-container`). */

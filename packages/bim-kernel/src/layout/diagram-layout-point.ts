@@ -6,7 +6,7 @@ import type { BimElement, ElementId, ModelState, Vec2 } from "../types";
 import type { DiagramHints } from "../diagrams/definition";
 import type { UnitSystem } from "../display-units";
 import type { DiagramGraph, DiagramNode } from "../diagrams/graph";
-import type { OneLineItem, OneLineOrientation } from "./one-line";
+import type { OneLineItem, OneLineLayout, OneLineOrientation } from "./one-line";
 
 /**
  * Diagram layouts (contract 1.10.0, `kernel.diagram_layout` v1).
@@ -38,6 +38,7 @@ export interface DiagramLayoutNode {
 }
 
 export interface DiagramLayoutResult {
+  readonly pattern?: OneLineLayout["pattern"];
   readonly items: readonly OneLineItem[];
   readonly extent: { readonly min: Vec2; readonly max: Vec2 };
   readonly nodes: readonly DiagramLayoutNode[];

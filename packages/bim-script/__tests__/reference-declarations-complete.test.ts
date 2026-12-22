@@ -12,54 +12,17 @@
  *   "one shape, or an array of the last shape".
  */
 import { join } from "node:path";
-import ts from "typescript";
 import { kitDeclarations } from "@permitzip/bim-script";
-
-const OPTIONS: ts.CompilerOptions = {
-  strict: true,
-  noEmit: true,
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  lib: ["lib.es2022.d.ts"],
-  types: [],
-};
+import { typeCheck, type Finding } from "./support/type-check";
 
 const slash = (p: string) => p.replace(/\\/g, "/");
-
-interface Finding {
-  readonly file: string;
-  readonly code: number;
-  readonly text: string;
-}
-
-/** Type-checks the given in-memory files (other files resolve from disk) and returns the findings in those files. */
-function typeCheck(files: ReadonlyMap<string, string>, skipLibCheck: boolean): Finding[] {
-  const options = { ...OPTIONS, skipLibCheck };
-  const host = ts.createCompilerHost(options);
-  const read = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, version) => (files.has(name) ? ts.createSourceFile(name, files.get(name) ?? "", version) : read(name, version));
-  host.fileExists = ((exists) => (name: string) => files.has(name) || exists(name))(host.fileExists.bind(host));
-  host.readFile = ((readFile) => (name: string) => files.get(name) ?? readFile(name))(host.readFile.bind(host));
-  const program = ts.createProgram([...files.keys()], options, host);
-  const out: Finding[] = [];
-  for (const name of files.keys()) {
-    const sf = program.getSourceFile(name);
-    if (!sf) throw new Error(`not in program: ${name}`);
-    for (const d of [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)]) {
-      const line = d.start !== undefined ? sf.getLineAndCharacterOfPosition(d.start).line + 1 : 0;
-      out.push({ file: name, code: d.code, text: `line ${line}: TS${d.code} ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}` });
-    }
-  }
-  return out;
-}
 
 const KIT = "/kit/bim-script.d.ts";
 
 describe("kitDeclarations() compiles on its own (#289)", () => {
   let findings: Finding[] = [];
   beforeAll(() => {
-    findings = typeCheck(new Map([[KIT, kitDeclarations()]]), false);
+    findings = typeCheck(new Map([[KIT, kitDeclarations()]]), { skipLibCheck: false });
   }, 120_000);
 
   it("declares every type name a kit signature uses", () => {
@@ -68,7 +31,7 @@ describe("kitDeclarations() compiles on its own (#289)", () => {
   });
 
   it("has no errors of its own with skipLibCheck off", () => {
-    expect(findings.map((f) => f.text)).toEqual([]);
+    expect(findings).toEqual([]);
   });
 });
 
@@ -146,8 +109,20 @@ export default defineScript({
 
 /** Each declared type against the runtime type it stands for (kernel G, library L, kit R). */
 const CHECKS: readonly (readonly [string, string])[] = [
+  // The package can return narrower values (fixed octave centres, source and ventilation literals).
+  // Every exported result must still fit the declaration a script author sees.
+  ["ReflectionPointMm", "Same<K.ReflectionPointMm, R.ReflectionPointMm>"],
+  ["ReflectionResult", "R.ReflectionResult extends K.ReflectionResult ? true : false"],
+  ["RoomResponse", "R.RoomResponse extends K.RoomResponse ? true : false"],
+  ["ListeningComparison", "SameUnion<K.ListeningComparison, R.ListeningComparison>"],
+  ["ReadingReview", "R.ReadingReview extends K.ReadingReview ? true : false"],
+  ["DecayDifference", "R.DecayDifference extends K.DecayDifference ? true : false"],
+  ["OctaveDecay", "Same<K.OctaveDecay, R.OctaveDecay>"],
+  ["EarlyTrace", "SameUnion<K.EarlyTrace, R.EarlyTrace>"],
   ["StructuralLoadCriteriaReadResult", "Same<K.StructuralLoadCriteriaReadResult, R.StructuralLoadCriteriaReadResult>"],
   ["StructuralLoadCriterionKey", "SameUnion<K.StructuralLoadCriterionKey, R.StructuralLoadCriterionKey>"],
+  ["EquipmentWeightInput", "Same<Parameters<typeof K.structural.equipmentWeight>[0], R.EquipmentWeightInput>"],
+  ["EquipmentWeightResult", "Same<ReturnType<typeof K.structural.equipmentWeight>, R.EquipmentWeightResult>"],
   ["StructuralSimpleBeamInput", "Same<Parameters<typeof K.structural.simpleBeamFromCriteria>[1], R.StructuralSimpleBeamFromCriteriaInput>"],
   // The nested calculation uses the same public RunResult as ctx.calc.
   ["StructuralSimpleBeamResult", 'Same<Omit<K.StructuralSimpleBeamFromCriteriaResult, "calculation">, Omit<R.StructuralSimpleBeamFromCriteriaResult, "calculation">>'],
@@ -186,8 +161,8 @@ const CHECKS: readonly (readonly [string, string])[] = [
 
 describe("kitDeclarations() types the helpers' options and results (#289)", () => {
   it("a script that uses them correctly type-checks", () => {
-    const found = typeCheck(new Map([[KIT, kitDeclarations()], ["/ex/ok.ts", USES_OK]]), true).filter((f) => f.file === "/ex/ok.ts");
-    expect(found.map((f) => f.text)).toEqual([]);
+    const found = typeCheck(new Map([[KIT, kitDeclarations()], ["/ex/ok.ts", USES_OK]])).filter((f) => f.file === "/ex/ok.ts");
+    expect(found).toEqual([]);
   }, 120_000);
 
   it("types the pinned pump rating and distinguishes measured evidence from tested coverage", () => {
@@ -223,14 +198,13 @@ export default defineScript({
 });
 `;
     const file = "/ex/pump-rating.ts";
-    const found = typeCheck(new Map([[KIT, kitDeclarations()], [file, script]]), true).filter((f) => f.file === file);
-    expect(found.map((f) => f.text)).toEqual([]);
+    const found = typeCheck(new Map([[KIT, kitDeclarations()], [file, script]])).filter((f) => f.file === file);
+    expect(found).toEqual([]);
   }, 120_000);
 
   it("a script that passes unknown options or reads unknown fields fails the type check, line by line", () => {
-    const found = typeCheck(new Map([[KIT, kitDeclarations()], ["/ex/wrong.ts", USES_WRONG]]), true).filter((f) => f.file === "/ex/wrong.ts");
-    const lines = found.map((f) => /^line (\d+)/.exec(f.text)?.[1]);
-    expect(lines).toEqual(["8", "9", "10", "11"]);
+    const found = typeCheck(new Map([[KIT, kitDeclarations()], ["/ex/wrong.ts", USES_WRONG]])).filter((f) => f.file === "/ex/wrong.ts");
+    expect(found.map((f) => f.line)).toEqual([8, 9, 10, 11]);
   }, 120_000);
 
   it("each declared shape has the runtime's fields and optionality", () => {
@@ -269,8 +243,8 @@ type SameUnion<D, Rt> = [D] extends [Rt] ? ([Rt] extends [D] ? true : "runtime h
 ${CHECKS.map(([name, check]) => `export const ${name}: ${check} = true;`).join("\n")}
 `;
     const first = source.split("\n").findIndex((l) => l.startsWith("export const ")) + 1;
-    const found = typeCheck(new Map([["/kit/declared.d.ts", declared], [drift, source]]), true).filter((f) => f.file === drift);
+    const found = typeCheck(new Map([["/kit/declared.d.ts", declared], [drift, source]]), { rootsOnly: true });
     // Name the check each finding belongs to: one check per line.
-    expect(found.map((f) => `${CHECKS[Number(/^line (\d+)/.exec(f.text)?.[1]) - first]?.[0] ?? "?"}: ${f.text}`)).toEqual([]);
+    expect(found.map((f) => `${CHECKS[f.line - first]?.[0] ?? "?"}: ${f.text}`)).toEqual([]);
   }, 120_000);
 });

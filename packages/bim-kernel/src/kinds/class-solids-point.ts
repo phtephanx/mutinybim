@@ -28,16 +28,23 @@ export type SolidLook = (typeof SOLID_LOOKS)[number];
 export interface ClassSolidPart {
   readonly shape: KindSolidShape;
   readonly look?: SolidLook;
+  /** Contract 1.15.0: the returned prismatic pieces use a resolved engineering section, not a drawing fallback.
+   * Derived provider evidence only; not a document or storage field. */
+  readonly resolvedSection?: true;
 }
 
 /** Null defers to the kind. An empty array withholds an unverified body from checks. */
 export type ClassSolidsFace = (el: BimElement, ctx: KindSolidContext) => readonly ClassSolidPart[] | null;
 
 /** The catalogue's section in member coordinates (mm): beam top at y=0, column around its insertion point.
- * Published area can include fillets omitted from the outline. */
+ * Published area can include fillets omitted from the outline; absent when nobody published or gave one. */
 export interface CatalogueProfile {
+  /** Through-openings in a column section, in the same local frame as its outer ring. */
+  readonly holes?: readonly (readonly SectionPoint[])[];
   readonly outline: readonly SectionPoint[];
-  readonly areaMm2: number;
+  readonly areaMm2?: number;
+  /** The section's dimensions were given with the member (`detailFields`), not taken from the catalogue. */
+  readonly stated?: true;
 }
 
 export interface ClassSolidsRow {
@@ -49,7 +56,10 @@ export interface ClassSolidsRow {
   readonly sectionCatalogue?: {
     readonly kind: "beam" | "column";
     readonly field: string;
-    readonly lookup: (name: string) => CatalogueProfile | null;
+    /** Other parameters that say what the named section is (a section given with its own dimensions). Editing one redraws the member. */
+    readonly detailFields?: readonly string[];
+    /** `valueOf` reads the member's value of a detail field: its own, else its type's. */
+    readonly lookup: (name: string, valueOf?: (field: string) => unknown) => CatalogueProfile | null;
   };
 }
 

@@ -23,7 +23,7 @@ const { ft, in: inch } = units;
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "opening"] },
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type", "opening"] },
   parameters: {},
   notes: { publicNote: "Check a girder through a CMU wall with no pocket, a pocket too narrow and a full-height pocket with a column under the girder." },
   run(ctx) {

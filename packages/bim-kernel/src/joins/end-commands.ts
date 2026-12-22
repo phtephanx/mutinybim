@@ -10,6 +10,7 @@ import { kindRowOf } from "../kinds/rows";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { MIN_WALL_MM } from "../validate";
 import { carryJoinedEndsOfReshapeCommand } from "./carry";
+import { rebaseWallMounts } from "./wall-mounts";
 import { lineJoinRow } from "./contract";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
@@ -90,6 +91,7 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
   for (const dep of networkOf(model).dependents(el.id)) reader.get(dep);
 
   const followed = command.disjoin === true ? [] : carryJoinedEndsOfReshapeCommand(model, reader, working, touched, authored, new Map([[el.id as string, after]]));
+  rebaseWallMounts(reader, working, touched, authored, [el.id, ...followed]);
   const summary = `Moved the ${command.end} of ${name}${followed.length > 0 ? `; ${followed.length} joined ${followed.length === 1 ? "element" : "elements"} followed` : ""}`;
   return finish(reader, working, touched, authored, () => authored.map((a) => ({ kind: "field_equals" as const, elementId: a.elementId, field: a.field, value: a.value })), { summary: [summary] });
 }

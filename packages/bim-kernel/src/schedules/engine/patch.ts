@@ -1,6 +1,7 @@
 import type { Measure } from "@permitzip/bim-units";
 import type { Changeset } from "../../changeset";
 import type { ModelState } from "../../types";
+import { cellAt, rebuildColumn } from "./column-values";
 import type { CellValue, ColumnId, ColumnValues, RowHighlight, RowKey, RowPatch, RowSet, ScheduleChange } from "./types";
 
 /**
@@ -8,24 +9,6 @@ import type { CellValue, ColumnId, ColumnValues, RowHighlight, RowKey, RowPatch,
  * made against. `applyRowPatch(before, session.apply(change))` equals
  * `buildRowSet(after)`; the engine's property test holds it to that.
  */
-
-function cellAt(col: ColumnValues, i: number): CellValue {
-  if (col.type === "quantity") {
-    const v = col.values[i] ?? Number.NaN;
-    return Number.isNaN(v) ? null : v;
-  }
-  if (col.type === "boolean") {
-    const v = col.values[i] ?? -1;
-    return v === -1 ? null : v === 1;
-  }
-  return col.values[i] ?? null;
-}
-
-function rebuildColumn(col: ColumnValues, cells: readonly CellValue[]): ColumnValues {
-  if (col.type === "quantity") return { type: "quantity", kind: col.kind, values: Float64Array.from(cells, (c) => (typeof c === "number" ? c : Number.NaN)) };
-  if (col.type === "boolean") return { type: "boolean", values: Int8Array.from(cells, (c) => (c === true ? 1 : c === false ? 0 : -1)) };
-  return { type: "text", values: cells.map((c) => (c === null ? null : String(c))) };
-}
 
 function patchVaryingInPlace(
   before: ReadonlyMap<ColumnId, ReadonlySet<RowKey>> | undefined,
@@ -133,7 +116,7 @@ function patchInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
     for (const u of patch.upserts) {
       for (const [col, h] of Object.entries(u.highlights ?? {})) {
         let m = next.get(col);
-        if (!m) next.set(col, (m = new Map()));
+        if (!m) next.set(col, (m = new Map<RowKey, RowHighlight>()));
         if (h && !m.has(u.rowKey)) return null;
         if (h) m.set(u.rowKey, h);
         else m.delete(u.rowKey);
@@ -215,7 +198,7 @@ function applyInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
     for (const [col, h] of Object.entries(u.highlights ?? {})) {
       highlights ??= new Map();
       let m = highlights.get(col);
-      if (!m) highlights.set(col, (m = new Map()));
+      if (!m) highlights.set(col, (m = new Map<RowKey, RowHighlight>()));
       if (h) m.set(u.rowKey, h);
       else m.delete(u.rowKey);
     }

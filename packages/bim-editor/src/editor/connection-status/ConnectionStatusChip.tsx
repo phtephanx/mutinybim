@@ -1,7 +1,8 @@
 'use client'
 
 import type { ConnectionStatus, SaveState } from '@permitzip/bim-sync'
-import { CloudCheck, RefreshCw } from 'lucide-react'
+import CloudCheck from 'lucide-react/icons/cloud-check'
+import RefreshCw from 'lucide-react/icons/refresh-cw'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
@@ -16,8 +17,8 @@ const TONE_CLASS: Record<BadgeTone, string> = {
 }
 
 /** What the open chip explains, beyond its one-line label. */
-function details(status: ConnectionStatus | 'read_only', save: SaveState, problem: ConnectionProblem | null, editPaused: string | null): string {
-  if (problem) return `${problem.title}. ${problem.message}`
+function details(label: string, status: ConnectionStatus | 'read_only', save: SaveState, problem: ConnectionProblem | null, editPaused: string | null): string {
+  if (problem) return label === problem.title ? problem.message : `${problem.title}. ${problem.message}`
   if (editPaused) return editPaused
   if (status === 'degraded') return save.message ?? 'The model server is up but can’t save right now. Your edits are kept and sent again.'
   if (save.pending > 0) return 'Your latest edit is on its way to the model server.'
@@ -46,7 +47,7 @@ export function ConnectionStatusChip({
   readonly onRetry: () => void
 }) {
   const badge = statusBadge(status, save, problem, editPaused)
-  const canRetry = status !== 'read_only' && (status !== 'live' || problem !== null || editPaused !== null) && problem?.kind !== 'no_model' && problem?.kind !== 'no_access' && status !== 'denied'
+  const canRetry = status !== 'read_only' && (status !== 'live' || problem !== null || editPaused !== null) && problem?.kind !== 'no_model' && problem?.kind !== 'loading' && problem?.kind !== 'no_access' && status !== 'denied'
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -62,7 +63,7 @@ export function ConnectionStatusChip({
       <PopoverContent align="end" className="flex w-80 flex-col gap-2 text-sm">
         <p className="font-medium">{badge.label}</p>
         <p className="text-muted-foreground" data-testid="connection-status-detail">
-          {details(status, save, problem, editPaused)}
+          {details(badge.label, status, save, problem, editPaused)}
         </p>
         {canRetry && (
           <Button size="sm" variant="outline" onClick={onRetry} data-testid="connection-status-retry">

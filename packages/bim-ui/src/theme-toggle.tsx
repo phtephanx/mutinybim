@@ -1,6 +1,10 @@
 "use client";
 
-import { MonitorIcon, MoonIcon, SunIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
+import MonitorIcon from "lucide-react/icons/monitor";
+import MoonIcon from "lucide-react/icons/moon";
+import SunIcon from "lucide-react/icons/sun";
+import TriangleAlertIcon from "lucide-react/icons/triangle-exclamation-point";
+import type { LucideIcon } from "lucide-react";
 import { isMutinyColorScheme, type MutinyColorScheme } from "./color-scheme";
 import { useMutinyColorScheme, useMutinyPresentation } from "./theme-provider";
 import { cn } from "./ui/cn";

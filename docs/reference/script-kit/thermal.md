@@ -6,9 +6,12 @@ Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`thermal.compileEpJson`](#thermalcompileepjson): Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values.
+- [`thermal.compileEpJson`](#thermalcompileepjson): Check `summary.valid` and `summary.validationErrors` before simulation.
+- [`thermal.returnPlenum`](#thermalreturnplenum): Draws an unconditioned ceiling space above rooms on one level.
+- [`thermal.roomGainSchedule`](#thermalroomgainschedule): Sets when rooms' people, lights and equipment run on a cooling design day and in a weather-file run, for the load calculation and the EnergyPlus export alike.
 - [`thermal.exportEpJson`](#thermalexportepjson): Queue a downloadable EnergyPlus 26.1 `.epjson` file export via `EXPORT_TARGET_POINT` (`target: "epjson"`) for the whole model or a single level.
 - [`thermal.runEnergyPlus`](#thermalrunenergyplus): Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones.
+- [`thermal.unitAirStates`](#thermalunitairstates): Read the saved EnergyPlus result of one packaged unit.
 - [`thermal.verifyEquipmentCutSheet`](#thermalverifyequipmentcutsheet): Synchronously verify every `PerformanceCurve` authored on a `part_type` and its composable `sections` (structural validity, physical bounds, monotonicity, and optional manufacturer cut-sheet operating points).
 - [`thermal.listWeatherStations`](#thermallistweatherstations): Return the 8 built-in offline ASHRAE 169 climate-zone EPW starter weather station descriptors (`ref`, `climateZone`, `city`, `region`, `wmoStation`, `latitudeDeg`, `longitudeDeg`).
 - [`thermal.siteClimate`](#thermalsiteclimate): The climate zone every thermal read uses for this model's site, and where it came from: `authored` (site.climate.climateZone), `weather_station` (the pinned built-in station), `nearest_reference_station` (estimated from the site's latitude/longitude, within 150 km), or `assumed_default` (4A, with a loud CLIMATE ZONE NOT SET warning).
@@ -21,7 +24,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## thermal.compileEpJson
 
-Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values. Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: "auto" | "detailed"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A ducted DX unit serving several zones (a split, an RTU) is ONE `AirLoopHVAC` with one `AirLoopHVAC:UnitarySystem` and a constant-volume terminal per zone; a packaged terminal unit (PTAC, VPAK) is `ZoneHVAC:PackagedTerminalHeatPump` only when its data says heat pump, else `ZoneHVAC:PackagedTerminalAirConditioner` with its stated heat. Each row has `systemObject`, `terminals`, `controlZone` (and why), `heating`, and `sizing`: whether capacity, airflow and efficiency are hard-sized from product data (`PartBuilder.hvacRatings`) or autosized. A unit it can't map, or whose heating is unknown, has `unmapped` with why. A window across a room line is written once per room, the part on each room's wall; one reaching past its wall surface (above a ceiling) is cut to fit. Each such part is a row of `summary.openingFits` and a warning: none is dropped. A room split into sub-rooms is written as its sub-rooms' zones only, never as a zone beside them: `summary.splitRooms` lists each with the zones that hold it, and `counts.zones` leaves it out. Each zone's design outdoor air is the governing ventilation result (Voz) when the ventilation calculation has one: `summary.designOutdoorAir` lists the flow and its `source` per zone. `summary.nativeLoadBasis` says what a native run of the document returns: `"coil_with_ventilation"` (a design-day run in `ideal_loads` mode: coil loads with outdoor air and a latent load solved at `indoorRelativeHumidity`, default 0.5) or `"zone"` (the room's sensible load only).
+Check `summary.valid` and `summary.validationErrors` before simulation. Adjacent vertices less than 10 mm apart can collapse a surface in EnergyPlus. Validation follows EnergyPlus vertex removal order. A surface that cannot retain three distinct vertices fails validation. Other short edges produce warnings. Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values. Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: "auto" | "detailed"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). On a cooling design day and in a weather-file run, people, lights and equipment follow the operating schedule of the unit the room's zone names; without one they run all day. Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A ducted DX unit serving several zones (a split, an RTU) is ONE `AirLoopHVAC` with one `AirLoopHVAC:UnitarySystem` and a constant-volume terminal per zone; a packaged terminal unit (PTAC, VPAK) is `ZoneHVAC:PackagedTerminalHeatPump` only when its data says heat pump, else `ZoneHVAC:PackagedTerminalAirConditioner` with its stated heat. Each row has `systemObject`, `terminals`, `controlZone` (and why), `heating`, and `sizing`: whether capacity, airflow and efficiency are hard-sized from product data (`PartBuilder.hvacRatings`) or autosized. A unit it can't map, or whose heating is unknown, has `unmapped` with why. A window across a room line is written once per room, the part on each room's wall; one reaching past its wall surface (above a ceiling) is cut to fit. Each such part is a row of `summary.openingFits` and a warning: none is dropped. A room split into sub-rooms is written as its sub-rooms' zones only, never as a zone beside them: `summary.splitRooms` lists each with the zones that hold it, and `counts.zones` leaves it out. Each zone's design outdoor air is the governing ventilation result (Voz) when the ventilation calculation has one: `summary.designOutdoorAir` lists the flow and its `source` per zone. `summary.nativeLoadBasis` says what a native run of the document returns: `"coil_with_ventilation"` (a design-day run in `ideal_loads` mode: coil loads with outdoor air and a latent load solved at `indoorRelativeHumidity`, default 0.5) or `"zone"` (the room's sensible load only).
 
 ```ts
 compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult
@@ -29,7 +32,7 @@ compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult
 
 Topics: thermal, energyplus, epjson, compile, envelope, hvac, airloop, plantloop, hvacMode, annual, epw, weather, loads, thermal mass, true north, zone mapping, vpak, ptac, pthp, unitary system, air loop, hard-sized, autosize, unmapped equipment, outdoor air, ventilation, voz, loadBasis, indoor humidity
 
-Search phrases: interzone wall, interzone walls, infiltration, air changes per hour, infiltration ACH, zero infiltration, window larger than wall, window across two rooms, opening too much area for base surface, split room zones, room split into sub-rooms energy model, parent room counted twice, outdoor air in the energy model, DesignSpecification:OutdoorAir
+Search phrases: energyplus short edge, coincident vertices, degenerate surface, interzone wall, interzone walls, infiltration, air changes per hour, infiltration ACH, zero infiltration, window larger than wall, window across two rooms, opening too much area for base surface, split room zones, room split into sub-rooms energy model, parent room counted twice, outdoor air in the energy model, DesignSpecification:OutdoorAir
 
 <details><summary>Example script</summary>
 
@@ -42,6 +45,178 @@ export default defineScript({
   run(ctx) {
     const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });
     ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod, openingFits: compiled.summary.openingFits, zones: compiled.summary.counts.zones, splitRooms: compiled.summary.splitRooms });
+  },
+});
+```
+
+</details>
+
+## thermal.returnPlenum
+
+Draws an unconditioned ceiling space above rooms on one level. Each room takes `ceilingHeight` as its ceiling. The plenum extends up by `depth`. In EnergyPlus auto mode check `summary.hvacTopology.returnPlenums` for the room paths. Draw one plenum per loop. Name direct returns in `ductedRooms`. Set `lightingToReturnPct` from lighting data. A run reports the sensible change to the outlet in `hvacSystems[].returnPlenums[].heatPickupW`. Check recirculation and relief separately from outdoor air. For a separate selection at the same hour pass only verified positive recirculated gain as `plenumHeat: units.of('thermal_power', watts, 'W')`. A bare number means Btu/h. Do not add the same heat twice. Read all elements. Needs licensed review.
+
+```ts
+returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec): ReturnPlenumPlaced
+```
+
+Topics: thermal, energyplus, return plenum, ceiling plenum, plenum return, return air, ducted return, AirLoopHVAC:ReturnPlenum, plenum heat, lighting heat, space role, coil load
+
+Search phrases: return air plenum, plenum heat pickup, open plenum return, ceiling space return air, heat gain in the return air
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Return a rooftop unit's air through the ceiling plenum in the energy model.
+ *
+ * Two offices share one ceiling plenum under a flat roof. The rooms' air goes
+ * up into the plenum, picks up the roof's heat and part of the lights' heat,
+ * and then reaches the unit. Check the outlet temperature and the amount
+ * recirculated after relief. The return path cannot prove an outdoor airflow.
+ *
+ * 1. `thermal.returnPlenum` draws the plenum as a space on a ceiling level. The
+ *    file room under it returns its air in duct instead.
+ * 2. `thermal.compileEpJson` writes it as an unconditioned zone with an
+ *    `AirLoopHVAC:ReturnPlenum`, and `summary.hvacTopology.returnPlenums` says
+ *    which rooms return through it.
+ * 3. `thermal.runEnergyPlus` runs it. Each unit in the result's `hvacSystems`
+ *    lists its `returnPlenums`: the room air, the air leaving the plenum, and
+ *    the sensible change in watts. For a separate selection at this hour,
+ *    pass only verified positive recirculated gain to mechanical.selectUnit
+ *    as plenumHeat: units.of("thermal_power", watts, "W"). A bare number
+ *    means Btu/h. Do not count lighting twice or add it to a coil result.
+ *
+ * The share of the lights' heat that goes to the return air is an input: take
+ * it from the light's data. Every number for the unit is synthetic. Needs
+ * licensed review.
+ *
+ * Run it: `npm run example -- return-plenum`.
+ */
+import { building, defineScript, equipment, mechanical, parts, routes, thermal, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const degF = (v: number) => units.of("temperature", v, "degF");
+// An isolated area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(2800 + x), y: ft(1400 + y) });
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Draw a ceiling return plenum over two offices and a file room, and return a rooftop unit's air through it in the energy model." },
+  reads: { all: true },
+  parameters: {
+    lights_to_return: { type: "number", label: "Lighting heat carried off by the return air, %", default: 30 },
+  },
+  run(ctx, { lights_to_return }) {
+    // A model with no weather yet gets a synthetic site; one with its own keeps it.
+    const site = building.siteLocation(ctx);
+    if (!site.location && !site.climate && site.designConditions.length === 0) {
+      building.setSiteLocation(ctx, {
+        location: { latitudeDeg: 37.5, longitudeDeg: -77.3, elevation: ft(160), timeZoneOffsetHours: -5, label: "Synthetic site" },
+        climate: { climateZone: "4A" },
+        designConditions: [
+          { id: "summer", label: "Summer", season: "summer", basis: "cooling_dry_bulb", dryBulb: degF(95), wetBulb: degF(76), dailyRange: units.of("temperature_delta", 20, "delta_degF"), month: 7, day: 21 },
+          { id: "winter", label: "Winter", season: "winter", basis: "heating_dry_bulb", dryBulb: degF(18), month: 1, day: 21 },
+        ],
+      });
+    }
+    const level = building.level(ctx, { name: "Plenum demo level", elevation: ft(0) });
+
+    // Two offices and a file room under one flat roof, 13 ft up.
+    const outline = [at(0, 0), at(60, 0), at(60, 24), at(0, 24)];
+    building.walls(ctx, { level, points: outline, closed: true, thickness: inch(8), height: ft(13) });
+    for (const x of [26, 52]) building.wall(ctx, { level, from: at(x, 0), to: at(x, 24), thickness: inch(5), height: ft(13) });
+    const room = (x: number, number: string, name: string, use: string) => building.spaceInWalls(ctx, { level, inside: at(x, 12), number, name, use });
+    const [west, east, files] = [room(13, "201", "Office", "office_space"), room(39, "202", "Office", "office_space"), room(56, "203", "Files", "storage")];
+    building.roof(ctx, { level, points: outline, form: "flat", baseOffset: ft(13) });
+
+    // 1. The plenum, from the 9 ft ceiling to the roof.
+    const plenum = thermal.returnPlenum(ctx, { rooms: [west, east, files], outline, ceilingHeight: ft(9), depth: ft(4), number: "PL-A", ductedRooms: [files], lightingToReturnPct: lights_to_return });
+
+    const rtu = parts.part("Packaged rooftop unit", { type: "5 ton, for the plenum demo (synthetic)", category: "mechanical_equipment" });
+    rtu.box({ length: inch(84), width: inch(48), height: inch(42) });
+    rtu.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
+    rtu.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
+    rtu.hvacRatings({ heating: "gas", coolingBtuh: 59000, heatingBtuh: 80000, airflowCfm: 2000, outdoorAirCfm: 220, seer2: 14.3, eer2: 11 });
+    ctx.edit({ type: "save_part_types", label: "RTU for the plenum demo", types: [{ typeId: "example.rtu-plenum-demo", definition: rtu.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.rtu-plenum-demo", at: at(5, 9), height: ft(14), mark: "RTU-P1" });
+    const diffusers = [8, 20, 33, 46, 56].map((x, i) => equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(x, 6), height: ft(9), mark: `SP-${i + 1}`, values: { airflow: 400 } }));
+    const main = routes.along(ctx, { id: "rtup1-sa", level, domain: "duct", size: routes.rect(inch(20), inch(14)), system: { id: "rtup1-supply", kind: "supply_air", name: "RTU-P1 supply" }, height: ft(10.5), from: unit.connector("sa"), points: [at(3, 9), at(58, 9)] });
+    mechanical.connectDiffusers(ctx, { from: diffusers, into: main.segment(2) });
+
+    // 2. The energy model, with the plenum in the unit's return path.
+    const { summary, warnings } = thermal.compileEpJson(ctx, { hvacMode: "auto" });
+    const row = summary.hvacTopology?.returnPlenums.find((p) => p.spaceId === plenum.spaceId);
+    if (!row) throw new Error(`The plenum is not in a return path: ${JSON.stringify(warnings)}`);
+    ctx.report("Return plenum", { airLoop: row.airLoopName, roomsReturningThroughIt: row.roomZoneNames, valid: summary.valid });
+    // 3. Runs on a host with an EnergyPlus worker. The result's hvacSystems[].returnPlenums holds the heat picked up.
+    thermal.runEnergyPlus(ctx, { label: "RTU-P1 with a ceiling return plenum", hvacMode: "auto", writeback: false });
+    ctx.label(`RTU-P1 returns air from ${row.roomZoneNames.length} rooms through the ceiling plenum`);
+  },
+});
+```
+
+</details>
+
+## thermal.roomGainSchedule
+
+Sets when rooms' people, lights and equipment run on a cooling design day and in a weather-file run, for the load calculation and the EnergyPlus export alike. Rooms without a setting follow the operating schedule of the unit their thermal zone names. Pass `"always_on"` for a room that runs all night, such as a server room, an operating schedule's key for other hours, or null to follow the unit again. In the editor it is the room's `Hours of people, lights and equipment`.
+
+```ts
+roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void
+```
+
+Topics: thermal, energyplus, internal gains, occupancy, schedule, server room, 24 hours, always on, people, lights, equipment, design day, peak load
+
+Search phrases: keep a room's gains on all day, server room runs all night, occupancy hours for a cooling load, room schedule different from the unit
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Give rooms their own hours in the cooling load.
+ *
+ * On a cooling design day and in a weather-file run, a room's people, lights and
+ * equipment follow the operating schedule of the unit its thermal zone names. A
+ * room that runs all night, such as a server room, needs to say so:
+ * `"always_on"`. A room can also follow an operating schedule of its own.
+ *
+ * On Showcase this keeps the print room's equipment on all night, gives the
+ * conference room an evening schedule, and reads the hours back from the
+ * EnergyPlus model. Run it: `npm run example -- room-gain-hours`.
+ */
+import { defineScript, thermal } from "@permitzip/bim-script";
+
+const PRINT_ROOM = "sp-105";
+const CONFERENCE = "sp-201";
+const OFFICE = "sp-104";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Keep the print room's equipment on all night and give the conference room its evening hours." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Set the hours of two rooms");
+    const rooms = new Set(thermal.compileEpJson(ctx, { includeEpJson: false }).summary.designOutdoorAir.map((z) => z.spaceId));
+    if (![PRINT_ROOM, CONFERENCE, OFFICE].every((id) => rooms.has(id))) {
+      ctx.report("Not the Showcase", { note: "Name your own rooms at the top of this script, then run it again." });
+      return;
+    }
+    const evening = thermal.upsertSchedule(ctx, {
+      id: "occ_evening_meetings", name: "Evening meetings", valueType: "fraction",
+      rules: [{ dayTypes: ["all_days"], periods: [{ untilHour: 13, value: 0 }, { untilHour: 21, value: 1 }, { untilHour: 24, value: 0 }] }],
+    });
+    thermal.roomGainSchedule(ctx, { rooms: [PRINT_ROOM], schedule: "always_on" });
+    thermal.roomGainSchedule(ctx, { rooms: [CONFERENCE], schedule: evening.key });
+
+    const { epJson, warnings } = thermal.compileEpJson(ctx, {});
+    const people = Object.entries((epJson?.People ?? {}) as Record<string, { number_of_people_schedule_name: string }>);
+    const hours = (room: string) => people.find(([name]) => name.endsWith(`_${room}`))?.[1].number_of_people_schedule_name;
+    ctx.report("Hours in the EnergyPlus model", { printRoom: hours(PRINT_ROOM), conference: hours(CONFERENCE), officeOnTheUnit: hours(OFFICE), warnings: warnings.length });
+    if (hours(PRINT_ROOM) === hours(OFFICE) || hours(CONFERENCE) === hours(OFFICE)) throw new Error("A room still follows the unit's hours.");
   },
 });
 ```
@@ -76,7 +251,7 @@ export default defineScript({
 
 ## thermal.runEnergyPlus
 
-Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`) with optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: "energyplus_native"`). The result's summary says what each space's loads cover: `loadBasis: "coil_with_ventilation"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `"zone"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example.
+Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`) with optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: "energyplus_native"`). The result's summary says what each space's loads cover: `loadBasis: "coil_with_ventilation"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `"zone"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example. With real HVAC (`hvacMode: "auto"`) a design-day run also returns `hvacSystems`, one per air loop: total, sensible and latent coil load at the peak against the published capacity at the same entering air, stage and runtime, air states at each node, outdoor air delivered, hours in each reheat mode, and unmet hours per zone. Example rtu-real-performance.
 
 ```ts
 runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest
@@ -96,6 +271,41 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     thermal.runEnergyPlus(ctx, { label: "Zero infiltration trial", infiltrationAch: 0, hvacMode: "auto", annual: true, writeback: false });
+  },
+});
+```
+
+</details>
+
+## thermal.unitAirStates
+
+Read the saved EnergyPlus result of one packaged unit. Use `reads: { all: true }` to check the saved inputs against the whole model. `values` has the air leaving each section (dry bulb, wet bulb, humidity ratio, relative humidity, airflow), coil total and sensible, and fan power, by section id and mode: cooling, subcooling, hot_gas_reheat, economizer, heating. Units are SI. A value or mode the run did not give is `null` with its `reason`, never zero. `parts` names the EnergyPlus object behind each section, read from the exported document. `status` is `current`, `out_of_date` (an input changed after the run) or `not_simulated`. Save one with `thermal.runEnergyPlus(ctx, { hvacMode: "auto", writeback: true })`. The part type needs its sections (`parts.unitAirPath`). The same record fills the state point sheet.
+
+```ts
+unitAirStates(ctx: ScriptContext, unit: string | { id: string }): UnitAirStatesSummary
+```
+
+Topics: thermal, energyplus, state points, air states, rooftop unit, packaged unit, coil, reheat, economizer, fan power, out of date, saved result, simulation result
+
+Search phrases: state point table, leaving air temperature by mode, which energyplus object is the coil, is the simulation out of date, dehumidification with reheat results
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, thermal } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const units = ctx.model.ofKind("part").filter((p) => p.mark === "RTU-1");
+    const [unit] = units;
+    if (!unit || units.length !== 1) {
+      ctx.report("RTU-1 air states", { issue: unit ? "More than one part is marked RTU-1. Select a unit by ID." : "Place RTU-1 first." });
+      return;
+    }
+    const { status, run, values } = thermal.unitAirStates(ctx, unit.id);
+    ctx.report("RTU-1 air states", { status, run, cooling: values.filter((v) => v.mode === "cooling") });
   },
 });
 ```

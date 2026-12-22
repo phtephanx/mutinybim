@@ -67,15 +67,17 @@ export const UNIT_EXHAUST_PARAMS = ["exhaust_cfm", "ea_cfm", "exhaust_air_cfm"] 
 /** Unit parameters read as explicit system primary airflow Vps override, first found wins. */
 export const UNIT_VPS_PARAMS = ["vps_cfm", "primary_airflow_cfm", "primary_cfm"] as const;
 
-/** Unit parameters read as supply airflow (single-zone Vpz fallback), first found wins. */
-export const UNIT_SUPPLY_AIR_PARAMS = [
+/** Scheduled values only. A maximum flow is not an operating point. */
+const SCHEDULED_SUPPLY_PARAMS = [
   "supply_cfm",
   "primary_cfm",
   "total_cfm",
   "airflow",
   "design_airflow_cfm",
-  "max_cfm",
 ] as const;
+
+/** Unit parameters read as supply airflow (single-zone Vpz fallback), first found wins. */
+export const UNIT_SUPPLY_AIR_PARAMS = [...SCHEDULED_SUPPLY_PARAMS, "max_cfm"] as const;
 
 /** Zone parameter keys checked for zone primary airflow Vpz (cfm), first found wins. */
 export const ZONE_PRIMARY_AIRFLOW_PARAMS = [
@@ -921,6 +923,16 @@ function readUnitNumber(elements: Elements, unit: BimElement, paramNames: readon
   return null;
 }
 
+/** Both the printed coil scenario and the ventilation calculation use the
+ * same scheduled flows. Leave absent values null for the caller to flag. */
+export function scheduledUnitAirflows(elements: Elements, unit: BimElement) {
+  return {
+    supplyCfm: readUnitNumber(elements, unit, SCHEDULED_SUPPLY_PARAMS),
+    outdoorCfm: readUnitNumber(elements, unit, UNIT_OUTDOOR_AIR_PARAMS),
+    minimumOutdoorCfm: readUnitNumber(elements, unit, UNIT_MIN_OUTDOOR_AIR_PARAMS),
+  };
+}
+
 function readZoneNumber(zone: Zone, paramNames: readonly string[]): number | null {
   const values = zone.values;
   if (!values) return null;
@@ -1097,12 +1109,11 @@ export function evaluateMultiZoneSystemFromModel(
   const firstZoneRead = reader.zone(elements, servedZones[0]!.id);
   const standard: VentilationStandardId = opts.standard ?? firstZoneRead?.governing.standard ?? fallbackStandard;
 
-  const unitOutdoorAirCfm = readUnitNumber(elements, unit, UNIT_OUTDOOR_AIR_PARAMS);
-  const unitMinOutdoorAirCfm = readUnitNumber(elements, unit, UNIT_MIN_OUTDOOR_AIR_PARAMS);
+  const { outdoorCfm: unitOutdoorAirCfm, minimumOutdoorCfm: unitMinOutdoorAirCfm, supplyCfm } = scheduledUnitAirflows(elements, unit);
   const unitExhaustCfm = readUnitNumber(elements, unit, UNIT_EXHAUST_PARAMS);
   const unitExplicitVpsCfm = readUnitNumber(elements, unit, UNIT_VPS_PARAMS);
   const unitSupplyCfm =
-    readUnitNumber(elements, unit, UNIT_SUPPLY_AIR_PARAMS) ??
+    supplyCfm ?? readUnitNumber(elements, unit, ["max_cfm"]) ??
     ("totalCfm" in unit && typeof unit.totalCfm === "number" && Number.isFinite(unit.totalCfm) && unit.totalCfm > 0 ? unit.totalCfm : null);
 
   const missingMessages: string[] = [];

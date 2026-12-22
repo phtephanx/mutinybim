@@ -7,6 +7,8 @@ import {
   activeServiceRegistry,
   builtinPartTypes,
   clearancePurposeTable,
+  connectorDomainSchema,
+  type ServiceConnector,
   PART_CATEGORIES,
   evaluateFormula,
   parseFormula,
@@ -50,7 +52,35 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import { HVAC_HEATING_TYPES, HVAC_RATING_PARAMS, HVAC_RATING_PARAM_DEFS, type HvacHeatingType } from "@permitzip/bim-pack-thermal";
+import {
+  COOLING_TABLE_SOURCE_PARAM,
+  DEHUMIDIFICATION_SETPOINT_PARAM,
+  HVAC_HEATING_TYPES,
+  HVAC_RATING_PARAMS,
+  HVAC_RATING_PARAM_DEFS,
+  SELECTION_BASIS_PARAM_DEFS,
+  buildCoolingCapacityTables,
+  coolingStageAirflowParam,
+  unitAirPath,
+  type UnitAirPath,
+  type UnitAirPathSpec,
+  type CoolingCapacityStageSpec,
+  type CoolingCapacityTableSpec,
+  type CoolingModeTableSpec,
+  type HvacHeatingType,
+  ENERGY_CODE_EXCEPTION_ID,
+  ENERGY_CODE_INPUT_DEFS,
+  ENERGY_CODE_PARAM_DEFS,
+  ENERGY_CODE_PARAMS,
+  energyCodeValueIssue,
+  type ECONOMIZER_RELIEFS,
+  statedEconomizerType,
+  type ECONOMIZER_TYPES,
+  type FAN_VOLUME_CONTROLS,
+  type HighLimitType,
+  type HvacEquipmentClass,
+  type SYSTEM_ZONINGS,
+} from "@permitzip/bim-pack-thermal";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
@@ -380,7 +410,7 @@ export interface ConnectorOnFace {
   readonly id: string;
   readonly label: string;
   /** A connector domain the registry knows (duct, pipe, electrical, …). */
-  readonly domain: PartConnector["domain"];
+  readonly domain: Exclude<ServiceConnector, "none">;
   /** A system kind the registry knows. */
   readonly systemKind: PartConnector["systemKind"];
   /** `rect` takes width and height, `round` a diameter, `none` neither (a power point). */
@@ -578,7 +608,7 @@ export interface HvacRatings {
   readonly coolingBtuh?: number;
   /** Rated heating output, Btu/h (a heat pump at 47 °F, a furnace's output, an electric coil's output). */
   readonly heatingBtuh?: number;
-  /** A heat pump's supplemental electric heat, kW. */
+  /** A heat pump's supplemental electric heat, kW. 0 says it has none. */
   readonly supplementalHeatKw?: number;
   /** Rated supply airflow, cfm. */
   readonly airflowCfm?: number;
@@ -593,8 +623,14 @@ export interface HvacRatings {
   readonly cop47?: number;
   /** AFUE or thermal efficiency, percent. */
   readonly afue?: number;
+  /** Whether the unit has an air-side economizer. The energy export gives free cooling only to a unit that says so. A unit built with `parts.unitAirPath` says it there. */
+  readonly economizer?: boolean;
+  /** The economizer returns to minimum outdoor air above this outdoor dry bulb, °F. A limit on the outdoor air damper section wins. */
+  readonly economizerHighLimitF?: number;
+  /** The economizer returns to minimum outdoor air above this outdoor enthalpy, Btu/lb. */
+  readonly economizerHighLimitBtuLb?: number;
 }
-const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating">, string>> = {
+const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating" | "economizer">, string>> = {
   coolingBtuh: HVAC_RATING_PARAMS.coolingCapacityBtuh,
   heatingBtuh: HVAC_RATING_PARAMS.heatingCapacityBtuh,
   supplementalHeatKw: HVAC_RATING_PARAMS.supplementalHeatKw,
@@ -606,8 +642,86 @@ const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating">, s
   eer: HVAC_RATING_PARAMS.eer,
   cop47: HVAC_RATING_PARAMS.cop47,
   afue: HVAC_RATING_PARAMS.afue,
+  economizerHighLimitF: HVAC_RATING_PARAMS.economizerHighLimitF,
+  economizerHighLimitBtuLb: HVAC_RATING_PARAMS.economizerHighLimitBtuLb,
 };
-const HVAC_RATING_OPTIONS = knownOptionKeys<HvacRatings>({ heating: true, ...Object.fromEntries(Object.keys(HVAC_RATING_KEYS).map((k) => [k, true])) } as Record<keyof HvacRatings, true>);
+const HVAC_RATING_OPTIONS = knownOptionKeys<HvacRatings>({ heating: true, economizer: true, ...Object.fromEntries(Object.keys(HVAC_RATING_KEYS).map((k) => [k, true])) } as Record<keyof HvacRatings, true>);
+
+/**
+ * What an energy-code check reads from a unit beyond its ratings
+ * (`PartBuilder.energyCodeData`). Give only what the submittal states: a value
+ * left out is reported as not stated, never assumed.
+ */
+export interface EnergyCodeData {
+  readonly equipmentClass?: HvacEquipmentClass;
+  readonly ieer?: number;
+  readonly cop17?: number;
+  readonly zoning?: (typeof SYSTEM_ZONINGS)[number];
+  readonly economizer?: (typeof ECONOMIZER_TYPES)[number];
+  readonly economizerHighLimit?: HighLimitType;
+  /** High-limit settings, °F and Btu/lb. */
+  readonly economizerHighLimitF?: number;
+  readonly economizerHighLimitBtuLb?: number;
+  readonly economizerRelief?: (typeof ECONOMIZER_RELIEFS)[number];
+  readonly economizerFaultDetection?: boolean;
+  readonly modulatingOutdoorDamper?: boolean;
+  readonly demandControlVentilation?: boolean;
+  /** Enthalpy recovery ratio at design, percent. 0 says the unit has no energy recovery. */
+  readonly energyRecoveryRatioPct?: number;
+  readonly exhaustAirCfm?: number;
+  readonly outdoorDamperMotorized?: boolean;
+  /** Damper leakage at 1 in. w.g., cfm per ft² of damper. */
+  readonly outdoorDamperLeakage?: number;
+  readonly exhaustDamperMotorized?: boolean;
+  readonly exhaustDamperLeakage?: number;
+  /** The damper's smaller dimension, inches. */
+  readonly exhaustDamperMinIn?: number;
+  /** Totals for every fan in the system: supply, return, relief, exhaust, terminal. */
+  readonly fanMotorHp?: number;
+  readonly fanBhp?: number;
+  /** The code's pressure adjustment A, brake horsepower, with credits and deductions. */
+  readonly fanPressureAdjustmentHp?: number;
+  readonly fanVolumeControl?: (typeof FAN_VOLUME_CONTROLS)[number];
+  readonly fanLowSpeedPct?: number;
+  readonly fanLowPowerPct?: number;
+  readonly automaticStart?: boolean;
+  readonly setbackControl?: boolean;
+  readonly supplementalHeatLockout?: boolean;
+  /**
+   * Exceptions claimed for the unit, as the code lists them
+   * (`mechanical.energyCode(ctx).code.exceptions`), such as
+   * `economizer:heat_recovery`. The check reports one the code doesn't have.
+   */
+  readonly exceptions?: readonly string[];
+}
+const ENERGY_CODE_DATA_OPTIONS = knownOptionKeys<EnergyCodeData>(Object.fromEntries(Object.keys(ENERGY_CODE_PARAMS).map((k) => [k, true])) as Record<keyof EnergyCodeData, true>);
+
+/** `EnergyCodeData` and `HvacRatings` keys as the stored parameter values, each checked. */
+export function energyCodeValues(data: EnergyCodeData & Omit<Partial<HvacRatings>, keyof EnergyCodeData>, where: string): Record<string, ParamValue> {
+  const names: Readonly<Record<string, string>> = { ...HVAC_RATING_KEYS, heating: HVAC_RATING_PARAMS.heatingType, ...ENERGY_CODE_PARAMS };
+  const out: Record<string, ParamValue> = {};
+  const given: readonly (readonly [string, unknown])[] = Object.entries(data);
+  for (const [key, v] of given) {
+    if (v === undefined) continue;
+    const name = Object.hasOwn(names, key) ? names[key] : undefined;
+    const def = ENERGY_CODE_INPUT_DEFS.find((d) => d.name === name);
+    if (!name || !def) throw new PartBuildError(`${where}: ${key} isn't a value it takes. Use ${Object.keys(names).join(", ")}.`);
+    if (key === "exceptions") {
+      const list: readonly unknown[] | undefined = Array.isArray(v) ? v : undefined;
+      const bad = list ? list.find((id) => typeof id !== "string" || !ENERGY_CODE_EXCEPTION_ID.test(id)) : v;
+      if (!list || bad !== undefined) throw new PartBuildError(`${where}: exceptions is a list of ids written group:name, as the code lists them (mechanical.energyCode), such as "economizer:heat_recovery" (got ${describeInvalidValue(bad)}).`);
+      out[name] = list.join(" ");
+      continue;
+    }
+    const issue = energyCodeValueIssue(def, v);
+    if (issue) throw new PartBuildError(`${where}: ${key} (${issue}; got ${describeInvalidValue(v)}).`);
+    out[name] = v as ParamValue;
+  }
+  return out;
+}
+const COOLING_TABLE_OPTIONS = knownOptionKeys<CoolingCapacityTableSpec>({ basis: true, source: true, stages: true });
+const COOLING_STAGE_OPTIONS = knownOptionKeys<CoolingCapacityStageSpec>({ airflowCfm: true, rows: true, indoorFanW: true, subcooling: true, hotGasReheat: true });
+const COOLING_MODE_OPTIONS = knownOptionKeys<CoolingModeTableSpec>({ rows: true, indoorFanW: true });
 /** The built-in air terminals' instance parameter names and airflow ceiling (bim-pack-mechanical library/mechanical.ts). */
 const TERMINAL_AIRFLOW = "airflow";
 const TERMINAL_ROOM = "room";
@@ -906,7 +1020,9 @@ export class PartBuilder {
   private readonly planSymbols: SymbolPrimitive[] = [];
   private readonly clearances: NonNullable<PartTypeDefinition["clearances"]> = [];
   private motion: Mechanism | undefined;
+  private tableCurves: PartTypeDefinition["curves"];
   private readonly positions: PartPosition[] = [];
+  private readonly datumFrames: NonNullable<PartTypeDefinition["datumFrames"]> = [];
   private envelope: { readonly length: Dim; readonly width: Dim; readonly height: Dim; readonly x: Dim; readonly y: Dim; readonly base: Dim } | null = null;
   private counter = 0;
   private lastIds: string[] = [];
@@ -930,6 +1046,13 @@ export class PartBuilder {
   /** A named parked pose or a travel driven by one instance parameter. */
   position(spec: Omit<PartPosition, "envelopes"> & { envelopes?: PartPosition["envelopes"] }): this {
     this.positions.push({ ...spec, envelopes: spec.envelopes ?? [] });
+    return this;
+  }
+
+  /** An upright named datum in this part's frame, not a reference to a mesh face. */
+  datumFrame(spec: { name: string; at: readonly [Length, Length, Length]; yawDeg: number }): this {
+    const [x,y,z] = spec.at;
+    this.datumFrames.push({ name:spec.name, originMm:[mm(x,"Frame x"),mm(y,"Frame y"),mm(z,"Frame z")], yawDeg:spec.yawDeg });
     return this;
   }
 
@@ -1026,7 +1149,8 @@ export class PartBuilder {
    * The unit's manufacturer ratings as typed type parameters the energy export
    * reads (`thermal.compileEpJson`): `heating_type` (heat_pump,
    * electric_resistance, gas, hot_water, none) and, where given, rated
-   * capacities, airflow and SEER2 / EER2 / HSPF2 / EER / COP47 / AFUE. A rated
+   * capacities, airflow, SEER2 / EER2 / HSPF2 / EER / COP47 / AFUE,
+   * `economizer` and its high limit (dry bulb, enthalpy or both). A rated
    * value becomes a hard-sized EnergyPlus input; one left out is autosized.
    */
   hvacRatings(ratings: HvacRatings): this {
@@ -1037,14 +1161,83 @@ export class PartBuilder {
     const def = (name: string) => HVAC_RATING_PARAM_DEFS.find((d) => d.name === name)!;
     const heating = def(HVAC_RATING_PARAMS.heatingType);
     this.param(heating.name, { kind: "choice", label: heating.label, choices: heating.choices, value: ratings.heating });
-    for (const [key, name] of Object.entries(HVAC_RATING_KEYS) as [Exclude<keyof HvacRatings, "heating">, string][]) {
+    if (ratings.economizer !== undefined) {
+      if (typeof ratings.economizer !== "boolean") throw new PartBuildError("hvacRatings: economizer must be true or false.");
+      this.#sharedParam(HVAC_RATING_PARAMS.economizer, { kind: "boolean", label: def(HVAC_RATING_PARAMS.economizer).label, value: ratings.economizer });
+    }
+    for (const [key, name] of Object.entries(HVAC_RATING_KEYS) as [Exclude<keyof HvacRatings, "heating" | "economizer">, string][]) {
       const v = ratings[key];
       if (v === undefined) continue;
       const d = def(name);
-      if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || (d.max !== undefined && v > d.max)) {
-        throw new PartBuildError(`hvacRatings: ${key} is a positive number${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
+      if (typeof v !== "number" || !Number.isFinite(v) || (key === "supplementalHeatKw" ? v < 0 : v <= 0) || (d.max !== undefined && v > d.max)) {
+        throw new PartBuildError(`hvacRatings: ${key} is a positive number${key === "supplementalHeatKw" ? ", or 0 for none" : ""}${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
       }
-      this.param(name, { kind: "number", label: d.label, ...(d.unit ? { unit: d.unit } : {}), min: 0, ...(d.max !== undefined ? { max: d.max } : {}), value: v });
+      this.#sharedParam(name, { kind: "number", label: d.label, ...(d.unit ? { unit: d.unit } : {}), min: 0, ...(d.max !== undefined ? { max: d.max } : {}), value: v });
+    }
+    return this;
+  }
+
+  /** A value `hvacRatings` and `energyCodeData` can both state. The same answer twice is one parameter; two answers are refused. */
+  #sharedParam(name: string, spec: TypeParameter): void {
+    const at = this.typeParams.findIndex((p) => p.name === name);
+    if (at < 0) return void this.param(name, spec);
+    const [before, now] = [this.typeValues[name], spec.value];
+    // `hvacRatings` states an air economizer as yes or no, `energyCodeData` which kind.
+    const agree = typeof before !== typeof now && name === HVAC_RATING_PARAMS.economizer ? (statedEconomizerType(before) === "air") === (statedEconomizerType(now) === "air") : before === now;
+    if (!agree) throw new PartBuildError(`${name} is ${describeInvalidValue(now)} here and ${describeInvalidValue(before)} in the unit's other product data. Give it once, or the same in both.`);
+    if (typeof now !== "string") return;
+    this.typeParams.splice(at, 1);
+    this.param(name, spec);
+  }
+
+  /**
+   * The unit's options, fans, dampers and controls as type parameters
+   * `mechanical.energyCodeCheck` and the check rule
+   * `energy-code-option-missing` read, with the ratings from
+   * `hvacRatings`. Give what the submittal states; the check reports the rest
+   * as not stated.
+   */
+  energyCodeData(data: EnergyCodeData): this {
+    assertKnownOptions(data, ENERGY_CODE_DATA_OPTIONS, "PartBuilder.energyCodeData");
+    const values = energyCodeValues(data, "energyCodeData");
+    for (const d of ENERGY_CODE_PARAM_DEFS) {
+      const value = values[d.name];
+      if (value === undefined) continue;
+      this.#sharedParam(d.name, { kind: d.kind, label: d.label, ...(d.unit ? { unit: d.unit } : {}), ...(d.choices ? { choices: d.choices } : {}), ...(d.max !== undefined ? { max: d.max } : {}), value });
+    }
+    return this;
+  }
+
+  /**
+   * The unit's published cooling capacity by compressor stage: total and
+   * sensible Btu/h at each airflow, entering wet bulb, entering dry bulb and
+   * outdoor temperature the manufacturer lists. Every combination of the
+   * values listed is required; a missing cell is refused, never filled in.
+   * `basis: "net"` needs the indoor fan power the table has deducted.
+   * A stage's `subcooling` and `hotGasReheat` hold the tables published for
+   * the unit's reheat coil, evaporator and reheat coil together; their
+   * sensible may be zero or negative. Each placed unit then takes a
+   * `dehumidification_setpoint_rh_pct` value: the room humidity that calls for
+   * those modes. It has no default.
+   * `thermal.compileEpJson` runs the unit's DX coil from the tables, one speed
+   * per stage, and `mechanical.selectUnit` checks loads against them.
+   */
+  coolingCapacityTables(spec: CoolingCapacityTableSpec): this {
+    assertKnownOptions(spec, COOLING_TABLE_OPTIONS, "PartBuilder.coolingCapacityTables");
+    spec.stages.forEach((st) => {
+      assertKnownOptions(st, COOLING_STAGE_OPTIONS, "PartBuilder.coolingCapacityTables stage");
+      for (const mode of [st.subcooling, st.hotGasReheat]) if (mode) assertKnownOptions(mode, COOLING_MODE_OPTIONS, "PartBuilder.coolingCapacityTables mode");
+    });
+    const built = buildCoolingCapacityTables(spec);
+    if (built.issues.length > 0) throw new PartBuildError(`coolingCapacityTables: ${built.issues.slice(0, 5).join(" ")}`);
+    this.tableCurves = built.curves;
+    this.param(COOLING_TABLE_SOURCE_PARAM, { kind: "text", label: "Cooling capacity source", value: spec.source.trim() });
+    built.stageAirflowCfm.forEach((cfm, i) =>
+      this.param(coolingStageAirflowParam(i + 1), { kind: "number", label: `Supply airflow, cooling stage ${i + 1}`, unit: "cfm", min: 0, value: cfm }),
+    );
+    for (const { name, ...def } of SELECTION_BASIS_PARAM_DEFS) this.instanceParam(name, def as InstanceParameter);
+    if (spec.stages.some((st) => st.subcooling || st.hotGasReheat)) {
+      this.instanceParam(DEHUMIDIFICATION_SETPOINT_PARAM, { kind: "number", label: "Dehumidification setpoint, room RH", unit: "%", min: 1, max: 99 });
     }
     return this;
   }
@@ -1094,7 +1287,7 @@ export class PartBuilder {
    * Restore those append-only drafts so a caller can check headroom and retry.
    * Features and symbols are committed only as the last step of each operation.
    */
-  private drawGeometry(draw: () => void): this {
+  #drawGeometry(draw: () => void): this {
     const sketches = this.sketches.length;
     const profiles = this.profiles.length;
     const planes = this.planes.length;
@@ -1283,7 +1476,7 @@ export class PartBuilder {
     const to = mm(spec.to, "To");
     // The side plane's normal points right (-y); "to the left" is negative along it.
     const [start, end] = on === "side" ? [neg(to), neg(from)] : [from, to];
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(spec, `Extrude (${on})`);
       const pr = this.profileOn(profile, axis, at, `${base.name} profile`);
       this.body({ kind: "extrude", ...base, profile: pr, start, end });
@@ -1301,7 +1494,7 @@ export class PartBuilder {
     assertKnownOptions(spec, PART_REVOLVE_OPTIONS, "PartBuilder.revolve");
     const on = spec.on ?? "front";
     const at = spec.at === undefined ? 0 : mm(spec.at, "Plane position");
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(spec, `Revolve (${on})`);
       const pr = this.profileOn(profile, VIEW_AXIS[on], at, `${base.name} profile`);
       const sketch = this.sketches[this.sketches.length - 1] as SketchDraft;
@@ -1324,7 +1517,7 @@ export class PartBuilder {
     const axis = VIEW_AXIS[path.on];
     const at = path.at === undefined ? 0 : fixed(path.at, "Path plane position");
     const frame = planeFrame(axis, at);
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(opts, `Sweep (${path.on})`);
       const s = this.sketchOn(this.plane(axis, at), `${base.name} path`);
       let u = fixed(path.start[0], "Path start");
@@ -1386,7 +1579,7 @@ export class PartBuilder {
   loft(sections: readonly { readonly profile: Profile; readonly on?: View; readonly at: Length }[], opts: BodyOptions = {}): this {
     assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.loft");
     if (sections.length < 2) throw new PartBuildError("A loft needs two or more sections.");
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(opts, "Loft");
       const ids = sections.map((sec, i) => {
         assertKnownOptions(sec, PART_LOFT_SECTION_OPTIONS, `PartBuilder.loft section ${i + 1}`);
@@ -1502,7 +1695,7 @@ export class PartBuilder {
   /** A mirrored copy of earlier bodies across the plane square to an axis (`at` along it; default the centre). */
   mirror(ids: readonly string[] | "last", spec: { readonly across: "x" | "y" | "z"; readonly at?: Length }, opts: { readonly id?: string } = {}): this {
     const features = this.refs(ids);
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const id = opts.id ?? this.nextId("f");
       this.body({ kind: "mirror", id, name: "Mirror", features, plane: this.plane(spec.across, spec.at === undefined ? 0 : mm(spec.at, "Mirror plane")) });
     });
@@ -1557,7 +1750,7 @@ export class PartBuilder {
     const hasGeom = (draw.shapes?.length ?? 0) > 0 || (draw.lines?.length ?? 0) > 0;
     const hasTexts = (draw.texts?.length ?? 0) > 0;
     if (!hasGeom && !hasTexts) throw new PartBuildError("A symbol needs shapes, lines, or texts.");
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       let sketchId: string | undefined;
       if (hasGeom) {
         const s = this.sketchOn("base", `${view} symbol`);
@@ -1686,7 +1879,7 @@ export class PartBuilder {
     this.connectors.push({
       id: c.id,
       label: c.label,
-      domain: c.domain,
+      domain: connectorDomainSchema.parse(c.domain),
       systemKind: c.systemKind,
       position,
       direction: [...normal],
@@ -1805,7 +1998,7 @@ export class PartBuilder {
       ...(assembly?.sections ? { sections: assembly.sections } : {}),
       ...(assembly?.sectionLinks ? { sectionLinks: assembly.sectionLinks } : {}),
       ...(assembly?.schematic ? { schematic: assembly.schematic } : {}),
-      ...(assembly?.curves ? { curves: assembly.curves } : {}),
+      ...(assembly?.curves || this.tableCurves ? { curves: { ...assembly?.curves, ...this.tableCurves } } : {}),
       ...(assembly?.scheduleKey !== undefined ? { scheduleKey: assembly.scheduleKey } : {}),
       ...(this.start.visualAsset ? { visualAsset: this.start.visualAsset } : {}),
       typeName: this.start.type,
@@ -1824,6 +2017,7 @@ export class PartBuilder {
       ...(this.features.length > 0 || this.motion ? { model: this.motion ? { ...model, ...this.motion, schema: 3 } : model } : {}),
       ...(this.clearances.length > 0 ? { clearances: [...this.clearances] } : {}),
       ...(this.positions.length > 0 ? { positions: [...this.positions] } : {}),
+      ...(this.datumFrames.length > 0 ? { datumFrames: [...this.datumFrames] } : {}),
     });
   };
 }
@@ -1933,12 +2127,27 @@ export interface RegisteredSystemKind {
   readonly lineCode: string | null;
 }
 
+const UNIT_AIR_PATH_OPTIONS = knownOptionKeys<UnitAirPathSpec>({ fan: true, economizer: true, economizerHighLimitF: true, economizerHighLimitBtuLb: true, damperActuators: true, relief: true, filterMerv: true, coolingStages: true, reheat: true, heat: true, smokeDetectors: true, connectors: true });
+
 export const parts = {
   previewParameterDefinitions,
+  /**
+   * A packaged unit's air path for `parts.part(name, { …, assembly })`: outdoor
+   * air hood and damper, return air, relief, economizer mixing box, filter, DX
+   * coil, reheat coil, electric or gas heat, fan and duct smoke detectors, in
+   * the order the air meets them. An `hvac_system_schematic` draws the unit's
+   * cutaway from it, with the air states kept by `mechanical.selectUnit`
+   * (`saveToUnit`). List only what the submitted unit has.
+   */
+  unitAirPath(spec: UnitAirPathSpec): UnitAirPath {
+    assertKnownOptions(spec, UNIT_AIR_PATH_OPTIONS, "parts.unitAirPath");
+    return unitAirPath(spec);
+  },
   /**
    * The exact registered `systemKind` IDs the active model/pack set accepts on
    * connectors and routes (`"supply_air"`, `"domestic_cold_water"`,
    * `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …),
+   * including "mechanical.transfer_air" for room-to-room ducts,
    * optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
    */
   systemKinds(domain?: string): readonly RegisteredSystemKind[] {
@@ -1978,10 +2187,26 @@ export const parts = {
       return previewPartReloadImpact(model, spec.typeId, spec.partId, replacement.data);
     });
   },
-  /** The starter library's part types (every discipline), filtered by words in the family, type or id; place one by its id. */
+  /** Search the starter library across disciplines, keeping literal matches ahead of the word fallback. */
   starterTypes(ctx: ScriptContext, words?: string): readonly LibraryEntry[] {
     const key = words?.trim().toLowerCase();
-    return onWorking(ctx, "parts.starterTypes", () => builtinPartTypes().filter((e) => !key || `${e.id} ${e.definition.familyName} ${e.definition.typeName} ${e.definition.category}`.toLowerCase().includes(key)));
+    return onWorking(ctx, "parts.starterTypes", () => {
+      const entries = builtinPartTypes();
+      if (!key) return entries.slice();
+      const label = ({ id, definition: d }: LibraryEntry) => `${id} ${d.familyName} ${d.typeName} ${d.category}`.toLowerCase();
+      const literal = entries.filter((entry) => label(entry).includes(key));
+      // A missing catalog id must not silently select a different version.
+      if (literal.length || /[:@]/.test(key)) return literal;
+      const wordsIn = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+      const terms = wordsIn(key).map((word) => [word, word.length > 3 ? word.replace(/(ch|sh|ss|x|z)es$|s$/, "$1") : word] as const);
+      if (!terms.length) return [];
+      return entries.filter((entry) => {
+        const { hosting, typeValues } = entry.definition;
+        const text = Object.values(typeValues).filter((v) => typeof v === "string").join(" ");
+        const tokens = new Set(wordsIn(`${label(entry)} ${hosting ?? ""} ${text}`));
+        return terms.every(([word, singular]) => tokens.has(word) || tokens.has(singular));
+      });
+    });
   },
   /**
    * Upgrade stale built-in `part_type` definitions pinned in an existing model to

@@ -11,4 +11,5 @@ export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "
 export { checkImportFields } from "./field-evidence";
 export { IFC_SET_KIND, hasKeptSets, hostedOpenings, keptProperty, keptSetKey, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, keptValueText, mergeKeptSets, sharedKeptSetIds, type IfcSetRecord } from "./kept-sets";
 export { simpleRing as simplePrismRing } from "./prism-evidence";
-export { IMPORTED_MATERIAL_COLOR, LAYER_TOLERANCE_MM, LAYER_TOLERANCE_SHARE, UNNAMED_MATERIAL, ifcLayerCategoryOf, layerFunctionOf, layerToleranceMm } from "./material-layers";
+export { LAYER_TOLERANCE_MM, LAYER_TOLERANCE_SHARE, SOLID_COMPONENTS, UNNAMED_MATERIAL, ifcLayerCategoryOf, layerFunctionOf, layerToleranceMm } from "./material-layers";
+export { IMPORTED_MATERIAL_COLOR, type ImportMaterial, type ImportMaterialLook } from "./material-look";

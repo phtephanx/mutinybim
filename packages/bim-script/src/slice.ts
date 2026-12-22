@@ -22,6 +22,7 @@ import {
   ORGANIZATION_ROUTING_ZONES_ID,
   relianceOfRecord,
   serviceLinksByRun,
+  sheetReferenceKey,
   slabCutKinds,
   snapToLinkedWallFace,
   summarizeLinkedModels,
@@ -111,6 +112,9 @@ export interface ModelSlice {
    * a newer shape the server can't store is refused in the run, not at apply.
    */
   readonly features: readonly string[];
+  /** A partial read may contain every sheet, or certify only the included
+   * lookup keys with no competing omitted ID or number. No omitted names travel. */
+  readonly sheetReads?: "all" | readonly string[];
   /**
    * The add-ons the model uses, as the host resolved them: the first-party
    * trades it installed and the model's own (its pins and add-on switches).
@@ -163,6 +167,8 @@ export interface ModelSlice {
    */
   readonly seedRevision?: number;
   /** Linked IFC/architectural reference sources attached by the host for read-only geometric queries and wall-face snapping. */
+  /** Only a host with a complete, untruncated inventory may attest this. */
+  readonly moveLinkInventoryComplete?: true;
   readonly linkedSources?: readonly LinkedSurfaceSource[];
   readonly linkedSamples?: readonly LinkedPointSample[];
   /** `reads.undo`: the history an undo step is decided on, read by the host on this slice's branch, or why it couldn't be read. */
@@ -203,6 +209,8 @@ export interface SliceModelOptions {
   /** Optional revision used to seed deterministic IDs during disjoint HEAD rebase. */
   readonly seedRevision?: number;
   /** Linked architectural/IFC surface sources to expose via `ctx.model.linked*` and `ctx.model.snapToLinkedWall`. */
+  /** Only a host with a complete, untruncated inventory may attest this. */
+  readonly moveLinkInventoryComplete?: true;
   readonly linkedSources?: readonly LinkedSurfaceSource[];
   readonly linkedSamples?: readonly LinkedPointSample[];
   /**
@@ -317,6 +325,7 @@ const linkedSurfaceElementSchema = z.object({
 });
 
 const linkedSurfaceSourceSchema = z.object({
+  verifiedEmpty: z.literal(true).optional(),
   linkId: z.string().min(1).max(200).optional(),
   modelId: z.string().min(1).max(200),
   label: z.string().max(400),
@@ -338,6 +347,7 @@ export const modelSliceSchema = z.object({
   connections: z.array(z.custom<Connection>((v) => typeof v === "object" && v !== null)),
   settings: z.custom<ModelSettings>((v) => typeof v === "object" && v !== null),
   features: z.array(z.string().max(120)).max(500),
+  sheetReads: z.union([z.literal("all"), z.array(z.string())]).optional(),
   addOns: z.array(scriptAddOnSchema).max(100).optional(),
   partLibrary: z
     .record(z.string().min(1).max(200), z.custom<PartTypeDefinition>((v) => typeof v === "object" && v !== null && typeof (v as { typeName?: unknown }).typeName === "string"))
@@ -355,6 +365,7 @@ export const modelSliceSchema = z.object({
   branches: z.array(sliceBranchInfoSchema).max(500).optional(),
   pullRequests: z.array(scriptPullRequestSchema).optional(),
   seedRevision: z.number().int().min(0).optional(),
+  moveLinkInventoryComplete: z.literal(true).optional(),
   linkedSources: z.array(linkedSurfaceSourceSchema).max(32).optional(),
   linkedSamples: z.array(linkedPointSampleSchema).max(32).optional(),
   undo: z.union([
@@ -464,6 +475,13 @@ export function sliceModel(
     // `project.…` in a layer, a face or a part body resolves it whatever its reads name.
     if (whole || calcKinds.has(el.kind) || inReads(el, reads, ids) || isProjectAssetRecord(el)) elements[id] = el;
   }
+  let wallVoidKinds: ReadonlySet<string> | undefined;
+  const cutsWall = (kind: string) => {
+    wallVoidKinds ??= withModelStatePacks(model, () => new Set(
+      activePackSet().items(HOST_VOID_POINT).filter(row => row.hostKinds.includes("wall")).map(row => row.kind),
+    ));
+    return wallVoidKinds.has(kind);
+  };
   // Auto-hydrate referenced `part` instances, `part_type` definitions, and `service_link`s whenever
   // parts or run elements are in the slice, so kernel edits (`resize_stretch`, `set_pipe_sizes`,
   // `set_run_insulation`, `place_run_accessory`, etc.) never fail with missing part/type/link errors
@@ -473,11 +491,13 @@ export function sliceModel(
     reads.kinds?.includes("run_segment") ||
     reads.kinds?.includes("run_fitting") ||
     Object.values(elements).some((e) => e.kind === "part" || e.kind === "run_segment" || e.kind === "run_fitting");
+  const wallHosts = new Set<string>();
   if (hydratePartTypes) {
     const addPartAndDeps = (part: PartInstance) => {
       elements[part.id] = part;
       const pt = model.elements[part.typeId];
       if (pt?.kind === "part_type" && !elements[pt.id]) elements[pt.id] = pt;
+      if (!whole && part.host?.kind === "wall_face") wallHosts.add(part.host.elementId);
       for (const linkId of Object.values(part.served ?? {})) {
         const link = model.elements[linkId];
         if (link?.kind === "service_link" && !elements[link.id]) elements[link.id] = link;
@@ -513,6 +533,21 @@ export function sliceModel(
       }
     }
   }
+  // A wall may already be selected by id or kind without its cuts. Resolve each
+  // host once, including hosts of parts discovered through run connections.
+  for (const wallId of wallHosts) {
+    const wall = model.elements[wallId];
+    if (!isLiveElement(wall) || wall.kind !== "wall") continue;
+    elements[wallId] = wall;
+    // An implicit host needs its type for inherited properties, just as a hosted
+    // opening does. Carry that one live definition without loading a catalogue.
+    const type = wall.typeId ? model.elements[wall.typeId] : undefined;
+    if (isLiveElement(type) && type.kind === "element_type") elements[type.id] ??= type;
+    for (const id of hostedIds(model.elements, wallId)) {
+      const cut = model.elements[id];
+      if (isLiveElement(cut) && cutsWall(cut.kind)) elements[id] = cut;
+    }
+  }
   // Walk explicit references even across storeys. A levels catalogue alone
   // must not pull in every stair in an unrelated script.
   if (!whole) {
@@ -546,7 +581,6 @@ export function sliceModel(
   // Even a missing target's plan marker is located on the line's level (#434).
   let slabCuts: readonly string[] | undefined;
   const subjects = Object.values(elements);
-  let wallVoidKinds: ReadonlySet<string> | undefined;
   for (const el of subjects) {
     // A part type shaped by a mesh file brings the file's record: its digest, counts and measures (`ifc.mesh`).
     if (el.kind === "part_type") {
@@ -571,11 +605,8 @@ export function sliceModel(
     }
     // A window can take its sill from its type. Bring only the types used by the wall openings in this slice.
     if ("hostId" in el && "typeId" in el && typeof el.typeId === "string" && !elements[el.typeId]) {
-      wallVoidKinds ??= withModelStatePacks(model, () => new Set(
-        activePackSet().items(HOST_VOID_POINT).filter(row => row.hostKinds.includes("wall")).map(row => row.kind),
-      ));
       const type = model.elements[el.typeId];
-      if (type?.kind === "element_type" && wallVoidKinds.has(el.kind)) elements[type.id] = type;
+      if (type?.kind === "element_type" && cutsWall(el.kind)) elements[type.id] = type;
     }
     if (String(el.kind) === STAIR_KIND) {
       const stair = asStair(el);
@@ -583,9 +614,13 @@ export function sliceModel(
       if (!stair?.topLevelId) implicitTop = true;
       if (stair?.arrivalSlabId && !model.elements[stair.arrivalSlabId]) missingArrivalSlabs.add(stair.arrivalSlabId);
     }
-    if (el.kind === "wall" && el.endAttachments) {
+    // A selected wall needs its own elevation even when the comparison
+    // part is free or mounted on a linked face with no native host.
+    if (!whole && el.kind === "wall") {
       const level = elementLevel(model.elements, el);
-      if (level) elements[level.id] = level;
+      if (level && isLiveElement(level)) elements[level.id] = level;
+    }
+    if (el.kind === "wall" && el.endAttachments) {
       for (const attachment of [el.endAttachments.start, el.endAttachments.end]) {
         if (!attachment) continue;
         const target = model.elements[attachment.wallId];
@@ -655,15 +690,27 @@ export function sliceModel(
   // work reliably when a script declares `reads.kinds: ["sheet"]` (or reads a sheet by id)
   // without hydrating unrelated views/viewports that the caller did not declare.
   const sheetIds = new Set<string>();
+  const keys = whole || reads.kinds?.includes("sheet") ? undefined : new Set<string>();
   for (const el of Object.values(elements)) {
-    if (el.kind === "sheet" && !el.deleted) sheetIds.add(el.id);
+    if (el.kind !== "sheet" || el.deleted) continue;
+    sheetIds.add(el.id);
+    keys?.add(sheetReferenceKey(el.id));
+    keys?.add(sheetReferenceKey(el.number));
   }
+  let sheetReads: ModelSlice["sheetReads"];
   if (sheetIds.size > 0) {
+    let omitted = false;
     for (const el of Object.values(model.elements)) {
+      if (keys && el.kind === "sheet" && !el.deleted && !sheetIds.has(el.id)) {
+        omitted = true;
+        keys.delete(sheetReferenceKey(el.id));
+        keys.delete(sheetReferenceKey(el.number));
+      }
       if (el.kind === "drawing_item" && !el.deleted && el.shape === "markup" && sheetIds.has(el.ownerId)) {
         if (!elements[el.id]) elements[el.id] = el;
       }
     }
+    if (keys) sheetReads = omitted ? [...keys] : "all";
   }
   // Always hydrate the model's singleton `site` element (true north, shared coordinates,
   // geographic location, climate/design-day conditions) so `building.siteLocation`,
@@ -731,7 +778,9 @@ export function sliceModel(
       if (hydratedReliance >= MAX_RELIANCE_HYDRATE) break;
       if (elements[fact.id]) continue;
       const target = model.elements[fact.id];
-      if (target) {
+      // A saved fact can outlive its subject. Reintroducing a deleted record
+      // would count it as live and could even mask an omitted element.
+      if (isLiveElement(target)) {
         elements[target.id] = target;
         addPhases(target);
         hydratedReliance += 1;
@@ -790,6 +839,7 @@ export function sliceModel(
     connections,
     settings: model.settings,
     features: [...features],
+    ...(sheetReads ? { sheetReads } : {}),
     addOns: modelAddOns(model),
     // reads.all can cover a level or zone. Keep the stair evidence even when
     // the host cannot certify that this snapshot covers the entire model.
@@ -803,6 +853,7 @@ export function sliceModel(
     ...(options.pullRequests !== undefined ? { pullRequests: options.pullRequests } : {}),
     ...(options.branches !== undefined ? { branches: [...options.branches] } : {}),
     ...(options.seedRevision !== undefined ? { seedRevision: options.seedRevision } : {}),
+    ...(options.moveLinkInventoryComplete ? { moveLinkInventoryComplete: true as const } : {}),
     ...(options.linkedSources && options.linkedSources.length > 0 ? { linkedSources: options.linkedSources } : {}),
     ...(reads.linkedPoints && options.linkedSamples ? { linkedSamples: options.linkedSamples } : {}),
     ...(undo ? { undo: "history" in undo ? { actorId: undo.actorId, history: undo.history.map((cs) => historyForSlice(cs, includePrivateNotes)) } : undo } : {}),

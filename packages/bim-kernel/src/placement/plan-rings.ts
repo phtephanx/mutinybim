@@ -1,4 +1,5 @@
-import { areaHolesProblem } from "./area-holes";
+import { pointInOutline, roundVec } from "../geometry";
+import { areaHolesProblem, segmentsTouch } from "./area-holes";
 import { polygonAreaAndCentroid } from "./geometric-math";
 import type { BimElement, Vec2 } from "../types";
 
@@ -10,6 +11,31 @@ export interface PlanRings {
 
 const isPoint = (v: unknown): v is Vec2 =>
   typeof v === "object" && v !== null && Number.isFinite((v as Vec2).x) && Number.isFinite((v as Vec2).y);
+
+/** True only when the whole segment is strictly inside material. Starting
+ * inside is sufficient if no edge is crossed or touched, even for concave
+ * outlines and holes of either winding. One pass over the rings, no mesh. */
+export function segmentInsidePlanRings(rings: PlanRings, a: Vec2, b: Vec2): boolean {
+  if (!isPoint(a) || !isPoint(b)) return false;
+  const touches = (ring: readonly Vec2[]) => ring.some((p, i) => {
+    const next = ring[(i + 1) % ring.length];
+    return !next || segmentsTouch(a, b, p, next);
+  });
+  if (!pointInOutline(a, rings.outline) || touches(rings.outline)) return false;
+  return !rings.holes.some((hole) => pointInOutline(a, hole) || touches(hole));
+}
+
+/** An area placement can keep more precision than its mirrored outline. Never
+ * combine a stale placement's openings or height with a different outline. */
+export function areaPlacementMatchesOutline(outline: readonly Vec2[], placement: { readonly outline: readonly Vec2[] }): boolean {
+  return Array.isArray(outline) && Array.isArray(placement.outline) && placement.outline.length === outline.length &&
+    placement.outline.every((v, i) => {
+      const flat: unknown = outline[i];
+      if (!isPoint(v) || !isPoint(flat)) return false;
+      const point = roundVec(v);
+      return point.x === flat.x && point.y === flat.y;
+    });
+}
 
 const ringOf = (v: unknown): readonly Vec2[] | null => (Array.isArray(v) && v.length >= 3 && v.every(isPoint) ? (v as readonly Vec2[]) : null);
 

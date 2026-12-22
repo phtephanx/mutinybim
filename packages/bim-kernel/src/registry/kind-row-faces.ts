@@ -167,7 +167,7 @@ export type KindSolidShape =
   /** An upright prism over a convex plan outline, from `z0` to `z1`. */
   | { readonly form: "prism"; readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly category: ViewCategory; readonly role: KindSolidRole }
   /** Several upright prisms as one body (a wall left in blocks round its openings, a stepped footing). A tilted bottom or top is a sloped plane through `z0` / `z1` (a pitched roof). */
-  | { readonly form: "prisms"; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
+  | { readonly form: "prisms"; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt; readonly finishRole?: "body" | "accessory" }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
   /**
    * An indexed triangle mesh in world millimetres (`positionsMm`: flat `[x0, y0, z0, ...]`, `indices`: triangle triples, optional `uvs` `[u0, v0, ...]` and `materialId`).
    * `convex` (1.14.0, optional): the same body as convex pieces that fill it once, for clash and clearance checks. A mesh without them
@@ -199,12 +199,30 @@ export interface SurfaceSlope {
   readonly magnitude: number;
 }
 
+/**
+ * A stretch of a straight plan line over which a surface's height runs straight
+ * from one end to the other. Distances are from the start of the line, in mm.
+ */
+export interface SurfaceProfilePiece {
+  readonly fromMm: number;
+  readonly toMm: number;
+  readonly fromElevationMm: number;
+  readonly toElevationMm: number;
+  /** Faces of the same surface disagree here. Heights follow point-query order for display only. */
+  readonly conflicting?: true;
+}
+
 /** Elevation and slope evaluator returned by a kind row's `surfaceQuery` face for one record. */
 export interface SurfaceEvaluator {
   /** Model elevation at plan point `(x, y)` in mm, or null when outside the surface. */
   elevationAt(x: number, y: number): number | null;
   /** Optional local surface slope at `(x, y)`, or null when outside or unavailable. */
   slopeAt?(x: number, y: number): SurfaceSlope | null;
+  /**
+   * Optional: the whole surface along the straight plan line from `a` to `b`, in any order. Where two pieces
+   * overlap the first is used, as `elevationAt` would, and a stretch no piece covers has no surface.
+   */
+  profileAlong?(a: Vec2, b: Vec2): readonly SurfaceProfilePiece[];
   /** Plan bounding box in model mm, for fast spatial rejection. */
   boundsMm(): SurfaceBoundsMm;
 }
@@ -305,10 +323,19 @@ export interface KindCreateFace {
   relocate?(saved: BimElement, placement: KindCreateInput["placement"], elements: Elements, trackRead?: TrackKindRead): BimElement | { readonly refused: string };
 }
 
+/** A record-level statement for read-only move checks, not drawing or export.
+ * Absent/null is no evidence. A reference is an analysis input, not a body;
+ * an unresolved result supplies a specific refusal without inventing a bound.
+ * A provider must return null or unresolved for future or malformed records. */
+export type KindMoveObstacleFace = (el: BimElement, elements: Elements) =>
+  | { readonly mode: "reference"; readonly reason: string }
+  | { readonly mode: "unresolved"; readonly reason: string }
+  | null;
+
 /** Problems with the faces on one row (pack conformance), in words. */
-export function kindRowFaceProblems(kind: string, row: { readonly symbol?: unknown; readonly tagText?: unknown; readonly pickShape?: unknown; readonly planGraphics?: unknown; readonly sectionGraphics?: unknown; readonly solid?: unknown; readonly surfaceQuery?: unknown; readonly ifcPredefinedType?: unknown; readonly create?: unknown }): string[] {
+export function kindRowFaceProblems(kind: string, row: { readonly symbol?: unknown; readonly tagText?: unknown; readonly pickShape?: unknown; readonly planGraphics?: unknown; readonly sectionGraphics?: unknown; readonly solid?: unknown; readonly displaySupplement?: unknown; readonly moveObstacle?: unknown; readonly surfaceQuery?: unknown; readonly ifcPredefinedType?: unknown; readonly create?: unknown }): string[] {
   const out: string[] = [];
-  for (const face of ["symbol", "tagText", "pickShape", "planGraphics", "sectionGraphics", "solid", "surfaceQuery", "ifcPredefinedType"] as const) {
+  for (const face of ["symbol", "tagText", "pickShape", "planGraphics", "sectionGraphics", "solid", "displaySupplement", "moveObstacle", "surfaceQuery", "ifcPredefinedType"] as const) {
     if (row[face] !== undefined && typeof row[face] !== "function") out.push(`element kind ${kind}: ${face} must be a function`);
   }
   if (row.create !== undefined) out.push(...createFaceProblems(kind, row.create));

@@ -1,9 +1,11 @@
+import { readFootingOutline } from "./footing-outline";
 import { elementsOfKind, kindsWrittenSince, paramValue } from "@permitzip/bim-kernel";
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
-import type { BimElement, ElementId, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
-import { fromCanonical, qty, type Quantity } from "@permitzip/bim-units";
-import { memberSectionById, sectionById, type MemberSection } from "./sections";
+import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "@permitzip/bim-kernel/types";
+import { fromCanonical, qty, STANDARD_GRAVITY, type Quantity } from "@permitzip/bim-units";
+import { memberSectionNamed, sectionById, steelSectionNamed, type MemberSection, type SteelSection } from "./sections";
 import { withFlangeWidth } from "./sections-precast";
+import { SECTION_DEFINITION_KEY } from "./sections-stated";
 
 /**
  * The structural frame as the pack reads it from a model: beams and columns
@@ -20,6 +22,11 @@ import { withFlangeWidth } from "./sections-precast";
 /** Parameter keys the pack reads and writes. */
 export const STRUCT_KEYS = {
   section: "struct.section",
+  /** The dimensions of a wide flange the catalogue lacks, beside its name (`sections-stated.ts`). */
+  sectionDefinition: SECTION_DEFINITION_KEY,
+  /** Instance-level explicit support references for the beam's two ends. */
+  startSupport: "struct.start_support",
+  endSupport: "struct.end_support",
   /** A double tee's flange width, mm, where it isn't its section's nominal width. */
   flangeWidth: "struct.flange_width",
   /** A precast beam's blockouts: compact JSON in mm on the beam itself (`blockouts.ts`). */
@@ -28,18 +35,29 @@ export const STRUCT_KEYS = {
   occupancy: "struct.occupancy",
   /** The baseline Structural set's operating weight (bim-library parameter-sets.ts), stored on the part as `weight` in pounds. */
   operatingWeight: "struct.operating_weight",
+  /** A foundation pedestal's height above its bottom, mm, and its plan shape (`rectangular` or `round`). */
+  pedestalHeight: "struct.pedestal_height_mm",
+  pedestalShape: "struct.pedestal_shape",
 } as const;
 
 /** Where `struct.operating_weight` is stored on a part (the baseline set's storage name), and its stored unit. */
 export const OPERATING_WEIGHT_STORAGE = { name: "weight", unit: "lb" } as const;
+
+/** Effective operating mass from the same stored aliases and parameter rules
+ * for frame loads and equipment studies. Keep an invalid override unknown. */
+export function equipmentOperatingMass(part: PartInstance, type: PartTypeElement | undefined): Quantity<"mass"> | null {
+  const read = (key: string) => type ? paramValue(type.definition, part.values, key) : part.values[key];
+  const raw = read(OPERATING_WEIGHT_STORAGE.name) ?? read("operating_weight") ?? read(STRUCT_KEYS.operatingWeight);
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? qty("mass", raw, OPERATING_WEIGHT_STORAGE.unit) : null;
+}
 
 /** A member's section at its stored flange width (a double tee cut down or cast wider), else as catalogued. */
 function sectionAt(sec: MemberSection | null, flangeWidthMm: unknown): MemberSection | null {
   return sec ? withFlangeWidth(sec, flangeWidthMm) : null;
 }
 
-/** Standard gravity (ISO 80000-3; the lbf definition), turning a mass into its weight. */
-export const STANDARD_GRAVITY = 9.80665;
+/** Retain the structural pack's public export. */
+export { STANDARD_GRAVITY };
 
 export interface FrameBeam {
   readonly id: string;
@@ -54,6 +72,14 @@ export interface FrameBeam {
   readonly section: MemberSection | null;
   /** Explicit modulus of elasticity E read from the beam or its type (`struct.elastic_modulus`, ksi); null when absent (never defaulted). */
   readonly elasticModulus: Quantity<"stress"> | null;
+  /** True when E was explicitly supplied but was not a finite positive number. */
+  readonly invalidElasticModulus: boolean;
+  /** Explicit receiving member id, stored on the beam instance; absent means no named girder support. */
+  readonly startSupportId: string | null;
+  readonly endSupportId: string | null;
+  /** True when a present support reference is not a non-empty string. */
+  readonly invalidStartSupport: boolean;
+  readonly invalidEndSupport: boolean;
 }
 
 /** A column as a support: where it stands and what it reaches, without its section. */
@@ -81,8 +107,15 @@ export interface FrameFooting {
   readonly position: Vec2;
   readonly size: Vec2;
   readonly rotationDeg: number;
-  /** Top of footing, mm. */
+  /** Top of footing, mm. For a pedestal, the top of the pedestal. */
   readonly topZMm: number;
+  /** A stated polygon footprint (`struct.footing_outline`), in the footing's own frame; absent for a plain rectangle. */
+  readonly outline?: readonly Vec2[];
+  /**
+   * Present on a foundation pedestal (`struct.pedestal`) only: its bottom, mm, and whether it is round.
+   * A pedestal bears columns like a footing does and itself bears on the footing under its base.
+   */
+  readonly pedestal?: { readonly baseZMm: number; readonly round: boolean };
 }
 
 export interface FrameDeck {
@@ -158,6 +191,18 @@ export function sectionNameOf(elements: Elements, el: BimElement): string | null
   return label;
 }
 
+/** The steel section a member is, by its own or its type's name and definition; null when it names none anybody knows. */
+export function steelSectionOf(elements: Elements, el: BimElement): SteelSection | null {
+  const name = sectionNameOf(elements, el);
+  return name ? steelSectionNamed(name, elementTypeValue(elements, el, STRUCT_KEYS.sectionDefinition)) : null;
+}
+
+/** The steel or precast section a member is, before any flange width of its own. */
+export function memberSectionOf(elements: Elements, el: BimElement): MemberSection | null {
+  const name = sectionNameOf(elements, el);
+  return name ? memberSectionNamed(name, elementTypeValue(elements, el, STRUCT_KEYS.sectionDefinition)) : null;
+}
+
 const nameOf = (el: BimElement & { readonly values?: Readonly<Record<string, unknown>> }, fallback: string) => textValue(el, "mark") ?? fallback;
 
 function push<K, V>(m: Map<K, V[]>, k: K, v: V) {
@@ -213,13 +258,47 @@ function readColumn(levels: readonly LevelRow[], placementOf: PlacementOf, c: Co
 }
 
 const isFooting = (k: ComponentElement) => k.category === "footing" || k.classId === "struct.footing_pad";
+export const isPedestal = (k: ComponentElement) => k.category === "pedestal" || k.classId === "struct.pedestal";
+
+/** A pedestal's stated height, mm (its own or its type's); null when it states no positive one. */
+export function pedestalHeightMm(elements: Elements, el: BimElement): number | null {
+  const raw = elementTypeValue(elements, el, STRUCT_KEYS.pedestalHeight);
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+/** Whether a pedestal is round in plan; anything but the stored value `round` reads as rectangular. */
+export function pedestalIsRound(elements: Elements, el: BimElement): boolean {
+  return elementTypeValue(elements, el, STRUCT_KEYS.pedestalShape) === "round";
+}
 
 /** A pad footing as the frame reads it; null when it has no point placement with a level. */
 function readFooting(placementOf: PlacementOf, k: ComponentElement): FrameFooting | null {
   const at = placementOf(k);
   const p = at?.p;
   if (!at || p?.kind !== "point") return null;
-  return { id: k.id, label: nameOf(k, k.typeName || k.id), levelId: p.levelId, position: k.position, size: k.size, rotationDeg: k.rotationDeg, topZMm: at.z0 + p.offsetMm };
+  const stated = readFootingOutline(k.values);
+  return { id: k.id, label: nameOf(k, k.typeName || k.id), levelId: p.levelId, position: k.position, size: k.size, rotationDeg: k.rotationDeg, topZMm: at.z0 + p.offsetMm, ...(stated.kind === "ok" ? { outline: stated.points } : {}) };
+}
+
+/**
+ * A foundation pedestal as the frame reads it: it stands from its placement offset (its bottom) up by its stated
+ * `struct.pedestal_height_mm`. Null with no point placement or no positive height: a pedestal without one has no top
+ * for a column to bear on.
+ */
+function readPedestal(elements: Elements, placementOf: PlacementOf, k: ComponentElement): FrameFooting | null {
+  const at = placementOf(k);
+  const p = at?.p;
+  if (!at || p?.kind !== "point") return null;
+  const height = pedestalHeightMm(elements, k);
+  if (height === null) return null;
+  const baseZMm = at.z0 + p.offsetMm;
+  const round = pedestalIsRound(elements, k);
+  return { id: k.id, label: nameOf(k, k.typeName || k.id), levelId: p.levelId, position: k.position, size: k.size, rotationDeg: k.rotationDeg, topZMm: baseZMm + height, pedestal: { baseZMm, round } };
+}
+
+/** A bearing foundation element: a pad footing or a pedestal. */
+function readBearing(elements: Elements, placementOf: PlacementOf, k: ComponentElement): FrameFooting | null {
+  return isFooting(k) ? readFooting(placementOf, k) : isPedestal(k) ? readPedestal(elements, placementOf, k) : null;
 }
 
 function read(elements: Elements): Frame {
@@ -243,7 +322,27 @@ function read(elements: Elements): Frame {
     const sectionName = sectionNameOf(elements, b) ?? "";
     const rawE = elementTypeValue(elements, b, STRUCT_KEYS.elasticModulus);
     const elasticModulus = typeof rawE === "number" && Number.isFinite(rawE) && rawE > 0 ? qty("stress", rawE, "ksi") : null;
-    beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: sectionAt(memberSectionById(sectionName), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)), elasticModulus });
+    const invalidElasticModulus = rawE !== undefined && rawE !== null && elasticModulus === null;
+    const startRaw = b.values?.[STRUCT_KEYS.startSupport];
+    const endRaw = b.values?.[STRUCT_KEYS.endSupport];
+    const supportId = (v: unknown): string | null => typeof v === "string" && v.trim() ? v.trim() : null;
+    beams.push({
+      id: b.id,
+      label: nameOf(b, b.id),
+      levelId: p.levelId,
+      start: b.start,
+      end: b.end,
+      startZMm: at.z0 + p.startOffsetMm,
+      endZMm: at.z0 + p.endOffsetMm,
+      sectionName,
+      section: sectionAt(memberSectionOf(elements, b), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)),
+      elasticModulus,
+      invalidElasticModulus,
+      startSupportId: supportId(startRaw),
+      endSupportId: supportId(endRaw),
+      invalidStartSupport: startRaw !== undefined && startRaw !== null && typeof startRaw !== "string",
+      invalidEndSupport: endRaw !== undefined && endRaw !== null && typeof endRaw !== "string",
+    });
   }
 
   for (const c of elementsOfKind(elements, "column")) {
@@ -253,12 +352,12 @@ function read(elements: Elements): Frame {
       continue;
     }
     const sectionName = sectionNameOf(elements, c) ?? "";
-    columns.push({ ...column, sectionName, section: memberSectionById(sectionName) });
+    columns.push({ ...column, sectionName, section: memberSectionOf(elements, c) });
   }
 
   for (const k of elementsOfKind(elements, "component")) {
-    if (!isFooting(k)) continue;
-    const footing = readFooting(placementOf, k);
+    if (!isFooting(k) && !isPedestal(k)) continue;
+    const footing = readBearing(elements, placementOf, k);
     if (footing) footings.push(footing);
     else unplaced.push(k.id);
   }
@@ -277,11 +376,9 @@ function read(elements: Elements): Frame {
 
   for (const part of elementsOfKind(elements, "part")) {
     const type = elements[part.typeId];
-    const readWeight = (key: string) => (type?.kind === "part_type" ? paramValue(type.definition, part.values, key) : part.values[key]);
-    const raw = readWeight(OPERATING_WEIGHT_STORAGE.name) ?? readWeight("operating_weight") ?? readWeight(STRUCT_KEYS.operatingWeight);
-    if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) continue;
-    // Mass in pounds times standard gravity: the weight in newtons.
-    const weight = fromCanonical("force", qty("mass", raw, OPERATING_WEIGHT_STORAGE.unit) * STANDARD_GRAVITY);
+    const mass = equipmentOperatingMass(part, type?.kind === "part_type" ? type : undefined);
+    if (mass === null) continue;
+    const weight = fromCanonical("force", mass * STANDARD_GRAVITY);
     const h = part.host;
     const host: EquipmentHost = h?.kind === "element" ? { kind: "line", elementId: h.elementId, stationMm: h.stationMm } : h?.kind === "slab" ? { kind: "slab", elementId: h.elementId } : null;
     equipment.push({ id: part.id, label: part.mark.trim() || part.id, levelId: part.levelId, position: part.position, host, weight });
@@ -318,13 +415,15 @@ interface SupportInputs {
   readonly levels: readonly BimElement[];
   readonly columns: readonly BimElement[];
   readonly components: readonly BimElement[];
+  /** A pedestal's height and shape may come from its type, so a type edit rereads the supports. */
+  readonly types: readonly BimElement[];
 }
 
 const supportsByRecord = new WeakMap<Elements, FrameSupports>();
 /** The last supports read, the record it was for, and the element objects it was read from. */
 let lastSupports: { readonly record: WeakRef<Elements>; readonly inputs: SupportInputs; readonly supports: FrameSupports } | null = null;
 
-const SUPPORT_KINDS = ["level", "column", "component"] as const;
+const SUPPORT_KINDS = ["level", "column", "component", "element_type"] as const;
 
 const sameObjects = (a: readonly BimElement[], b: readonly BimElement[]) => a.length === b.length && a.every((el, i) => el === b[i]);
 
@@ -350,9 +449,9 @@ export function frameSupportsOf(model: Pick<ModelState, "elements">): FrameSuppo
     supportsByRecord.set(elements, last.supports);
     return last.supports;
   }
-  const inputs: SupportInputs = { levels: elementsOfKind(elements, "level"), columns: elementsOfKind(elements, "column"), components: elementsOfKind(elements, "component") };
+  const inputs: SupportInputs = { levels: elementsOfKind(elements, "level"), columns: elementsOfKind(elements, "column"), components: elementsOfKind(elements, "component"), types: elementsOfKind(elements, "element_type") };
   let supports: FrameSupports;
-  if (last && sameObjects(last.inputs.levels, inputs.levels) && sameObjects(last.inputs.columns, inputs.columns) && sameObjects(last.inputs.components, inputs.components)) {
+  if (last && sameObjects(last.inputs.levels, inputs.levels) && sameObjects(last.inputs.columns, inputs.columns) && sameObjects(last.inputs.components, inputs.components) && sameObjects(last.inputs.types, inputs.types)) {
     supports = last.supports;
   } else {
     const levels = levelRows(elements);
@@ -364,7 +463,7 @@ export function frameSupportsOf(model: Pick<ModelState, "elements">): FrameSuppo
     }
     const footings: FrameFooting[] = [];
     for (const k of inputs.components) {
-      const footing = k.kind === "component" && isFooting(k) ? readFooting(placementOf, k) : null;
+      const footing = k.kind === "component" ? readBearing(elements, placementOf, k) : null;
       if (footing) footings.push(footing);
     }
     supports = { columns, footings, columnById: new Map(columns.map((c) => [c.id, c])) };

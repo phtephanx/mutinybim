@@ -74,3 +74,34 @@ test("a script reads which elements and fields conflict, compactly, and nothing 
   expect(await reported([pull])).toEqual({ list: [], total: null });
   expect(await reported(undefined)).toEqual({ list: null, total: null });
 });
+
+test("a review script sees the checked revision and skipped removals, without undeclared data", async () => {
+  const { pull, reads, input } = reviewFixture();
+  const scope = { model: "source" as const, baseRevision: 2, targetRevision: 4 };
+  const checks = { scope, revision: 3, checked: 0, removed: 1, complete: true, total: 0, words: "Inspect the comparison.",
+    counts: { error: 0, warning: 0, info: 0 }, top: [] };
+  const visible = scriptPullRequestSchema.parse({
+    ...pull, mainHead: 4, checks: { ...checks, scope: { ...scope, private: "withheld" }, membership: ["owner"] },
+  });
+  const script = defineScript({
+    kind: "layout", reads, parameters: {},
+    run(ctx) { ctx.report("checks", pullRequests.get(ctx)?.checks ?? null); },
+  });
+  const output = await runScript(script, { ...input, slice: { ...input.slice, pullRequests: [visible] } });
+  expect("report" in output && output.report?.[0]?.value).toEqual(checks);
+});
+
+test("scripts can explain destination roles without receiving admin identities or merge authority", async () => {
+  const { pull, reads, input } = reviewFixture();
+  const policy = { allowOwnerMerge: true, hasMergeAdmins: true };
+  const visible = scriptPullRequestSchema.parse({
+    ...pull, canMerge: true, mergePolicy: { ...policy, mergeAdminIds: ["private"] },
+  });
+  expect(visible).not.toHaveProperty("canMerge");
+  const script = defineScript({
+    kind: "layout", reads, parameters: {},
+    run(ctx) { ctx.report("roles", pullRequests.get(ctx)?.mergePolicy ?? null); },
+  });
+  const output = await runScript(script, { ...input, slice: { ...input.slice, pullRequests: [visible] } });
+  expect("report" in output && output.report?.[0]?.value).toEqual(policy);
+});

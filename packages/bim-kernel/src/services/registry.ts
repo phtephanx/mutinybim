@@ -253,6 +253,19 @@ export function connectorDomainIds(registry: ServiceRegistry = activeServiceRegi
   return registry.connectorIds;
 }
 
+/** Stored add-on domains extend the legacy routed connector union. */
+export function isMemberPort(port: { readonly domain: string }): boolean {
+  return port.domain === "member";
+}
+
+/** A declared member service may join two bearing faces without becoming a routed system.
+ * Keep it out of the system/route views and require the declaring pack at write time. */
+export function isBearingPort(port: { readonly domain: string; readonly systemKind?: string; readonly shape?: string }, registry: ServiceRegistry = activeServiceRegistry()): boolean {
+  if (!isMemberPort(port) || port.shape !== "none" || !port.systemKind) return false;
+  const row = registry.byId.get(port.systemKind);
+  return row?.connector === "member" && !row.asSystem && !row.asLoad;
+}
+
 export function isKnownSystemKind(id: string, registry: ServiceRegistry = activeServiceRegistry()): boolean {
   return registry.byId.get(id)?.asSystem === true;
 }
@@ -285,7 +298,7 @@ const KINDS_BY_ADAPTER = new WeakMap<ServiceRegistry, Map<ServiceAdapterId, read
 /** The walked system kinds a trade adapter carries, in view order; the same array for the same registry, so a reader may key a cache on it. */
 export function systemKindsWithAdapter(adapter: ServiceAdapterId, registry: ServiceRegistry = activeServiceRegistry()): readonly ServiceId[] {
   let byAdapter = KINDS_BY_ADAPTER.get(registry);
-  if (!byAdapter) KINDS_BY_ADAPTER.set(registry, (byAdapter = new Map()));
+  if (!byAdapter) KINDS_BY_ADAPTER.set(registry, (byAdapter = new Map<ServiceAdapterId, readonly ServiceId[]>()));
   let kinds = byAdapter.get(adapter);
   if (!kinds) {
     kinds = registry.systemKindIds.filter((id) => {

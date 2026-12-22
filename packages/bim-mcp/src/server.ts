@@ -1,3 +1,4 @@
+import { serverMember } from "./server-member";
 import { programmableDiscovery } from "./scripts/discovery";
 import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -127,12 +128,17 @@ const coreInstructions = () =>
     : "Start with bim_script_reference (no arguments: the workflow, the kit's functions, whether scripts can run here), then bim_model_summary. ") +
   "Workflow: write the script → bim_check_output → bim_run_script (a preview; nothing is saved) → show the person → bim_apply_output (or bim_save_part_type) with apply_with.args. " +
   "Nothing changes until the person approves; one result is one undo step. Pass base_revision = the revision you read; a stale preview is refused and you run it again. " +
+  "If bim_apply_output times out, the save can still land later. Send the same apply_with.args again to read its result; before any new preview, read the model's revision. " +
   "Send a script's text once: when an answer carries script_id, name the script by it afterwards (script: { id }), and fix an error with script: { id, replace: [{ old, new }] } instead of sending it again.";
 
 // Keep minimum string lengths so clients can distinguish a usable identifier
 // or source from an empty placeholder before they submit a tool call.
 const OMITTED_SCHEMA_KEYS = new Set(["$schema", "maxLength", "minItems", "maxItems", "pattern"]);
 const SCHEMA_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+
+function isSchemaObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function isPlainStringSchema(value: unknown): boolean {
   return typeof value === "object" && value !== null && "type" in value && value.type === "string" && Object.keys(value).length === 1;
@@ -141,11 +147,11 @@ function isPlainStringSchema(value: unknown): boolean {
 /** Only schema keywords are removable. A field such as category_overrides.pattern is a real argument. */
 function listedSchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(listedSchema);
-  if (!schema || typeof schema !== "object") return schema;
+  if (!isSchemaObject(schema)) return schema;
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (OMITTED_SCHEMA_KEYS.has(key) || (key === "maximum" && value === Number.MAX_SAFE_INTEGER)) continue;
-    if (SCHEMA_MAPS.has(key)) {
+    if (SCHEMA_MAPS.has(key) && isSchemaObject(value)) {
       result[key] = Object.fromEntries(Object.entries(value).map(([name, field]) => [name, listedSchema(field)]));
     } else if (key === "default" || key === "const" || key === "enum" || key === "examples") {
       result[key] = value;
@@ -200,8 +206,7 @@ function wrappingTools(server: McpServer, wrap: ToolCallWrapper): McpServer {
           return register(name, ...rest);
         };
       }
-      const value: unknown = Reflect.get(target, prop, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
+      return serverMember(target, prop, receiver);
     },
   });
 }
@@ -218,8 +223,7 @@ function recordingTools(server: McpServer, handles: Map<string, RegisteredTool>)
           return handle;
         };
       }
-      const value: unknown = Reflect.get(target, prop, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
+      return serverMember(target, prop, receiver);
     },
   });
 }

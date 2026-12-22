@@ -90,6 +90,23 @@ function approval(r: Responsibility, ref: string, digest: string | undefined, se
 }
 
 describe("m8 server merge", () => {
+  it("passes a removed opening's host to checks without proposing to change that host", async () => {
+    const branch = sides();
+    const wall = el("wall", "discipline_a", { kind: "wall" });
+    const cut = el("cut", "discipline_a", { kind: "opening", hostId: wall.id });
+    const base = { wall, cut };
+    const removal = { ...cs(11, []), removedIds: [cut.id] };
+    const out = await previewMerge({
+      ...branch,
+      mainHistory: history({ 10: base }, []),
+      branchHistory: history({ 10: base, 11: { wall } }, [removal]),
+      branchHead: { ...branch.branchHead, elements: { wall } },
+    }, source({}), avery);
+    if (!out.ok) throw new Error(out.message);
+    expect(out.preview.removedOpeningHostIds).toEqual(["wall"]);
+    expect(out.preview.parts.flatMap(p => p.elementIds)).toEqual(["cut"]);
+  });
+
   it("previews parts by who approves them, with the newest branch revision per part", async () => {
     const out = await previewMerge(sides(), source({}), avery);
     expect(out.ok).toBe(true);
@@ -141,6 +158,23 @@ describe("m8 server merge", () => {
     if (!out.ok) return;
     expect(lander.calls).toEqual([["beam"]]);
     expect(out.waiting.map((w) => w.discipline)).toEqual(["discipline_a"]);
+  });
+
+  it("binds delegated landing to one server-authorized editor and requires every approval", async () => {
+    const d = await digests();
+    const lander = recordingLander();
+    const delegate = { ...avery, userId: "delegate" };
+    const approvals = [approval(rao, "u-rao", d.discipline_a), approval(example, "u-example", d.discipline_b)];
+    const allowed = source({ authorizedMergerId: delegate.userId, approvals });
+    expect(await applyMerge(sides(), allowed, lander, delegate, "p2")).toMatchObject({ ok: false, message: MERGE_WORDS.wrongProposal });
+    const attempt = (who: typeof delegate) => applyMerge(sides(), allowed, lander, who, "p1");
+    expect(await attempt({ ...delegate, userId: "other" })).toMatchObject({ ok: false, message: MERGE_WORDS.notProposer });
+    expect(await attempt({ ...delegate, canEdit: false })).toMatchObject({ ok: false, message: MERGE_WORDS.noEdit });
+    const partial = source({ authorizedMergerId: delegate.userId, approvals: approvals.slice(1) });
+    expect(await applyMerge(sides(), partial, lander, delegate, "p1")).toMatchObject({ ok: false });
+    expect(lander.calls).toEqual([]);
+    expect(await attempt(delegate)).toMatchObject({ ok: true, allLanded: true });
+    expect(lander.calls).toEqual([["beam"], ["a1", "hanger"]]);
   });
 
   it("refuses a proposal for another branch, someone else's proposal, and a closed branch, in words", async () => {

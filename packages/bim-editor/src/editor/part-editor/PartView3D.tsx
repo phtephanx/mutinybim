@@ -395,11 +395,15 @@ function draw(ctx: Ctx, el: HTMLElement) {
   }
 }
 
+function isPartGeometry(object: THREE.Object3D): object is THREE.Mesh | THREE.Line {
+  return object instanceof THREE.Mesh || object instanceof THREE.Line
+}
+
 function clear(group: THREE.Group) {
   for (const child of [...group.children]) {
     group.remove(child)
     child.traverse((o) => {
-      if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
+      if (isPartGeometry(o)) {
         o.geometry.dispose()
         const m = o.material
         if (Array.isArray(m)) m.forEach((x) => x.dispose())

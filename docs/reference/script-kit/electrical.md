@@ -13,12 +13,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata and the emergency role (emergencyRole: "luminaire", "emergency_heads" or "exit_sign", which wins over a guess from the fixture's name), to one or more placed luminaires or all instances of a luminaire part type.
 - [`electrical.saveDemandProfile`](#electricalsavedemandprofile): Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id.
 - [`electrical.applyLibraryDemandProfile`](#electricalapplylibrarydemandprofile): Saves a copy of a firm library's demand profile item (type demand_profile) in this project, recording the library item id and revision it came from.
+- [`electrical.setStandbyRole`](#electricalsetstandbyrole): Declare one placed electrical unit as a standby inverter or UPS.
 - [`electrical.setDemandProfile`](#electricalsetdemandprofile): Makes a panel, switchboard or transformer name its own demand profile (a rules id or a saved name), with the required reason and optionally the facts the profile reads; profile: null clears it.
 - [`electrical.runPhotometrics`](#electricalrunphotometrics): Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model.
 - [`electrical.runDaylightAnalysis`](#electricalrundaylightanalysis): Runs a CIE Sky Dome + direct solar beam daylighting and Daylight Factor (DF%) study across active spaces/rooms with 4-bounce diffuse patch radiosity, glazing visible transmittance (T_vis), and 3D wall/ceiling/roof/furniture occlusion (skyModel: "cie_overcast" | "cie_clear" | "cie_intermediate").
 - [`electrical.exportRadiance`](#electricalexportradiance): Exports the live working model into standard LBNL Radiance scene text files (`materialsRad`, `geometryRad`, `luminairesRad`, `skyRad`, `sensorGridPts`, `iesFiles`, and `oconv`/`rtrace`/`rpict`/`evalglare` commands) using exact kernel.material LRV/T_vis and luminaire IES webs — zero runtime Radiance dependency.
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
-- [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting footcandle grid, property-line trespass, BUG rating & luminaire schedule (`electrical.photometrics_site`).
+- [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting grid, property-line spill and luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
 - [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
@@ -243,6 +244,37 @@ export default defineScript({
 
 </details>
 
+## electrical.setStandbyRole
+
+Declare one placed electrical unit as a standby inverter or UPS. Use none to exclude it or auto to restore type recognition. Read part and part_type. Check electrical.standby for the modeled connections. This does not set fixture emergency mode or establish output, runtime or capacity.
+
+```ts
+setStandbyRole(ctx: ScriptContext, equipment: string | PlacedPart, role: "auto" | "none" | "ups" | "inverter"): void
+```
+
+Topics: standby source, backup inverter, UPS, electrical.standby, electrical.standby_role, emergency lighting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["level", "part", "part_type", "service_link", "room", "space"] },
+  parameters: {},
+  run(ctx) {
+    const unit = parts.part("Inverter", { type: "Example", category: "electrical_equipment" });
+    unit.box({ length: units.in(24), width: units.in(12), height: units.in(36) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.inverter", definition: unit.build() }] });
+    const source = equipment.place(ctx, { type: "example.inverter", level: "L1", at: { x: units.ft(4), y: units.ft(4) }, mark: "INV-1" });
+    electrical.setStandbyRole(ctx, source, "inverter");
+    ctx.report("Source", ctx.read("electrical.standby", { source: source.id }));
+  },
+});
+```
+
+</details>
+
 ## electrical.setDemandProfile
 
 Makes a panel, switchboard or transformer name its own demand profile (a rules id or a saved name), with the required reason and optionally the facts the profile reads; profile: null clears it. It sets `electrical.demand_profile`, `electrical.demand_profile_reason` and `electrical.demand_facts` (text, each fact in the profile's unit: `"floor_area=120; small_appliance_circuits=2; laundry_circuits=1"`). Its schedule, tags and the electrical reads that ask for no occupancy, method or profile then work that node under it and print `Set on <mark>: <reason>`; the answer carries `override: { profile, reason, used }`. A missing reason or unknown profile leaves the default rules in effect and the schedule says why. If the profile exists but its base or facts fail, the schedule keeps connected loads and shows the refusal, and the load and feeder reads refuse the calculation. Each board upstream uses its own rules for spare capacity, and `electrical.check` with no occupancy, method or profile checks each node under its own. Facts: nearest wins, the read's `facts`, then the node's, then those saved with the profile; the notes say which were set on the node and which it could not read. For 220.82 give a positive area in m² for one dwelling: a manual `electrical.demand_floor_area_m2` (e.g. 120) or a zone id in `electrical.demand_area_zone` (`ctx.edit({ type: "create_zone", zoneId: "unit-a", name: "Unit A", purpose: "electrical_load_region", spaceIds: [kitchenId, livingId] })`). A zone takes priority over a manual value and a broken link refuses the calculation. A single-panel read's `facts.floor_area` is a what-if for that read alone and leaves the schedule unchanged; `electrical.check` takes each served area from its node. A library default cannot establish area. Review `demand.areaBasis` (source, selected spaces, use categories) and check gross versus net area and exclusions before issue.
@@ -361,13 +393,13 @@ export default defineScript({
 
 ## electrical.runEgressLightingCheck
 
-Check modeled egress routes against the configured lighting limits at the start and after 90 minutes. For exit discharge, pass door IDs in exitDoors or use "designated" with opening reads to select doors marked Yes. An empty selection leaves the aggregate unchecked. Omit exitDoors to sample every exterior ground-floor door. This check does not certify compliance.
+Check modeled egress routes against the configured lighting limits at the start and after 90 minutes. For exit discharge, pass door IDs in exitDoors or use "designated" with opening reads to select doors marked Yes. An empty selection leaves the aggregate unchecked. Omit exitDoors for standard exterior ground-floor doors. For a projecting exit missed by both 600 mm probes, designate it and mark the door and wall external. A room must back it at 900 and 1200 mm on one side with the opposite pad clear of rooms and slabs. At a designated external door and wall, a slab wholly below the underside of the level floor backing the room does not block the pad. This check does not certify compliance.
 
 ```ts
 runEgressLightingCheck<T = unknown>(ctx: ScriptContext, spec?: EgressLightingCheckSpec): T
 ```
 
-Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs, designated exit
+Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs, designated exit, projecting exit, buried slab, exit over footing, door setback, exit_door_not_exterior
 
 <details><summary>Example script</summary>
 
@@ -393,13 +425,13 @@ export default defineScript({
 
 ## electrical.runExteriorPhotometrics
 
-Exterior site lighting footcandle grid, property-line trespass, BUG rating & luminaire schedule (`electrical.photometrics_site`).
+Exterior site lighting grid, property-line spill and luminaire schedule (`electrical.photometrics_site`). PASS needs a sampled property line and at least one zone with samples in every zone. See site-photometrics for NOT CHECKED results.
 
 ```ts
-runExteriorPhotometrics(ctx: ScriptContext, spec?: ExteriorPhotometricsSpec): unknown
+runExteriorPhotometrics(ctx: ScriptContext, spec?: ExteriorPhotometricsSpec): RunResult
 ```
 
-Topics: exterior lighting, site photometrics, pole light, bug rating, dark sky, light trespass, parking lighting
+Topics: exterior lighting, site photometrics, pole light, bug rating, dark sky, light trespass, parking lighting, property line spill, exterior photometrics, site lighting
 
 <details><summary>Example script</summary>
 

@@ -98,7 +98,7 @@ function heldWriter() {
       for (const go of waiting) go();
       waiting = [];
     },
-    write: async (target: string, data: string): Promise<void> => {
+    write: async (target: string, data: readonly Buffer[]): Promise<void> => {
       if (!open) await new Promise<void>((resolve) => waiting.push(resolve));
       state.writes += 1;
       if (state.failing) throw new Error("the disk is full");
@@ -240,10 +240,13 @@ test("a deleted model's file is not written again by a page that is still connec
   const logged = jest.spyOn(console, "error").mockImplementation(() => {});
   try {
     a.client.submit(level("level-2", 3000));
-    for (let i = 0; i < 20; i++) await settle();
+    await a.drain();
     expect(a.outcomes).toEqual([]);
     await expect(new ModelStore(dir).head("m-durable-5")).rejects.toThrow();
   } finally {
+    // A deleted file never comes back. Stop this page retrying its unsaved
+    // edit while later durability tests run in the same worker.
+    a.client.dispose();
     logged.mockRestore();
   }
 });
@@ -252,7 +255,7 @@ test("browser saves and confirmSavedRevision share one write queue without colli
   const writer = heldWriter();
   let inFlight = 0;
   let maxInFlight = 0;
-  const serializedCheckWriter = async (target: string, data: string): Promise<void> => {
+  const serializedCheckWriter = async (target: string, data: readonly Buffer[]): Promise<void> => {
     inFlight += 1;
     maxInFlight = Math.max(maxInFlight, inFlight);
     try {
@@ -313,7 +316,7 @@ test("the first saved parent revision already includes the review receipt and br
   const snapshots: unknown[] = [];
   const store = new ModelStore(dir, () => {}, async (target, data) => {
     await writer.write(target, data);
-    snapshots.push(JSON.parse(data) as unknown);
+    snapshots.push(JSON.parse(Buffer.concat(data).toString()) as unknown);
   }, db);
   try {
     await db.createUser({ id: sam.id, displayName: sam.name, email: "sam@example.test", passwordHash: null });

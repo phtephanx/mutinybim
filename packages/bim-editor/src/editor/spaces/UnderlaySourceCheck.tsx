@@ -40,7 +40,7 @@ export function UnderlaySourceCheck({ name, digest }: { readonly name: string; r
         type="file"
         accept=".dwg,.dxf,.pdf"
         className="h-7 text-xs"
-        onChange={checkFile}
+        onChange={(event) => void checkFile(event)}
         disabled={check === 'reading'}
         aria-describedby={`${inputId}-result`}
       />

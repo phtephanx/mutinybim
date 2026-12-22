@@ -96,6 +96,8 @@ export interface ServiceDef {
   readonly feature?: string;
   /** Source node roles that serve it ("water_heater" serves domestic hot water; a grease interceptor serves sanitary and grease waste). */
   readonly sourceRoles?: readonly string[];
+  /** Optional root direction for a directed network between peers. Explicit roles, couplings and inline paths take precedence. */
+  readonly sourceDirection?: "in" | "out";
   /**
    * The adapter's method id (`hunter`, `dfu`, `gas_longest_length`; later
    * `hazen_williams`). Open string; the adapter interprets it. The flow unit is

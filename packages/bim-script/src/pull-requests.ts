@@ -53,10 +53,13 @@ export const scriptPullRequestSchema = z.object({
     committedAt: z.string(), summary: z.string(), elementCount: revision,
   })).optional(),
   earlierCommits: z.boolean().optional(),
+  mergePolicy: z.object({ allowOwnerMerge: z.boolean(), hasMergeAdmins: z.boolean() }).optional(),
   elementIds: z.array(z.string()), blockers: z.array(z.string()), canComment: z.boolean(),
   conflicts: z.array(scriptPullConflictSchema).optional(), conflictsCount: revision.optional(),
   reviewers: z.array(person.extend({ state: z.enum(["pending", "approved", "changes_requested"]) })),
   checks: z.object({
+    scope: z.object({ model: z.literal("source"), baseRevision: revision, targetRevision: revision }).optional(),
+    checked: revision.optional(), removed: revision.optional(),
     revision, complete: z.boolean(), total: revision, words: z.string(),
     counts: z.object({ error: revision, warning: revision, info: revision }),
     top: z.array(z.object({

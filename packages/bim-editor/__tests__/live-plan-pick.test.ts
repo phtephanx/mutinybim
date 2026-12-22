@@ -107,3 +107,32 @@ it('reports the actual snap winner without changing the existing endpoint and gr
   expect(snapPoint({ ...base, raw: { x: 1100, y: 30 } })).toMatchObject({ kind: 'along', targetId: 'wall', label: 'Wall centreline', point: { x: 1100, y: 0 } })
   expect(snapPoint({ ...base, raw: { x: 620, y: 700 } })).toMatchObject({ kind: 'grid', label: expect.stringMatching(/drafting grid/), point: { x: 610, y: 762 } })
 })
+
+it('keeps linked properties when a legacy viewer cannot supply optional authoring metadata', async () => {
+  const onSelection = jest.fn()
+  const session = new ModelSession(document.createElement('div'), { kind: 'human', id: 'editor', name: 'Editor' }, { onSelection } as unknown as ConstructorParameters<typeof ModelSession>[2], async () => null)
+  const hit = { source: 'reference', referenceId: 'link', localId: 7 }
+  const properties = { name: 'Wall', attributes: [{ name: 'GlobalId', value: 'wall-id' }], groups: [] }
+  const viewer = { setGroupSelection: jest.fn(), pick: async () => hit, select: jest.fn(), referenceProperties: async () => properties }
+  for (const extras of [{}, { referenceAuthoringTool: async () => { throw new Error('missing metadata') } }]) {
+    Object.assign(session, { viewer: { ...viewer, ...extras } })
+    expect(await session.selectAt(45, 51)).toBe(hit)
+    expect(onSelection).toHaveBeenLastCalledWith(expect.objectContaining({ properties, problem: null, globalId: 'wall-id', authoringTool: null }))
+  }
+  const referenceAuthoringTool = jest.fn(async () => 'Archicad')
+  Object.assign(session, { viewer: { ...viewer, referenceAuthoringTool } })
+  await session.selectAt(45, 51)
+  expect(onSelection).toHaveBeenLastCalledWith(expect.objectContaining({ properties, authoringTool: 'Archicad' }))
+  Object.assign(session, { viewer: { ...viewer, referenceAuthoringTool, referenceProperties: async () => ({ ...properties, groups: [{ name: 'Pset_WallCommon' }] }) } })
+  await session.selectAt(45, 51)
+  expect(referenceAuthoringTool).toHaveBeenCalledTimes(1)
+
+  // A model reload may replace the viewer while the old metadata request is pending.
+  onSelection.mockClear()
+  Object.assign(session, { viewer: { ...viewer, referenceAuthoringTool: async () => {
+    Object.assign(session, { viewer })
+    return 'Archicad'
+  } } })
+  expect(await session.selectAt(45, 51)).toBeUndefined()
+  expect(onSelection).not.toHaveBeenCalled()
+})

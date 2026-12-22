@@ -1,6 +1,6 @@
-import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { isReadonlyArray, builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import { DEMAND_FACT_NAME } from "@permitzip/bim-calc";
+import { DEMAND_FACT_NAME, type RunResult } from "@permitzip/bim-calc";
 import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
 import type { DemandProfileItem } from "@permitzip/bim-library";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -287,7 +287,7 @@ function resolveLuminaireIds(
   model: ModelState,
   target: string | PlacedPart | readonly (string | PlacedPart)[],
 ): string[] {
-  const refs = Array.isArray(target) ? target : [target];
+  const refs = isReadonlyArray(target) ? target : [target];
   const ids = new Set<string>();
   for (const r of refs) {
     const id = typeof r === "string" ? r : r.id;
@@ -384,6 +384,19 @@ export const electrical = {
       },
     });
     return item.key;
+  },
+  /** Declares a standby supply on one placed unit. Auto restores classification from the equipment type. */
+  setStandbyRole(ctx: ScriptContext, equipment: string | PlacedPart, role: "auto" | "none" | "ups" | "inverter"): void {
+    const id = typeof equipment === "string" ? equipment : equipment.id;
+    if (!["auto", "none", "ups", "inverter"].includes(role)) throw new ScriptRunError("Choose auto, none, ups or inverter for the standby role.");
+    onWorking(ctx, "electrical.setStandbyRole", model => {
+      const part = model.elements[id];
+      const type = part?.kind === "part" ? model.elements[part.typeId] : null;
+      if (type?.kind !== "part_type" || type.definition.category !== "electrical_equipment") {
+        throw new ScriptRunError("Read the placed electrical equipment and its part type, then give the equipment ID.");
+      }
+    });
+    editElementValues(ctx, [id], { "electrical.standby_role": role === "auto" ? null : role });
   },
   /**
    * Makes a panel, switchboard or transformer name its own demand profile,
@@ -588,9 +601,10 @@ export const electrical = {
   /**
    * Runs exterior site lighting photometrics (`electrical.photometrics_site`):
    * parking/walkway footcandle grids on terrain elevation, building shadow occlusion,
-   * property-line light trespass check, IES TM-15 BUG ratings, and exterior fixture schedule.
+   * property-line light trespass check and exterior fixture schedule.
+   * Check the status value for NOT CHECKED when samples are missing.
    */
-  runExteriorPhotometrics<T = unknown>(ctx: ScriptContext, spec: ExteriorPhotometricsSpec = {}): T {
+  runExteriorPhotometrics<T = RunResult>(ctx: ScriptContext, spec: ExteriorPhotometricsSpec = {}): T {
     const gridSpacingFt = asFt(spec.gridSpacing);
     const propertyLineSpacingFt = asFt(spec.propertyLineSpacing);
     return ctx.calc({

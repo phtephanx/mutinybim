@@ -48,7 +48,7 @@ it("ties reheat power and fan currents to the electrical loads", () => {
 });
 
 it("coordinates downflow ductwork and both pipe branches on the Carrier curb", () => {
-  const { id, definition } = product("rtu-5-ton@2");
+  const { id, definition } = product("rtu-5-ton@3");
   expect(resolveConnectors(definition).map(c => c.systemKind).sort()).toEqual([
     "supply_air", "return_air", "outside_air", "exhaust_air", "natural_gas", "condensate",
     "mechanical.flue", "mechanical.combustion_air", "power", "electrical.controls",

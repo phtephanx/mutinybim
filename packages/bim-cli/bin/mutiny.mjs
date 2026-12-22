@@ -18,7 +18,15 @@ const { runMutiny } = await import(new URL("../src/cli.ts", import.meta.url).hre
 const packs = await import(new URL("../../bim-mcp-packs/src/local.ts", import.meta.url).href).catch(() => null);
 const packsFor = packs?.localToolPacks ? (host, dir) => [packs.localToolPacks(host, dir)] : undefined;
 
+const controller = new AbortController();
+const cancelAgent = () => controller.abort();
+if (process.argv[2] === "agent") {
+  process.once("SIGINT", cancelAgent);
+  process.once("SIGTERM", cancelAgent);
+}
 const io = {
+  agentSignal: controller.signal,
+  agentText: (text) => process.stderr.write(text),
   repoRoot,
   packsFor,
   readBlob: openAsBlob,
@@ -75,6 +83,21 @@ const io = {
       process.once("SIGINT", resolve);
       process.once("SIGTERM", resolve);
     }),
+  // `mutiny agent` reads its endpoint file path and keys from here, never from argv.
+  env: process.env,
+  // `mutiny agent --approve ask`: a yes from the person at this terminal; with no terminal nobody is asked.
+  ask: async (question) => {
+    if (!process.stdin.isTTY || !process.stderr.isTTY) return "unavailable";
+    const { createInterface } = await import("node:readline/promises");
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    rl.once("SIGINT", cancelAgent);
+    try {
+      const answer = await rl.question(`\n${question} [y/N] `, { signal: controller.signal });
+      return /^y(es)?$/i.test(answer.trim()) ? "yes" : "no";
+    } finally {
+      rl.close();
+    }
+  },
 };
 
 process.exitCode = await runMutiny(process.argv.slice(2), io);

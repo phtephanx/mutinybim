@@ -41,9 +41,9 @@ export type ComponentOptionDef =
   | (OptionBase & { readonly kind: "count"; readonly min: number; readonly max: number; readonly default: number })
   | (OptionBase & { readonly kind: "length"; readonly minMm: number; readonly maxMm: number; readonly default: number })
   | (OptionBase & { readonly kind: "flag"; readonly default: boolean })
-  | (OptionBase & { readonly kind: "text"; readonly maxLength: number; readonly default: string });
+  | (OptionBase & { readonly kind: "text"; readonly maxLength: number; readonly default: string; readonly modelReference?: boolean });
 
-/** A short label drawn with a component, level on paper. `at` is in the unit box; `sizeMm` is the paper cap height. */
+/** A short label drawn with a component, level on paper by default. `at` is in the unit box; `sizeMm` is the paper cap height. */
 export interface ComponentLabel {
   readonly at: readonly [number, number];
   readonly text: string;
@@ -51,6 +51,12 @@ export interface ComponentLabel {
   readonly anchor: "start" | "middle" | "end";
   /** Hang the text below `at` instead of sitting on it. */
   readonly below?: boolean;
+  /** Follow the projected component axis, reading from the bottom or right of the sheet. */
+  readonly orientation?: "along";
+  /** Clear hatch and linework behind the letters. */
+  readonly mask?: boolean;
+  /** Offset in paper mm below the readable baseline, so stacked lines keep their order after a half turn. */
+  readonly lineOffsetMm?: number;
 }
 
 export interface ComponentSize {
@@ -64,14 +70,19 @@ export interface ComponentDraft {
   readonly labels?: readonly ComponentLabel[];
 }
 
+/** Display context only. Stored component options retain their original values. */
+export interface ComponentFormContext {
+  readonly unitSystem: UnitSystem;
+}
+
 export interface ComponentFormDef {
   /** The symbol id this form shapes (a row at `SYMBOL_POINT`). */
   readonly id: string;
   readonly options: readonly ComponentOptionDef[];
   /** Default size for these options; `given` holds the placement's own width or height, if set. Absent: the symbol's size. */
-  readonly size?: (options: ComponentOptions, given: { readonly widthMm?: number; readonly heightMm?: number }) => ComponentSize;
+  readonly size?: (options: ComponentOptions, given: { readonly widthMm?: number; readonly heightMm?: number }, context?: ComponentFormContext) => ComponentSize;
   /** The component's strokes (unit box) and labels for these options at this size. Every option is present (defaults filled in). */
-  readonly draw: (options: ComponentOptions, size: ComponentSize) => ComponentDraft;
+  readonly draw: (options: ComponentOptions, size: ComponentSize, context?: ComponentFormContext) => ComponentDraft;
 }
 
 export const COMPONENT_FORM_POINT = defineExtensionPoint<ComponentFormDef>({
@@ -92,6 +103,20 @@ function formIndex(): ReadonlyMap<string, ComponentFormDef> {
 /** The parametric form of a detail component, if a pack in force gives it one. */
 export function componentFormOf(symbolId: string): ComponentFormDef | null {
   return formIndex().get(symbolId) ?? null;
+}
+
+/** A reusable drawing cannot point into its source model. A pack marks the
+ * text options that store record IDs. Empty links are ordinary manual symbols. */
+export function componentReuseProblem(component: ComponentPlacement): string | null {
+  const { options, symbolId } = component;
+  const form = componentFormOf(symbolId);
+  for (const field of form?.options ?? []) {
+    if (field.kind !== "text" || !field.modelReference) continue;
+    if (options?.[field.name] ?? field.default) {
+      return `"${field.label}" refers to the source model. Use a manual symbol or leave it out of the reusable detail`;
+    }
+  }
+  return null;
 }
 
 function describeValue(def: ComponentOptionDef, value: ComponentOptionValue | undefined, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
@@ -179,21 +204,21 @@ const usable = (n: number | undefined): n is number => n !== undefined && Number
  * no pack gives it a form, or when the form fails to draw (the default form is
  * always drawable).
  */
-export function shapedComponent(sym: Symbol2D, placement: Pick<ComponentPlacement, "options" | "widthMm" | "heightMm">): ShapedComponent {
+export function shapedComponent(sym: Symbol2D, placement: Pick<ComponentPlacement, "options" | "widthMm" | "heightMm">, unitSystem: UnitSystem = DEFAULT_UNIT_SYSTEM): ShapedComponent {
   const form = componentFormOf(sym.id);
   if (!form) return { sym, labels: [] };
   const options = resolveComponentOptions(form, placement.options);
-  const key = JSON.stringify([options, placement.widthMm ?? null, placement.heightMm ?? null]);
+  const key = JSON.stringify([unitSystem, options, placement.widthMm ?? null, placement.heightMm ?? null]);
   let cache = shapedCache.get(form);
   const hit = cache?.get(key);
   if (hit) return hit;
   let shaped: ShapedComponent;
   try {
     const given = { ...(placement.widthMm !== undefined ? { widthMm: placement.widthMm } : {}), ...(placement.heightMm !== undefined ? { heightMm: placement.heightMm } : {}) };
-    const natural = form.size ? form.size(options, given) : { widthMm: sym.widthMm, heightMm: sym.heightMm };
+    const natural = form.size ? form.size(options, given, { unitSystem }) : { widthMm: sym.widthMm, heightMm: sym.heightMm };
     const widthMm = usable(placement.widthMm) ? placement.widthMm : usable(natural.widthMm) ? natural.widthMm : sym.widthMm;
     const heightMm = usable(placement.heightMm) ? placement.heightMm : usable(natural.heightMm) ? natural.heightMm : sym.heightMm;
-    const draft = form.draw(options, { widthMm, heightMm });
+    const draft = form.draw(options, { widthMm, heightMm }, { unitSystem });
     shaped = { sym: { ...sym, widthMm, heightMm, prims: draft.prims }, labels: draft.labels ?? [] };
   } catch {
     shaped = { sym, labels: [] };

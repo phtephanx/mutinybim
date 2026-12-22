@@ -68,7 +68,7 @@ function attribute(item: ItemData | undefined, key: string): ItemAttribute | und
 }
 
 function textOf(item: ItemData | undefined, key: string): string | undefined {
-  const value = attribute(item, key)?.value;
+  const value: unknown = attribute(item, key)?.value;
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed ? trimmed.slice(0, NAME_MAX) : undefined;
@@ -80,12 +80,12 @@ function related(item: ItemData | undefined, key: string): ItemData[] {
 }
 
 function idOf(item: ItemData): number | undefined {
-  const value = attribute(item, "_localId")?.value;
+  const value: unknown = attribute(item, "_localId")?.value;
   return typeof value === "number" && Number.isInteger(value) ? value : undefined;
 }
 
 const classOf = (item: ItemData): string => {
-  const value = attribute(item, "_category")?.value;
+  const value: unknown = attribute(item, "_category")?.value;
   return typeof value === "string" ? value.toUpperCase() : "";
 };
 
@@ -133,7 +133,7 @@ function applySet(facts: StatedFacts, set: SetValues, siThermal: boolean): void 
   const value = (key: string): unknown => set.values.get(key)?.value;
   const thermal = (key: string): number | undefined => {
     const found = set.values.get(key);
-    const n = found?.value;
+    const n: unknown = found?.value;
     return siThermal && found?.type === "IFCTHERMALTRANSMITTANCEMEASURE" && typeof n === "number" && Number.isFinite(n) && n > 0 ? n : undefined;
   };
   const fraction = (key: string): number | undefined => {
@@ -247,7 +247,7 @@ export function readStated(read: ReadItems, items: readonly StatedItem[], unitAs
   const hosts = new Map<number, string>();
   inChunks([...new Set(fills.values())], (chunk) => {
     read(chunk, VOIDED).forEach((opening, i) => {
-      const guid = attribute(related(opening, "VoidsElements")[0], "_guid")?.value;
+      const guid: unknown = attribute(related(opening, "VoidsElements")[0], "_guid")?.value;
       if (typeof guid === "string" && guid && guid.length <= NAME_MAX) hosts.set(chunk[i]!, guid);
     });
   });

@@ -9,7 +9,7 @@
 import type { ModelState } from "@permitzip/bim-kernel";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
 import { balanceRules } from "../src/lint/balance";
-import { sampleGrill, restaurantTargets, withTargets } from "../../bim-kernel/__tests__/m1-fixtures";
+import { MAKEUP_AIR_UNIT, sampleGrill, restaurantTargets, withTargets } from "../../bim-kernel/__tests__/m1-fixtures";
 
 /** Every case lints with the restaurant targets in force (a pack's row since round 6). */
 function findings(model: ModelState): Finding[] {
@@ -42,6 +42,12 @@ describe("balance lint pack", () => {
     expect(f?.message).toBe("Zone 2 Kitchen is +600 cfm positive; kitchens are kept negative to the dining room");
     expect(f?.elementIds).toEqual(["kef1", "mua1", "rtu2", "z-kitchen"]);
     expect(f?.fix?.hint).toBe("change KEF-1, MUA-1, RTU-2 so the zone is negative");
+  });
+
+  it("flags a makeup air unit with airflow but no tempering information", () => {
+    const b = sampleGrill({ withMua: false });
+    b.place("mua1", "type-mua", MAKEUP_AIR_UNIT, "MUA-1", { makeup_air_cfm: 2400, serves_zone: "Zone 2 Kitchen" });
+    expect(findings(b.head)).toContainEqual(expect.objectContaining({ rule: "makeup-air-tempering-unknown", elementIds: ["mua1"] }));
   });
 
   it("without MUA-1 the building is negative by 2,300 cfm, and the finding names every contributor", () => {

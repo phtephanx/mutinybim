@@ -20,3 +20,4 @@ export * from "./handoff";
 export * from "./end-types";
 export * from "./integrity";
 export * from "./open-ends";
+export { SERVICE_OPEN_END_POINT, type ServiceOpenEndDef } from "./open-end-values";

@@ -1,4 +1,4 @@
-import { CHANGE_WORDS, changeTargetKey, readChangeOrderStatus, type ChangeOrderStatus, type ChangeTarget, type Responsibility } from "@permitzip/bim-kernel"
+import { CHANGE_WORDS, changeOrderMoves, changeTargetKey, readChangeOrderStatus, type ChangeOrderStatus, type ChangeTarget, type Responsibility } from "@permitzip/bim-kernel"
 
 /** What lane O's routes answer, shared by the routes and the screens. No prices anywhere. */
 
@@ -12,6 +12,24 @@ export interface SignificanceView {
   readonly classifiedAt: string
   /** How many classifications this target has had (1 = never changed). */
   readonly historyCount: number
+}
+
+/**
+ * The hub's optional technical review is still awaiting the addressee's decision.
+ * Changing the displayed role never grants access to an order.
+ */
+export function hubChangeOrderMoves(order: {
+  readonly status: string
+  readonly iOpenedIt?: boolean
+  readonly iAmAddressee?: boolean
+  readonly canReviewScope?: boolean
+}): readonly (ChangeOrderStatus | "eor_reviewed")[] {
+  const status = order.status === "eor_reviewed" ? "sent" : readChangeOrderStatus(order.status)
+  const moves: (ChangeOrderStatus | "eor_reviewed")[] = []
+  if (order.iOpenedIt) moves.push(...changeOrderMoves(status, "opener"))
+  if (order.iAmAddressee) moves.push(...changeOrderMoves(status, "addressee"))
+  if (order.canReviewScope && order.status === "sent") moves.push("eor_reviewed")
+  return moves
 }
 
 export interface ChangeOrderView {

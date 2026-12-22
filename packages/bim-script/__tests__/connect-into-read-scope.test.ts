@@ -20,7 +20,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, gatedRecordFeatures, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES, inspectNetwork, queryElements } from "@permitzip/bim-sync";
-import { defineScript, equipment, routes, runScript, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
+import { defineScript, equipment, routes, runScript, scriptRefusalOf, searchReference, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import plumbingRiser from "../examples/plumbing-riser";
 
 installFirstPartyAddOns();
@@ -124,6 +124,40 @@ describe("connect-into from a script that didn't read the run (MutinyBench RJ-03
   });
 });
 
+describe("connect-into refusals and opt-in repair hints (H31)", () => {
+  const thrown = (out: Promise<ScriptOutput>): Promise<unknown> => out.then(
+    (o) => { throw new Error(`no refusal (${o.kind})`); },
+    (e: unknown) => e,
+  );
+
+  it("a run id outside the reads gets add_to_reads for that id", async () => {
+    const branch = l2Branch();
+    const refused = scriptRefusalOf(await thrown(run(riser, rj03(branch.id))), { repairHint: true });
+    expect(refused?.kernel_code).toBe("element_not_found");
+    expect(refused?.repair_hint).toMatchObject({ action: "add_to_reads", element_ids: [branch.id] });
+  });
+
+  it("a run outside the declared reads gives the same advice when the levels happen to be the entire model", async () => {
+    const branch = l2Branch();
+    const levelsOnly = { ...riser, connections: [], elements: Object.fromEntries(Object.entries(riser.elements).filter(([, el]) => el.kind === "level")) };
+    expect(sliceModel(levelsOnly, { levels: true }, [], FEATURES).complete).toBe(true);
+    const hint = async (model: ModelState) => scriptRefusalOf(await thrown(run(model, rj03(branch.id))), { repairHint: true })?.repair_hint;
+    expect(await hint(levelsOnly)).toEqual(await hint(riser));
+  });
+
+  it("a nonexistent run, with every run_segment read, gets check_id and no reads advice", async () => {
+    const refused = scriptRefusalOf(await thrown(run(riser, rj03("run-nope", { levels: true, kinds: ["run_segment"] }))), { repairHint: true });
+    expect(refused?.kernel_code).toBe("element_not_found");
+    expect(refused?.repair_hint).toMatchObject({ action: "check_id", element_ids: ["run-nope"] });
+  });
+
+  it("nearest with no run in range is not a not-found refusal, so it gets no hint", async () => {
+    const refused = scriptRefusalOf(await thrown(run(riser, rj03("nearest"))), { repairHint: true });
+    expect(refused?.kernel_code).not.toBe("element_not_found");
+    expect(refused?.repair_hint).toBeUndefined();
+  });
+});
+
 describe("a run's facts name its own level (MutinyBench RJ-03)", () => {
   it("the Level 2 branch, filed under Level 1's storey, reads as a Level 2 run with heights from Level 2's floor", () => {
     const branch = l2Branch();
@@ -145,4 +179,8 @@ describe("a run's facts name its own level (MutinyBench RJ-03)", () => {
     expect(row?.facts.level).toBe("Level 1");
     expect(row?.facts.level_note).toBeUndefined();
   });
+});
+
+test("a level to level search finds the named riser connection", () => {
+  expect(searchReference("level to level").map(hit => hit.name)).toContain("routes.connectInto");
 });

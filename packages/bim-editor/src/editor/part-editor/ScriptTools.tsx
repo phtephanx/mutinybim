@@ -177,7 +177,7 @@ export function ScriptTools({ def, change, convert, original, remember }: Props)
         {draft ? <span className="px-1 text-muted-foreground">Draft</span> :
           (['Script', 'JSON'] as const).map(f => <Button type="button" size="xs" key={f} disabled={loading || (!script && f === 'Script')}
             variant={(script ? format : 'JSON') === f ? 'secondary' : 'ghost'} aria-pressed={(script ? format : 'JSON') === f} onClick={() => { setFormat(f); setNotice('') }}>{f}</Button>)}
-        <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={copy}><Copy />Copy</Button>
+        <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={() => void copy()}><Copy />Copy</Button>
         <Button type="button" variant="ghost" size="xs" onClick={download}><Download />Download</Button>
       </div>
       <Textarea ref={editor} aria-label="Part script or JSON" value={text} onChange={e => edit(e.target.value)}
@@ -220,7 +220,7 @@ export function ScriptTools({ def, change, convert, original, remember }: Props)
           reset()
           setNotice('Applied to this draft.')
         }}><Check />Apply changes</Button>
-        : custom ? <Button type="button" size="sm" disabled={!draft || stale || loading || running} onClick={run}>Run &amp; review</Button>
+        : custom ? <Button type="button" size="sm" disabled={!draft || stale || loading || running} onClick={() => void run()}>Run &amp; review</Button>
         : <Button type="button" variant="outline" size="sm" disabled={!draft || stale || !text.trim() || loading} onClick={() => inspect()}>Review changes</Button>}
     </div>}
   </section>

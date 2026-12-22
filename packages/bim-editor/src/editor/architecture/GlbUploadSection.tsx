@@ -536,7 +536,7 @@ export function GlbUploadSection({
       {error ? (
         <Alert variant="destructive" data-testid="glb-upload-error">
           <CircleAlert />
-          <AlertTitle>Invalid visual asset</AlertTitle>
+          <AlertTitle>Cannot save visual asset</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}

@@ -22,6 +22,7 @@ export type ScheduleColumnStep =
   | { readonly op: "rename_column"; readonly columnId: string; readonly heading: string | null }
   | { readonly op: "filter"; readonly filters: readonly ScheduleFilter[] }
   | { readonly op: "sort"; readonly sort: readonly ScheduleSort[] }
+  | { readonly op: "auto_count"; readonly show: boolean }
   | { readonly op: "group"; readonly groups: readonly ScheduleGroup[] }
   /** A column's total; without `columnId`, the grand totals row. */
   | { readonly op: "totals"; readonly columnId?: string; readonly show: boolean }
@@ -36,6 +37,12 @@ export type ScheduleStep =
   | { readonly op: "rename_title"; readonly title: string }
   /** Targeted find-and-replace on the schedule title (list or form). */
   | { readonly op: "patch_title"; readonly replace: readonly TextReplaceOp[] }
+  /** List schedules: replace the footer notes list (empty array clears it). */
+  | { readonly op: "set_footer_notes"; readonly expectedNotes?: readonly string[]; readonly notes: readonly string[] }
+  /** List schedules: targeted find-and-replace inside one footer note by 0-based `index`. */
+  | { readonly op: "patch_footer_note"; readonly expectedNotes?: readonly string[]; readonly index: number; readonly replace: readonly TextReplaceOp[] }
+  /** List schedules: remove one footer note by 0-based `index`. */
+  | { readonly op: "remove_footer_note"; readonly expectedNotes?: readonly string[]; readonly index: number }
   /** Form schedules: insert a footnote or update an existing footnote matching `mark`. */
   | { readonly op: "upsert_form_note"; readonly note: FormNote }
   /** Form schedules: remove a footnote by `mark`. */
@@ -46,6 +53,9 @@ export type ScheduleStep =
   | { readonly op: "patch_form_header"; readonly label: string; readonly replace: readonly TextReplaceOp[] }
   /** Form schedules: targeted find-and-replace on one body column's heading by 0-based `columnIndex`. */
   | { readonly op: "patch_form_column_heading"; readonly columnIndex: number; readonly replace: readonly TextReplaceOp[] };
+
+export const SCHEDULE_FOOTER_NOTES_MAX_ITEMS = 20;
+export const SCHEDULE_FOOTER_NOTE_MAX_LENGTH = 300;
 
 export type ScheduleStepsResult = { readonly ok: true; readonly definition: ScheduleDefinitionV2 } | { readonly ok: false; readonly reason: string; readonly step: number };
 
@@ -101,8 +111,24 @@ function withoutHeading(c: ScheduleColumnDef): ScheduleColumnDef {
   return rest;
 }
 
+function withFooterNotes(def: ScheduleDefinitionV2, notes: readonly string[]): ScheduleDefinitionV2 {
+  if (notes.length === 0) {
+    const { footerNotes: _footerNotes, ...rest } = def;
+    return rest;
+  }
+  return { ...def, footerNotes: notes };
+}
+
 /** One step on a definition, or the reason it can't be done, in the operator's words. */
 function applyStep(def: ScheduleDefinitionV2, step: ScheduleStep): ScheduleDefinitionV2 | string {
+  // Check the list as seen at the start of this step, even when the command
+  // was queued offline. An index alone can address a different note after a removal.
+  if ("expectedNotes" in step && step.expectedNotes) {
+    const current = def.footerNotes ?? [];
+    if (step.expectedNotes.length !== current.length || step.expectedNotes.some((note, i) => note !== current[i])) {
+      return "The footer notes changed. Review the current notes before saving again.";
+    }
+  }
   const columns = def.columns;
   switch (step.op) {
     case "add_column": {
@@ -157,6 +183,64 @@ function applyStep(def: ScheduleDefinitionV2, step: ScheduleStep): ScheduleDefin
         return e instanceof KernelError ? e.message : String(e);
       }
     }
+    case "set_footer_notes": {
+      if (step.notes.length > SCHEDULE_FOOTER_NOTES_MAX_ITEMS) {
+        return `A schedule keeps at most ${SCHEDULE_FOOTER_NOTES_MAX_ITEMS} footer notes; this change gives ${step.notes.length}.`;
+      }
+      const trimmed: string[] = [];
+      for (const [i, rawNote] of step.notes.entries()) {
+        const note = rawNote.trim();
+        if (note.length === 0) return `Footer note ${i + 1} cannot be empty. Remove blank entries instead.`;
+        if (note.length > SCHEDULE_FOOTER_NOTE_MAX_LENGTH) {
+          return `Footer note ${i + 1} has ${note.length} characters, exceeding the limit of ${SCHEDULE_FOOTER_NOTE_MAX_LENGTH}.`;
+        }
+        trimmed.push(note);
+      }
+      return withFooterNotes(def, trimmed);
+    }
+    case "patch_footer_note": {
+      const notes = def.footerNotes ?? [];
+      if (notes.length === 0) {
+        return `"${def.name}" has no footer notes to patch. Add them with set_footer_notes first.`;
+      }
+      if (!Number.isInteger(step.index) || step.index < 0 || step.index >= notes.length) {
+        return `Footer note index ${step.index} is out of range for "${def.name}" (0..${notes.length - 1}).`;
+      }
+      const existingNote = notes[step.index];
+      if (existingNote === undefined) {
+        return `Footer note index ${step.index} is out of range for "${def.name}" (0..${notes.length - 1}).`;
+      }
+      if (step.replace.length === 0) {
+        return "Provide at least one replacement in replace.";
+      }
+      try {
+        const nextNote = applyTextReplaces(
+          existingNote,
+          step.replace,
+          `schedule "${def.name}" footer note ${step.index}`,
+          [],
+        ).trim();
+        if (nextNote.length === 0) {
+          return `Patching footer note ${step.index} left it empty. Use remove_footer_note to delete it.`;
+        }
+        if (nextNote.length > SCHEDULE_FOOTER_NOTE_MAX_LENGTH) {
+          return `Patching footer note ${step.index} produced ${nextNote.length} characters, exceeding the limit of ${SCHEDULE_FOOTER_NOTE_MAX_LENGTH}.`;
+        }
+        return withFooterNotes(def, notes.map((n, i) => (i === step.index ? nextNote : n)));
+      } catch (e) {
+        return e instanceof KernelError ? e.message : String(e);
+      }
+    }
+    case "remove_footer_note": {
+      const notes = def.footerNotes ?? [];
+      if (notes.length === 0) {
+        return `"${def.name}" has no footer notes to remove.`;
+      }
+      if (!Number.isInteger(step.index) || step.index < 0 || step.index >= notes.length) {
+        return `Footer note index ${step.index} is out of range for "${def.name}" (0..${notes.length - 1}).`;
+      }
+      return withFooterNotes(def, notes.filter((_, i) => i !== step.index));
+    }
     case "upsert_form_note":
     case "remove_form_note":
     case "patch_form_note":
@@ -167,6 +251,12 @@ function applyStep(def: ScheduleDefinitionV2, step: ScheduleStep): ScheduleDefin
       return { ...def, filters: step.filters };
     case "sort":
       return { ...def, sort: step.sort };
+    case "auto_count": {
+      if (def.itemize) return "Combine identical rows before changing the automatic Count column.";
+      if (!step.show) return { ...def, showAutoCount: false };
+      const { showAutoCount: _auto, ...rest } = def;
+      return rest;
+    }
     case "group":
       return { ...def, groups: step.groups };
     case "totals": {
@@ -268,6 +358,10 @@ function applyFormStep(form: FormScheduleDefinition, step: ScheduleStep): FormSc
         const columns = cols.map((c, i) => (i === step.columnIndex ? { ...c, heading } : c));
         return { ...form, template: { ...tpl, body: { ...tpl.body, columns } } };
       }
+      case "set_footer_notes":
+      case "patch_footer_note":
+      case "remove_footer_note":
+        return `"${tpl.name}" is a form schedule, so list-schedule step "${step.op}" doesn't apply. Use upsert_form_note, patch_form_note, or remove_form_note for template notes; form footer notes have no incremental step yet.`;
       default:
         return formReason(tpl.name);
     }
@@ -305,8 +399,8 @@ function sameExcept(a: ScheduleColumnDef, b: ScheduleColumnDef, keys: readonly (
  * sends these, so it and the column menu make the same edit.
  */
 export function scheduleStepsBetween(before: ScheduleDefinitionV2, after: ScheduleDefinitionV2): readonly ScheduleColumnStep[] | null {
-  const { columns: bc, filters: bf, sort: bs, groups: bg, grandTotals: bt, ...bRest } = before;
-  const { columns: ac, filters: af, sort: as, groups: ag, grandTotals: at, ...aRest } = after;
+  const { columns: bc, filters: bf, sort: bs, groups: bg, grandTotals: bt, showAutoCount: bcShow, ...bRest } = before;
+  const { columns: ac, filters: af, sort: as, groups: ag, grandTotals: at, showAutoCount: acShow, ...aRest } = after;
   if (!same(bRest, aRest)) return null;
   const steps: ScheduleColumnStep[] = [];
   const afterIds = new Set(ac.map((c) => c.id));
@@ -350,6 +444,7 @@ export function scheduleStepsBetween(before: ScheduleDefinitionV2, after: Schedu
   if (!same(bf, af)) steps.push({ op: "filter", filters: af });
   if (!same(bs, as)) steps.push({ op: "sort", sort: as });
   if (!same(bg, ag)) steps.push({ op: "group", groups: ag });
+  if ((bcShow ?? true) !== (acShow ?? true)) steps.push({ op: "auto_count", show: acShow ?? true });
   if (bt !== at) steps.push({ op: "totals", show: at });
   return steps;
 }

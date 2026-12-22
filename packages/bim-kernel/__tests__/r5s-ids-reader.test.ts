@@ -61,7 +61,12 @@ describe("readers accept pack ids and a member connector", () => {
 
   it("writers still refuse ids and domains their registry doesn't hold, in plain words", () => {
     const b = new DrainageBuilding();
-    expect(b.try({ type: "place_part", partId: "fp-2", typeId: "type-fp2", partType: PACK_TYPE, levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "FP-2", values: {} })).toBe("Sprinkler riser 4 in.'s Hanger connects to \"member\", which this version of the model can't draw. Use a duct, pipe or electrical connection");
+    // Structural member ports now have a registered service. Keep the unsupported-domain
+    // check independent of that pack, and ensure the known bearing does not mask the missing riser.
+    const unknownDomain: PartTypeDefinition = { ...PACK_TYPE, connectors: PACK_TYPE.connectors.map(c =>
+      c.id === "hanger" ? { ...c, domain: "future_port" as "pipe" } : c) };
+    expect(b.try({ type: "place_part", partId: "fp-2", typeId: "type-fp2", partType: unknownDomain, levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "FP-2", values: {} })).toBe("Sprinkler riser 4 in.'s Hanger connects to \"future_port\", which this version of the model can't draw. Use a duct, pipe or electrical connection");
+    expect(b.try({ type: "place_part", partId: "fp-2", typeId: "type-fp2", partType: PACK_TYPE, levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "FP-2", values: {} })).toMatch(/can't carry "Sprinkler wet"/);
     const onlyRiser: PartTypeDefinition = { ...PACK_TYPE, connectors: [PACK_TYPE.connectors[0] ?? PACK_TYPE.connectors[1]].filter((c): c is NonNullable<typeof c> => c !== undefined) };
     const refused = b.try({ type: "place_part", partId: "fp-3", typeId: "type-fp3", partType: onlyRiser, levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "FP-3", values: {} });
     expect(refused).toMatch(/^Sprinkler riser 4 in\. can't carry "Sprinkler wet": it isn't a system this version of the model knows\. Choose ".*"sanitary"/);

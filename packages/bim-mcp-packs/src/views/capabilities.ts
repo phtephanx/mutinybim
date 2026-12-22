@@ -1,5 +1,6 @@
 import type { Registry } from "@permitzip/bim-kernel";
 import type { LinkedModelIndex } from "@permitzip/bim-lint";
+import type { SavedDrawings } from "@permitzip/bim-mcp";
 import type { SheetImageSource } from "@permitzip/bim-sheets";
 import type { Extra } from "../runtime";
 import type { ResolveSheetTitle } from "./sheet-title";
@@ -20,6 +21,23 @@ export type FirmClassesSource = (extra: Extra) => Promise<FirmClasses>;
 /** Pictures placed on a project's sheets, for printing. */
 export type SheetImagesFor = (extra: Extra, projectId: string) => SheetImageSource;
 
+/** A worker can request a picture long after the job began. Check both
+ * before reading and before handing the bytes back to that worker. */
+export function sessionImages(images: SheetImageSource, session: { requireOpen(): void }, signal?: AbortSignal): SheetImageSource {
+  const check = () => {
+    signal?.throwIfAborted();
+    session.requireOpen();
+  };
+  return {
+    async load(fileId) {
+      check();
+      const bytes = await images.load(fileId);
+      check();
+      return bytes;
+    },
+  };
+}
+
 /** The project's linked models' indexes, for fitting a plan's crop to what it draws. Throws when they can't be read. */
 export type LinkedModelsForFit = (extra: Extra, projectId: string) => Promise<readonly LinkedModelIndex[]>;
 
@@ -30,4 +48,6 @@ export interface ViewToolsHost {
   readonly firmClasses: FirmClassesSource;
   readonly sheetImages: SheetImagesFor;
   readonly linkedModels: LinkedModelsForFit;
+  /** Who draws a printed sheet: `savedDrawingsApart` for a server that has other people to answer. Absent: the calling thread. */
+  readonly drawings?: SavedDrawings;
 }

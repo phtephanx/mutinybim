@@ -47,7 +47,7 @@ describe("a13a classes out of kernel", () => {
       const bare = { ...wall, classId: undefined, classSource: undefined };
       expect(builtinClassOf(bare)).toBe("arch.wall");
     }
-    expect(ARCHITECTURE_PACK.contributions.map((c) => c.pointId)).toEqual(["lint.rule", "kernel.class", "kernel.parameter_set", "kernel.rating_kind", "kernel.class_plan_graphics", "kernel.element_kind", "kernel.field_provider", "kernel.ifc_relation", "kernel.ifc_import_rule", "kernel.library_rows", "kernel.class_solids", "kernel.linked_plan_display", "kernel.tag_style_preset", "kernel.starter_element_type", "kernel.surface_face", "kernel.material", "kernel.material_layer_set"]);
+    expect(ARCHITECTURE_PACK.contributions.map((c) => c.pointId)).toEqual(["kernel.derived_zone_rule", "lint.rule", "kernel.class", "kernel.parameter_set", "kernel.rating_kind", "kernel.class_plan_graphics", "kernel.element_kind", "kernel.field_provider", "kernel.ifc_relation", "kernel.ifc_import_rule", "kernel.library_rows", "kernel.class_solids", "kernel.linked_plan_display", "kernel.tag_style_preset", "kernel.starter_element_type", "kernel.surface_face", "kernel.material", "kernel.material_layer_set"]);
   });
 
   it("wall, door and floor types carry parameters with their IFC homes", () => {
@@ -78,6 +78,7 @@ describe("a13a classes out of kernel", () => {
     expect(ratingOf(m.head.elements, element(m.head, "w"), "smoke_barrier")).toBe(1);
     expect(ratingOf(m.head.elements, element(m.head, "d"), "smoke_barrier")).toBeNull();
     expect([ratingHours("1-1/2 hr"), ratingHours("90 min"), ratingHours("2"), ratingHours("rated")]).toEqual([1.5, 1.5, 2, null]);
+    expect(ratingHours("1-1/0 hr")).toBeNull();
   });
 
   it("with the add-on on, the fallback classifies nothing the add-on covers (a louver stays unclassed, as in round 12)", () => {

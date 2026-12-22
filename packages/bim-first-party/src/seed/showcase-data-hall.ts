@@ -983,6 +983,10 @@ export function showcaseDataHall(): readonly Command[] {
 
     // A-103. Keep office 219's identity, use and ceiling height. Trace its
     // inside faces and split the lit room without adding another enclosure.
+    // The wall below the slab does not divide the office above it.
+    { type: "create_element", elementId: "w-dh-office-stem", levelId: "L1", kind: "wall",
+      placement: { kind: "line", start: pt(222 * FT, DC_Y0), end: pt(222 * FT, 24 * FT) },
+      baseOffsetMm: -600, size: { thicknessMm: 250, heightMm: 450 } },
     { type: "place_space_in_walls", levelId: "L1", spaceId: "sp-219", number: "219", name: "OPS OFFICE & BREAK", use: officeUse, seed: pt(217 * FT, 8 * FT) },
     { type: "edit_space", spaceId: "sp-219", ceilingHeightMm: 3048 },
     { type: "split_space", spaceId: "sp-219", separatorId: "sp-219-line", childIds: ["sp-219a", "sp-219b"],
@@ -992,6 +996,8 @@ export function showcaseDataHall(): readonly Command[] {
     // All 48 IT Racks + 2N Switchboards/UPS/Batteries + CRAHs/CDUs + NOC + Outdoor Generators/Transformers/Chillers
     ...equipmentCmds,
 
+    // E-201 distinguishes the designer's declaration on this instance from its three type-recognized peers.
+    { type: "set_element_values", elementIds: ["dc-ups-a1"], values: { "electrical.standby_role": "ups" } },
     // Keep wiring on the part and assign the electrical pack ratings after placement.
     ...luminaires,
     ...sconces,
@@ -1178,7 +1184,7 @@ export function showcaseDataHall(): readonly Command[] {
       name: "Building B — Data Hall Liquid Cooling & Chilled-Water Plan",
       viewType: "floor_plan",
       crop: { min: pt(DC_X0 - 6 * FT, DC_Y0 - 6 * FT), max: pt(DC_X1 + 6 * FT, 94 * FT) },
-      props: { level: "Level 1", scale: 135, cutHeightMm: 3400, discipline: "mechanical", showClearanceLabels: false, categoryOverrides: routingLabels, phaseId: "phase-2-data-center" },
+      props: { level: "Level 1", scale: 128, cutHeightMm: 3400, discipline: "mechanical", showClearanceLabels: false, categoryOverrides: routingLabels, phaseId: "phase-2-data-center" },
     },
     {
       type: "create_view",
@@ -1192,8 +1198,8 @@ export function showcaseDataHall(): readonly Command[] {
           source: { kind: "classes", classes: ["mep.mechanical_equipment"], includeSubclasses: true },
           columns: [
             { id: "mark", kind: "field", path: "mark", heading: "MARK", widthMm: 22 },
-            { id: "own.manufacturer", kind: "parameter", path: "manufacturer", heading: "MANUFACTURER", widthMm: 28 },
-            { id: "own.model", kind: "parameter", path: "model", heading: "MODEL", widthMm: 38 },
+            { id: "own.manufacturer", kind: "parameter", path: "manufacturer", heading: "MANUFACTURER", widthMm: 40 },
+            { id: "own.model", kind: "parameter", path: "model", heading: "MODEL", widthMm: 42 },
             { id: "own.sensible_kw", kind: "parameter", path: "sensible_kw", heading: "SENSIBLE kW", widthMm: 24 },
             { id: "own.supply_cfm", kind: "parameter", path: "supply_cfm", heading: "SUPPLY CFM", widthMm: 26 },
             { id: "own.serves", kind: "parameter", path: "serves", heading: "SERVES", widthMm: 62 },
@@ -1221,7 +1227,7 @@ export function showcaseDataHall(): readonly Command[] {
       },
     },
     { type: "create_sheet", sheetId: "sheet-m152", number: "M-152", name: "BUILDING B — DATA HALL ROUTING & CRAH SCHEDULE", discipline: "mechanical", group: "Mechanical", sortOrder: 452 },
-    { type: "place_viewport", viewportId: "vp-data-hall-mechanical", sheetId: "sheet-m152", viewId: "view-data-hall-mechanical", center: { x: 405, y: 242 } },
+    { type: "place_viewport", viewportId: "vp-data-hall-mechanical", sheetId: "sheet-m152", viewId: "view-data-hall-mechanical", center: { x: 405, y: 242 }, titleOffsetMm: { x: 0, y: 18 }, titleRuleMm: 174 },
     { type: "place_viewport", viewportId: "vp-sched-dc-crah", sheetId: "sheet-m152", viewId: "view-sched-dc-crah", center: { x: 405, y: 465 } },
     {
       type: "create_text_note",
@@ -1335,7 +1341,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
                 number: "RFI-101",
                 text: "Confirm 2N Overhead Busway (10'-4\" AFF) maintains 18\" vertical clearance above Data Hall 01 Cold Aisle Containment top plenum after CRAH coil submittal revision.",
                 askOf: "MEP & Structural EOR",
-                anchor: { elementIds: buswayIds.slice(0, 4) },
+                anchor: { elementIds: buswayIds.slice(0, 4), documentRefs: [{ kind: "sheet" as const, id: "sheet-e152" }, { kind: "view" as const, id: "view-data-hall-electrical" }] },
                 blocksIssue: false,
                 closeBy: "2026-10-15",
               },

@@ -8,6 +8,8 @@ type Elements = Readonly<Record<string, BimElement>>;
 /** What a part offers as a source of a trade's links. */
 export interface SourceInfo {
   readonly name: string;
+  /** Registry role for identifying a directed inline feed. Logical links alone need no role. */
+  readonly sourceRole?: string;
   /** The output links leave from. */
   readonly port: string;
   /** How many numbered positions it has; null: numbered without a known limit; "none": no positions at all. */

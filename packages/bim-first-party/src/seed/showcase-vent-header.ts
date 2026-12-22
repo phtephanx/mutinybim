@@ -183,6 +183,8 @@ export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly Pip
   const stackVent = proposals.find((p) => p.ventKind === "stack_vent");
   const fmt = (p: PipeSizeProposal | undefined) => (p ? `${p.dfu ?? "?"} DFU, ${p.developedLengthFt ?? "?"} ft developed length: ${p.proposed}" needed against ${p.current ?? "?"}" drawn (${p.governs})` : "not sized");
   const { roof } = heights(model);
+  const [a, , c] = VENT_HEADER_STACKS;
+  if (!a || !c) throw new Error("P-111 draws three stacks");
   return [
     { type: "create_group", groupId, name: "P-111 Vent Header", description: "Three soil stacks whose stack vents join a vent header to one roof terminal; shown only on P-111.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId },
@@ -210,6 +212,39 @@ export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly Pip
     { type: "create_sheet", sheetId: VENT_HEADER_SHEET, number: "P-111", name: "VENT HEADER JOINING THREE STACKS", discipline: "plumbing", group: "Plumbing", sortOrder: 611 },
     { type: "place_viewport", viewportId: "vp-p109-vent-header-elev", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_ELEVATION, center: { x: 240, y: 340 }, scale: 24 },
     { type: "place_viewport", viewportId: "vp-p109-vent-header", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_PLAN, center: { x: 600, y: 340 }, scale: 24 },
+    {
+      type: "create_view",
+      viewId: "sched-p109-header-stacks",
+      name: "Stacks Vented Through Stack 2",
+      viewType: "schedule",
+      props: {
+        discipline: "plumbing",
+        scheduleV2: {
+          name: "STACKS VENTED THROUGH STACK 2",
+          source: { kind: "classes", classes: ["mep.pipe"], includeSubclasses: true },
+          columns: [
+            { id: "number", kind: "field", path: "stack.number", heading: "STACK", widthMm: 22 },
+            { id: "name", kind: "field", path: "stack.name", heading: "NAME", widthMm: 62 },
+            { id: "size", kind: "field", path: "stack.size", heading: "SIZE", widthMm: 22 },
+            { id: "level_range", kind: "field", path: "stack.level_range", heading: "LEVELS", widthMm: 46 },
+            { id: "dfu", kind: "field", path: "stack.dfu", heading: "DFU", widthMm: 24, total: true },
+            { id: "count", kind: "field", path: "count", heading: "PIPE PIECES", widthMm: 24 },
+          ],
+          // Two stacks picked by number with one filter (#1296): their vents join the header into stack 2's, the one terminal through the roof.
+          filters: [
+            { path: "group_id", op: "equals", value: groupId },
+            { path: "stack.number", op: "in", value: [a[1], c[1]] },
+          ],
+          sort: [{ path: "stack.number", direction: "asc" }],
+          groups: [{ path: "stack.number", header: false, footer: false, totals: false }],
+          grandTotals: true,
+          itemize: false,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.3, emptyText: "—" },
+        },
+      },
+    },
+    { type: "place_viewport", viewportId: "vp-p109-header-stacks", sheetId: VENT_HEADER_SHEET, viewId: "sched-p109-header-stacks", center: { x: 685, y: 120 } },
     {
       type: "create_text_note",
       itemId: "note-p109-vent-header",

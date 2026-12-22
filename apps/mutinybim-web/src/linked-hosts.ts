@@ -100,8 +100,8 @@ export function openWith(keys: LinkKeys, sealed: string): { readonly plain: stri
     decipher.setAuthTag(raw.subarray(12, 28));
     const plain = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
     return { plain, stale: key !== keys.current };
-  } catch (err) {
-    console.error("[mutinybim-web linked] a stored pass didn't decrypt", { keyId, err });
+  } catch {
+    console.error("[mutinybim-web linked] a stored pass didn't decrypt");
     return null;
   }
 }
@@ -176,8 +176,8 @@ async function readJsonBody(response: Response): Promise<Record<string, unknown>
   try {
     const parsed: unknown = JSON.parse(raw);
     return isRecord(parsed) ? parsed : {};
-  } catch (err) {
-    console.error("[mutinybim-web linked] a linked host answered something that isn't JSON", { status: response.status, err });
+  } catch {
+    console.error("[mutinybim-web linked] a linked host answered something that isn't JSON", { status: response.status });
     return {};
   }
 }
@@ -193,7 +193,9 @@ function toLocalIds(result: CallToolResult, row: LinkedModelRow): CallToolResult
 
 export function createLinkedHosts(options: { readonly config: WebConfig; readonly db: Db; readonly keys: LinkKeys | null; readonly fetchImpl?: Fetch }): LinkedHosts {
   const { config, db, keys } = options;
-  const fetchImpl: Fetch = options.fetchImpl ?? fetch;
+  // Never follow a redirect carrying a code, a pass or a tool payload.
+  const send = options.fetchImpl ?? fetch;
+  const fetchImpl: Fetch = (input, init) => send(input, { ...init, redirect: "error" });
   const configured = config.providers.filter((p): p is LinkedProvider => Boolean(p.models));
   const providers = keys ? configured : [];
   if (configured.length > 0 && !keys) console.error("[mutinybim-web] a sign-in provider is a linked host, but MUTINYBIM_WEB_LINK_KEY is not set: linked models are off");
@@ -204,7 +206,13 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
   const cacheKey = (userId: string, provider: string) => `${userId}\u0000${provider}`;
 
   async function tokenEndpoint(provider: LinkedProvider): Promise<string> {
-    return provider.models.token ?? (await discover(provider, fetchImpl)).token_endpoint;
+    // Only the operator can opt into a token service on another origin.
+    if (provider.models.token) return provider.models.token;
+    const endpoint = new URL((await discover(provider, fetchImpl)).token_endpoint);
+    if (endpoint.origin !== new URL(provider.issuer).origin || endpoint.username || endpoint.password || endpoint.hash) {
+      throw new SignInError(`${hostName(provider)} needs a configured address for linked sign-in.`);
+    }
+    return endpoint.href;
   }
 
   /** The provider as a client registration for the pass: its own callback, its own scope. */
@@ -255,12 +263,12 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
           body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh.plain, client_id: grant.client_id }).toString(),
           signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
         });
-      } catch (err) {
-        console.error("[mutinybim-web linked] refreshing a pass failed: host unreachable", { provider: provider.id, err });
+      } catch {
+        console.error("[mutinybim-web linked] refreshing a pass failed: host unreachable", { provider: provider.id });
         throw new HostAnswer("down", `${hostName(provider)} can't be reached right now.`);
       }
       const body = await readJsonBody(response);
-      if (response.status === 400 || response.status === 401) throw await reconnect(user, provider, typeof body.error_description === "string" ? body.error_description : `refresh ${response.status}`);
+      if (response.status === 400 || response.status === 401) throw await reconnect(user, provider, `refresh ${response.status}`);
       const pass = response.ok ? passFromTokens(body) : null;
       if (!pass) {
         console.error("[mutinybim-web linked] refreshing a pass failed", { provider: provider.id, status: response.status });
@@ -284,9 +292,9 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
     if (typeof value !== "string") return null;
     try {
       const url = new URL(value);
-      return url.origin === new URL(provider.models.list).origin ? url.toString() : null;
-    } catch (err) {
-      console.error("[mutinybim-web linked] a linked model's open address isn't usable", { provider: provider.id, err });
+      return !url.username && !url.password && url.origin === new URL(provider.models.list).origin ? url.toString() : null;
+    } catch {
+      console.error("[mutinybim-web linked] a linked model's open address isn't usable", { provider: provider.id });
       return null;
     }
   }
@@ -301,8 +309,8 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
     let response: Response;
     try {
       response = await fetchImpl(provider.models.list, { headers: { authorization: `Bearer ${access}`, accept: "application/json" }, signal: AbortSignal.timeout(HOST_TIMEOUT_MS) });
-    } catch (err) {
-      console.error("[mutinybim-web linked] the host's model list is unreachable", { provider: provider.id, err });
+    } catch {
+      console.error("[mutinybim-web linked] the host's model list is unreachable", { provider: provider.id });
       throw new HostAnswer("down", `${hostName(provider)} can't be reached right now.`);
     }
     if (response.status === 401) return "unauthorized";
@@ -344,8 +352,8 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
         try {
           const response = await fetchImpl(provider.models.revoke, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: token.plain, client_id: grant.client_id }).toString(), signal: AbortSignal.timeout(HOST_TIMEOUT_MS) });
           if (!response.ok) console.error("[mutinybim-web linked] the host didn't accept the pass back; forgetting it here anyway", { provider: provider.id, status: response.status });
-        } catch (err) {
-          console.error("[mutinybim-web linked] handing the pass back failed; forgetting it here anyway", { provider: provider.id, err });
+        } catch {
+          console.error("[mutinybim-web linked] handing the pass back failed; forgetting it here anyway", { provider: provider.id });
         }
       }
     }
@@ -409,15 +417,15 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
           body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: clientId, code_verifier: codeVerifier }).toString(),
           signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
         });
-      } catch (err) {
-        console.error("[mutinybim-web linked] the host's token address is unreachable", { provider: provider.id, err });
+      } catch {
+        console.error("[mutinybim-web linked] the host's token address is unreachable", { provider: provider.id });
         throw new SignInError(`${hostName(provider)} can't be reached right now. Try again in a minute.`);
       }
       const body = await readJsonBody(response);
       const pass = response.ok ? passFromTokens(body) : null;
       if (!pass) {
-        console.error("[mutinybim-web linked] the host didn't issue a pass", { provider: provider.id, status: response.status, error: body.error });
-        throw new SignInError(`${hostName(provider)} didn't allow it${typeof body.error_description === "string" ? `: ${body.error_description}` : ""}. Try again.`);
+        console.error("[mutinybim-web linked] the host didn't issue a pass", { provider: provider.id, status: response.status });
+        throw new SignInError(`${hostName(provider)} didn't allow it. Try again.`);
       }
       // A new connection must be proven before it can replace the existing
       // account's pass or send a tool call through an already-known alias.
@@ -482,7 +490,7 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
           const result = await client.callTool({ name: tool, arguments: sent }, undefined, { timeout: 280_000 });
           return toLocalIds(result as CallToolResult, row);
         } finally {
-          await client.close().catch((err: unknown) => console.error("[mutinybim-web linked] closing a host connection failed", { err }));
+          await client.close().catch(() => console.error("[mutinybim-web linked] closing a host connection failed"));
         }
       };
       const unauthorized = (err: unknown) => err instanceof Error && /401|unauthori[sz]ed|invalid_token/i.test(err.message);
@@ -491,8 +499,8 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
       } catch (err) {
         if (err instanceof HostAnswer) throw err;
         if (!unauthorized(err)) {
-          console.error("[mutinybim-web linked] a forwarded tool call failed", { provider: provider.id, tool, err });
-          throw new HostAnswer("down", `${hostName(provider)} didn't answer that call (${err instanceof Error ? err.message.slice(0, 160) : String(err)}).`);
+          console.error("[mutinybim-web linked] a forwarded tool call failed", { provider: provider.id, tool });
+          throw new HostAnswer("down", `${hostName(provider)} didn't answer that call.`);
         }
         try {
           return await once(await accessFor(user, provider, true));
@@ -509,6 +517,6 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
 /** A tool answer for a linked call that didn't reach the host, in the words a person can act on. */
 export function linkedRefusal(err: unknown, modelId: string): CallToolResult {
   const words = err instanceof HostAnswer ? err.words : "That call to the linked host failed. Try again in a minute.";
-  if (!(err instanceof HostAnswer)) console.error("[mutinybim-web linked] a linked call failed unexpectedly", { err });
+  if (!(err instanceof HostAnswer)) console.error("[mutinybim-web linked] a linked call failed unexpectedly");
   return { isError: true, content: [{ type: "text", text: JSON.stringify({ status: "refused", code: err instanceof HostAnswer && err.state === "reconnect" ? "reconnect" : "host_unavailable", message: words, element_ids: [], model_id: modelId }) }] };
 }

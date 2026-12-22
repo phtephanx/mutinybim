@@ -47,7 +47,7 @@ const DUCT_HEIGHT_MM = 2845;
 export default defineScript({
   kind: "layout",
   notes: { publicNote: "Lay out a one-bedroom apartment's air terminals, wall caps and intake hood from the built-in small air terminals." },
-  reads: { levels: true, kinds: ["wall", "opening", "mep_system", "run_segment", "run_fitting", "part", "part_type"] },
+  reads: { levels: true, kinds: ["wall", "opening", "mep_system", "run_segment", "run_fitting", "part", "part_type", "load_point", "service_catalog"] },
   parameters: {},
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
@@ -66,8 +66,10 @@ export default defineScript({
 
     // 2. A bath exhaust grille drawn with the kit, with the built-in terminals' airflow and room.
     const grille = parts.part("Exhaust grille, ceiling", { type: "8x8, 6 in. neck", category: "air_terminal" });
-    grille.box({ length: inch(8), width: inch(8), height: inch(2) });
-    grille.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "exhaust_air", shape: "round", diameter: inch(6), flowDirection: "out" });
+    const face = grille.param("face_size", { label: "Face size", value: inch(8) });
+    const neck = grille.param("neck_diameter", { label: "Neck diameter", value: inch(6) });
+    grille.box({ length: face, width: face, height: inch(2) });
+    grille.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "exhaust_air", shape: "round", diameter: neck, flowDirection: "out" });
     grille.terminalParams({ airflow: 50 });
 
     // 3. The ERV, hung in the laundry: outdoor air and bath exhaust in from the west, supply and exhaust out to the east.
@@ -115,6 +117,23 @@ export default defineScript({
 
     // 6. Ducts: outdoor air from the hood and exhaust out to the cap, straight off their collars; bath exhaust in; supply out to the bedroom.
     const run6 = routes.round(inch(6));
+    // One room-to-room transfer path. Both faces carry the same air, independent of the ERV.
+    const transfer = (flowDirection: "in" | "out", x: number, mark: string, room: string) => {
+      const type = "example.transfer-" + flowDirection;
+      const g = parts.part("Transfer grille", { type, category: "air_terminal" });
+      const face = g.param("face_size", { label: "Face size", value: inch(8) });
+      const neck = g.param("neck_diameter", { label: "Neck diameter", value: inch(6) });
+      g.box({ length: face, width: face, height: inch(2) });
+      g.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "mechanical.transfer_air", shape: "round", diameter: neck, flowDirection });
+      g.terminalParams({ airflow: 50 });
+      ctx.edit({ type: "save_part_types", types: [{ typeId: type, definition: g.build() }] });
+      return equipment.place(ctx, { level, type, at: at(x, 13), height: ceiling, mark, values: { airflow: 50, room } });
+    };
+    const pickup = transfer("out", 21, "TG-1", "Bedroom");
+    const delivery = transfer("in", 14, "TG-2", "Living");
+    const ta = { id: "ta-1", kind: "mechanical.transfer_air" as const, name: "Bedroom transfer" };
+    routes.along(ctx, { level, domain: "duct", size: run6, height: units.mm(DUCT_HEIGHT_MM), system: ta,
+      from: pickup.connector("neck"), to: delivery.connector("neck"), points: [at(21, 13), at(14, 13)] });
     const oa = { id: "oa-erv", kind: "outside_air" as const, name: "ERV outdoor air" };
     const ea = { id: "ea-erv", kind: "exhaust_air" as const, name: "ERV exhaust" };
     const sa = { id: "sa-erv", kind: "supply_air" as const, name: "ERV supply" };
@@ -129,11 +148,16 @@ export default defineScript({
     const link = mechanical.linkSystems(ctx, { id: "erv-1-serves", sourceId: ervPart, members: [bath, bedroom, cap, hood], description: "ERV-1 balanced ventilation" });
 
     // No hard clash: the caps, hood and register pass their walls through the openings, and the ducts run over the partitions.
-    const ducts = ctx.model.ofKind("run_segment").filter((seg) => /^(oa-hood|ea-cap|ea-bath|sa-bed)-/.test(seg.id)).map((seg) => seg.id);
-    const clashes = checks.clashes(ctx, { ids: [hood.id, cap.id, dryer.id, register.id, bath.id, bedroom.id, ...ducts], involving: true, onlyRules: ["clash-hard", "penetration"] });
+    const systems = new Set([oa.id, ea.id, sa.id, ta.id]);
+    const runs = ctx.model.ofKind("run_segment").filter((seg) => systems.has(seg.systemId));
+    const ducts = runs.map((seg) => seg.id);
+    // The pickup, delivery and intervening duct carry one shared flow, not additive loads.
+    const path = mechanical.unitFlows(ctx, { units: [pickup.id] });
+    ctx.report("transfer", path.units[0]);
+    const clashes = checks.clashes(ctx, { ids: [pickup.id, delivery.id, hood.id, cap.id, dryer.id, register.id, bath.id, bedroom.id, ...ducts], involving: true, onlyRules: ["clash-hard", "penetration"] });
     ctx.report("clashes", clashes.map((f) => ({ rule: f.rule, elements: f.elementIds, message: f.message })));
     ctx.report("terminals", {
-      placed: [hood, cap, dryer, bath, bedroom, ...living, register, ret].length,
+      placed: [pickup, delivery, hood, cap, dryer, bath, bedroom, ...living, register, ret].length,
       linked: link.members,
     });
     ctx.label("Apartment air terminals, wall caps and intake hood");

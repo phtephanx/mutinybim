@@ -7,6 +7,7 @@
 import {
   asElementId,
   diagramHintsSchema,
+  oneLineItemsExtent,
   type DiagramNode,
   type RiserLevel,
 } from "@permitzip/bim-kernel";
@@ -98,6 +99,38 @@ function buildWideWaterRoot(fixtureCount: number): DiagramNode {
 }
 
 describe("plumbing_riser compact and maxWidthMm fit-to-width layout", () => {
+  it.each([false, true])("keeps labels clear across isolated water branches (compact %s)", (compact) => {
+    const warning = "NO SOURCE CONNECTED";
+    const roots = Array.from({ length: 6 }, (_, i) => {
+      const service = i < 4 ? "domestic_cold_water" : "domestic_hot_water";
+      const fixture = makeNode(`tap-${i}`, service, "terminal", `LAV-${i}`, {
+        feed: { linkId: null, device: "none", elementIds: [asElementId(`pipe-${i}`)], label: '½"', load: "1 WFU" },
+      });
+      return {
+        ...makeNode(`entry-${i}`, service, "source", warning, { children: [fixture] }),
+        lines: [{ text: service.replaceAll("_", " ").toUpperCase(), bold: true }, { text: warning }],
+      };
+    });
+    const layout = layoutPipingRiser(roots, LEVELS_3.slice(-1), { compact });
+    const labels = layout.items.filter(item => item.shape === "text");
+    expect(labels.filter(item => item.lines.some(line => line.text === warning))).toHaveLength(6);
+    expect(labels.filter(item => item.lines[0]?.text === '½" CW · 1 WFU')).toHaveLength(8);
+    expect(labels.filter(item => item.lines[0]?.text === '½" HW · 1 WFU')).toHaveLength(2);
+    expect(labels.filter(item => item.lines[0]?.text === '½"')).toHaveLength(6);
+    expect(labels.filter(item => item.nodeId?.startsWith("legend:"))).toHaveLength(2);
+
+    const boxes = labels.map(item => ({ id: item.nodeId, ...oneLineItemsExtent([item]) }));
+    const overlaps: string[] = [];
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) {
+        if (a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y) {
+          overlaps.push(`${a.id} / ${b.id}`);
+        }
+      }
+    }
+    expect(overlaps).toEqual([]);
+  });
+
   it("accepts maxWidthMm and compact in diagramHintsSchema", () => {
     const parsed = diagramHintsSchema.parse({ maxWidthMm: 820, compact: true });
     expect(parsed.maxWidthMm).toBe(820);

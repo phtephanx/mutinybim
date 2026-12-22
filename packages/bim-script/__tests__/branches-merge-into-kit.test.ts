@@ -42,7 +42,7 @@ describe("branches kit: branch to branch (#1339)", () => {
       ctx.report("list", branches.list(ctx));
     });
     expect(out.report).toEqual([
-      { label: "current", value: KNOWN[1] },
+      { label: "current", value: { ...KNOWN[1], revision: 7 } },
       { label: "list", value: KNOWN },
     ]);
   });
@@ -58,6 +58,33 @@ describe("branches kit: branch to branch (#1339)", () => {
     });
     expect(parseScriptOutput(JSON.parse(JSON.stringify(out)))).toMatchObject({ kind: "branch_action", branchAction: { action: "merge_into" } });
     expect(checkScriptOutput(baseModel(), JSON.parse(JSON.stringify(out)))).toMatchObject({ kind: "branch_action", ok: true });
+  });
+
+  it("normalizes and rejects resolutions the same way for both rebase calls", async () => {
+    for (const rebase of [branches.rebase, branches.rebaseFromMain]) {
+      const out = await run(ctx => rebase(ctx, {
+        resolutions: [{ elementId: " lvl-1 ", field: " name ", choose: "custom", value: "Roof" }],
+      }));
+      expect(out).toMatchObject({
+        branchAction: { resolutions: [{ elementId: "lvl-1", field: "name", choose: "custom", value: "Roof" }] },
+      });
+      await expect(run(ctx => rebase(ctx, {
+        resolutions: [{ elementId: " ", choose: "ours" }],
+      }))).rejects.toThrow("resolutions[0].elementId must not be empty");
+      await expect(run(ctx => rebase(ctx, {
+        resolutions: [{ elementId: "lvl-1", choose: "custom" }],
+      }))).rejects.toThrow("resolutions[0].value is required");
+    }
+  });
+
+  it("requires an explicit custom value even in raw branch actions", () => {
+    for (const action of [{ action: "rebase" }, { action: "rebase_from_main" }, { action: "merge_into", target: "Facade" }]) {
+      const parse = (fields: Record<string, unknown>) => parseScriptOutput({
+        kind: "branch_action", label: "Review", branchAction: { ...action, resolutions: [{ elementId: "lvl-1", choose: "custom", ...fields }] },
+      });
+      expect(() => parse({})).toThrow(/explicit value/);
+      expect(() => parse({ value: null })).not.toThrow();
+    }
   });
 
   it("refuses Main as a target (any case), Main as a source and a branch into itself, before sending anything", async () => {

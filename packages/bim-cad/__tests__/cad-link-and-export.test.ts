@@ -518,19 +518,21 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     ];
     // S-603 sits east of the entire DWG. Both bearing walls must be outside the alignment probe.
     // So does A-202's strip of partitions and the two walls its tee bears on.
-    const troughWalls = ["s603-bw-1", "s603-bw-2", "a202-p1", "a202-p2", "a202-p3", "a202-p4", "a202-p5", "a202-p6", "a202-bw1", "a202-bw2"];
+    // A-109’s standalone garage wall hosts OH-1 outside the A-101 campus plan.
+    // M-204’s rated barrier and low wall are both on the remote riser study.
+    const eastWalls = ["m204-barrier", "m204-low-wall", "showcase-ohdoor-wall", "s603-bw-1", "s603-bw-2", "a202-p1", "a202-p2", "a202-p3", "a202-p4", "a202-p5", "a202-p6", "a202-bw1", "a202-bw2"];
     const campus = showcase.elements["cad-arch-plan-l1"];
     if (campus?.kind !== "drawing_underlay") throw new Error("Missing campus plan link");
     const extents = underlayWorldGeometry(showcase.elements, campus)?.bounds3d;
     if (!extents) throw new Error("Missing campus plan extents");
-    for (const id of troughWalls) {
+    for (const id of eastWalls) {
       const wall = showcase.elements[id];
       if (wall?.kind !== "wall") throw new Error(`Missing off-campus wall ${id}`);
-      expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + 500);
+      expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
     }
-    offCampus.push(...troughWalls);
+    offCampus.push(...eastWalls);
     // These isolated studies sit east of the campus DWG, including the G-058 device host. Check each wall’s actual location before counting it.
-    for (const [groupId, count] of [["group-g058-trial", 1], ["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1110-mediterranean", 4], ["group-a1102-landscape", 4], ["group-g917-ifc-layers", 3], ["group-m307-thermal-shell", 6], ["group-s604-frame-parts", 2]] as const) {
+    for (const [groupId, count] of [["group-g058-trial", 1], ["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1110-mediterranean", 4], ["group-a1102-landscape", 4], ["group-g917-ifc-layers", 3], ["group-m307-thermal-shell", 6], ["group-s604-frame-parts", 2], ["group-s531-stem-walls", 6]] as const) {
       const exampleWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
       expect(exampleWalls).toHaveLength(count);
       for (const wall of exampleWalls) {
@@ -551,6 +553,13 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     if (holed?.kind !== "wall") throw new Error("Missing G-914 imported wall");
     expect(Math.max(holed.start.x, holed.end.x) + holed.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
     offCampus.push(holed.id);
+    // And G-914's two-leaf wall, 3 m south of that one: its inner leaf and the outer leaf's two pieces.
+    for (const id of ["imp.showcase-ifc-holes.3hOlEsInNr0dQX3x8vUa1L", "imp.showcase-ifc-holes.3hOlEsOuTa0dQX3x8vUa1L", "imp.showcase-ifc-holes.3hOlEsOuTb0dQX3x8vUa1L"]) {
+      const leaf = showcase.elements[id];
+      if (leaf?.kind !== "wall") throw new Error(`Missing G-914 imported leaf ${id}`);
+      expect(Math.max(leaf.start.x, leaf.end.x) + leaf.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+      offCampus.push(leaf.id);
+    }
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));

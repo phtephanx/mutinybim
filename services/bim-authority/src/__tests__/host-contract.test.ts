@@ -120,3 +120,17 @@ describe("the open single-user example host", () => {
     expect(() => singleUser.createModelServerHost(context({ ...SINGLE, MUTINYBIM_SINGLE_USER_ID: "" }))).toThrow(/MUTINYBIM_SINGLE_USER_ID is required/);
   });
 });
+
+it("checks the result of a loaded factory even when the caller uses the module directly", async () => {
+  const sync = asHostModule({ createModelServerHost: () => null }, "broken-sync");
+  expect(() => sync.createModelServerHost(context({}))).toThrow(/broken-sync.*returned no host/);
+  const asyncModule = asHostModule({ createModelServerHost: async () => ({ name: "missing configuration" }) }, "broken-async");
+  await expect(asyncModule.createModelServerHost(context({}))).rejects.toThrow(/broken-async.*signIn needs/);
+});
+
+it("preserves the host instance returned by a valid async factory", async () => {
+  const config = context(SINGLE);
+  const host = singleUser.createModelServerHost(config);
+  const loaded = asHostModule({ createModelServerHost: async () => host }, "example");
+  await expect(loaded.createModelServerHost(config)).resolves.toBe(host);
+});

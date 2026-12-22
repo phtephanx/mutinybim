@@ -1,11 +1,21 @@
 # Mutiny command-line model files
 
-Run `node packages/bim-cli/bin/mutiny.mjs help` from the repository to see
-the commands.
+For a published release, [configure GitHub Packages](https://github.com/permitzip/mutinybim/blob/main/docs/RELEASING.md#installing-the-packages)
+and install the CLI with its required peers. Use Node 22.
+
+```sh
+npm install @permitzip/bim-cli
+npx mutiny help
+npx mutiny new office.json --example small-office
+npx mutiny info office.json
+```
+
+In a source checkout, run `node packages/bim-cli/bin/mutiny.mjs help`.
+Only run scripts you trust. Local scripts run with your user permissions.
 
 ## Remote models
 
-`mutiny` below stands for `node packages/bim-cli/bin/mutiny.mjs`. Login opens
+Use `npx mutiny` for the installed command or the checkout command above. Login opens
 your browser and saves a read-only grant in your OS keychain. Limit it with
 `--model` or select another host with `--server` or `MUTINYBIM_SERVER`.
 Use a model ID or a link from the same host. The CLI saves one hosted login
@@ -53,6 +63,76 @@ authority and restart it. Set `MUTINYBIM_SERVER` locally, run
 `mutiny auth login --native --member` and include `--native` on every call.
 Your session uses your account's permissions. Scripts run locally and saves
 require terminal confirmation. Only run scripts you trust.
+
+## Ask an agent to work on a running model
+
+Start a disposable Showcase with `npm run demo`. For a local OpenAI-compatible
+server, save this example as `endpoint.json` and substitute the address and
+model name your server uses.
+
+```json
+{
+  "id": "local",
+  "stack": "openai-compatible",
+  "dialects": ["openai-chat"],
+  "baseUrl": "http://127.0.0.1:8000/v1",
+  "auth": { "scheme": "none" },
+  "models": { "main": { "upstreamId": "my-local-model" } }
+}
+```
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs agent "Use the grouped lengths example to add a sample window. Report its width." --model-server ws://127.0.0.1:3095/sync --model showcase-demo --endpoint endpoint.json --max-steps 12
+```
+
+Use a trusted endpoint. It receives the task and tool results, which may
+contain model data. The local script runner executes generated scripts during
+preview with your user permissions. Approval controls saving an edit.
+For a bearer token, set the environment variable and use
+`"auth": { "scheme": "bearer", "secretRef": "env:MUTINYBIM_AI_KEY" }`.
+
+To limit what a run can spend, put the endpoint in a list and add a budget
+and prices (USD per million tokens). The run stops before a call it
+estimates would pass the limit, counting the usage the AI service reports at
+the prices you give. A name it doesn't know is refused, so a misspelled limit
+is never ignored. If a successful reply leaves out usage needed to check a
+limit, you still get that reply. The router stops before the next request.
+Check the provider’s usage before continuing.
+
+```json
+{
+  "endpoints": [{
+    "id": "vendor",
+    "stack": "openai-compatible",
+    "dialects": ["openai-chat"],
+    "baseUrl": "https://ai.example.com/v1",
+    "auth": { "scheme": "bearer", "secretRef": "env:MUTINYBIM_AI_KEY" },
+    "models": { "main": { "upstreamId": "my-model" } }
+  }],
+  "budget": { "maxCostUsd": 5, "maxTotalTokens": 2000000 },
+  "prices": { "vendor/my-model": { "input": 3, "output": 15, "asOf": "2026-12-01" } }
+}
+```
+
+Without an endpoint file, `MUTINYBIM_AI_BASE_URL` and `MUTINYBIM_AI_MODEL`
+name one OpenAI-compatible address (a firm proxy or a local server), with
+the key in `MUTINYBIM_AI_KEY` if it needs one. Every call goes there and
+nothing falls back to another address.
+
+The default `--approve ask` requires a terminal and a yes for each edit.
+With `--approve checks`, an unattended save requires a verified rehearsal
+of the same output on a copy. Builds without verification refuse the save.
+Use ask mode for exports and external analysis.
+
+For a read-only comparison on Showcase G-025, ask the agent to run the
+`ai-summary-check` example and report level names and the wall count.
+Provider text streams to stderr. Press Ctrl+C to cancel the current reply
+or pending approval. A cancellation or provider refusal exits 1 and leaves
+earlier saved changes in place. A refusal during planning stops the run.
+
+Read the Edits line or the `applies` array in `--json` to see what landed.
+Exit code 0 means the conversation finished, including a declined proposal.
+See [bim-agent](../bim-agent/README.md) for routing and receipts.
 
 ## Export a quantity handoff from a saved revision
 

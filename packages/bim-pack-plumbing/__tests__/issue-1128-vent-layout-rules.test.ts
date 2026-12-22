@@ -81,7 +81,8 @@ describe("the rules as lint sees them", () => {
     expect(ventLayoutRules.map((r) => r.id)).toEqual([...VENT_LAYOUT_RULES]);
     for (const r of ventLayoutRules) {
       expect(r.version).toBe(1);
-      expect(r.title).toMatch(r.id === "common-vent" ? /IPC 706\.3/ : /IPC (Table )?9\d\d/);
+      // The roof terminal rule applies no code clause: it only compares an outlet with the modeled roof.
+      expect(r.title).toMatch(r.id === "common-vent" ? /IPC 706\.3/ : r.id === "vent-roof-terminal" ? /roof/ : /IPC (Table )?9\d\d/);
       expect(r.scope).toBe("system");
     }
   });
@@ -283,7 +284,9 @@ describe("fixture-drain-vertical-before-vent (IPC 909.2 / 1002.1)", () => {
   };
 
   it("a drain that runs level, then turns down through the floor before any vent, is reported as a trap that can siphon", () => {
-    const found = of(checkVentLayout(scene(false).head), "fixture-drain-vertical-before-vent");
+    const model = scene(false).head;
+    const found = of(checkVentLayout(model), "fixture-drain-vertical-before-vent");
+    expect(lint(model).find((f) => f.rule === "fixture-drain-vertical-before-vent")?.subject).toBe(found[0]?.code);
     expect(found.map((f) => f.code)).toEqual(["drain_vertical_before_vent"]);
     expect(found[0]?.elementIds).toContain("lav-2");
     expect(found[0]?.message).toMatch(/IPC 909\.2/);
@@ -357,7 +360,9 @@ describe("wet-vent-order (IPC 912.2.1)", () => {
   };
 
   it("a water closet and a tub both upstream of the dry-vented lavatory connection are reported together", () => {
-    const found = of(checkVentLayout(scene(12).head), "wet-vent-order");
+    const model = scene(12).head;
+    const found = of(checkVentLayout(model), "wet-vent-order");
+    expect(lint(model).find((f) => f.rule === "wet-vent-order")?.subject).toBe(found[0]?.code);
     expect(found.map((f) => f.code)).toEqual(["wet_vent_too_many_upstream"]);
     expect([...(found[0]?.elementIds ?? [])].sort()).toEqual(["lav-1", "tub-1", "wc-1"]);
     expect(found[0]?.message).toContain("IPC 912.2.1");
@@ -444,7 +449,9 @@ describe("dry-vent-rise (IPC 905.4 / 905.5)", () => {
     const low = new VentBuilding();
     trunk(low);
     dryVentedLav(low, "lav-1", 5 * FT, 912 + 2 * IN);
-    const found = of(checkVentLayout(low.head), "dry-vent-rise");
+    const model = low.head;
+    const found = of(checkVentLayout(model), "dry-vent-rise");
+    expect(lint(model).find((f) => f.rule === "dry-vent-rise")?.subject).toBe(found[0]?.code);
     expect(found.map((f) => f.code)).toEqual(["dry_vent_level_below_rim"]);
     expect(found[0]?.anchorId).toBe("lav-1");
     expect(found[0]?.message).toContain("IPC 905.4");
@@ -491,6 +498,7 @@ describe("vent-drain-back (IPC 905.2)", () => {
     // A riser beside it, capped at the bottom and joined to nothing.
     b.ok({ type: "route_run", idPrefix: "orphan", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 9 * FT, system: VENT, points: [{ x: 20 * FT, y: -5 * FT, elevationMm: 9 * FT }, { x: 20 * FT, y: -5 * FT, elevationMm: 1 * FT }], capEnd: true });
     const found = of(checkVentLayout(b.head), "vent-drain-back");
+    expect(lint(b.head).find((f) => f.rule === "vent-drain-back")).toMatchObject({ subject: "vent_no_drain", elementIds: ["orphan-s1"] });
     expect(found.map((f) => f.code)).toEqual(["vent_no_drain"]);
     expect(found[0]?.elementIds).toEqual(["orphan-s1"]);
     expect(found[0]?.severity).toBe("error");
@@ -742,7 +750,9 @@ describe("vent-header-sizing (IPC 904.5 / Table 906.1)", () => {
   });
 
   it("a 1-1/2 in. header on two stacks is reported with the summed units and the longest length; 2 in. is left alone", () => {
-    const found = of(checkVentLayout(scene(1.5).head), "vent-header-sizing");
+    const model = scene(1.5).head;
+    const found = of(checkVentLayout(model), "vent-header-sizing");
+    expect(lint(model).find((f) => f.rule === "vent-header-sizing")?.subject).toBe("vent_header_undersized");
     expect(found.map((f) => f.code)).toEqual(["vent_header_undersized"]);
     expect(found[0]?.message).toMatch(/joins 2 stacks carrying 16 DFU/);
     expect(found[0]?.message).toMatch(/needs 2 in\. \(IPC 904\.5 \/ Table 906\.1\)/);

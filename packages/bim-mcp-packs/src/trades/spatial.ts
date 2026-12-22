@@ -6,6 +6,7 @@ import {
   CLEARANCE_FACES,
   CLEARANCE_PURPOSES,
   MAX_CURB_MM,
+  clearanceFaceWidth,
   localBounds,
   resolveGeometry,
   type ClearanceFace,
@@ -105,8 +106,7 @@ function equipmentSize(model: ModelState, elementId: string, face: ClearanceFace
   const typeEl = el?.kind === "part" ? model.elements[el.typeId] : el;
   if (typeEl?.kind !== "part_type") return `${elementId} isn't a placed part or part type. bim_query_elements lists them.`;
   const b = localBounds(resolveGeometry(typeEl.definition, el?.kind === "part" ? el.values : {}));
-  const along = face === "left" || face === "right" ? b.max[0] - b.min[0] : b.max[1] - b.min[1];
-  return { typeZones: typeEl.definition.clearances ?? [], widthMm: along, heightMm: b.max[2] - b.min[2] };
+  return { typeZones: typeEl.definition.clearances ?? [], widthMm: clearanceFaceWidth(face, b), heightMm: b.max[2] - b.min[2] };
 }
 
 export function registerBimSpatialTools(server: McpServer, caller: ResolveBimCaller, options: { projectAdoption?: ProjectAdoptionLookup } = {}): void {

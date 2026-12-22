@@ -57,7 +57,7 @@ import { parseReviewPublicationRequest, parseReviewPublicationResponse } from ".
 import { parseReviewAlternativeRequest, parseReviewAlternativeResponse, parseReviewProposal } from "./model-reviews";
 import { comparisonContextAvailable } from "./review-comparison";
 import { parseReviewList, parseReviewListRequest, parseModelReviews, parseReviewDetail, parseReviewDetailRequest, parseReviewContext, parseReviewSelection, ReviewAccessDenied, ReviewContextChanged, type ModelReview, type ModelReviewProvider, type ReviewContext } from "./model-reviews";
-import { createSiteContextHandler } from "./site-context-handler";
+import { createSiteContextHandler } from "@permitzip/bim-site-context";
 import type { StoredObject } from "@permitzip/bim-object-store";
 import type { ObjectStoreError } from "@permitzip/bim-object-store/errors";
 import type { Result } from "@permitzip/bim-object-store/result";
@@ -1091,7 +1091,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     const host = provider.label.replace(/^Log in with /i, "");
     const error = url.searchParams.get("error");
     if (error) {
-      const words = error === "access_denied" ? `You didn't allow it on ${host}. Nothing changed; you can turn it on later under Settings.` : `${host} stopped (${error}${url.searchParams.get("error_description") ? `: ${url.searchParams.get("error_description")}` : ""}). Try again.`;
+      const words = error === "access_denied" ? `You didn't allow it on ${host}. Nothing changed; you can turn it on later under Settings.` : `${host} stopped the connection. Try again.`;
       const view = await modelsView(current, { kind: "error", text: words }, 400);
       return html(res, view.status, view.body, { "set-cookie": clearBind });
     }

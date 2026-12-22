@@ -121,7 +121,7 @@ describe("p10-old-models-open-identically", () => {
   it("every family offers the same joints, and on every product picks the same joint and judges every joint the same", () => {
     // Families added since round 9 (new rows; every round 9 row keeps its place and joints).
     // #1176: the double fittings (two branches from opposite sides at one point).
-    const added = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", "dwv.double_sanitary_tee", "dwv.double_fixture_fitting", "dwv.double_wye", "dwv.double_combo_wye_eighth", "dwv.double_vent_tee", "pipe.water.cross"]);
+    const added = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", "dwv.double_sanitary_tee", "dwv.double_fixture_fitting", "dwv.double_wye", "dwv.double_combo_wye_eighth", "dwv.double_vent_tee", "dwv.transition_coupling", "pipe.water.cross"]);
     const families = fittingFamilies().filter((f) => f.domain === "pipe" && !added.has(f.id));
     expect(families.map((f) => f.id)).toEqual(Object.keys(R9.familyJoints));
     for (const f of families) {

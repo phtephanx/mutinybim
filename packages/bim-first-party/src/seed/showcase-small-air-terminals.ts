@@ -14,14 +14,18 @@ export const SMALL_AIR_TERMINALS_GROUP = "group-m403-small-air-terminals";
 export const SMALL_AIR_TERMINALS_SHEET = "sheet-m403";
 export const SMALL_AIR_TERMINALS_PLAN = "view-m403-small-air-terminals";
 export const SMALL_AIR_TERMINALS_SCHEDULE = "view-m403-air-devices";
+/** ERV-1 and the four devices its one link serves, each line in the direction the air runs. */
+export const SMALL_AIR_TERMINALS_SCHEMATIC = "view-m403-erv-schematic";
 /** The facade (south) wall: the wall caps and the intake hood sit on its outside face (side -1). */
 export const SMALL_AIR_TERMINALS_FACADE = "m403-wall-facade";
 export const SMALL_AIR_TERMINALS_ERV = "m403-erv";
 /** The service link that says the ERV serves the bath grille, the bedroom diffuser, the wall cap and the intake hood. */
 export const SMALL_AIR_TERMINALS_LINK = "m403-erv-serves";
-export const SMALL_AIR_TERMINALS_SYSTEMS = { oa: "sys-m403-oa", ea: "sys-m403-ea", sa: "sys-m403-sa" } as const;
+export const SMALL_AIR_TERMINALS_SYSTEMS = { oa: "sys-m403-oa", ea: "sys-m403-ea", sa: "sys-m403-sa", ta: "sys-m403-ta" } as const;
 /** The placed terminals by id, with their built-in (or showcase) type, mark and per-placement values. */
 export const SMALL_AIR_TERMINALS = {
+  transferFrom: { id: "m403-tg-1", type: "showcase.m403.ta-out", mark: "TG-1", values: { airflow: 50, room: "Bedroom" } },
+  transferTo: { id: "m403-tg-2", type: "showcase.m403.ta-in", mark: "TG-2", values: { airflow: 50, room: "Living" } },
   hood: { id: "m403-ih-1", type: "builtin:intake-hood-6@1", mark: "IH-1", values: { airflow: 100, room: "ERV outdoor air" } },
   cap: { id: "m403-wc-1", type: "builtin:wall-cap-6@1", mark: "WC-1", values: { airflow: 100, room: "ERV exhaust" } },
   dryer: { id: "m403-wc-2", type: "builtin:dryer-wall-cap-4@1", mark: "WC-2", values: { airflow: 150, room: "Laundry" } },
@@ -52,18 +56,21 @@ function builtin(id: string): PartTypeDefinition {
 }
 
 /** A ceiling bath exhaust grille drawn for the demo, with the built-in terminals' airflow and room (what `PartBuilder.terminalParams` declares). */
-function bathGrille(): PartTypeDefinition {
+function ceilingGrille(transfer?: "in" | "out"): PartTypeDefinition {
   const diffuser = builtin("builtin:supply-diffuser-10@1");
+  const face = { param: "face_size" };
+  const low = { ...face, scale: -0.5 };
+  const high = { ...face, scale: 0.5 };
   return {
-    familyName: "Exhaust grille, ceiling",
+    familyName: transfer ? "Transfer grille" : "Exhaust grille, ceiling",
     typeName: "8x8, 6\" neck (M-403 demo)",
     category: "air_terminal",
-    typeParams: [],
-    typeValues: {},
+    typeParams: diffuser.typeParams.filter((p) => p.name === "face_size" || p.name === "neck_diameter"),
+    typeValues: { face_size: 8 * IN, neck_diameter: round6.diameter },
     instanceParams: diffuser.instanceParams.map((p) => (p.name === "airflow" ? { ...p, default: 50 } : p)),
-    connectors: [{ ...collar("neck", "Neck", "exhaust_air", [0, 0, 2 * IN], [0, 0, 1], "out"), flow: { param: "airflow" } }],
-    geometry: [{ kind: "box", center: [0, 0, IN], size: [8 * IN, 8 * IN, 2 * IN] }],
-    symbol: [{ kind: "rect", center: [0, 0], size: [8 * IN, 8 * IN] }, { kind: "line", from: [-4 * IN, -4 * IN], to: [4 * IN, 4 * IN] }, { kind: "line", from: [-4 * IN, 4 * IN], to: [4 * IN, -4 * IN] }],
+    connectors: [{ ...collar("neck", "Neck", transfer ? "mechanical.transfer_air" : "exhaust_air", [0, 0, 2 * IN], [0, 0, 1], transfer ?? "out"), diameter: { param: "neck_diameter" }, flow: { param: "airflow" } }],
+    geometry: [{ kind: "box", center: [0, 0, IN], size: [face, face, 2 * IN] }],
+    symbol: [{ kind: "rect", center: [0, 0], size: [face, face] }, { kind: "line", from: [low, low], to: [high, high] }, { kind: "line", from: [low, high], to: [high, low] }],
     tagFields: ["mark", "airflow"],
     source: { kind: "builtin", libraryVersion: "showcase" },
   };
@@ -82,11 +89,12 @@ function erv(): PartTypeDefinition {
       // It draws 100 CFM of outdoor air from the intake hood, the source of the outdoor air duct.
       collar("oa", "Outdoor air", "outside_air", [-15 * IN, -4 * IN, 6 * IN], [-1, 0, 0], "in", 100),
       collar("ea_in", "Exhaust from rooms", "exhaust_air", [-15 * IN, 4 * IN, 6 * IN], [-1, 0, 0], "in"),
-      collar("ea_out", "Exhaust to outdoors", "exhaust_air", [15 * IN, -4 * IN, 6 * IN], [1, 0, 0], "out"),
-      collar("sa", "Supply to rooms", "supply_air", [15 * IN, 4 * IN, 6 * IN], [1, 0, 0], "out"),
+      collar("ea_out", "To outdoors", "exhaust_air", [15 * IN, -4 * IN, 6 * IN], [1, 0, 0], "out"),
+      collar("sa", "To rooms", "supply_air", [15 * IN, 4 * IN, 6 * IN], [1, 0, 0], "out"),
     ],
     geometry: [{ kind: "box", center: [0, 0, 6 * IN], size: [30 * IN, 20 * IN, 12 * IN] }],
     symbol: [{ kind: "rect", center: [0, 0], size: [30 * IN, 20 * IN] }, { kind: "text", at: [0, 0], text: "ERV", heightMm: 3 }],
+    schematic: { mode: "auto", heightMm: 24 },
     tagFields: ["mark", "type_name"],
     source: { kind: "builtin", libraryVersion: "showcase" },
   };
@@ -151,7 +159,9 @@ export function showcaseSmallAirTerminals(model: ModelState): readonly Command[]
       type: "save_part_types",
       label: "Bath grille and ERV (M-403 demo)",
       types: [
-        { typeId: T.bath.type, definition: bathGrille() },
+        { typeId: T.bath.type, definition: ceilingGrille() },
+        { typeId: T.transferFrom.type, definition: ceilingGrille("out") },
+        { typeId: T.transferTo.type, definition: ceilingGrille("in") },
         { typeId: ERV_TYPE, definition: erv() },
       ],
     },
@@ -174,6 +184,15 @@ export function showcaseSmallAirTerminals(model: ModelState): readonly Command[]
     onWall(T.hood, SMALL_AIR_TERMINALS_FACADE, 12, DUCT_HEIGHT_MM - 127),
     onWall(T.cap, SMALL_AIR_TERMINALS_FACADE, 31, DUCT_HEIGHT_MM - 114.3),
     onWall(T.dryer, SMALL_AIR_TERMINALS_FACADE, 27, 2 * FT),
+    onCeiling(T.transferFrom, 21, 13),
+    onCeiling(T.transferTo, 14, 13),
+    {
+      type: "route_run", idPrefix: "m403-ta", levelId: "L1", domain: "duct", size: round6, elevationMm: DUCT_HEIGHT_MM,
+      system: { id: SMALL_AIR_TERMINALS_SYSTEMS.ta, kind: "mechanical.transfer_air", name: "Bedroom transfer (M-403 demo)" },
+      points: [at(21, 13), at(14, 13)],
+      from: { kind: "part", partId: T.transferFrom.id, connectorId: "neck" },
+      to: { kind: "part", partId: T.transferTo.id, connectorId: "neck" },
+    },
     onCeiling(T.bath, 21.5, 8.5),
     onCeiling(T.bedroom, 27, 14),
     onCeiling(T.living1, 8, 8),
@@ -234,9 +253,17 @@ export function showcaseSmallAirTerminalsSheet(model: ModelState): readonly Comm
         },
       },
     },
+    {
+      type: "create_view",
+      viewId: SMALL_AIR_TERMINALS_SCHEMATIC,
+      name: "ERV-1 air schematic",
+      viewType: "detail",
+      props: { discipline: "mechanical", diagram: { kind: "hvac_system_schematic", hints: { systemScope: "ERV-1", showControls: false } }, groupDisplay: { [groupId]: "show" } },
+    },
     { type: "create_sheet", sheetId: SMALL_AIR_TERMINALS_SHEET, number: "M-403", name: "SMALL AIR TERMINALS", discipline: "mechanical", group: "Mechanical", sortOrder: 414 },
     { type: "place_viewport", viewportId: "vp-m403-plan", sheetId: SMALL_AIR_TERMINALS_SHEET, viewId: SMALL_AIR_TERMINALS_PLAN, center: { x: 525, y: 295 }, scale: 24 },
     { type: "place_viewport", viewportId: "vp-m403-air-devices", sheetId: SMALL_AIR_TERMINALS_SHEET, viewId: SMALL_AIR_TERMINALS_SCHEDULE, center: { x: 150, y: 275 } },
+    { type: "place_viewport", viewportId: "vp-m403-erv-schematic", sheetId: SMALL_AIR_TERMINALS_SHEET, viewId: SMALL_AIR_TERMINALS_SCHEMATIC, center: { x: 150, y: 430 } },
     {
       type: "create_text_note",
       itemId: "note-m403-small-air-terminals",
@@ -245,8 +272,10 @@ export function showcaseSmallAirTerminalsSheet(model: ModelState): readonly Comm
       width: 210,
       paragraphs: [
         { runs: [{ text: "APARTMENT VENTILATION", bold: true }] },
-        { runs: [{ text: "Match each plan mark to the air device schedule for neck size and design airflow. Check supply, return, intake and exhaust separately. Some devices share an air path." }] },
+        { runs: [{ text: "Match plan marks to scheduled neck sizes and flows. Count TG-1 and TG-2 once. Air moves from the bedroom to the living room without passing through ERV-1." }] },
         { runs: [{ text: "The intake hood supplies outdoor air to ERV-1. The hood and two wall caps sit outside the facade. Their sleeves pass through openings WO-1 to WO-3." }] },
+        { runs: [{ text: "Schematic 3 follows the ducts and service link. Room exhaust and outdoor air enter ERV-1. Supply air and exhaust to WC-1 leave it." }] },
+        { runs: [{ text: "Airflow review: ", bold: true }, { text: "The ERV outdoor terminals show twice the airflow of its room terminals. Reconcile both paths before sizing." }] },
         { runs: [{ text: "Both exhaust caps have backdraft dampers. The dryer cap has no screen. Verify airflow, intake separation and dryer termination against the adopted code and equipment instructions." }] },
       ],
     },

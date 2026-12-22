@@ -1,4 +1,4 @@
-import { elementLevel, elementsOfKind, elementValues, faceExtent, faceHoldsUp, linksOf, modelLevels, normalizeLevelName, recordsOfKinds, surfaceFaceKinds, surfaceFaceRow, type BimElement, type Component, type ModelState, type RunPoint, type SurfaceFaceRole, type Vec2 } from "@permitzip/bim-kernel";
+import { elementLevel, elementsOfKind, elementValues, faceExtent, faceHoldsUp, hostedIds, hostIdOf, hostVoidRow, linksOf, modelLevels, normalizeLevelName, recordsOfKinds, spaceLabel, surfaceFaceKinds, surfaceFaceRow, type BimElement, type Component, type ModelState, type RunPoint, type SurfaceFaceRole, type Vec2 } from "@permitzip/bim-kernel";
 import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
 import { convexHull2, elementName, elementShape, hasFlatSides, levelElevation, placedFloor, type BodyRole } from "./shapes";
@@ -73,19 +73,19 @@ export function surfaceHoldsUp(s: Surface, z: number, tol: number): boolean {
 
 /** Linked kinds other work has to clear. Spaces, openings, doors, windows and furniture are not clash obstacles. */
 const LINKED_OBSTACLES: ReadonlySet<LinkedKind> = new Set(["slab", "roof", "wall", "column", "beam", "stair", "covering", "mep"]);
-const NATIVE_SURFACE_KINDS = new Set(["slab", "room"]);
+const NATIVE_SURFACE_KINDS = new Set(["slab", "room", "space"]);
 
-/** Kinds whose faces are read through their face row (an add-on's roof or deck); slabs and rooms are indexed as before, ceilings are not surfaces here. */
+/** Kinds whose faces are read through their face row (an add-on's roof or deck); native surfaces are indexed separately, ceilings are not surfaces here. */
 function facedSurfaceKinds(): readonly string[] {
   return surfaceFaceKinds().filter((k) => !NATIVE_SURFACE_KINDS.has(k) && surfaceFaceRow(k)?.role !== "ceiling");
 }
 
 const ROOM_HEIGHT_MM = 3048;
-const KINDS: readonly BodyKind[] = ["mep", "equipment", "architecture", "structure", "linked_obstacle", "linked_other"];
+const KINDS: readonly BodyKind[] = ["mep", "equipment", "architecture", "structure", "linked_obstacle", "linked_other", "roof"];
 const KIND_CODE = new Map<BodyKind, number>(KINDS.map((k, i) => [k, i]));
 const PIECE_CACHE_MAX = 4096;
-/** Kinds whose body height comes from their level id (`elementShape`). */
-const LEVEL_ID_KINDS = ["run_segment", "run_fitting", "part"] as const;
+/** Kinds whose body or surface height comes from their level id. */
+const LEVEL_ID_KINDS = ["run_segment", "run_fitting", "part", "space"] as const;
 /** Kinds whose body or surface can take its height from the partition's level name. */
 const LEVEL_NAME_KINDS = ["duct_segment", "equipment", "wall", "column", "beam", "slab", "component", "room"] as const;
 const PAIR_CACHE_MAX = 200_000;
@@ -195,6 +195,9 @@ export function pointInPolygon(x: number, y: number, poly: ReadonlyArray<{ reado
   }
   return inside;
 }
+
+/** Elements indexed between two pauses of `buildSteps`: a few milliseconds of ordinary parts. */
+const ELEMENTS_PER_STEP = 32;
 
 export class IndexState {
   readonly grid = new UniformGrid();
@@ -508,37 +511,71 @@ export class IndexState {
     this.pairsOf.clear();
   }
 
-  private refreshLevels(): void {
+  private elevationsIn(elements: Elements): Map<string, number> {
     const map = new Map<string, number>();
-    for (const l of modelLevels({ elements: this.elements })) {
+    for (const l of modelLevels({ elements })) {
       map.set(l.name, l.elevationMm);
       map.set(`~${normalizeLevelName(l.name)}`, l.elevationMm);
     }
-    this.levelElevations = map;
+    return map;
   }
 
   /** Index every element of the model. */
   buildAll(): void {
-    this.bulkLoad(() => {
-      this.refreshLevels();
+    const steps = this.buildSteps();
+    while (!steps.next().done);
+  }
+
+  /** `buildAll` in small steps, for a caller that must let other work in between. Nothing may read the index before the last one. */
+  *buildSteps(): Generator<void, void> {
+    this.beginBulk();
+    try {
+      this.levelElevations = this.elevationsIn(this.elements);
+      let n = 0;
       for (const el of elementValues(this.elements)) {
+        if (++n % ELEMENTS_PER_STEP === 0) yield;
         this.indexEndAttachments(el, true);
         this.put(el);
       }
-    });
+    } finally {
+      this.endBulk();
+    }
+  }
+
+  /** Include both directions in edit scope and cache invalidation. Wall
+   * openings depend on their host. A faceted roof's solid depends on each
+   * hosted cut, including the old host when a hatch moves or is deleted. */
+  withHostedOpenings(ids: readonly string[], prev: Elements, next: Elements): readonly string[] {
+    let out: Set<string> | undefined;
+    for (const data of [prev, next]) {
+      for (const id of ids) {
+        const el = data[id];
+        if (!el) continue;
+        if (el.kind === "wall") {
+          for (const child of hostedIds(data, id)) {
+            if (data[child]?.kind === "opening") (out ??= new Set(ids)).add(child);
+          }
+        }
+        const hostId = hostIdOf(el);
+        if (!hostId || !hostVoidRow(el.kind)) continue;
+        const host = data[hostId];
+        if (host && surfaceFaceRow(host.kind)?.role === "roof") (out ??= new Set(ids)).add(hostId);
+      }
+    }
+    return out ? [...out] : ids;
   }
 
   /** The model moved to `next` with only `changedIds` changed or removed. */
   apply(next: Elements, changedIds: Iterable<string>): void {
     const prev = this.elements;
-    const ids = [...changedIds];
+    const ids = this.withHostedOpenings([...changedIds], prev, next);
     const kindChanged = (kind: BimElement["kind"]) => ids.some((id) => prev[id]?.kind === kind || next[id]?.kind === kind);
     this.elements = next;
     if (kindChanged("level")) {
       // A level edit moves what stands on that level: re-read only the bodies and surfaces whose height it gives.
       const before = this.levelElevations;
-      this.refreshLevels();
-      for (const el of this.levelDependents(prev, next, ids, before)) {
+      this.levelElevations = this.elevationsIn(next);
+      for (const el of this.levelDependents(prev, next, ids, before, this.levelElevations)) {
         this.forgetPairs(el.id);
         this.put(el);
       }
@@ -565,6 +602,12 @@ export class IndexState {
       // A riser's flat-sided section is turned by what it joins. Its box holds it at any turn, so only its solids and measurements are read again.
       for (const id of this.turnDependents(prev, next, ids)) {
         this.forgetPairs(id);
+        const fitting = next[id];
+        // A bend can reach farther around a corner when the riser turns.
+        if (fitting?.kind === "run_fitting" && fitting.fittingType === "elbow") {
+          this.put(fitting);
+          continue;
+        }
         const slot = this.slotOf.get(id);
         if (slot !== undefined) this.pieceCache.delete(slot);
       }
@@ -587,7 +630,7 @@ export class IndexState {
    * and the doors and windows in walls among them.
    * Read from the kind index over the kinds that take a height from a level.
    */
-  private levelDependents(prev: Elements, next: Elements, ids: readonly string[], before: ReadonlyMap<string, number>): BimElement[] {
+  levelDependents(prev: Elements, next: Elements, ids: readonly string[], before = this.levelElevations, after = this.elevationsIn(next)): BimElement[] {
     const movedIds = new Set<string>();
     for (const id of ids) {
       const a = prev[id];
@@ -601,14 +644,15 @@ export class IndexState {
       let moved = resolved.get(name);
       if (moved === undefined) {
         const was = before.get(name) ?? before.get(`~${normalizeLevelName(name)}`) ?? null;
-        moved = was !== this.elevationOfLevel(name);
+        const now = after.get(name) ?? after.get(`~${normalizeLevelName(name)}`) ?? null;
+        moved = was !== now;
         resolved.set(name, moved);
       }
       return moved;
     };
     const changed = new Set(ids);
     const out: BimElement[] = [];
-    if (movedIds.size > 0) for (const el of elementsOfKind(next, ...LEVEL_ID_KINDS)) if (!changed.has(el.id) && movedIds.has(el.levelId)) out.push(el);
+    if (movedIds.size > 0) for (const el of elementsOfKind(next, ...LEVEL_ID_KINDS)) if (!changed.has(el.id) && el.levelId && movedIds.has(el.levelId)) out.push(el);
     for (const el of elementsOfKind(next, ...LEVEL_NAME_KINDS)) {
       if (changed.has(el.id)) continue;
       const name = el.partition?.level;
@@ -624,9 +668,13 @@ export class IndexState {
       if ((levelId && movedIds.has(levelId)) || (name && nameMoved(name))) out.push(el);
     }
     // A door or window stands where its host wall does.
-    const walls = new Set<string>();
-    for (const el of out) if (el.kind === "wall") walls.add(el.id);
-    if (walls.size > 0) for (const el of elementsOfKind(next, "opening")) if (!changed.has(el.id) && walls.has(el.hostId)) out.push(el);
+    for (const el of out) {
+      if (el.kind !== "wall") continue;
+      for (const id of hostedIds(next, el.id)) {
+        const opening = next[id];
+        if (opening?.kind === "opening" && !changed.has(id)) out.push(opening);
+      }
+    }
     return out;
   }
 
@@ -803,7 +851,7 @@ export class IndexState {
   }
 
   private putReach(el: BimElement): void {
-    const reach = el.kind === "part" ? clearanceReach(this.elements, el) : null;
+    const reach = el.kind === "part" || el.kind === "opening" ? clearanceReach(this.elements, el) : null;
     const id = el.id as string;
     if (reach?.unbounded) this.unboundedOwners.add(id);
     else this.unboundedOwners.delete(id);
@@ -863,6 +911,18 @@ export class IndexState {
       const bottom = levelName ? (this.elevationOfLevel(levelName) ?? 0) : 0;
       this.setSurface({ key: id, elementId: id, linked: null, name: `room ${[el.number, el.name].filter(Boolean).join(" ")}`.trim(), kind: "room", outline: el.outline, bottom, top: bottom + ROOM_HEIGHT_MM, level: levelName });
       return;
+    }
+    // Room-backed spaces already have their rooms in the grid. An open boundary
+    // keeps its last closed outline for display, not as evidence of coverage.
+    if (el.kind === "space" && el.levelId && (el.origin.kind !== "detected" || el.origin.accepted)) {
+      const level = this.elements[el.levelId];
+      const b = el.bounds;
+      if (level?.kind === "level" && (b.kind === "outline" || (b.kind === "bounded" && !b.open)) && b.outline.length >= 3) {
+        const bottom = level.elevationMm;
+        this.setSurface({ key: id, elementId: id, linked: null, name: `space ${spaceLabel(el)}`, kind: "space",
+          outline: b.outline, bottom, top: bottom + (el.ceilingHeightMm ?? el.slabToSlabMm ?? ROOM_HEIGHT_MM), level: level.id });
+        return;
+      }
     }
     this.dropSurface(id);
   }
@@ -991,22 +1051,28 @@ export class IndexState {
    * one at a time. Nested calls join the outer load.
    */
   bulkLoad(load: () => void): void {
-    this.bulkDepth += 1;
-    if (this.bulkDepth === 1) {
-      this.grid.beginBulk();
-      this.surfaceGrid.beginBulk();
-      this.reachGrid.beginBulk();
-    }
+    this.beginBulk();
     try {
       load();
     } finally {
-      this.bulkDepth -= 1;
-      if (this.bulkDepth === 0) {
-        this.grid.endBulk();
-        this.surfaceGrid.endBulk();
-        this.reachGrid.endBulk();
-      }
+      this.endBulk();
     }
+  }
+
+  private beginBulk(): void {
+    this.bulkDepth += 1;
+    if (this.bulkDepth > 1) return;
+    this.grid.beginBulk();
+    this.surfaceGrid.beginBulk();
+    this.reachGrid.beginBulk();
+  }
+
+  private endBulk(): void {
+    this.bulkDepth -= 1;
+    if (this.bulkDepth > 0) return;
+    this.grid.endBulk();
+    this.surfaceGrid.endBulk();
+    this.reachGrid.endBulk();
   }
 
   /** Our element's level elevation (runs and parts carry a level id). */

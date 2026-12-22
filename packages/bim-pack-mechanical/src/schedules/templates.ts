@@ -1,5 +1,6 @@
 import type { LibraryRow, ScheduleColumnDef, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { SPACE_THERMAL_PARAM } from "@permitzip/bim-pack-thermal";
+import { CONTROL_POINTS_LIST } from "./control-points";
 
 /**
  * The Mechanical add-on's schedule templates, contributed to the built-in
@@ -139,6 +140,7 @@ export const MECHANICAL_SCHEDULE_TEMPLATE_NAMES = [
   { key: "mechanical_equipment_schedule", name: MECHANICAL_EQUIPMENT_SCHEDULE.name },
   { key: "space_thermal_loads_schedule", name: SPACE_THERMAL_LOADS_SCHEDULE.name },
   { key: "building_envelope_thermal_schedule", name: BUILDING_ENVELOPE_THERMAL_SCHEDULE.name },
+  { key: "control_points_list", name: CONTROL_POINTS_LIST.name },
 ] as const;
 
 const template = (key: string, definition: ScheduleDefinitionV2, description: string): LibraryRow => ({
@@ -151,4 +153,5 @@ export const MECHANICAL_SCHEDULE_TEMPLATES: readonly LibraryRow[] = [
   template("mechanical_equipment_schedule", MECHANICAL_EQUIPMENT_SCHEDULE, "Every unit and fan with its maker and model, cooling and heating capacity, airflow, motor, volts and phase, MCA and MOCP, operating weight, curb, service clearance and sequence of operation."),
   template("space_thermal_loads_schedule", SPACE_THERMAL_LOADS_SCHEDULE, "Every space with spreadsheet-editable occupants, LPD, plug-load density, infiltration ACH, and cooling/heating setpoints beside live effective ASHRAE 90.1 / EnergyPlus watts and OA CFM."),
   template("building_envelope_thermal_schedule", BUILDING_ENVELOPE_THERMAL_SCHEDULE, "Every building envelope assembly type (walls, roofs, slabs, windows, doors) with editable U-factor, R-value, and SHGC."),
+  template("control_points_list", CONTROL_POINTS_LIST, "Every control point by system: mark, device, type, controller and terminal, signal, units, setpoint, range, alarm, trend, factory or field, and what it is interlocked to. Live from the points the HVAC system schematic tags."),
 ];

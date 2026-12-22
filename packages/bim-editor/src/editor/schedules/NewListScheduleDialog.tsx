@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useMemo, useState, type FormEvent } from 'react'
-import { SCHEDULE_CATEGORIES, SCHEDULE_CATEGORY_LABELS, documentIndex, formScheduleKinds, formTable, libraryRowsOf, scheduleFields, scheduleV2Paper, type Command, type ModelState, type ScheduleCategory, type ScheduleDefinition, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
+import { SCHEDULE_CATEGORIES, SCHEDULE_CATEGORY_LABELS, documentIndex, formScheduleKinds, formScheduleRow, formTable, libraryRowsOf, scheduleFields, scheduleV2Paper, sheetsByNumber, type Command, type ModelState, type ScheduleCategory, type ScheduleDefinition, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
 import { firstPartyPackName, firstPartyStoredOwner } from '@permitzip/bim-kernel/packs'
 import { scheduleV1ToV2 } from '@permitzip/bim-kernel/schedules'
 import { addonScheduleBlocked, addonScheduleTemplateChoices, type AddonScheduleChoice } from '../../contracts/bim/addon-schedule-templates'
@@ -12,6 +12,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../../ui/select'
+import { NativeSelect } from '@permitzip/bim-ui'
+import { FormSubjectPicker } from './FormSubjectPicker'
 import { newId } from '../views-sheets/types'
 import { EQUIPMENT_LIST_CHOICE, scheduleChoiceLabel } from '../electrical/schedules/schedule-plan'
 import { BUILTIN_LIST_DESCRIPTIONS, BUILTIN_LIST_IDS, BUILTIN_LIST_LABELS, builtinListBlocked, builtinListDefinition, type BuiltinListId } from './builtin-lists'
@@ -159,6 +161,14 @@ export function NewScheduleWindow({ model, initialCategory, initialList, initial
   const [typedName, setTypedName] = useState<string | null>(null)
   const [formReady, setFormReady] = useState<{ kind: string; ready: FormScheduleReady } | null>(null)
   const formKindPicked = pick.kind === 'form' ? pick.form : null
+  // A form can supply its own subjects even when another trade's workflow is unloaded.
+  const row = formKindPicked ? formScheduleRow(formKindPicked) : null
+  const choices = useMemo(() => row?.subjects?.(model), [row, model])
+  const [subjectId, setSubjectId] = useState<string>()
+  const [templateName, setTemplateName] = useState<string>()
+  const templates = formSlot?.templates?.filter(t => t.kind === formKindPicked) ?? []
+  const template = templateName === undefined ? templates.find(t => t.isDefault) : templates.find(t => t.name === templateName)
+  const selected = choices?.find(c => c.id === subjectId) ?? (subjectId === undefined && choices?.length === 1 ? choices[0] : undefined)
   const onFormReady = useCallback((ready: FormScheduleReady) => formKindPicked && setFormReady({ kind: formKindPicked, ready }), [formKindPicked])
   const fields = useMemo(() => listScheduleFields(model, category), [model, category])
   const pickKey = pickValue(pick)
@@ -167,16 +177,28 @@ export function NewScheduleWindow({ model, initialCategory, initialList, initial
   const startColumns = pick.kind === 'builtin' ? builtinColumns : defaultColumns(model, category)
   const [picked, setPicked] = useState<{ pick: string; keys: ReadonlySet<string> }>(() => ({ pick: pickKey, keys: new Set(startColumns) }))
   const keys = picked.pick === pickKey ? picked.keys : new Set(startColumns)
-  const sheets = useMemo(() => [...documentIndex(model).sheets].sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true })), [model])
+  const sheets = useMemo(() => sheetsByNumber(documentIndex(model).sheets), [model])
   const isForm = pick.kind === 'form'
   const defaultSheet = isForm ? (initialSheetId && sheets.some((s) => s.id === initialSheetId) ? initialSheetId : NEW_SHEET) : NO_SHEET
   const [sheetPicked, setSheetPicked] = useState<{ pick: string; value: string } | null>(null)
   const sheetPick = sheetPicked?.pick === pickKey ? sheetPicked.value : defaultSheet
-  const suggestedSheet = isForm && formSlot ? formSlot.newSheet(model) : { number: nextSheetNumber(model), name: 'Schedules' }
+  const suggestedSheet = isForm && formSlot && !choices ? formSlot.newSheet(model) : { number: nextSheetNumber(model), name: 'Schedules' }
   const [typedSheet, setTypedSheet] = useState<{ number?: string; name?: string }>({})
   const sheetNumber = typedSheet.number ?? suggestedSheet.number
   const sheetName = typedSheet.name ?? suggestedSheet.name
-  const ready = isForm && formReady && formReady.kind === formKindPicked ? formReady.ready : null
+  let ready: FormScheduleReady | null = isForm && formReady && formReady.kind === formKindPicked ? formReady.ready : null
+  if (choices && row?.template) {
+    const subject = [selected?.name, scheduleChoiceLabel(row.kind)].filter(Boolean).join(' ')
+    const suggestedName = uniqueName(model, subject)
+    ready = selected ? {
+      ok: true, suggestedName, subject,
+      form: { kind: row.kind, elementId: selected.id, template: template?.template ?? row.template,
+        ...(template ? { templateSource: { name: template.name, revision: template.revision } } : {}) },
+    } : {
+      ok: false, suggestedName,
+      reason: choices.length ? `Choose a ${row.boundTo ?? 'subject'} for this schedule.` : `Place a ${row.boundTo ?? 'subject'} before creating this schedule.`,
+    }
+  }
   const name =
     typedName ??
     (pick.kind === 'builtin'
@@ -202,7 +224,7 @@ export function NewScheduleWindow({ model, initialCategory, initialList, initial
             ? addonBlocked
             : "That add-on schedule isn't offered here any more. Pick another."
           : pick.kind === 'form'
-            ? !formSlot || !formSlot.kinds.includes(pick.form)
+            ? !choices && !formSlot?.kinds.includes(pick.form)
               ? `${scheduleChoiceLabel(pick.form)} needs its add-on's tools, which are still loading. Try again in a moment.`
               : ready && !ready.ok
                 ? ready.reason
@@ -261,6 +283,8 @@ export function NewScheduleWindow({ model, initialCategory, initialList, initial
     const next = parsePick(v)
     if (!next || (next.kind === 'addon' && !addonChoices.some((c) => c.key === next.key))) return
     setRefusal(null)
+    setSubjectId(undefined)
+    setTemplateName(undefined)
     setPick(next)
   }
 
@@ -322,7 +346,20 @@ export function NewScheduleWindow({ model, initialCategory, initialList, initial
                 </SelectContent>
               </Select>
             </Field>
-            {pick.kind === 'form' && formSlot?.kinds.includes(pick.form) && formSlot.renderFields({ model, kind: pick.form, onReady: onFormReady })}
+            {choices ? (
+              <>
+                <FormSubjectPicker label={row?.boundTo ?? 'equipment'} choices={choices} value={selected?.id} onChange={setSubjectId} />
+                {templates.length > 0 && (
+                  <Field>
+                    <FieldLabel htmlFor="bm-subject-template">Template</FieldLabel>
+                    <NativeSelect id="bm-subject-template" value={template?.name ?? ''} onChange={e => setTemplateName(e.target.value)}>
+                      <option value="">{row?.template?.name}</option>
+                      {templates.map(t => <option key={t.name} value={t.name}>{t.name}{t.isDefault && ' (firm default)'}</option>)}
+                    </NativeSelect>
+                  </Field>
+                )}
+              </>
+            ) : pick.kind === 'form' && formSlot?.kinds.includes(pick.form) && formSlot.renderFields({ model, kind: pick.form, onReady: onFormReady })}
             <Field>
               <FieldLabel htmlFor="bm-list-schedule-name">Name</FieldLabel>
               <Input id="bm-list-schedule-name" value={name} maxLength={120} onChange={(e) => setTypedName(e.target.value)} data-testid="list-schedule-name" />

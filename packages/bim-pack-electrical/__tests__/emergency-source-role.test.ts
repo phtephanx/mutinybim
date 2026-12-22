@@ -107,6 +107,20 @@ describe("emergency source and role, read separately", () => {
     expect(photoOf(model, "em-1").emergencyMode).toBe("inverter");
   });
 
+  it("uses an inverter declaration only for an independently emergency fixture, still as a preview", () => {
+    const onSource = (source: string, role: string, normal = false) => {
+      const model = build("exit_sign", { source, normal });
+      const part = model.elements["inv-1"];
+      if (part?.kind !== "part") throw new Error("Missing source");
+      const changed = { ...part, values: { ...part.values, "electrical.standby_role": role } };
+      return photoOf({ ...model, elements: { ...model.elements, [part.id]: changed } }, "em-1");
+    };
+    expect(onSource("Inverter", "inverter")).toMatchObject({ emergencyMode: "inverter", emergencyRating: { source: "inferred" } });
+    expect(onSource("Inverter", "inverter", true).emergencyMode).toBe("none");
+    expect(onSource("Lighting inverter", "none").emergencyMode).toBe("battery_pack");
+    expect(onSource("Grid-tied PV lighting inverter", "auto").emergencyMode).toBe("battery_pack");
+  });
+
   it("keeps the battery derate on a PV supply even if the mark is INV-1", () => {
     const em = photoOf(build("exit_sign", { source: "Solar PV inverter" }), "em-1");
     expect([em.emergencyMode, em.endOfDischargeFactor]).toEqual(["battery_pack", 0.6]);

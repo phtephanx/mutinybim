@@ -148,6 +148,14 @@ describe("container-runner", () => {
     /** The shell words for the request file's path, read from the --mount argument. */
     const MOUNTED = `"$(printf '%s\\n' "$@" | sed -n 's/^type=bind,source=\\([^,]*\\),.*/\\1/p')"`;
     const calls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n") : []);
+    /** Waits for a file the stand-in writes, and says so when it never comes. */
+    const waitForFile = async (name: string) => {
+      const until = Date.now() + 10_000;
+      while (!existsSync(join(dir, name))) {
+        if (Date.now() > until) throw new Error(`the stand-in for docker never wrote ${name}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
     const waitForRemove = async () => {
       for (let i = 0; i < 160 && !calls().includes("rm"); i++) await new Promise((r) => setTimeout(r, 50));
     };
@@ -307,15 +315,23 @@ describe("container-runner", () => {
       ["a rebuilt image", `sha256:${"cd".repeat(32)}`],
       ["the same image, restored", IMAGE_ID],
     ])("a run that fails late on the old image doesn't throw away a newer check (%s)", async (_case, newId) => {
-      // Whichever run takes the "slow" file fails a second later; both say the old image is gone.
-      writeFileSync(join(dir, "slow"), "");
-      const runner = new ContainerScriptRunner({ cliPath: fakeCli(`mv '${join(dir, "slow")}' '${join(dir, "slow.taken")}' 2>/dev/null && sleep 1; echo "Error response from daemon: No such image: ${IMAGE_ID}" >&2; exit 125`), workDir: join(dir, "work") });
+      // The first run says it started, then holds until the test writes "finish" (about 15 s at most); both say the old image is gone.
+      const held = `if [ ! -e '${join(dir, "started")}' ]; then : > '${join(dir, "started")}'; n=0; until [ -e '${join(dir, "finish")}' ]; do n=$((n+1)); if [ $n -gt 300 ]; then echo "never told to finish" >&2; exit 1; fi; sleep 0.05; done; fi`;
+      const runner = new ContainerScriptRunner({ cliPath: fakeCli(`${held}; echo "Error response from daemon: No such image: ${IMAGE_ID}" >&2; exit 125`), workDir: join(dir, "work") });
       expect(await runner.availability()).toEqual({ ok: true });
       const late = runner.run(REQUEST);
-      const early = runner.run(REQUEST);
-      expect(await early).toMatchObject({ ok: false, code: "runner_error", message: expect.stringContaining("is gone") });
-      writeFileSync(join(dir, "image-id"), `${newId}\n`);
-      expect(await runner.availability()).toEqual({ ok: true });
+      try {
+        // Only once the late run holds the old image does the other one start, so which is which never depends on timing.
+        await waitForFile("started");
+        const early = runner.run(REQUEST);
+        expect(await early).toMatchObject({ ok: false, code: "runner_error", message: expect.stringContaining("is gone") });
+        writeFileSync(join(dir, "image-id"), `${newId}\n`);
+        expect(await runner.availability()).toEqual({ ok: true });
+      } finally {
+        // Also when a check above fails, so the held run never outlives the test.
+        writeFileSync(join(dir, "finish"), "");
+        await late;
+      }
       expect(await late).toMatchObject({ ok: false, code: "runner_error", message: expect.stringContaining("has been checked again since, and the next run uses that one") });
       await runner.availability();
       expect(calls().filter((call) => call === "image")).toEqual(["image", "image"]);

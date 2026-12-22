@@ -269,10 +269,12 @@ export function SheetDiffViewer({
     const padX = 6 / pxPerMm
     const pillH = 18 / pxPerMm
     const gap = 3 / pxPerMm
-    const outlines = visibleHighlights.map(({ min, max }) => ({
-      x0: min.x, y0: min.y, x1: Math.max(min.x + 4, max.x), y1: Math.max(min.y + 4, max.y),
-    }))
-    const occupied = [...outlines].sort((a, b) => a.y0 - b.y0)
+    const callouts = visibleHighlights.map((highlight) => {
+      const { min, max } = highlight
+      const box = { x0: min.x, y0: min.y, x1: Math.max(min.x + 4, max.x), y1: Math.max(min.y + 4, max.y) }
+      return { highlight, box }
+    })
+    const occupied = callouts.map(({ box }) => box).sort((a, b) => a.y0 - b.y0)
 
     return (
       <svg
@@ -280,9 +282,8 @@ export function SheetDiffViewer({
         className="pointer-events-none absolute inset-0 h-full w-full"
         aria-label="Sheet change callouts"
       >
-        {visibleHighlights.map((h, i) => {
+        {callouts.map(({ highlight: h, box }, i) => {
           const { stroke, fill } = highlightColor(h.status)
-          const box = outlines[i]!
           const prefix = h.status === 'added' ? '+' : h.status === 'removed' ? '−' : '~'
           const pillText = `${prefix} ${h.label}`
           const pillW = Math.min(

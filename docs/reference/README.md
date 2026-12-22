@@ -20,11 +20,16 @@ Generated from the code on every change, for people and for agents. For guides a
   - [markups](script-kit/markups.md): Sheet review markups: list marked sheets, render full sheets or tight markup crops with vivid redlines over monochrome linework, add strokes, and yellow-line (mark addressed), resolve or clear review markups.
   - [drafting](script-kit/drafting.md): Full CAD drafting-view authoring: detail views, linework, curves, hatched/halftone/screened/masking regions, 2D components, repeating details, batt insulation, masked notes with filled NCS leaders, margin-aligned callout stacks, dimensions, modify operations, auto-crop, and layout QA.
   - [checks](script-kit/checks.md): Checks a script runs on its own output before a person sees it.
+  - [workcells](script-kit/workcells.md): Inspect a saved slider and check its full travel against the current model.
   - [cost](script-kit/cost.md): 5D live quantity takeoffs, party-scoped pricing, contractor bid leveling, pricing integrity drift lint, budget reconciliation, and pinned FX conversion. Prices stay strictly outside the model.
   - [schedule](script-kit/schedule.md): 4D construction stages, zero-duration milestones, FS/SS/FF/SF dependencies with lag/lead, split work segments, baseline slippage, WBS phase rollups, CPM critical path, and cascading date shifts.
   - [electrical](script-kit/electrical.md): IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress checks, and 2D plan overlays.
+  - [fireAlarm](script-kit/fire-alarm.md): Fire-alarm circuits between a placed control panel and its devices (SLC, NAC, IDC). Connectivity only: no sizing, capacity, coverage or code check.
   - [plumbing](script-kit/plumbing.md): Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical stacks, combustion vents, schedules, risers, and calc sheets.
+  - [automation](script-kit/automation.md): Building automation and HVAC controls. Review rooftop unit points, assign I/O and check fan proof offline.
   - [mechanical](script-kit/mechanical.md): Pack-decoupled HVAC & mechanical design, duct/hydronic sizing, dampers, diffusers, balance reports, and mechanical schedules.
+  - [controls](script-kit/controls.md): Building controls: control points on placed devices and unit sections, the links that carry them to a controller, starter points for a unit, and the live points list. The HVAC system schematic tags the same points.
+  - [sequence](script-kit/sequence.md): A unit's sequence of operation: one record per step whose text reads the unit and its control points, the starter steps for what the unit has, and a review with the air balance, alarms and field tests. Sheets BA-102 and BA-103 print the same steps.
   - [acoustics](script-kit/acoustics.md): Mount acoustic treatment, schedule panels and compare cut sizes with source applicability.
   - [anchorage](script-kit/anchorage.md): Model base plates with anchor rods from stated sizes: a rectangular or custom rod layout, plan, section and 3D bodies, an Anchor Rod Schedule and a Base Plate Schedule, and geometric checks. Nothing is designed or sized from a load.
   - [thermal](script-kit/thermal.md): Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host-executed native thermal simulation with approval-gated per-space load writeback.

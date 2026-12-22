@@ -1,0 +1,31 @@
+{
+  "name": "@permitzip/bim-agent",
+  "version": "0.2.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-agent"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "description": "MutinyBIM agent loop: an LLM (through @permitzip/bim-ai) writes kit scripts and the loop checks, previews and applies them through the existing core tools in process, with an approval the host owns (a person, or MutinyBIM's checks on a rehearsal), budgets and routing by task class, receipts, and an AgentRun record on every apply. Adds no MCP tool.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "type-check": "tsc -p ../tsconfig.bim.json"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@permitzip/bim-ai": "*",
+    "@permitzip/bim-mcp": "*"
+  }
+}

@@ -66,6 +66,11 @@ export const rightsDeclarationSchema = z.object({
 });
 export type RightsDeclaration = z.infer<typeof rightsDeclarationSchema>;
 
+// Drafts and finished packages have exactly the same content count limits.
+function contentRows<T extends z.ZodType>(entry: T) {
+  return z.array(entry).min(1).max(5000);
+}
+
 export const packageManifestSchema = z.object({
   format: z.literal(PACKAGE_FORMAT),
   formatVersion: z.literal(PACKAGE_FORMAT_VERSION),
@@ -80,10 +85,21 @@ export const packageManifestSchema = z.object({
     /** Add-ons the contents need, `<pack id>` or `<pack id>@<range>` (`mutinybim.plumbing@>=1`). */
     packs: z.array(text(120)).max(50).optional(),
   }),
-  contents: z.array(packageContentSchema).min(1).max(5000),
+  contents: contentRows(packageContentSchema),
   rightsDeclaration: rightsDeclarationSchema,
   tags: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)).max(20).optional(),
 });
+const packageDraftSchema = packageManifestSchema.extend({
+  contents: contentRows(packageContentSchema.omit({ hash: true })),
+});
+
+/** Check before looking up files or hashing them. Keep the original JSON so
+ * future metadata, including fields on nested records, survives packing. */
+export function checkPackageDraft(value: unknown, path: string): asserts value is z.infer<typeof packageDraftSchema> {
+  const parsed = packageDraftSchema.safeParse(value);
+  if (!parsed.success) throw new Error(`${path} isn't a package draft: ${parsed.error.issues.map(i => `${i.path.join(".") || "(top)"}: ${i.message}`).join("; ")}`);
+}
+
 export type PackageManifest = z.infer<typeof packageManifestSchema>;
 export type PackageManifestInput = z.input<typeof packageManifestSchema>;
 

@@ -1,6 +1,6 @@
 import { KEPT_SCRIPT_HOURS } from "@permitzip/bim-script";
 import { createHash } from "node:crypto";
-import { assistantSelectionContextSchema, canonicalJson, type AssistantSelectionContext } from "@permitzip/bim-kernel";
+import { assistantSelectionContextSchema, canonicalJson, isReadonlyArray, type AssistantSelectionContext } from "@permitzip/bim-kernel";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 
 /**
@@ -245,31 +245,29 @@ export function applyReplacements(source: string, replace: readonly ScriptReplac
   if (typeof source !== "string") {
     return { ok: false, message: `script.source must be a string (got ${describeType(source)}). Nothing was changed.` };
   }
-  if (!Array.isArray(replace) || replace.length === 0) {
+  if (!isReadonlyArray(replace) || replace.length === 0) {
     return { ok: false, message: `script.replace must be a non-empty array of { old, new } string replacements (got ${describeType(replace)}). Nothing was changed.` };
   }
   for (let index = 0; index < replace.length; index++) {
     const entry: unknown = replace[index];
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    if (!isRecord(entry)) {
       return { ok: false, message: `script.replace[${index}] must be an object with string "old" and "new" fields (got ${describeType(entry)}). Nothing was changed.` };
     }
-    const rec = entry as { readonly old?: unknown; readonly new?: unknown; readonly all?: unknown };
-    if (typeof rec.old !== "string") {
-      return { ok: false, message: `script.replace[${index}].old must be a non-empty string (got ${describeType(rec.old)}). Nothing was changed.` };
+    if (typeof entry.old !== "string") {
+      return { ok: false, message: `script.replace[${index}].old must be a non-empty string (got ${describeType(entry.old)}). Nothing was changed.` };
     }
-    if (rec.old.length === 0) {
+    if (entry.old.length === 0) {
       return { ok: false, message: `script.replace[${index}].old must be a non-empty string. Nothing was changed.` };
     }
-    if (typeof rec.new !== "string") {
-      return { ok: false, message: `script.replace[${index}].new must be a string (got ${describeType(rec.new)}). Nothing was changed.` };
+    if (typeof entry.new !== "string") {
+      return { ok: false, message: `script.replace[${index}].new must be a string (got ${describeType(entry.new)}). Nothing was changed.` };
     }
-    if (rec.all !== undefined && typeof rec.all !== "boolean") {
-      return { ok: false, message: `script.replace[${index}].all must be a boolean when provided (got ${describeType(rec.all)}). Nothing was changed.` };
+    if (entry.all !== undefined && typeof entry.all !== "boolean") {
+      return { ok: false, message: `script.replace[${index}].all must be a boolean when provided (got ${describeType(entry.all)}). Nothing was changed.` };
     }
   }
   let text = source;
-  for (let index = 0; index < replace.length; index++) {
-    const r = replace[index]!;
+  for (const [index, r] of replace.entries()) {
     const which = `Replacement ${index + 1} ("${shown(r.old)}")`;
     if (r.old === r.new) return { ok: false, message: `${which} changes nothing: old and new are the same text.`, failedOld: r.old, sourceAfterPrior: text };
     const count = text.split(r.old).length - 1;

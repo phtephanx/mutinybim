@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { NOTE_FONT_FACES, NOTE_FONT_FILES, buildSheetSceneFor, canonicalJson, documentIndex, setOrder, sheetViewports, type ModelState, type Sheet, type SheetDrawOptions, type SheetRevision, type ViewBackgrounds } from "@permitzip/bim-kernel";
+import { NOTE_FONT_FACES, NOTE_FONT_FILES, buildSheetSceneFor, canonicalJson, documentIndex, setOrder, sheetReferenceMatches, sheetViewports, type ModelState, type Sheet, type SheetDrawOptions, type SheetRevision, type ViewBackgrounds } from "@permitzip/bim-kernel";
 import { modelPrintOptions, renderSheetPdf, type DocumentUrlResolver, type NoteFontSource, type SheetImageSource } from "./pdf";
 import { mergeSheetPdfs, stampSheetCode, type RenderedSet } from "./set-pdf";
 import { sheetPrintNotes } from "./print-notes";
@@ -16,20 +16,12 @@ export { setOrder };
 
 /** The sheets to print: the named ones (id or number) in the order given, or every sheet in binding order. */
 export function resolveSetSheets(model: ModelState, wanted: readonly string[] | undefined): { sheets: Sheet[]; missing: string[] } {
-  const all = documentIndex(model).sheets;
-  if (!wanted || wanted.length === 0) return { sheets: setOrder(all), missing: [] };
-  // Callers can pass already resolved IDs. A different sheet's number must never shadow one.
-  const byNumber = new Map<string, Sheet>();
-  for (const sheet of all) {
-    const key = sheet.number.trim().toLowerCase();
-    if (!byNumber.has(key)) byNumber.set(key, sheet);
-  }
+  if (!wanted || wanted.length === 0) return { sheets: setOrder(documentIndex(model).sheets), missing: [] };
   const sheets = new Set<Sheet>();
   const missing: string[] = [];
   for (const w of wanted) {
-    const direct = model.elements[w];
-    const found = direct?.kind === "sheet" && !direct.deleted ? direct : byNumber.get(w.trim().toLowerCase());
-    if (found) sheets.add(found);
+    const matches = sheetReferenceMatches(model, w);
+    if (matches.length === 1 && matches[0]) sheets.add(matches[0]);
     else missing.push(w);
   }
   return { sheets: [...sheets], missing };
@@ -202,29 +194,31 @@ export { reissueCheck, type BlockedApproval, type ReissueCheck, type SheetApprov
 /**
  * Issue a set: render only from the snapshot text (parsed here), and describe
  * the result. The caller stores the snapshot, then the PDF, then the manifest,
- * each write-once.
+ * each write-once. `render` draws the pages: `renderDrawingSet`, or the same
+ * in another process, for a server that has other people to answer.
  */
 export async function issueDrawingSet(
   snapshotText: string,
-  opts: Omit<RenderSetOptions, "snapshotSha256"> & { readonly issueId: string; readonly name: string; readonly issuedBy: string; readonly capturedAt: string },
+  { issueId, name, issuedBy, capturedAt, ...drawing }: Omit<RenderSetOptions, "snapshotSha256"> & { readonly issueId: string; readonly name: string; readonly issuedBy: string; readonly capturedAt: string },
+  render: (model: ModelState, opts: RenderSetOptions) => Promise<RenderedDrawingSet> = renderDrawingSet,
 ): Promise<IssuedSetFiles> {
   const captured: ModelState = JSON.parse(snapshotText);
   const model = shareableIssueModel(captured);
   // Keep the byte identity of a snapshot already fit to share.
   const sharedText = model === captured ? snapshotText : canonicalJson(model);
   const snapshotSha256 = sha256(sharedText);
-  const set = await renderDrawingSet(model, { ...opts, snapshotSha256 });
+  const set = await render(model, { ...drawing, snapshotSha256 });
   const pdfSha256 = sha256(set.pdf.bytes);
-  const pdfName = `set-rev${model.revision}-${opts.issueId.slice(0, 8)}.pdf`;
+  const pdfName = `set-rev${model.revision}-${issueId.slice(0, 8)}.pdf`;
   const snapshotName = `snapshot-${snapshotSha256}.json`;
-  const sheetFiles = issuedSheetFiles(set.sheetPdfs, opts.issueId);
+  const sheetFiles = issuedSheetFiles(set.sheetPdfs, issueId);
   return {
     snapshot: { name: snapshotName, text: sharedText, sha256: snapshotSha256 },
     pdf: { name: pdfName, bytes: set.pdf.bytes, sha256: pdfSha256 },
     manifest: {
-      issueId: opts.issueId,
+      issueId,
       kind: "drawing_set",
-      name: opts.name,
+      name,
       modelId: model.modelId,
       modelRevision: model.revision,
       snapshotSha256,
@@ -238,9 +232,9 @@ export async function issueDrawingSet(
         { name: "Helvetica-Bold", sha256: null },
         ...(["regular", "bold", "italic", "boldItalic"] as const).map((face) => ({ name: NOTE_FONT_FILES[face], sha256: NOTE_FONT_FACES[face].sha256 })),
       ],
-      renderer: opts.renderer,
-      issuedBy: opts.issuedBy,
-      capturedAt: opts.capturedAt,
+      renderer: drawing.renderer,
+      issuedBy,
+      capturedAt,
       renderedAt: new Date().toISOString(),
       sheetFiles: sheetFiles.map((f) => ({ sheetId: f.sheetId, number: f.number, file: `sheets/${f.name}`, sha256: f.sha256 })),
     },

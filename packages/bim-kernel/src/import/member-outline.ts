@@ -1,8 +1,8 @@
 import { catalogueSectionOf, incompatibleSection } from "../elements/member-catalogue";
-import { counterClockwise, SECTION_OUTLINE_MAX_POINTS, sectionOutlineBox, sectionOutlineProblem } from "../elements/member-section";
+import { counterClockwise, SECTION_OUTLINE_MAX_POINTS, sectionHoleProblem, sectionOutlineBox, sectionOutlineProblem } from "../elements/member-section";
 import { type Beam, type Column, type SectionPoint, type Vec2 } from "../types";
 import { roundPlan } from "./shape";
-import type { ImportExtrusion, ImportPoint, ImportProduct } from "./types";
+import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportPoint, type ImportProduct } from "./types";
 
 /**
  * A beam or column whose section is one closed outline (an I, H, L, angle or lintel read exactly from the file)
@@ -22,6 +22,7 @@ export type OutlineReason = { readonly reason: string };
 
 /** A beam's own section, as the importer stores it. `start` / `end`: its line in plan; `topZ`: the line's height (the section's top). */
 export interface BeamOutline {
+  readonly hole?: readonly SectionPoint[];
   readonly outline: readonly SectionPoint[];
   readonly widthMm: number;
   readonly depthMm: number;
@@ -32,6 +33,7 @@ export interface BeamOutline {
 
 /** A column's own section, as the importer stores it, in its turned axes around `position`. */
 export interface ColumnOutline {
+  readonly holes?: readonly (readonly SectionPoint[])[];
   readonly outline: readonly SectionPoint[];
   readonly size: Vec2;
   readonly position: Vec2;
@@ -55,10 +57,13 @@ function corners(base: readonly ImportPoint[]): readonly ImportPoint[] {
 }
 
 /** The one extrusion a member's outline can come from (its corners once each), or why not; null when it isn't that kind of shape at all. */
-function onlyOutline(p: ImportProduct): ImportExtrusion | OutlineReason | null {
+function onlyOutline(p: ImportProduct, catalogueColumn = false): ImportExtrusion | OutlineReason | null {
   const [only, ...rest] = p.geometry.extrusions;
-  if (!only || rest.length > 0 || p.geometry.unread) return null;
-  if (only.outerBound || only.holes?.length || only.topCuts?.length || only.footCuts?.length || only.rectangle || only.circle || !only.origin) return null;
+  if (!only || rest.length > 0) return null;
+  const withHoles = p.geometry.unread === OUTLINE_WITH_HOLES && only.holes?.length &&
+    (p.catalogueProfile ? catalogueColumn : only.polygonalVoid && only.holes.length === 1 && !only.negativeDepth);
+  if (!withHoles && (p.geometry.unread || only.holes?.length)) return null;
+  if (only.outerBound || only.topCuts?.length || only.footCuts?.length || only.rectangle || only.circle || !only.origin) return null;
   const base = corners(only.base);
   if (base.length > SECTION_OUTLINE_MAX_POINTS) return { reason: `its section has ${base.length} corners, and a section here has at most ${SECTION_OUTLINE_MAX_POINTS}` };
   return { ...only, base };
@@ -110,6 +115,17 @@ export function beamOutline(p: ImportProduct): BeamOutline | OutlineReason | nul
   const file = [...only.base, ...only.base.map((q) => add(q, along))];
   const drawn = [...outline.map((q) => at(q, start)), ...outline.map((q) => at(q, end))];
   if (!sameCorners(file, drawn)) return { reason: NOT_KEPT };
+  const ring = only.holes?.[0];
+  if (ring) {
+    const inner = corners(ring);
+    if (inner.length > SECTION_OUTLINE_MAX_POINTS || inner.some(q => Math.abs((q.x - origin.x) * u.x + (q.y - origin.y) * u.y) > 0.01)) return { reason: NOT_KEPT };
+    const hole = checked(inner.map(q => ({ x: (q.x - origin.x) * left.x + (q.y - origin.y) * left.y, y: q.z - topZ })));
+    if ("reason" in hole) return hole;
+    const problem = sectionHoleProblem(outline, hole);
+    if (problem) return { reason: problem };
+    if (!sameCorners(inner, hole.map(q => at(q, start))) || !sameCorners(inner.map(q => add(q, along)), hole.map(q => at(q, end)))) return { reason: NOT_KEPT };
+    return { outline, hole, widthMm: r2(own.width), depthMm: r2(own.depth), start, end, topZ };
+  }
   return { outline, widthMm: r2(own.width), depthMm: r2(own.depth), start, end, topZ };
 }
 
@@ -119,7 +135,7 @@ export function beamOutline(p: ImportProduct): BeamOutline | OutlineReason | nul
  * column's turn from its own placement.
  */
 export function columnOutline(p: ImportProduct, rotationDeg: number): ColumnOutline | OutlineReason | null {
-  const only = onlyOutline(p);
+  const only = onlyOutline(p, true);
   if (!only || "reason" in only) return only;
   const { along, origin } = only;
   if (!origin || !(Math.abs(along.z) > 1) || Math.hypot(along.x, along.y) > STRAIGHT * Math.abs(along.z)) return null;
@@ -130,12 +146,20 @@ export function columnOutline(p: ImportProduct, rotationDeg: number): ColumnOutl
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
   const position = roundPlan(origin);
-  const local = only.base.map((q) => {
+  const inFrame = (q: ImportPoint) => {
     const dx = q.x - position.x;
     const dy = q.y - position.y;
     return { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
-  });
-  const outline = checked(local);
+  };
+  const holes: (readonly SectionPoint[])[] = [];
+  for (const ring of only.holes ?? []) {
+    const inner = corners(ring);
+    if (inner.length > SECTION_OUTLINE_MAX_POINTS || inner.some((q) => Math.abs(q.z - z0) > 0.01)) return { reason: NOT_KEPT };
+    const hole = checked(inner.map(inFrame));
+    if ("reason" in hole) return hole;
+    holes.push(hole);
+  }
+  const outline = checked(only.base.map(inFrame));
   if ("reason" in outline) return outline;
   const own = sectionOutlineBox(outline);
   const world = (q: SectionPoint, z: number) => ({ x: position.x + q.x * cos - q.y * sin, y: position.y + q.x * sin + q.y * cos, z });
@@ -143,7 +167,13 @@ export function columnOutline(p: ImportProduct, rotationDeg: number): ColumnOutl
   const base = only.base[0]!.z;
   const drawn = [...outline.map((q) => world(q, base)), ...outline.map((q) => world(q, base + along.z))];
   if (!sameCorners(file, drawn)) return { reason: NOT_KEPT };
-  return { outline, size: { x: r2(own.width), y: r2(own.depth) }, position, rotationDeg };
+  if (!p.catalogueProfile && holes[0] && only.holes?.[0]) {
+    const problem = sectionHoleProblem(outline, holes[0]);
+    if (problem) return { reason: problem };
+    const inner = corners(only.holes[0]);
+    if (!sameCorners(inner, holes[0].map(q => world(q, base))) || !sameCorners(inner.map(q => add(q, along)), holes[0].map(q => world(q, base + along.z)))) return { reason: NOT_KEPT };
+  }
+  return { outline, ...(holes.length ? { holes } : {}), size: { x: r2(own.width), y: r2(own.depth) }, position, rotationDeg };
 }
 
 /**
@@ -151,10 +181,16 @@ export function columnOutline(p: ImportProduct, rotationDeg: number): ColumnOutl
  * frame, in boundary order. The source marker alone cannot prove that a downstream editor kept the profile.
  * Coordinates above are rounded to 0.01 mm. Accept a different first corner and either winding.
  */
-export function matchesCatalogueOutline(record: Beam | Column, outline: readonly SectionPoint[]): boolean {
+export function matchesCatalogueOutline(record: Beam | Column, outline: readonly SectionPoint[], holes: readonly (readonly SectionPoint[])[] = []): boolean {
   const profile = catalogueSectionOf(record);
-  if (!profile || profile.outline.length !== outline.length) return false;
-  const expected = counterClockwise(profile.outline);
+  if (!profile || !matchesRing(profile.outline, outline)) return false;
+  const expected = profile.holes ?? [];
+  return holes.length === expected.length && expected.every((ring, i) => matchesRing(ring, holes[i] ?? []));
+}
+
+function matchesRing(ring: readonly SectionPoint[], outline: readonly SectionPoint[]): boolean {
+  if (ring.length !== outline.length || !outline.length) return false;
+  const expected = counterClockwise(ring);
   const start = expected.findIndex((p) => Math.hypot(p.x - outline[0]!.x, p.y - outline[0]!.y) <= 0.01);
   return start >= 0 && outline.every((q, i) => {
     const p = expected[(start + i) % expected.length]!;

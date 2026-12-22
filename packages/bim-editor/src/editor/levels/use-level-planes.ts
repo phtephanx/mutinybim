@@ -48,8 +48,10 @@ export function useLevelPlanes({
     const c = viewer.colors
     planes.setColors({ line: c.edges, highlight: c.selection, background: c.background })
     viewer.scene.add(planes.object)
+    viewer.requestRedraw()
     return () => {
       planes.object.removeFromParent()
+      viewer.requestRedraw()
     }
   }, [viewer, planes])
 
@@ -63,6 +65,7 @@ export function useLevelPlanes({
         const extent: PlanExtentMm | null = box ? { min: { x: box.min.x, y: box.min.y }, max: { x: box.max.x, y: box.max.y } } : null
         // Nothing to fit yet: a 30 m square round the origin, so new levels still show.
         planes.set(levels, extent ?? { min: { x: -15000, y: -15000 }, max: { x: 15000, y: 15000 } })
+        viewer.requestRedraw()
       })
       .catch((err: unknown) => console.error('[useLevelPlanes] measuring the scene for the level planes failed', err))
     return () => {
@@ -70,8 +73,11 @@ export function useLevelPlanes({
     }
   }, [viewer, planes, levels, extentKey])
 
-  useEffect(() => planes?.setVisible(show), [planes, show])
-  useEffect(() => planes?.setHighlighted(highlightedId), [planes, highlightedId])
+  useEffect(() => {
+    planes?.setVisible(show)
+    planes?.setHighlighted(highlightedId)
+    viewer?.requestRedraw()
+  }, [viewer, planes, show, highlightedId])
 
   // Perspective FOV changes and orthographic zooms change how sprites project; rescale labels to keep their screen size.
   useEffect(() => {

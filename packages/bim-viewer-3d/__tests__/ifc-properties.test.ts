@@ -4,7 +4,7 @@
 import path from "node:path";
 import { IfcImporter, SingleThreadedFragmentsModel } from "@thatopen/fragments";
 import { configureIfcImporter } from "../src/ifc-import";
-import { readReferenceItem, type ReferenceItemProperties } from "../src/item-properties";
+import { readAuthoringTool, readReferenceItem, type ReferenceItemProperties } from "../src/item-properties";
 
 // A furnace the way Revit's IFC exporter writes one when parameters are on: instance property
 // sets (one with an enumerated value), a quantity set, a type with its own property set, a
@@ -118,6 +118,23 @@ describe("linked IFC properties survive conversion and read back grouped", () =>
     expect(props.attributes).toContainEqual({ name: "Tag", value: "7405481" });
   });
 
+  it("uses a nonblank IFC identity, preferring a valid explicit GlobalId over the fallback", async () => {
+    const pick = async (GlobalId: string, guid: string) => {
+      const row = await readReferenceItem(() => [{
+        _category: { value: "IFCWALL" }, GlobalId: { value: GlobalId }, _guid: { value: guid },
+      }], 100);
+      return row.attributes.find(a => a.name === "GlobalId")?.value;
+    };
+    expect(await pick("actual", "fallback")).toBe("actual");
+    expect(await pick("  ", "fallback")).toBe("fallback");
+    expect(await pick("", "")).toBeUndefined();
+  });
+
+  it("carries the element's IFC GlobalId, which Fragments keeps as _guid", () => {
+    // The editor hides a linked element in a view by this GlobalId (right-click › Hide in this view).
+    expect(props.attributes).toContainEqual({ name: "GlobalId", value: "2CwS2GsarBRvnoKhdQGITK" });
+  });
+
   it("keeps instance values, including enumerated ones", () => {
     expect(rows(props, "Identity Data", "instance")).toEqual({ Mark: "F-1", Status: "NEW" });
     expect(rows(props, "Mechanical", "instance")).toEqual({ "GAS INPUT": "60000" });
@@ -150,5 +167,79 @@ describe("linked IFC properties survive conversion and read back grouped", () =>
     // but still drops MEP systems and ports unless configureIfcImporter runs.
     expect(plain.systems).toEqual([]);
     expect(plain.ports).toEqual([]);
+  }, 60_000);
+});
+
+describe("the program that wrote a linked file survives conversion", () => {
+  /** The furnace file with its header and one IfcApplication swapped in. */
+  const withSource = (fileName: string, application: string | null) =>
+    IFC.replace(/FILE_NAME\([^;]*\);/, fileName).replace(
+      "ENDSEC;\nEND-ISO",
+      `${application ? `#990001=IFCAPPLICATION($,'1',${application});\n` : ""}ENDSEC;\nEND-ISO`,
+    );
+
+  async function authoringTool(ifc: string, configure: boolean): Promise<string | null> {
+    const importer = new IfcImporter();
+    importer.wasm = { absolute: true, path: WASM_DIR };
+    if (configure) configureIfcImporter(importer);
+    const model = new SingleThreadedFragmentsModel("source", await importer.process({ bytes: new TextEncoder().encode(ifc) }));
+    try {
+      await model.ready;
+      return await readAuthoringTool(model);
+    } finally {
+      model.dispose();
+    }
+  }
+
+  const NO_HEADER = "FILE_NAME('f.ifc','2026-12-21T00:00:00',('Someone'),('Office'),'IFC Engine DLL','none','');";
+
+  it("names the IfcApplication the conversion keeps", async () => {
+    expect(await authoringTool(withSource(NO_HEADER, "'Autodesk Revit Architecture 2024 (ENU)','Revit'"), true)).toBe("Revit");
+    expect(await authoringTool(withSource(NO_HEADER, "'ARCHICAD-64','ArchiCAD'"), true)).toBe("Archicad");
+    expect(await authoringTool(withSource(NO_HEADER, "'Synthetic','SYN'"), true)).toBe("Synthetic");
+  }, 60_000);
+
+  it("falls back to a known program in the header, as for a link converted before applications were kept", async () => {
+    const revitHeader = "FILE_NAME('f.ifc','2026-12-21T00:00:00',(''),(''),'The EXPRESS Data Manager','24.1.0.0 - Exporter 24.1.0.0 - Default UI','');";
+    expect(await authoringTool(withSource(revitHeader, "'Autodesk Revit 2024 (ENU)','Revit'"), false)).toBe("Revit");
+    // Fragments' default import drops the application row, so an unknown program can't be named from it.
+    expect(await authoringTool(withSource(NO_HEADER, "'Synthetic','SYN'"), false)).toBeNull();
+  }, 60_000);
+
+  it("never takes the program from the file's own name, author or organization", async () => {
+    const misleading = "FILE_NAME('C:\\\\Jobs\\\\ArchiCAD-20\\\\revit-coordination.ifc','2026-12-21T00:00:00',('Revit team'),('Archicad Partners'),'SketchUp Pro 2026','IFC manager for sketchup','');";
+    // Converted the old way (no application rows): only the header is left, and it names no known program where a program goes.
+    expect(await authoringTool(withSource(misleading, "'Autodesk Revit 2024 (ENU)','Revit'"), false)).toBeNull();
+    // Fragments drops a `$` preprocessor, which moves the organization into its place: still seven strings.
+    const shifted = "FILE_NAME('a.ifc','2026-12-21T00:00:00',('Jo','Al'),('Revit Partners'),$,'SketchUp Pro 2026','');";
+    expect(await authoringTool(withSource(shifted, "'Autodesk Revit 2024 (ENU)','Revit'"), false)).toBeNull();
+  }, 60_000);
+
+  it("keeps advice neutral if the named product is just the target of a converter", async () => {
+    const name = await authoringTool(withSource(NO_HEADER, "'IFC Converter for Revit','Converter'"), true);
+    expect(name).not.toBe("Revit");
+  }, 60_000);
+
+  it("does not identify a federated file by sampling the first applications", async () => {
+    const ids = Array.from({ length: 21 }, (_, i) => i + 1);
+    const getItemsData = jest.fn((read: number[]) => read.map((id) => ({ ApplicationFullName: { value: id === 21 ? "Archicad" : "Revit" } })));
+    const source = { getMetadata: () => null, getItemsOfCategories: () => ({ IFCAPPLICATION: ids }), getItemsData };
+    expect(await readAuthoringTool(source)).toBeNull();
+    expect(getItemsData).not.toHaveBeenCalled();
+    expect(await readAuthoringTool({ ...source, getItemsOfCategories: () => ({ IFCAPPLICATION: [1, 21] }), getItemsData: () => getItemsData([1]) })).toBeNull();
+  });
+
+  it("never shifts a malformed header and still reads reliable application data without metadata", async () => {
+    const source = {
+      getMetadata: () => ({ names: ["f.ifc", "2026-12-21T00:00:00", "A", "B", null, "Other", "Revit", ""] }),
+      getItemsOfCategories: () => ({}), getItemsData: () => [{ ApplicationFullName: { value: "ARCHICAD-64" } }],
+    };
+    expect(await readAuthoringTool(source)).toBeNull();
+    expect(await readAuthoringTool({ ...source, getMetadata: () => { throw new Error("not available"); },
+      getItemsOfCategories: () => ({ IFCAPPLICATION: [1] }) })).toBe("Archicad");
+  });
+
+  it("says nothing when the file doesn't say", async () => {
+    expect(await authoringTool(withSource(NO_HEADER, null), true)).toBeNull();
   }, 60_000);
 });

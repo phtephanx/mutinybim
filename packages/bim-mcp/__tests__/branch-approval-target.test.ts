@@ -42,6 +42,25 @@ it("reports a shortened dependent list even for a single conflict", () => {
   expect(dependentIds).toHaveLength(51);
 });
 
+it("counts conflicts beyond the preview without treating each row as a separate decision", () => {
+  const conflicts = Array.from({ length: 604 }, (_, i) => ({
+    elementId: `part-${i % 400}`, kind: i < 600 ? "both_modified" : "connection", words: "Changed on both sides",
+  }));
+  const result = {
+    status: "conflict", source: {}, target: {}, creates: [], edits: [], deletes: [], autoMergedIds: [], conflicts,
+  } as unknown as Parameters<typeof mergeIntoFields>[0];
+  const answer = mergeIntoFields(result).merge_into;
+  expect(answer.conflicts).toHaveLength(MERGE_INTO_CONFLICTS_SHOWN);
+  expect(answer).toMatchObject({
+    ids_truncated: true, conflicts_count: 604, conflict_element_id_count: 400,
+    conflicts_by_kind: { both_modified: 600, connection: 4 },
+  });
+  expect(answer.ids_hint).not.toContain("branches.list");
+  expect(JSON.stringify(answer)).not.toContain("part-399");
+  const exact = mergeConflictFields(result.conflicts.slice(0, MERGE_INTO_CONFLICTS_SHOWN));
+  expect(Object.keys(exact)).toEqual(["conflicts"]);
+});
+
 it("answers a conflict on a long list with what changed on each side, never three copies of it", () => {
   // Before: merge_into.conflicts[].fields carried base, ours and theirs in full (three 900-id lists, about 40 KB).
   const members = Array.from({ length: 900 }, (_, i) => `duct-${String(i).padStart(4, "0")}`);
@@ -115,6 +134,19 @@ describe("an approval on a branch names that branch and survives work elsewhere"
     expect(body).toMatchObject({ status: "previewed" });
     return (body.apply_with as { args: Body }).args;
   };
+
+  it("a repeated checkout switches the live session even if no model revision changed", async () => {
+    const opened = await call("bim_apply_output", await preview(script('branches.create(ctx, { name: "Return here" });')));
+    const onCopy = `${model_id}~${(opened.branch as { id: string }).id}`;
+    const toCopy = await preview(script('branches.checkout(ctx, { target: "Return here" });'));
+    expect(await call("bim_apply_output", toCopy)).toMatchObject({ branch_result: "checked_out" });
+    const toMain = await preview(script('branches.checkout(ctx, { target: "main" });'));
+    expect(await call("bim_apply_output", toMain)).toMatchObject({ branch_result: "checked_out" });
+    expect(await call("bim_apply_output", toCopy)).toMatchObject({ branch_result: "checked_out" });
+    expect(await preview(level("lvl-check", "Check", 3000))).toMatchObject({ model_id: onCopy });
+    expect(await call("bim_apply_output", toMain)).toMatchObject({ branch_result: "checked_out" });
+    expect(await preview(level("lvl-check", "Check", 3000))).toMatchObject({ model_id });
+  }, 120_000);
 
   it("pins the session's branch into apply_with and the approval, then lands there after edits on another branch and on Main", async () => {
     // A bare Main preview must not follow a later switch on this same thread.

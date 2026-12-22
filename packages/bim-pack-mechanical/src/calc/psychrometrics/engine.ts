@@ -11,8 +11,17 @@
  * coil, and energy-recovery ventilator (ERV) processes.
  */
 
-import { STANDARD_BAROMETRIC_PRESSURE_PA } from "@permitzip/bim-kernel";
+import {
+  STANDARD_BAROMETRIC_PRESSURE_PA,
+  MIN_PSYCHROMETRIC_TEMP_C,
+  MAX_PSYCHROMETRIC_TEMP_C,
+  assertPsychrometricTemperature as assertTempInRange,
+  saturationVaporPressurePa,
+  dewPointFromVaporPressure,
+} from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
+
+export { MIN_PSYCHROMETRIC_TEMP_C, MAX_PSYCHROMETRIC_TEMP_C, saturationVaporPressurePa };
 
 /** Absolute zero offset, K. */
 const KELVIN_OFFSET = 273.15;
@@ -38,50 +47,10 @@ const H_FG_0C = 2501;
 /** Standard air density used by IP 1.08 / 4.5 factors (0.075 lb/ft³ in kg/m³). */
 export const STANDARD_DRY_AIR_DENSITY_KG_PER_M3 = convert(0.075, "lb/ft3", "kg/m3");
 
-/** Valid dry-bulb / saturation temperature domain, °C. */
-export const MIN_PSYCHROMETRIC_TEMP_C = -100;
-export const MAX_PSYCHROMETRIC_TEMP_C = 200;
-
 /** Minimum valid ISA elevation, m (matches kernel siteBarometricPressurePa). */
 const MIN_ELEVATION_M = -500;
 /** Maximum valid ISA elevation, m (matches kernel siteBarometricPressurePa). */
 const MAX_ELEVATION_M = 9000;
-
-// ASHRAE Handbook—Fundamentals Ch. 1 Eq. 5 (saturation over ice, -100 °C to 0 °C)
-const C1 = -5.6745359e3;
-const C2 = 6.3925247;
-const C3 = -9.677843e-3;
-const C4 = 6.2215701e-7;
-const C5 = 2.0747825e-9;
-const C6 = -9.484024e-13;
-const C7 = 4.1635019;
-
-// ASHRAE Handbook—Fundamentals Ch. 1 Eq. 6 (saturation over liquid water, 0 °C to 200 °C)
-const C8 = -5.8002206e3;
-const C9 = 1.3914993;
-const C10 = -4.8640239e-2;
-const C11 = 4.1764768e-5;
-const C12 = -1.4452093e-8;
-const C13 = 6.5459673;
-
-const P_WS_ICE_0C = Math.exp(
-  C1 / KELVIN_OFFSET +
-    C2 +
-    C3 * KELVIN_OFFSET +
-    C4 * KELVIN_OFFSET ** 2 +
-    C5 * KELVIN_OFFSET ** 3 +
-    C6 * KELVIN_OFFSET ** 4 +
-    C7 * Math.log(KELVIN_OFFSET),
-);
-
-const P_WS_WATER_0C = Math.exp(
-  C8 / KELVIN_OFFSET +
-    C9 +
-    C10 * KELVIN_OFFSET +
-    C11 * KELVIN_OFFSET ** 2 +
-    C12 * KELVIN_OFFSET ** 3 +
-    C13 * Math.log(KELVIN_OFFSET),
-);
 
 export interface PsychrometricPressureSpec {
   /** Barometric pressure, Pa. Overrides elevationM when both are absent defaults to 101,325 Pa. */
@@ -196,15 +165,6 @@ function assertFinite(value: number, label: string): void {
   }
 }
 
-function assertTempInRange(tempC: number, label: string): void {
-  assertFinite(tempC, label);
-  if (tempC < MIN_PSYCHROMETRIC_TEMP_C || tempC > MAX_PSYCHROMETRIC_TEMP_C) {
-    throw new RangeError(
-      `${label} must be between ${MIN_PSYCHROMETRIC_TEMP_C} °C and ${MAX_PSYCHROMETRIC_TEMP_C} °C, got ${tempC} °C.`,
-    );
-  }
-}
-
 /**
  * Standard atmospheric barometric pressure at elevation in Pa (ISA / ASHRAE
  * Fundamentals Ch. 1, Eq. 3). Matches `siteBarometricPressurePa` in
@@ -230,43 +190,6 @@ function resolveBarometricPressurePa(spec: PsychrometricPressureSpec): number {
   return STANDARD_BAROMETRIC_PRESSURE_PA;
 }
 
-function lnSatVaporPressureIce(tK: number): number {
-  return (
-    C1 / tK +
-    C2 +
-    C3 * tK +
-    C4 * tK * tK +
-    C5 * tK * tK * tK +
-    C6 * tK * tK * tK * tK +
-    C7 * Math.log(tK)
-  );
-}
-
-function dLnSatVaporPressureIce(tK: number): number {
-  return -C1 / (tK * tK) + C3 + 2 * C4 * tK + 3 * C5 * tK * tK + 4 * C6 * tK * tK * tK + C7 / tK;
-}
-
-function lnSatVaporPressureWater(tK: number): number {
-  return C8 / tK + C9 + C10 * tK + C11 * tK * tK + C12 * tK * tK * tK + C13 * Math.log(tK);
-}
-
-function dLnSatVaporPressureWater(tK: number): number {
-  return -C8 / (tK * tK) + C10 + 2 * C11 * tK + 3 * C12 * tK * tK + C13 / tK;
-}
-
-/**
- * Saturation vapor pressure of water in Pa using the ASHRAE Hyland–Wexler
- * formulation (ASHRAE Handbook—Fundamentals Ch. 1, Eqs. 5 & 6).
- *
- * - Ice branch: `-100 °C <= tempC < 0 °C` (Eq. 5)
- * - Liquid-water branch: `0 °C <= tempC <= 200 °C` (Eq. 6)
- */
-export function saturationVaporPressurePa(tempC: number): number {
-  assertTempInRange(tempC, "Temperature");
-  const tK = tempC + KELVIN_OFFSET;
-  return tempC < 0 ? Math.exp(lnSatVaporPressureIce(tK)) : Math.exp(lnSatVaporPressureWater(tK));
-}
-
 function humidityRatioFromVaporPressure(vaporPressurePa: number, barometricPressurePa: number): number {
   if (vaporPressurePa < 0) {
     throw new RangeError(`Vapor pressure cannot be negative, got ${vaporPressurePa} Pa.`);
@@ -281,6 +204,10 @@ function humidityRatioFromVaporPressure(vaporPressurePa: number, barometricPress
 
 function vaporPressureFromHumidityRatio(w: number, barometricPressurePa: number): number {
   return (barometricPressurePa * w) / (MOLAR_MASS_RATIO + w);
+}
+
+export function dryBulbFromEnthalpyAndW(enthalpyKJPerKg: number, w: number): number {
+  return (enthalpyKJPerKg - H_FG_0C * w) / (CP_DRY_AIR + CP_VAPOR * w);
 }
 
 function enthalpyKJPerKgFromTempAndW(dryBulbC: number, w: number): number {
@@ -313,39 +240,6 @@ function humidityRatioFromWetBulb(dryBulbC: number, wetBulbC: number, barometric
     return ((2501 - 2.326 * wetBulbC) * wsStar - CP_DRY_AIR * (dryBulbC - wetBulbC)) / (2501 + CP_VAPOR * dryBulbC - 4.186 * wetBulbC);
   }
   return ((2830 - 0.24 * wetBulbC) * wsStar - CP_DRY_AIR * (dryBulbC - wetBulbC)) / (2830 + CP_VAPOR * dryBulbC - 2.1 * wetBulbC);
-}
-
-/**
- * Invert Hyland–Wexler `saturationVaporPressurePa(t)` to find dew-point
- * temperature in °C to machine precision using safeguarded Newton–Raphson.
- */
-function dewPointFromVaporPressure(vaporPressurePa: number): number {
-  const pMin = saturationVaporPressurePa(MIN_PSYCHROMETRIC_TEMP_C);
-  if (vaporPressurePa <= pMin) {
-    return MIN_PSYCHROMETRIC_TEMP_C;
-  }
-  if (vaporPressurePa >= P_WS_ICE_0C && vaporPressurePa <= P_WS_WATER_0C) {
-    return 0;
-  }
-  const targetLn = Math.log(vaporPressurePa);
-  const iceBranch = vaporPressurePa < P_WS_ICE_0C;
-  let lo = iceBranch ? MIN_PSYCHROMETRIC_TEMP_C : 0;
-  let hi = iceBranch ? 0 : MAX_PSYCHROMETRIC_TEMP_C;
-  let tC = iceBranch ? -20 : 20;
-  if (tC <= lo || tC >= hi) tC = (lo + hi) / 2;
-
-  for (let i = 0; i < 60; i++) {
-    const tK = tC + KELVIN_OFFSET;
-    const f = (iceBranch ? lnSatVaporPressureIce(tK) : lnSatVaporPressureWater(tK)) - targetLn;
-    if (Math.abs(f) < 1e-13) return tC;
-    if (f < 0) lo = tC;
-    else hi = tC;
-    const df = iceBranch ? dLnSatVaporPressureIce(tK) : dLnSatVaporPressureWater(tK);
-    const next = tC - f / df;
-    tC = next > lo && next < hi ? next : (lo + hi) / 2;
-    if (hi - lo < 1e-11) return tC;
-  }
-  return (lo + hi) / 2;
 }
 
 /**
@@ -619,7 +513,7 @@ export function mixAir(streams: readonly MixAirStream[]): MixAirResult {
   const wTotal = weightedW / totalDryAirMassFlow;
   const pMix = weightedPressure / totalDryAirMassFlow;
 
-  const tUnsat = (hMix - H_FG_0C * wTotal) / (CP_DRY_AIR + CP_VAPOR * wTotal);
+  const tUnsat = dryBulbFromEnthalpyAndW(hMix, wTotal);
   const tClamped = Math.max(MIN_PSYCHROMETRIC_TEMP_C, Math.min(MAX_PSYCHROMETRIC_TEMP_C, tUnsat));
   const pWsUnsat = saturationVaporPressurePa(tClamped);
   const wsUnsat =

@@ -9,6 +9,9 @@ export interface PullRule {
   readonly requireChecks: boolean;
   readonly requireResolved: boolean;
   readonly blockDirectEdits: boolean;
+  /** Optional for existing models. The author keeps their original merge role. */
+  readonly allowOwnerMerge?: boolean;
+  readonly mergeAdminIds?: readonly string[];
 }
 
 export interface PullRules {
@@ -22,6 +25,14 @@ export function pullRuleFor(rules: PullRules | undefined, branchId: string | nul
   if (!rules) return { reviewerIds: [], minimumApprovals: 0, requireChecks: false, requireResolved: false, blockDirectEdits: false };
   const id = branchId ?? ROOT_LINEAGE_ID;
   return Object.hasOwn(rules.branches, id) ? rules.branches[id]! : rules.defaults;
+}
+
+/** Role only. The host must separately verify the session, rights on both
+ * branches, current revisions, approvals and other protection requirements. */
+export function hasPullMergeRole(rule: PullRule, userId: string, authorId: string, ownerId: string): boolean {
+  if (userId === authorId) return true;
+  if (userId === ownerId) return rule.allowOwnerMerge === true;
+  return rule.mergeAdminIds?.includes(userId) === true;
 }
 
 export type BranchWrite = "direct" | "unreviewed_merge" | "reviewed_merge";

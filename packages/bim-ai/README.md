@@ -11,7 +11,9 @@ two `fetch` adapters, a client with retries, a rule-based router, and receipts.
   the authority never import it.
 - **Not an MCP tool.** It adds no tool. An agent built on it calls the
   existing core tools.
-- **Private for now** (`"private": true`) until the API settles.
+- **Installation.** Releases with publishing enabled include this package.
+  Follow the [GitHub Packages setup](https://github.com/permitzip/mutinybim/blob/main/docs/RELEASING.md#installing-the-packages)
+  and use a TypeScript loader such as `tsx` or a bundler.
 
 Naming: in MutinyBIM "model" means the building model and "provider" the login
 system. So this package says LLM or AI, `aiVendor` for the company serving the

@@ -18,6 +18,7 @@ export function ratingHours(text: string): number | null {
   const whole = Number(m[1]);
   const frac = m[2] && m[3] ? Number(m[2]) / Number(m[3]) : 0;
   const value = whole + frac;
+  if (!Number.isFinite(value)) return null;
   return /^min/i.test(m[4] ?? "") ? value / 60 : value;
 }
 

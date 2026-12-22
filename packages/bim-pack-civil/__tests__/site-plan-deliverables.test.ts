@@ -15,6 +15,7 @@
  */
 import {
   DEFAULT_SETTINGS,
+  commandSchema,
   executeCommand,
   withUpgradePolicy,
   type Command,
@@ -313,6 +314,10 @@ describe("Phase 3 (#318) Site Plan & Deliverables — Civil Pack", () => {
     const lintBefore = runPackLint(m, CIVIL_SET);
     expect(lintBefore.some((f) => f.rule === "civil.esc_inlet_protection_missing")).toBe(true);
 
+    const withoutFence = runCmds(m, [{ type: "delete_elements", ids: ["fl-sf"], policy: "refuse" }]);
+    expect(lintBefore.some((f) => f.rule === "civil.esc_perimeter_control_missing")).toBe(false);
+    expect(runPackLint(withoutFence, CIVIL_SET)).toContainEqual(expect.objectContaining({ rule: "civil.esc_perimeter_control_missing", elementIds: ["lod-1"] }));
+
     // Protect the inlet -> lint clears!
     const protectedModel = runCmds(m, [
       { type: "place_part", partId: "ip-1", typeId: "t-inlet", levelId: "L1", discipline: "civil", position: pt(50, 30), offsetMm: 0, rotationDeg: 0, mark: "IP-1" },
@@ -376,6 +381,11 @@ describe("Phase 3 (#318) Site Plan & Deliverables — Civil Pack", () => {
       ]).flat(),
     ]);
 
+    const withoutIsland = runCmds(m, [{ type: "delete_elements", ids: ["ls-int"], policy: "refuse" }]);
+    const landscape = (site: ModelState) => runPackLint(site, CIVIL_SET).filter((f) => f.rule === "civil.landscape_compliance");
+    expect(landscape(withoutIsland)).toMatchObject([{ elementIds: ["parcel-1"], message: expect.stringContaining("interior 0%") }]);
+    expect(landscape(m)).toEqual([]);
+
     const ls = evaluateLandscaping(m);
     expect(ls.totalTrees).toBe(11);
     expect(ls.plantSchedule).toHaveLength(1);
@@ -438,6 +448,11 @@ describe("Phase 3 (#318) Site Plan & Deliverables — Civil Pack", () => {
         { xFt: 100, yFt: 80 },
       ],
     });
+    const crossing = runCmds(m, [commandSchema.parse({
+      type: CREATE_FEATURE_LINE, id: "drive", name: "SU-30", role: "swept_path", closed: false, levelId: "L1",
+      vertices: [50, 100].map((x) => ({ xMm: x * FT, yMm: 80 * FT, elevationMm: 0 })),
+    }) as Command]);
+    expect(runPackLint(crossing, CIVIL_SET).find((f) => f.rule === "civil.swept_path_conflict")).toMatchObject({ elementIds: ["drive", "slab-bldg"] });
     expect(conflictRes.pass).toBe(false);
     expect(conflictRes.conflicts.some((c) => c.obstacleKind === "building")).toBe(true);
 

@@ -23,6 +23,9 @@
  * critical end. A size the sheet font has no fraction for prints in plain
  * digits (13-7/8").
  *
+ * On a metric model, each 195 CFM diffuser reads 92 L/s. The same
+ * routes and part definitions work in both systems.
+ *
  * Run it: `npm run example -- air-schematic-fit`.
  */
 import { building, defineScript, documents, equipment, mechanical, routes, units } from "@permitzip/bim-script";

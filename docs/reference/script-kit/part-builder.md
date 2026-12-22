@@ -7,6 +7,7 @@ The builder `parts.part()` returns: boxes, extrusions, sweeps, connectors and pa
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`PartBuilder.mechanism`](#partbuildermechanism): Groups named solid features into rigid bodies and gives them fixed, revolute or prismatic joints.
+- [`PartBuilder.datumFrame`](#partbuilderdatumframe): Adds a unique part-owned point and upright yaw in local axes.
 - [`PartBuilder.position`](#partbuilderposition): Names a parked pose with instance parameter values, or a travel with an instance parameter and its sweep range.
 - [`PartBuilder.planSymbol`](#partbuilderplansymbol): In hidden-line floor plans, paper and minimum-paper symbols on native and linked wall faces print above overhead runs in symbol-only mode.
 - [`PartBuilder.param`](#partbuilderparam): Declare a type parameter.
@@ -31,7 +32,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`PartBuilder.connectorAt`](#partbuilderconnectorat): Place a connector at a local point (x forward, y left, z up).
 - [`PartBuilder.instanceParam`](#partbuilderinstanceparam): Declare a value per placement.
 - [`PartBuilder.terminalParams`](#partbuilderterminalparams): Give a drawn air terminal (a grille, register, diffuser, wall cap) the instance parameters the built-in terminals have: `airflow` (CFM, default from `{ airflow }`, 0 to 20,000) and `room` (text).
-- [`PartBuilder.hvacRatings`](#partbuilderhvacratings): Put an HVAC unit's product data on its type, for the energy export: `heating` (`heat_pump`, `electric_resistance`, `gas`, `hot_water` or `none`; required), and any of `coolingBtuh`, `heatingBtuh` (net, AHRI), `supplementalHeatKw`, `airflowCfm`, `outdoorAirCfm`, `seer2`, `eer2`, `hspf2`, `eer`, `cop47`, `afue`. `thermal.compileEpJson` hard-sizes what is stated (net to gross with fan heat; SEER2/EER2/HSPF2 to COP by ASHRAE 90.1 App.
+- [`PartBuilder.hvacRatings`](#partbuilderhvacratings): Put an HVAC unit's product data on its type, for the energy export: `heating` (`heat_pump`, `electric_resistance`, `gas`, `hot_water` or `none`; required), and any of `coolingBtuh`, `heatingBtuh` (net, AHRI), `supplementalHeatKw`, `airflowCfm`, `outdoorAirCfm`, `seer2`, `eer2`, `hspf2`, `eer`, `cop47`, `afue`, `economizer`, `economizerHighLimitF`, `economizerHighLimitBtuLb`.
+- [`PartBuilder.coolingCapacityTables`](#partbuildercoolingcapacitytables): Put a packaged unit's published cooling capacity on its type: `{ basis: "gross" | "net", source, stages }`, one stage per compressor stage, lowest first, each `{ airflowCfm, rows, indoorFanW?, subcooling?, hotGasReheat? }`.
+- [`PartBuilder.energyCodeData`](#partbuilderenergycodedata): Puts a unit's options, fans, dampers and controls on its type for `mechanical.energyCodeCheck` and the check rule `energy-code-option-missing`: equipment class, IEER, COP at 17 °F, zones served, economizer with its high limit, relief and fault detection, demand control ventilation, energy recovery ratio, damper type and leakage, fan motor and brake horsepower, fan volume control and low speed, automatic start, setback, strip heat lockout, and `exceptions` claimed, as the project's code lists them.
 - [`PartBuilder.airPressureDrop`](#partbuilderairpressuredrop): Put a part's air pressure drop on its type, for the duct pressure report: `{ inWc, atCfm? }` (inches of water at the airflow it is rated at; leave `atCfm` out when the drop is already at the design airflow) or `{ lossCoefficient }` (C on the velocity pressure at the part's fan-side duct connector).
 - [`PartBuilder.preserveInstanceParams`](#partbuilderpreserveinstanceparams): Copies declared `instanceParams` from an existing `PartTypeDefinition` (or `part_type` element) when not already declared on this builder, so editing an existing part type keeps placed instance parameter values intact.
 - [`PartBuilder.draft`](#partbuilderdraft): The definition as built so far, unchecked.
@@ -67,6 +70,7 @@ Exact `endType` IDs declared by the active first-party add-ons (read from `conne
 | `duct` | `mechanical.formed_flange` | Formed flange (TDC / TDF) | — |
 | `duct` | `mechanical.threaded_flue` | Threaded flue (NPT) | `mechanical.flanged` (threaded flue to flange adapter) |
 | `duct` | `mechanical.atmosphere` | Open to atmosphere | — |
+| `duct` | `mechanical.plenum` | Open to a ceiling plenum | — |
 
 ## PartBuilder.mechanism
 
@@ -101,6 +105,35 @@ export default defineScript({
       closures: [{ kind: "on_line", id: "track", name: "Head track", point: { body: "second", at: { x: 1800, y: 0, z: 2100 } }, line: { body: "ground", at: { x: 0, y: 0, z: 2100 }, along: "x" }, solve: { joints: ["hinge"], branch: 1 } }],
     });
     ctx.parts.define("example.folding-door", b.build());
+  },
+});
+```
+
+</details>
+
+## PartBuilder.datumFrame
+
+Adds a unique part-owned point and upright yaw in local axes. This named datum is stored with the part type; it never refers to a mesh face.
+
+```ts
+datumFrame(spec: { name: string; at: readonly [Length, Length, Length]; yawDeg: number }): PartBuilder
+```
+
+Topics: named datum, frame, mate, workcell, slider
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+    const b = parts.part("Box", { type: "24", category: "generic" });
+    b.box({ length: v.width, width: units.in(12), height: units.in(12) });
+    b.datumFrame({ name: "Shoe", at: [units.mm(0), units.mm(0), units.mm(50)], yawDeg: 0 });
+    ctx.parts.define("acme.box.24", b.build());
   },
 });
 ```
@@ -356,13 +389,13 @@ export default defineScript({
 
 ## PartBuilder.check
 
-`build` plus the kernel's connector placement warnings (a part with warnings still saves) and the part's headroom (see PartBuilder.headroom).
+`build` plus the kernel's connector placement warnings (a part with warnings still saves) and the part's headroom (see PartBuilder.headroom). Without a mesh, it can verify an outward connector at the centre of an exposed flat cap on a fully revolved solid. See angled-connectors.
 
 ```ts
 check(): { definition: PartTypeDefinition; warnings: readonly string[]; headroom: PartHeadroom }
 ```
 
-Topics: check, warnings
+Topics: check, warnings, connector warnings, revolved end cap
 
 <details><summary>Example script</summary>
 
@@ -853,7 +886,7 @@ const DUCT_HEIGHT_MM = 2845;
 export default defineScript({
   kind: "layout",
   notes: { publicNote: "Lay out a one-bedroom apartment's air terminals, wall caps and intake hood from the built-in small air terminals." },
-  reads: { levels: true, kinds: ["wall", "opening", "mep_system", "run_segment", "run_fitting", "part", "part_type"] },
+  reads: { levels: true, kinds: ["wall", "opening", "mep_system", "run_segment", "run_fitting", "part", "part_type", "load_point", "service_catalog"] },
   parameters: {},
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
@@ -872,8 +905,10 @@ export default defineScript({
 
     // 2. A bath exhaust grille drawn with the kit, with the built-in terminals' airflow and room.
     const grille = parts.part("Exhaust grille, ceiling", { type: "8x8, 6 in. neck", category: "air_terminal" });
-    grille.box({ length: inch(8), width: inch(8), height: inch(2) });
-    grille.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "exhaust_air", shape: "round", diameter: inch(6), flowDirection: "out" });
+    const face = grille.param("face_size", { label: "Face size", value: inch(8) });
+    const neck = grille.param("neck_diameter", { label: "Neck diameter", value: inch(6) });
+    grille.box({ length: face, width: face, height: inch(2) });
+    grille.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "exhaust_air", shape: "round", diameter: neck, flowDirection: "out" });
     grille.terminalParams({ airflow: 50 });
 
     // 3. The ERV, hung in the laundry: outdoor air and bath exhaust in from the west, supply and exhaust out to the east.
@@ -921,6 +956,23 @@ export default defineScript({
 
     // 6. Ducts: outdoor air from the hood and exhaust out to the cap, straight off their collars; bath exhaust in; supply out to the bedroom.
     const run6 = routes.round(inch(6));
+    // One room-to-room transfer path. Both faces carry the same air, independent of the ERV.
+    const transfer = (flowDirection: "in" | "out", x: number, mark: string, room: string) => {
+      const type = "example.transfer-" + flowDirection;
+      const g = parts.part("Transfer grille", { type, category: "air_terminal" });
+      const face = g.param("face_size", { label: "Face size", value: inch(8) });
+      const neck = g.param("neck_diameter", { label: "Neck diameter", value: inch(6) });
+      g.box({ length: face, width: face, height: inch(2) });
+      g.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "mechanical.transfer_air", shape: "round", diameter: neck, flowDirection });
+      g.terminalParams({ airflow: 50 });
+      ctx.edit({ type: "save_part_types", types: [{ typeId: type, definition: g.build() }] });
+      return equipment.place(ctx, { level, type, at: at(x, 13), height: ceiling, mark, values: { airflow: 50, room } });
+    };
+    const pickup = transfer("out", 21, "TG-1", "Bedroom");
+    const delivery = transfer("in", 14, "TG-2", "Living");
+    const ta = { id: "ta-1", kind: "mechanical.transfer_air" as const, name: "Bedroom transfer" };
+    routes.along(ctx, { level, domain: "duct", size: run6, height: units.mm(DUCT_HEIGHT_MM), system: ta,
+      from: pickup.connector("neck"), to: delivery.connector("neck"), points: [at(21, 13), at(14, 13)] });
     const oa = { id: "oa-erv", kind: "outside_air" as const, name: "ERV outdoor air" };
     const ea = { id: "ea-erv", kind: "exhaust_air" as const, name: "ERV exhaust" };
     const sa = { id: "sa-erv", kind: "supply_air" as const, name: "ERV supply" };
@@ -935,11 +987,16 @@ export default defineScript({
     const link = mechanical.linkSystems(ctx, { id: "erv-1-serves", sourceId: ervPart, members: [bath, bedroom, cap, hood], description: "ERV-1 balanced ventilation" });
 
     // No hard clash: the caps, hood and register pass their walls through the openings, and the ducts run over the partitions.
-    const ducts = ctx.model.ofKind("run_segment").filter((seg) => /^(oa-hood|ea-cap|ea-bath|sa-bed)-/.test(seg.id)).map((seg) => seg.id);
-    const clashes = checks.clashes(ctx, { ids: [hood.id, cap.id, dryer.id, register.id, bath.id, bedroom.id, ...ducts], involving: true, onlyRules: ["clash-hard", "penetration"] });
+    const systems = new Set([oa.id, ea.id, sa.id, ta.id]);
+    const runs = ctx.model.ofKind("run_segment").filter((seg) => systems.has(seg.systemId));
+    const ducts = runs.map((seg) => seg.id);
+    // The pickup, delivery and intervening duct carry one shared flow, not additive loads.
+    const path = mechanical.unitFlows(ctx, { units: [pickup.id] });
+    ctx.report("transfer", path.units[0]);
+    const clashes = checks.clashes(ctx, { ids: [pickup.id, delivery.id, hood.id, cap.id, dryer.id, register.id, bath.id, bedroom.id, ...ducts], involving: true, onlyRules: ["clash-hard", "penetration"] });
     ctx.report("clashes", clashes.map((f) => ({ rule: f.rule, elements: f.elementIds, message: f.message })));
     ctx.report("terminals", {
-      placed: [hood, cap, dryer, bath, bedroom, ...living, register, ret].length,
+      placed: [pickup, delivery, hood, cap, dryer, bath, bedroom, ...living, register, ret].length,
       linked: link.members,
     });
     ctx.label("Apartment air terminals, wall caps and intake hood");
@@ -951,13 +1008,13 @@ export default defineScript({
 
 ## PartBuilder.hvacRatings
 
-Put an HVAC unit's product data on its type, for the energy export: `heating` (`heat_pump`, `electric_resistance`, `gas`, `hot_water` or `none`; required), and any of `coolingBtuh`, `heatingBtuh` (net, AHRI), `supplementalHeatKw`, `airflowCfm`, `outdoorAirCfm`, `seer2`, `eer2`, `hspf2`, `eer`, `cop47`, `afue`. `thermal.compileEpJson` hard-sizes what is stated (net to gross with fan heat; SEER2/EER2/HSPF2 to COP by ASHRAE 90.1 App. G) and autosizes the rest, saying which per unit; it picks a PTHP or a PTAC by `heating`, and leaves a unit with no stated heating out rather than guess.
+Put an HVAC unit's product data on its type, for the energy export: `heating` (`heat_pump`, `electric_resistance`, `gas`, `hot_water` or `none`; required), and any of `coolingBtuh`, `heatingBtuh` (net, AHRI), `supplementalHeatKw`, `airflowCfm`, `outdoorAirCfm`, `seer2`, `eer2`, `hspf2`, `eer`, `cop47`, `afue`, `economizer`, `economizerHighLimitF`, `economizerHighLimitBtuLb`. Set `economizer: true` for an installed air-side economizer. Limits alone do not enable one. It compares outdoor and return dry bulb and closes to minimum above either cutoff (°F or ASHRAE Btu/lb at a 0 °F datum). An `economizer_high_limit_f` or `economizer_high_limit_btu_lb` parameter on the outdoor air damper section wins. With neither stated, the export compares outdoor and return dry bulb only and warns that humid air is not limited. `thermal.compileEpJson` hard-sizes what is stated (net to gross with fan heat; SEER2/EER2/HSPF2 to COP by ASHRAE 90.1 App. G) and autosizes the rest, saying which per unit; it picks a PTHP or a PTAC by `heating`, and leaves a unit with no stated heating out rather than guess.
 
 ```ts
 hvacRatings(ratings: HvacRatings): PartBuilder
 ```
 
-Topics: hvac ratings, product data, heating type, heat pump, electric resistance, PTAC, PTHP, VPAK, SEER2, EER2, HSPF2, cooling capacity, airflow, hard-sized, energy model, heating type unknown
+Topics: hvac ratings, product data, heating type, heat pump, electric resistance, PTAC, PTHP, VPAK, SEER2, EER2, HSPF2, cooling capacity, airflow, hard-sized, energy model, heating type unknown, economizer, free cooling
 
 <details><summary>Example script</summary>
 
@@ -1105,6 +1162,320 @@ export default defineScript({
 
 </details>
 
+## PartBuilder.coolingCapacityTables
+
+Put a packaged unit's published cooling capacity on its type: `{ basis: "gross" | "net", source, stages }`, one stage per compressor stage, lowest first, each `{ airflowCfm, rows, indoorFanW?, subcooling?, hotGasReheat? }`. A row is `{ airflowCfm, ewbF, edbF, odbF, totalBtuh, sensibleBtuh, compressorKw? }` (entering wet bulb, entering dry bulb, outdoor temperature). Every combination of the values listed is required: a missing or impossible cell is refused, never filled in. A net table needs `indoorFanW`, the fan heat it has deducted. `subcooling` and `hotGasReheat` are `{ rows }` published for the unit's reheat coil, evaporator and reheat together; their sensible may be zero or negative, and each placed unit then takes a `dehumidification_setpoint_rh_pct` value (room humidity that calls for them; no default). `mechanical.selectUnit` reads the tables; `thermal.compileEpJson` runs the coil from them as `Coil:Cooling:DX` and gives the fit's error against every published row in `summary.hvacTopology.equipment[].coolingTable`, with `limits`: what the simulation leaves out. Type in the submitted unit's own numbers.
+
+```ts
+coolingCapacityTables(spec: CoolingCapacityTableSpec): PartBuilder
+```
+
+Topics: capacity table, expanded performance data, expanded ratings, submittal, product data, RTU, cooling capacity, sensible capacity, entering wet bulb, two-stage, hot gas reheat, HGRH, subcooling, dehumidification, net capacity, gross capacity, EnergyPlus, Coil:Cooling:DX, performance curve
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check a packaged rooftop unit against its real published performance.
+ *
+ * A two-stage 5 ton unit with a reheat coil serves two classrooms. Its part
+ * type carries the expanded capacity tables a submittal prints: gross total
+ * and sensible Btu/h by airflow, entering wet bulb, entering dry bulb and
+ * outdoor temperature, for each stage, in normal cooling, subcooling and hot
+ * gas reheat (`PartBuilder.coolingCapacityTables`).
+ *
+ * 1. `mechanical.designDayLoads` gives the room loads; the outdoor-air part is
+ *    taken off, because the selection solves it from the mixed air.
+ * 2. `mechanical.selectUnit` works through outdoor, return, mixed, coil and
+ *    supply air, reads the table at those conditions, and passes or fails the
+ *    unit. When normal cooling leaves the room too humid it solves how long
+ *    subcooling and hot gas reheat run, and what is left over: the humidity
+ *    the room settles at, or the drift in its temperature.
+ * 3. `thermal.compileEpJson` runs the same tables as an EnergyPlus DX coil. The
+ *    fit's error against every published point is in the summary, with what
+ *    EnergyPlus's reheat coil leaves out.
+ * 4. `mechanical.createSchematicView` draws the unit's air path from its part
+ *    (`parts.unitAirPath`), with numbered air states and airflows solved from
+ *    the load `selectUnit` kept on the unit (`saveToUnit`).
+ *
+ * The humidity targets are parameters: change them and run again.
+ *
+ * Every number for the unit is synthetic. Use the submitted unit's own tables,
+ * at its own altitude and airflow. Needs licensed review.
+ *
+ * Run it: `npm run example -- rtu-real-performance`.
+ */
+import { building, defineScript, documents, equipment, mechanical, parts, routes, thermal, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const degF = (v: number) => units.of("temperature", v, "degF");
+// An isolated area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(2600 + x), y: ft(1400 + y) });
+
+const ENTERING_DRY_BULB = [75, 80, 85];
+const OUTDOOR = [85, 95, 105];
+/** Synthetic gross capacity, MBH: airflow, entering wet bulb, total by outdoor temperature, sensible by entering dry bulb then outdoor temperature. */
+type Row = readonly [cfm: number, wetBulb: number, total: readonly number[], sensible: readonly (readonly number[])[]];
+const STAGES: readonly { readonly airflowCfm: number; readonly table: readonly Row[] }[] = [
+  {
+    airflowCfm: 1400,
+    table: [
+      [1200, 62, [34.3, 32.1, 30.0], [[29.2, 28.3, 27.4], [34.3, 32.1, 30.0], [34.3, 32.1, 30.0]]],
+      [1200, 67, [37.6, 35.5, 33.3], [[22.9, 22.1, 21.3], [29.1, 28.3, 27.4], [35.3, 34.5, 33.3]]],
+      [1200, 72, [41.3, 39.2, 37.0], [[16.5, 15.8, 15.1], [22.7, 22.0, 21.3], [28.9, 28.2, 27.5]]],
+      [1400, 62, [35.3, 33.1, 30.9], [[31.7, 30.8, 29.9], [35.3, 33.1, 30.9], [35.3, 33.1, 30.9]]],
+      [1400, 67, [38.7, 36.5, 34.3], [[24.5, 23.7, 22.9], [31.6, 30.7, 29.9], [38.6, 36.5, 34.3]]],
+      [1400, 72, [42.5, 40.3, 38.1], [[17.3, 16.5, 15.8], [24.4, 23.6, 22.9], [31.4, 30.7, 30.0]]],
+      [1600, 62, [36.3, 34.0, 31.8], [[34.0, 33.1, 31.8], [36.3, 34.0, 31.8], [36.3, 34.0, 31.8]]],
+      [1600, 67, [39.8, 37.5, 35.3], [[26.0, 25.2, 24.4], [33.9, 33.1, 32.3], [39.8, 37.5, 35.3]]],
+      [1600, 72, [43.8, 41.5, 39.2], [[18.0, 17.3, 16.5], [25.9, 25.2, 24.4], [33.8, 33.0, 32.3]]],
+    ],
+  },
+  {
+    airflowCfm: 2000,
+    table: [
+      [1750, 62, [57.5, 53.9, 50.3], [[45.4, 43.8, 42.3], [54.2, 52.6, 50.3], [57.5, 53.9, 50.3]]],
+      [1750, 67, [63.1, 59.5, 55.9], [[36.4, 35.0, 33.6], [45.2, 43.8, 42.4], [54.1, 52.7, 51.3]]],
+      [1750, 72, [69.3, 65.7, 62.1], [[27.2, 25.9, 24.7], [36.1, 34.8, 33.6], [45.0, 43.7, 42.5]]],
+      [2000, 62, [58.9, 55.3, 51.6], [[48.3, 46.8, 45.2], [58.1, 55.3, 51.6], [58.9, 55.3, 51.6]]],
+      [2000, 67, [64.7, 61.0, 57.3], [[38.3, 36.9, 35.5], [48.2, 46.7, 45.3], [58.0, 56.6, 55.2]]],
+      [2000, 72, [71.1, 67.4, 63.7], [[28.2, 26.9, 25.6], [38.1, 36.8, 35.5], [48.0, 46.7, 45.4]]],
+      [2250, 62, [60.4, 56.6, 52.9], [[51.1, 49.5, 48.0], [60.4, 56.6, 52.9], [60.4, 56.6, 52.9]]],
+      [2250, 67, [66.3, 62.5, 58.8], [[40.2, 38.7, 37.3], [51.0, 49.5, 48.1], [61.7, 60.3, 58.8]]],
+      [2250, 72, [72.9, 69.1, 65.3], [[29.1, 27.8, 26.5], [39.9, 38.6, 37.3], [50.7, 49.4, 48.2]]],
+    ],
+  },
+];
+
+/**
+ * One published table as rows. A real submittal prints the reheat modes as
+ * tables of their own: type those in. Here they are made from the cooling
+ * table: the evaporator does 4% more, and the reheat coil puts back a share of it.
+ */
+const rowsOf = (table: readonly Row[], reheatShare = 0) =>
+  table.flatMap(([airflowCfm, ewbF, total, sensible]) =>
+    ENTERING_DRY_BULB.flatMap((edbF, d) =>
+      OUTDOOR.map((odbF, o) => {
+        const reheat = reheatShare * total[o]!;
+        const evaporator = reheatShare > 0 ? 1.04 * total[o]! : total[o]!;
+        return { airflowCfm, ewbF, edbF, odbF, totalBtuh: Math.round((evaporator - reheat) * 1000), sensibleBtuh: Math.round((sensible[d]![o]! - reheat) * 1000) };
+      }),
+    ),
+  );
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check a two-stage rooftop unit with hot gas reheat against its published capacity tables, then compile the same tables to EnergyPlus." },
+  reads: { all: true, calc: ["mech.thermal_design_day_loads", "mech.unit_selection"] },
+  parameters: {
+    design_rh: { type: "number", label: "Room design humidity, %", default: 50 },
+    accepted_rh: { type: "number", label: "Highest accepted room humidity, %", default: 60 },
+    reheat_setpoint: { type: "number", label: "Humidity that calls for reheat, %", default: 55 },
+  },
+  run(ctx, { design_rh, accepted_rh, reheat_setpoint }) {
+    // A model with no weather yet gets a synthetic site; one with its own keeps it.
+    if (thermal.compileEpJson(ctx).summary.defaultDesignDays) {
+      building.setSiteLocation(ctx, {
+        location: { latitudeDeg: 37.5, longitudeDeg: -77.3, elevation: ft(160), timeZoneOffsetHours: -5, label: "Synthetic site" },
+        climate: { climateZone: "4A" },
+        designConditions: [
+          { id: "summer", label: "Summer", season: "summer", basis: "cooling_dry_bulb", dryBulb: degF(95), wetBulb: degF(76), dailyRange: units.of("temperature_delta", 20, "delta_degF"), month: 7, day: 21 },
+          { id: "winter", label: "Winter", season: "winter", basis: "heating_dry_bulb", dryBulb: degF(18), month: 1, day: 21 },
+        ],
+      });
+    }
+    const level = building.level(ctx, { name: "Classroom level", elevation: ft(0) });
+
+    // 1. Two 28 x 24 ft classrooms under one flat roof.
+    const outline = [at(0, 0), at(56, 0), at(56, 24), at(0, 24)];
+    building.walls(ctx, { level, points: outline, closed: true, thickness: inch(8), height: ft(12) });
+    building.wall(ctx, { level, from: at(28, 0), to: at(28, 24), thickness: inch(5), height: ft(12) });
+    const rooms = [at(14, 12), at(42, 12)].map((inside, i) => building.spaceInWalls(ctx, { level, inside, number: `10${i + 1}`, name: "Classroom", use: "classroom_9_plus" }));
+    building.roof(ctx, { level, points: outline, form: "flat", baseOffset: ft(12) });
+
+    // 2. The unit, with its published tables on the type.
+    const rtu = parts.part("Packaged rooftop unit", {
+      type: "5 ton two-stage with reheat (synthetic)",
+      category: "mechanical_equipment",
+      assembly: parts.unitAirPath({ fan: "blow_through", economizer: true, damperActuators: "separate", relief: "barometric", filterMerv: 13, reheat: "hot_gas", heat: "electric", smokeDetectors: ["supply", "return"] }),
+    });
+    rtu.box({ length: inch(84), width: inch(48), height: inch(42) });
+    rtu.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
+    rtu.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
+    rtu.hvacRatings({ heating: "electric_resistance", coolingBtuh: 59000, heatingBtuh: 51200, airflowCfm: 2000, outdoorAirCfm: 250, seer2: 14.3, eer2: 11 });
+    rtu.coolingCapacityTables({
+      basis: "gross",
+      source: "Synthetic table SYN-RTU-5, not a manufacturer's data",
+      stages: STAGES.map((st) => ({ airflowCfm: st.airflowCfm, rows: rowsOf(st.table), subcooling: { rows: rowsOf(st.table, 0.25) }, hotGasReheat: { rows: rowsOf(st.table, 0.62) } })),
+    });
+    ctx.edit({ type: "save_part_types", label: "RTU with published capacity", types: [{ typeId: "example.rtu-two-stage-reheat", definition: rtu.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.rtu-two-stage-reheat", at: at(5, 9), height: ft(13), mark: "RTU-C1", values: { dehumidification_setpoint_rh_pct: reheat_setpoint } });
+    const diffusers = [8, 20, 36, 48].map((x, i) => equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(x, 6), height: ft(9), mark: `SD-${i + 1}`, values: { airflow: 500 } }));
+    const main = routes.along(ctx, { id: "rtu1-sa", level, domain: "duct", size: routes.rect(inch(20), inch(14)), system: { id: "rtu1-supply", kind: "supply_air", name: "RTU-C1 supply" }, height: ft(10.5), from: unit.connector("sa"), points: [at(3, 9), at(52, 9)] });
+    mechanical.connectDiffusers(ctx, { from: diffusers, into: main.segment(2) });
+
+    // 3. The room loads, without their outdoor air. Named, because a model that has zones loads only its zoned rooms.
+    const loads = mechanical.designDayLoads(ctx, { spaceIds: rooms.map(String) });
+    const own = loads.spaces;
+    if (own.length !== rooms.length) throw new Error(`Loads came back for ${own.length} of ${rooms.length} rooms.`);
+    const part = (s: Record<string, unknown>, key: string) => Number((s.components as Record<string, number>)[key]);
+    const sensible = own.reduce((sum, s) => sum + Number(s.coolingSensibleBtuh) - part(s, "ventilationSensibleBtuh"), 0);
+    const latent = own.reduce((sum, s) => sum + Number(s.coolingLatentBtuh) - part(s, "ventilationLatentBtuh"), 0);
+
+    // 4. The selection, at the site's design conditions. It passes only when the published tables cover the coil's real entering air.
+    const selection = mechanical.selectUnit(ctx, {
+      unit: unit.id,
+      room: { dryBulb: degF(75), relativeHumidityPct: design_rh, maxRelativeHumidityPct: accepted_rh, humiditySetpointPct: reheat_setpoint },
+      outdoorAir: 250,
+      roomLoad: { sensible, latent },
+      fan: { watts: 900, position: "blow_through", stageWatts: [{ stage: 1, watts: 350 }] },
+      heating: { roomDryBulb: degF(70), roomLoss: 18000, capacity: 51200 },
+      saveToUnit: true,
+    });
+    if (!selection.ok) throw new Error(selection.summary);
+    ctx.report("Selection", { verdict: selection.verdict, summary: selection.summary, checks: selection.checks, issues: selection.issues });
+    ctx.report("Cooling stages", selection.stages);
+    ctx.report("Air states", selection.states.map((s) => ({ point: s.label, cfm: s.airflowCfm, db: `${s.dryBulbF.toFixed(1)} °F`, wb: `${s.wetBulbF.toFixed(1)} °F`, rh: `${s.relativeHumidityPct.toFixed(0)}%` })));
+    ctx.report("Dehumidification", selection.dehumidification);
+
+    // 5. The same tables in EnergyPlus.
+    const { summary, warnings } = thermal.compileEpJson(ctx, { hvacMode: "auto" });
+    const row = summary.hvacTopology?.equipment.find((e) => e.equipmentId === unit.id);
+    if (!row?.coolingTable) throw new Error(`RTU-C1 did not compile from its capacity tables: ${JSON.stringify(row ?? warnings)}`);
+    ctx.report("EnergyPlus coil", { stages: row.coolingTable.stages.map((s) => ({ stage: s.stage, mode: s.mode, residual: s.residual })), dehumidification: row.coolingTable.dehumidification });
+    // Runs on a host with an EnergyPlus worker. The result's hvacSystems holds coil loads, states, mode hours and unmet hours.
+    thermal.runEnergyPlus(ctx, { label: "RTU-C1 on its design days", hvacMode: "auto", writeback: false });
+
+    // 6. The unit's schematic, at the size it prints. Its air states are solved again whenever the unit's design values or tables change.
+    const schematic = mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "RTU-C1 airside schematic", systemScope: "RTU-C1", showControls: false });
+    const size = documents.printedSize(ctx, schematic.viewId);
+    const sheet = documents.sheet(ctx, { number: "M-611", name: "RTU-C1 AIRSIDE SCHEMATIC", discipline: "mechanical" });
+    documents.place(ctx, sheet, schematic.viewId, { x: units.mm(40 + size.widthMm / 2), y: units.mm(40 + size.heightMm / 2) });
+    ctx.report("Schematic", { widthMm: size.widthMm, heightMm: size.heightMm });
+    ctx.label(`RTU-C1: ${selection.verdict.replace("_", " ")}`);
+  },
+});
+```
+
+</details>
+
+## PartBuilder.energyCodeData
+
+Puts a unit's options, fans, dampers and controls on its type for `mechanical.energyCodeCheck` and the check rule `energy-code-option-missing`: equipment class, IEER, COP at 17 °F, zones served, economizer with its high limit, relief and fault detection, demand control ventilation, energy recovery ratio, damper type and leakage, fan motor and brake horsepower, fan volume control and low speed, automatic start, setback, strip heat lockout, and `exceptions` claimed, as the project's code lists them. Capacity, airflows, heating type, SEER2, EER, HSPF2 and COP47 come from `hvacRatings`. The economizer and its high limits can be in both, with the same answer. A high limit on the outdoor air damper section wins over the unit's own. Give only what the submittal states: a value left out is reported as not stated. Fan horsepower is the total of every fan in the system. `energyRecoveryRatioPct: 0` or `exhaustAirCfm: 0` says the unit has none.
+
+```ts
+energyCodeData(data: EnergyCodeData): PartBuilder
+```
+
+Topics: energy code, product data, submittal, economizer, high limit, relief, demand control ventilation, DCV, energy recovery, ERV, IEER, damper leakage, fan horsepower, brake horsepower, optimum start, setback, equipment class, IECC, C403, exception
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check rooftop units against the energy code, and see what one size up brings in.
+ *
+ * Four units from one synthetic product line sit on a roof in climate zone 4A:
+ * a 4 ton size, the same unit at 5 tons with the same options, a 7.5 ton size
+ * with every option, and one that states only its nominal tons.
+ *
+ * 1. `PartBuilder.hvacRatings` and `PartBuilder.energyCodeData` put what the
+ *    submittal states on each type. Leave out what it doesn't state.
+ * 2. `mechanical.energyCodeCheck` compares each unit with a code. This example
+ *    names IECC 2021 C403; without `code` it uses the project's energy code of
+ *    record, and there is no default edition. See energy-code-local-amendment
+ *    for another edition or a place's amendments. Each answer is required, not required or unknown, with the section, the input
+ *    and whether the product provides it. A missing input is never a pass.
+ * 3. The report's tables go on a sheet: provisions by unit, the open items,
+ *    and the values to type into COMcheck by hand.
+ *
+ * The 5 ton unit passes 54,000 Btu/h, so it needs an economizer, relief air
+ * and demand control ventilation that the 4 ton one doesn't. The check rule
+ * `energy-code-option-missing` warns about it too, once the project records its
+ * energy code and the site states its climate zone.
+ *
+ * Every number is synthetic. For review by a licensed professional against the
+ * locally adopted, amended code.
+ *
+ * Run it: `npm run example -- hvac-energy-code-check`.
+ */
+import { building, defineScript, documents, equipment, mechanical, parts, units, type EnergyCodeData, type HvacRatings } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const mm = units.mm;
+// An isolated area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(2600 + x), y: ft(1500 + y) });
+
+interface Size { readonly mark: string; readonly type: string; readonly ratings?: HvacRatings; readonly code?: EnergyCodeData; readonly nominalTons?: number }
+const COMMON: EnergyCodeData = { equipmentClass: "packaged_air_conditioner", zoning: "single_zone", fanVolumeControl: "constant", automaticStart: true, setbackControl: true, outdoorDamperMotorized: true, outdoorDamperLeakage: 4 };
+const SIZES: readonly Size[] = [
+  { mark: "RTU-E1", type: "4 ton (synthetic)", ratings: { heating: "gas", coolingBtuh: 48_000, heatingBtuh: 64_000, airflowCfm: 1_600, outdoorAirCfm: 150, seer2: 14, eer: 11.5, afue: 81 }, code: { ...COMMON, economizer: "none", modulatingOutdoorDamper: false, exhaustAirCfm: 0, fanMotorHp: 1 } },
+  { mark: "RTU-E2", type: "5 ton (synthetic)", ratings: { heating: "gas", coolingBtuh: 60_000, heatingBtuh: 64_000, airflowCfm: 2_000, outdoorAirCfm: 190, seer2: 14, eer: 11.5, afue: 81 }, code: { ...COMMON, economizer: "none", modulatingOutdoorDamper: false, exhaustAirCfm: 0, fanMotorHp: 1.5 } },
+  {
+    mark: "RTU-E3", type: "7.5 ton, all options (synthetic)",
+    ratings: { heating: "gas", coolingBtuh: 88_000, heatingBtuh: 120_000, airflowCfm: 3_000, outdoorAirCfm: 290, eer: 11.2, afue: 81 },
+    code: {
+      ...COMMON, ieer: 15, economizer: "air", economizerHighLimit: "fixed_dry_bulb", economizerHighLimitF: 65, economizerRelief: "barometric", economizerFaultDetection: true, modulatingOutdoorDamper: true, demandControlVentilation: true,
+      exhaustAirCfm: 2_700, exhaustDamperMotorized: false, exhaustDamperLeakage: 20, fanMotorHp: 3, fanVolumeControl: "single_zone_variable", fanLowSpeedPct: 60, fanLowPowerPct: 30,
+    },
+  },
+  { mark: "RTU-E4", type: "5 ton, nominal size only (synthetic)", nominalTons: 5 },
+];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check four synthetic rooftop units against IECC 2021 C403 and print the result, the open items and the values to type into COMcheck." },
+  reads: { all: true, calc: ["mech.energy_code_check"] },
+  parameters: {
+    climate_zone: { type: "text", label: "Climate zone", default: "4A" },
+    stories: { type: "number", label: "Stories above grade", default: 1 },
+  },
+  run(ctx, { climate_zone, stories }) {
+    const level = building.level(ctx, { name: "Energy code roof", elevation: ft(14) });
+    const marks = SIZES.map((size, i) => {
+      const rtu = parts.part("Packaged rooftop unit", { type: size.type, category: "mechanical_equipment" });
+      rtu.box({ length: inch(84), width: inch(48), height: inch(42) });
+      if (size.ratings) rtu.hvacRatings(size.ratings);
+      if (size.code) rtu.energyCodeData(size.code);
+      if (size.nominalTons) {
+        rtu.param("cooling_tons", { kind: "number", label: "Nominal cooling", unit: "tons", value: size.nominalTons });
+        rtu.param("supply_cfm", { kind: "number", label: "Supply airflow", unit: "cfm", value: 2_000 });
+      }
+      const typeId = `example.energy-code-${size.mark.toLowerCase()}`;
+      ctx.edit({ type: "save_part_types", label: `${size.mark} type`, types: [{ typeId, definition: rtu.build() }] });
+      equipment.place(ctx, { level, type: typeId, at: at(i * 14, 0), mark: size.mark });
+      return size.mark;
+    });
+
+    const report = mechanical.energyCodeCheck(ctx, { units: marks, code: "iecc_2021", climateZone: climate_zone, occupancy: "all_other", storiesAboveGrade: stories, ventilationHoursPerYear: 4_000 });
+    if (!report.ok || !report.tables) throw new Error(report.issues.map((i) => i.message).join(" "));
+    ctx.report("Climate zone", report.climateZoneNote);
+    ctx.report("Economizer by unit", report.units.map((u) => { const c = u.checks.find((x) => x.id === "economizer"); return { unit: u.label, requirement: c?.requirement, provided: c?.provided, section: c?.section, reason: c?.reason }; }));
+    ctx.report("Open items", report.openItems.map((o) => `${o.unit}: ${o.provision}, ${o.requirement}`));
+    ctx.report("Over all units", report.overall.map((o) => `${o.label}: ${o.provided}. ${o.reason}`));
+    ctx.report("Not checked", report.notChecked);
+
+    // The three tables, one under the other. View names are unique in a model, so a second check needs names of its own.
+    const sheet = documents.sheet(ctx, { number: "M-EC1", name: "HVAC ENERGY CODE CHECK" });
+    let top = 30;
+    for (const table of [report.tables.requirements, report.tables.openItems, report.tables.comcheck]) {
+      const view = documents.staticTable(ctx, { ...table, name: `${table.name}, RTU-E units` });
+      const size = documents.printedSize(ctx, view);
+      documents.place(ctx, sheet, view, { x: mm(40 + size.widthMm / 2), y: mm(top + size.heightMm / 2) });
+      top += size.heightMm + 18;
+    }
+    const open = report.openItems.filter((o) => o.requirement === "required").length;
+    ctx.label(`${marks.length} units: ${open} required provisions not on the product data`);
+  },
+});
+```
+
+</details>
+
 ## PartBuilder.airPressureDrop
 
 Put a part's air pressure drop on its type, for the duct pressure report: `{ inWc, atCfm? }` (inches of water at the airflow it is rated at; leave `atCfm` out when the drop is already at the design airflow) or `{ lossCoefficient }` (C on the velocity pressure at the part's fan-side duct connector). Declares the type parameters `pressure_drop` (in. w.g.), `pressure_drop_airflow` (CFM) or `loss_coefficient`. Use it on a damper, sound attenuator, filter, coil or modeled fitting the air passes through, and on the diffuser, grille, register or louver a path ends on. `mechanical.airBalance(ctx, { system })` and the air schematic's required ESP then count it on every placement: the drop scaled by (airflow / rated airflow)², or C x velocity pressure. The value is the manufacturer's published figure or the engineer's own; nothing is built in. One placement can carry its own value with `mechanical.setPressureDrop`.
@@ -1164,7 +1535,7 @@ export default defineScript({
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
     // 1. The unit and the diffuser the trunk ends on.
-    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@2", at: at(0, 0), height: ft(12), mark: "RTU-1" });
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@3", at: at(0, 0), height: ft(12), mark: "RTU-1" });
     const diffuser = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(40, 0), height: ft(8), mark: "S-101", values: { airflow: SUPPLY_CFM } });
 
     // 2. The supply trunk, 18x12 at 10 ft 6 in., from the unit to the diffuser's neck.

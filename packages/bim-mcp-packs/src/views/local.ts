@@ -3,6 +3,7 @@ import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
 import { builtinRegistry, type Registry } from "@permitzip/bim-kernel";
 import type { LinkedModelIndex } from "@permitzip/bim-lint";
+import { savedDrawingsApart } from "@permitzip/bim-mcp";
 import type { SheetTitle } from "@permitzip/bim-editor/contracts/building-model/sheet-title";
 import type { FirmClassesSource, LinkedModelsForFit, SheetImagesFor, StoreSheetPdf, ViewToolsHost } from "./capabilities";
 import type { ResolveSheetTitle } from "./sheet-title";
@@ -53,7 +54,7 @@ export function localLinkedModels(models: readonly LinkedModelIndex[] = []): Lin
   return async () => models;
 }
 
-/** The views and sheets host for a local server: PDFs and pictures on disk under `dir`. */
+/** The views and sheets host for a local server: drawn in a process apart, PDFs and pictures on disk under `dir`. */
 export function localViewToolsHost(dir: string, overrides: Partial<ViewToolsHost> = {}): ViewToolsHost {
   return {
     storeSheetPdf: localSheetPdfStore(path.join(dir, "printed")),
@@ -61,6 +62,7 @@ export function localViewToolsHost(dir: string, overrides: Partial<ViewToolsHost
     firmClasses: localFirmClasses(),
     sheetImages: localSheetImages(path.join(dir, "images")),
     linkedModels: localLinkedModels(),
+    drawings: savedDrawingsApart,
     ...overrides,
   };
 }

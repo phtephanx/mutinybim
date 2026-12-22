@@ -16,9 +16,11 @@ export {
   blockHashInput,
   fieldBlockTemplateProblem,
   renderFieldBlock,
+  renderLiveText,
   serviceOf as blockServiceOf,
   sheetFieldBlocks,
   type BlockRenderOptions,
+  type LiveTextSpec,
 } from "./render";
 export * from "./table-spec";
 export * from "./table-block";

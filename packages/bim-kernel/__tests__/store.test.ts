@@ -6,6 +6,7 @@ import {
   draftElements,
   elementEntries,
   elementOrder,
+  elementsById,
   elementValues,
   freezeElements,
   isFrozenElements,
@@ -53,6 +54,47 @@ function expectSame(actual: Readonly<Rec>, expected: Readonly<Rec>, probe: reado
 }
 
 describe("copy-on-write element records behave exactly like plain records", () => {
+  it("does not fetch unrequested elements from a plain snapshot", () => {
+    const record = { b: element("b", 1), get other(): BimElement { throw new Error("unrequested"); }, a: element("a", 1) };
+    expect(elementsById(record, new Set(["constructor"]))).toEqual([]);
+    expect(elementsById(record, new Set(["a"]))).toEqual([record.a]);
+    expect(elementsById(record, new Set(["a", "b"]))).toEqual([record.b, record.a]);
+  });
+
+  it("reads a small selection without inspecting unrelated ids in a committed revision", () => {
+    const other = element("other", 1);
+    let reads = 0;
+    const record = freezeElements({
+      wanted: element("wanted", 1),
+      other: { ...other, get id() { reads++; return other.id; } },
+    });
+    reads = 0;
+    expect(elementsById(record, new Set(["wanted"]))).toEqual([record["wanted"]]);
+    expect(reads).toBe(0);
+  });
+
+  it("reads selected ids in revision order across draft writes, holes, sibling keys and re-adds", () => {
+    const plain = { z: element("z", 1), a: element("a", 1), b: element("b", 1) };
+    const ids = new Set(["a", "x", "z", "constructor", "1", "missing"]);
+    const selected = (record: Readonly<Rec>) => elementsById(record, ids).map(el => el.id);
+    expect(selected(plain)).toEqual(["z", "a"]);
+    const base = freezeElements(plain);
+    const sibling = draftElements(base);
+    sibling["x"] = element("x", 1);
+    expect(selected(freezeElements(sibling))).toEqual(["z", "a", "x"]);
+    const draft = draftElements(base);
+    delete draft["z"];
+    expect(selected(draft)).toEqual(["a"]);
+    draft["1"] = element("1", 1);
+    expect(selected(draft)).toEqual(["1", "a"]);
+    const after = freezeElements(draft);
+    const next = draftElements(after);
+    next["z"] = element("z", 2);
+    expect(selected(freezeElements(next))).toEqual(["1", "a", "z"]);
+    expect(selected(after)).toEqual(["1", "a"]);
+    expect(selected(base)).toEqual(["z", "a"]);
+  });
+
   it("a delete leaves a hole instead of rebuilding the record; putting the id back moves it to the end", () => {
     const plain: Rec = {};
     for (let i = 0; i < 3000; i++) plain[`e-${i}`] = element(`e-${i}`, i);

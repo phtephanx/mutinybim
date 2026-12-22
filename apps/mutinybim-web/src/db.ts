@@ -526,8 +526,8 @@ export interface WebStore {
   assistantGrantExists(id: string): Promise<boolean>;
 
   saveAssistantApproval(row: AssistantApprovalRow): Promise<void>;
-  /** Change an approval's mutable fields only if it still has the expected state. */
-  updateAssistantApproval(row: AssistantApprovalRow, expected: AssistantApprovalState): Promise<boolean>;
+  /** Change an approval only if its state and any supplied prior outcome still match. */
+  updateAssistantApproval(row: AssistantApprovalRow, expected: AssistantApprovalState, expectedOutcome?: string): Promise<boolean>;
   assistantApproval(id: string): Promise<AssistantApprovalRow | null>;
   assistantApprovalsOf(userId: string): Promise<readonly AssistantApprovalRow[]>;
   expireAssistantApprovals(cutoff: number, dropBefore: number, outcome: string): Promise<void>;
@@ -1283,9 +1283,9 @@ export function openDb(file: string): WebStore {
         "INSERT INTO assistant_approvals (id, user_id, client_name, model_id, model_name, summary, details, kind, key, state, outcome, landing, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state, outcome = excluded.outcome, landing = excluded.landing",
       ).run(row.id, row.user_id, row.client_name, row.model_id, row.model_name, row.summary, JSON.stringify(row.details), row.kind, row.key, row.state, row.outcome, row.landing === null || row.landing === undefined ? null : JSON.stringify(row.landing), row.created_at);
     },
-    async updateAssistantApproval(row, expected) {
-      return db.prepare("UPDATE assistant_approvals SET state = ?, outcome = ?, landing = ? WHERE id = ? AND user_id = ? AND state = ?")
-        .run(row.state, row.outcome, row.landing == null ? null : JSON.stringify(row.landing), row.id, row.user_id, expected).changes === 1;
+    async updateAssistantApproval(row, expected, expectedOutcome) {
+      return db.prepare("UPDATE assistant_approvals SET state = ?, outcome = ?, landing = ? WHERE id = ? AND user_id = ? AND state = ? AND (? IS NULL OR outcome = ?)")
+        .run(row.state, row.outcome, row.landing == null ? null : JSON.stringify(row.landing), row.id, row.user_id, expected, expectedOutcome ?? null, expectedOutcome ?? null).changes === 1;
     },
     async assistantApproval(id) {
       return toApproval(db.prepare("SELECT * FROM assistant_approvals WHERE id = ?").get(id));

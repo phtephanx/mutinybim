@@ -10,9 +10,12 @@ export async function loadLocalOptInAddOns(): Promise<readonly Pack[]> {
   const packs: Pack[] = [];
   for (const name of names) {
     try {
-      const loaded = await import(name);
-      entries.push(optInProbeEntry(name, loaded));
-      packs.push(loaded.addOnPack);
+      const loaded: unknown = await import(name);
+      const addOnPack = typeof loaded === "object" && loaded !== null && "addOnPack" in loaded ? loaded.addOnPack : undefined;
+      const entry = optInProbeEntry(name, { addOnPack });
+      entries.push(entry);
+      // The kernel checks the export shape here and the full list before any pack is installed.
+      if (entry.hasPack) packs.push(addOnPack as Pack);
     } catch (err) {
       entries.push({ package: name, loadError: err instanceof Error ? err.message : String(err) });
     }

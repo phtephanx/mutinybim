@@ -5,11 +5,11 @@
  * the clause to cite, a script types against those fields, and a room drawn
  * with an exhausted use keeps exhaust apart from its outdoor air.
  */
-import ts from "typescript";
 import { DEFAULT_SETTINGS, executeCommand, pinnedUse, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, kitDeclarations, runScript, sliceModel, units, type SpaceUseSummary } from "../src";
+import { typeCheck } from "./support/type-check";
 
 const ALL_FEATURES: readonly string[] = Object.values(PROTOCOL_FEATURES);
 
@@ -28,16 +28,7 @@ function applyAll(model: ModelState, commands: readonly Command[]): ModelState {
   return state;
 }
 
-function typeCheckAgainstKit(code: string): string[] {
-  const files = new Map<string, string>([["/kit/bim-script.d.ts", kitDeclarations()], ["/script.ts", code]]);
-  const options: ts.CompilerOptions = { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts"], types: [], skipLibCheck: true };
-  const host = ts.createCompilerHost(options);
-  const read = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, version) => (files.has(name) ? ts.createSourceFile(name, files.get(name) ?? "", version) : read(name, version));
-  host.fileExists = ((exists) => (name: string) => files.has(name) || exists(name))(host.fileExists.bind(host));
-  host.readFile = ((readFile) => (name: string) => files.get(name) ?? readFile(name))(host.readFile.bind(host));
-  return ts.getPreEmitDiagnostics(ts.createProgram([...files.keys()], options, host)).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
-}
+const typeCheckAgainstKit = (code: string) => typeCheck(new Map([["/kit/bim-script.d.ts", kitDeclarations()], ["/script.ts", code]]));
 
 describe("school space uses through @permitzip/bim-script", () => {
   beforeAll(() => {

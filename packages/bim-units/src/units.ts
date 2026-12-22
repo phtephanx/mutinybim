@@ -12,7 +12,9 @@ const FT = 0.3048;
 const FT_US = 1200 / 3937;
 const IN = 0.0254;
 const LB = 0.45359237;
-const LBF = 4.4482216152605;
+/** Conventional standard acceleration of gravity in m/s² (ISO 80000-3). */
+export const STANDARD_GRAVITY = 9.80665;
+const LBF = LB * STANDARD_GRAVITY;
 const PSI = LBF / (IN * IN);
 const GAL = 3.785411784e-3;
 const FT2 = FT * FT;

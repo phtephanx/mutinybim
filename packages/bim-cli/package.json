@@ -1,7 +1,6 @@
 {
   "name": "@permitzip/bim-cli",
   "version": "0.2.0",
-  "private": true,
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -12,7 +11,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "type": "module",
-  "description": "mutiny: work with a MutinyBIM model file without the editor, for scripting, CI and agents with a shell but no MCP. new, info, query, run (check, preview, --apply), check (an exit code for CI), export ifc, render sheet, mcp and examples, each a thin wrapper over the kit, the kernel, the IFC package and the local tool server. Adds no capability and no MCP tool. Must not import any host app's code.",
+  "description": "mutiny: work with a MutinyBIM model file without the editor, for scripting, CI and agents with a shell but no MCP. new, info, query, run (check, preview, --apply), check (an exit code for CI), export ifc, render sheet, mcp, agent and examples, each a thin wrapper over the kit, the kernel, the IFC package and the local tool server. Adds no capability and no MCP tool. Must not import any host app's code.",
   "bin": {
     "mutiny": "bin/mutiny.mjs"
   },
@@ -22,17 +21,20 @@
   "files": [
     "bin",
     "src",
+    "README.md",
     "LICENSE"
   ],
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "@napi-rs/keyring": "2.1.2",
-    "fflate": "0.8.3"
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@napi-rs/keyring": "2.1.3",
+    "fflate": "0.8.4"
   },
   "peerDependencies": {
+    "@permitzip/bim-agent": "*",
+    "@permitzip/bim-ai": "*",
     "@permitzip/bim-cad": "*",
     "@permitzip/bim-first-party": "*",
     "@permitzip/bim-ifc": "*",

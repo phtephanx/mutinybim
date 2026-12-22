@@ -2,6 +2,8 @@
 
 import { canonicalBytes, payloadDigest, siteOf, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import type { EpJsonCompileOptions } from "../epjson/compiler";
+import type { HvacSystemResult } from "./hvac-readback";
+import type { UnitAirStatesResult } from "./unit-air-states";
 import type { NativeDesignDayReceipt } from "./native-design-day";
 
 /**
@@ -69,6 +71,32 @@ export interface ThermalSpaceLoadComponents {
  */
 export type ThermalLoadBasis = "coil_with_ventilation" | "zone";
 
+/** Which of a room's three airflows is the largest, and so its design supply airflow. */
+export type ThermalAirflowGovernor = "cooling" | "heating" | "ventilation";
+
+/**
+ * How a room's supply airflow was sized. The loads here are the room's own:
+ * the outdoor air's load is on the coil, never in the airflow. The supply air
+ * temperatures are assumptions, not the output of a selected unit. A real
+ * packaged unit often supplies 60 to 62 °F air, which needs more airflow.
+ */
+export interface ThermalAirflowBasis {
+  readonly governedBy: ThermalAirflowGovernor;
+  /** The room's peak sensible cooling load without outdoor air, W. It can peak at another hour than the coil. */
+  readonly roomCoolingSensibleW: number;
+  /** The room's peak heat loss without outdoor air, W. */
+  readonly roomHeatingW: number;
+  readonly coolingM3PerS: number;
+  readonly heatingM3PerS: number;
+  readonly ventilationM3PerS: number;
+  /** Assumed room air less supply air in cooling, K. */
+  readonly coolingSupplyDeltaTC: number;
+  /** Assumed supply air less room air in heating, K. */
+  readonly heatingSupplyDeltaTC: number;
+  readonly coolingSupplyTempC: number;
+  readonly heatingSupplyTempC: number;
+}
+
 /** A load value a solver did not report, and why, in words a person can act on. */
 export type ThermalUnavailableField = "coolingLatentW" | "coolingTotalW" | "outdoorAirM3PerS";
 
@@ -81,7 +109,10 @@ export interface ThermalSpaceLoadResult {
   /** Sensible plus latent. `null` whenever the latent load is. */
   readonly coolingTotalW: number | null;
   readonly heatingTotalW: number;
+  /** The room's design supply airflow, from its own load without outdoor air. */
   readonly supplyAirflowM3PerS: number;
+  /** How the supply airflow was sized. Absent when the solver sized it itself and did not report its basis. */
+  readonly airflowBasis?: ThermalAirflowBasis;
   /** Design outdoor air. `null`: the solver did not report it (see `unavailable`). */
   readonly outdoorAirM3PerS: number | null;
   readonly peakCoolingConditionId: string;
@@ -135,13 +166,15 @@ export interface ThermalSolveRequest {
   readonly indoorHeatingTempC?: number;
   /** Indoor design relative humidity fraction in (0, 1) (default 0.50). */
   readonly indoorRelativeHumidity?: number;
-  /** Supply-air cooling ΔT across zone, K (default 11.1 K / 20 °F). */
+  /** Room air less supply air in cooling, K (default 11.1 K / 20 °F). It sizes the airflow, not the load. */
   readonly supplyAirDeltaTC?: number;
+  /** Supply air less room air in heating, K (default 18.9 K / 34 °F). It sizes the airflow, not the load. */
+  readonly supplyAirHeatingDeltaTC?: number;
   /** Envelope infiltration rate in ACH. Omit to preserve individual space rates. */
   readonly infiltrationAch?: number;
 }
 
-/** Keep the worker input, digest and receipt on the same per-run rate and indoor humidity. */
+/** Keep the worker input, digest and receipt on the same per-run rate, indoor humidity and supply air. */
 export function solveCompileOptions(request: ThermalSolveRequest): EpJsonCompileOptions {
   const base = request.compileOptions ?? {};
   return {
@@ -149,6 +182,10 @@ export function solveCompileOptions(request: ThermalSolveRequest): EpJsonCompile
     ...(request.infiltrationAch !== undefined ? { infiltrationAch: request.infiltrationAch } : {}),
     ...(request.indoorRelativeHumidity !== undefined && base.indoorRelativeHumidity === undefined
       ? { indoorRelativeHumidity: request.indoorRelativeHumidity }
+      : {}),
+    ...(request.supplyAirDeltaTC !== undefined && base.supplyAirDeltaTC === undefined ? { supplyAirDeltaTC: request.supplyAirDeltaTC } : {}),
+    ...(request.supplyAirHeatingDeltaTC !== undefined && base.supplyAirHeatingDeltaTC === undefined
+      ? { supplyAirHeatingDeltaTC: request.supplyAirHeatingDeltaTC }
       : {}),
   };
 }
@@ -161,6 +198,10 @@ export interface ThermalSolveResult {
   readonly watchedElementIds: readonly ElementId[];
   readonly spaces: readonly ThermalSpaceLoadResult[];
   readonly totals: ThermalSolveTotals;
+  /** Coil-side results per packaged unit, for a design-day run with real HVAC. */
+  readonly hvacSystems?: readonly HvacSystemResult[];
+  /** The air leaving each section of each packaged unit, by mode, with the EnergyPlus object behind each section. */
+  readonly unitAirStates?: readonly UnitAirStatesResult[];
   /** Strict native zone sensible evidence, separate from legacy loads/writeback values. */
   readonly nativeDesignDayReceipt?: NativeDesignDayReceipt;
   readonly warnings: readonly string[];

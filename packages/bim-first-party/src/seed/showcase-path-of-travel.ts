@@ -16,8 +16,8 @@ import {
 
 /**
  * A-1099: path of travel on the main building's Level 1. From the most open spot
- * in each room (never in a column or under a table) to the nearer of its two
- * exterior doors, D101 and D105, for a 36 in. body that narrows to 32 in. in a
+ * in each room (never in a column or under a table) to the nearest of its three
+ * exterior doors, D101, D105 and the front door D107, for a 36 in. body that narrows to 32 in. in a
  * doorway: round the walls, columns, desks, tables, casework and equipment that
  * stand between 50 mm and 2 m above the floor. Each route is checked exactly, and
  * the plan draws it; the note gives its length, the doors it goes through and the
@@ -27,7 +27,7 @@ import {
  */
 export const PATH_OF_TRAVEL_SHEET = "sheet-a1099-path-of-travel";
 export const PATH_OF_TRAVEL_PLAN = "view-a1099-path-of-travel";
-const EXITS = ["d-101", "d-105"] as const;
+const EXITS = ["d-101", "d-105", "d-107"] as const;
 const WIDTH = 915;
 const DOOR_WIDTH = 813;
 
@@ -123,7 +123,7 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
     {
       type: "create_text_note", itemId: "note-a1099-path-of-travel", ownerId: PATH_OF_TRAVEL_SHEET, at: { x: 240, y: 40 }, width: 108, textSize: 2.2,
       paragraphs: [
-        { runs: [{ text: "PATH OF TRAVEL: LEVEL 1 ROOMS TO D101 AND D105", bold: true }] },
+        { runs: [{ text: "PATH OF TRAVEL: LEVEL 1 ROOMS TO D101, D105 AND D107", bold: true }] },
         { runs: [{ text: `Study inputs: ${WIDTH} mm route, ${DOOR_WIDTH} mm in doorways. Obstacles checked from 50 mm to 2 m above the floor. Widths sampled outside doorways.` }] },
         ...(study.unread.length ? [{ runs: [{ text: `Incomplete check. Review ${study.unread.slice(0, 3).join(", ")}${study.unread.length > 3 ? " and " + (study.unread.length - 3) + " more" : ""} before relying on these routes.`, bold: true }] }] : []),
         ...lines.map((text) => ({ runs: [{ text }] })),

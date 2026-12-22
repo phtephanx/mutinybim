@@ -11,7 +11,7 @@ import { buildSheetSceneFor, evaluateScheduleV2, fieldProviderRegistry, measureE
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { doubleTeeOfWidth, precastSectionById, structuralLoadPath, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { to } from "@permitzip/bim-units";
-import { SHOWCASE_WEIGHT_WARNINGS } from "./showcase-precast-weights";
+import { SHOWCASE_LOAD_PATH_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel } from "../src/seed";
 import { BEAM_CONCRETE_SCHEDULE, BEAM_CONCRETE_SCHEDULE_VIEW, BEAM_CONCRETE_SHEET, TIE_BEAM_IDS } from "../src/seed/showcase-beam-concrete";
 import { PRECAST_ELEMENT_IDS } from "../src/seed/showcase-precast";
@@ -77,5 +77,5 @@ it("keeps S-503's labels clear and the tie beams in the load path, bearing on th
   expect(sheetProof(model, BEAM_CONCRETE_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
   const lp = structuralLoadPath(model);
   expect(lp.unsupportedBeamEnds.filter((u) => TIE_BEAM_IDS.includes(u.beamId))).toEqual([]);
-  expect([...lp.problems].sort()).toEqual(SHOWCASE_WEIGHT_WARNINGS);
+  expect([...lp.problems].sort()).toEqual(SHOWCASE_LOAD_PATH_WARNINGS);
 });

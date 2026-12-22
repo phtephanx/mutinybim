@@ -10,7 +10,7 @@
  * An older peer that reads no lineages still doesn't see copies of copies
  * (`lineagesForPeer`), and a copy the caller can't read stays unlisted.
  */
-import type { BranchRef } from "@permitzip/bim-kernel";
+import type { BranchRef, Changeset } from "@permitzip/bim-kernel";
 import { BranchService, InMemoryBranchRegistry, type PrincipalLineage } from "../src";
 import type { HistoryReader } from "../src/branches/history";
 
@@ -77,6 +77,29 @@ describe("a branch of a branch is listed and addressable", () => {
     const legacy = await unifiedSet(false);
     expect((await listOf(service, caller(() => true), false)).map(b => b.name)).toEqual(["Unified set"]);
     expect((await listOf(legacy.service, caller(() => true))).map(b => b.name)).toEqual(["Unified set"]);
+  });
+
+  it("keeps the landing but withholds an unreadable source's label, id and head on both history routes", async () => {
+    const { registry, unified } = await unifiedSet();
+    const cs = {
+      actor: { id: "lead", name: "Lead", kind: "human" }, revision: 7, elements: [], committedAt: "2026-12-14T12:00:00Z",
+      command: { type: "merge_branch_part", label: "Merge private study", branchModelId: unified.modelId, sourceRevision: 81 },
+    } as unknown as Changeset;
+    const service = new BranchService({ modelId: "site-1", registry, history: { ...history, changesBetween: async () => [cs] } });
+    for (const includeBranches of [true, false]) {
+      const read = async (granted: boolean) => {
+        const result = await service.handle({ type: "history_log", requestId: "r", lanes: [], includeBranches },
+          { actorId: "viewer", canWrite: false, lineage: caller(id => granted || id !== unified.branchId) });
+        if (result.type !== "history_log_result") throw new Error(result.type);
+        return result.mainCommits[0];
+      };
+      const hidden = await read(false);
+      expect(hidden?.commandType).toBe("merge_branch_part");
+      expect(hidden?.mergedFromRevision).toBeUndefined();
+      expect(hidden?.mergedFromBranchId).toBeUndefined();
+      expect(hidden?.summary).not.toContain("private study");
+      expect(await read(true)).toMatchObject({ mergedFromBranchId: unified.branchId, mergedFromRevision: 81, summary: "Merge private study" });
+    }
   });
 
   it("keeps a child branch the caller can't read out of the list", async () => {

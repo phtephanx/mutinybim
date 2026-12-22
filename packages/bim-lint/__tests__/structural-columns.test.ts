@@ -35,6 +35,16 @@ describe("bim-lint column vertical spans and offset wall shapes", () => {
       ]),
   );
 
+  it("withholds unresolved steel bodies without suppressing ordinary beams", () => {
+    const beam = model.elements["bm-deep"];
+    if (beam?.kind !== "beam") throw new Error("Missing beam");
+    const unknown = { ...beam, sectionName: "UNKNOWN", values: { "struct.section": "UNKNOWN" } };
+    const named = { ...model.elements, [beam.id]: unknown };
+    expect(elementShape(named, unknown, () => 0)).toBeNull();
+    const plain = { ...unknown, classId: "struct.beam", sectionName: "", values: {} };
+    expect(elementShape({ ...named, [beam.id]: plain }, plain, () => 0)).not.toBeNull();
+  });
+
   it("computes exact rotated prism and vertical Z bounds for columns, offset walls, and deep/sloped steel beams", () => {
     const shortShape = elementShape(model.elements, model.elements["col-short"]!, () => 0);
     expect(shortShape).not.toBeNull();

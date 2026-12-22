@@ -36,6 +36,7 @@ export interface ThermalWorkerRunOptions {
   readonly indoorHeatingTempC?: number;
   readonly indoorRelativeHumidity?: number;
   readonly supplyAirDeltaTC?: number;
+  readonly supplyAirHeatingDeltaTC?: number;
   readonly infiltrationAch?: number;
   /** Force `--design-day` even when an EPW weather file is provided. */
   readonly designDayOnly?: boolean;

@@ -163,7 +163,8 @@ async function serveCopy(model: ModelState, suffix: string, mark: (step: string)
   const next = (type: string): Promise<void> =>
     new Promise((resolve) => {
       onMessage = (data) => {
-        if (data.startsWith(`{"type":"${type}"`)) {
+        // Let the client confirm the model instead of inferring completion from JSON field order.
+        if (type === "welcome" ? !client.awaitingModel && client.confirmedModel() !== null : data.startsWith(`{"type":"${type}"`)) {
           onMessage = null;
           resolve();
         }

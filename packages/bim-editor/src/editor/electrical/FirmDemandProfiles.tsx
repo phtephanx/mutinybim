@@ -65,7 +65,7 @@ export function FirmDemandProfiles({ model, copy }: { model: ModelState; copy: (
   }
   return (
     <div className="flex flex-col gap-1">
-      <Button size="sm" variant="outline" className="self-start" disabled={rows === null} onClick={load}>
+      <Button size="sm" variant="outline" className="self-start" disabled={rows === null} onClick={() => void load()}>
         {rows === undefined ? 'Browse firm demand profiles' : rows === null ? 'Loading…' : 'Refresh firm demand profiles'}
       </Button>
       {rows?.length === 0 && <FieldDescription>No electrical demand profiles in the firm library.</FieldDescription>}

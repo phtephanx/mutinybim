@@ -172,8 +172,13 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
     return [...this.branches.values()].filter((b) => b.baseModelId === baseModelId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async get(id: string): Promise<BranchRef | null> {
+  /** The current record without an await between reading it and subscribing to changes. */
+  getNow(id: string): BranchRef | null {
     return this.branches.get(id) ?? null;
+  }
+
+  async get(id: string): Promise<BranchRef | null> {
+    return this.getNow(id);
   }
 
   async create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string }): Promise<BranchRef> {

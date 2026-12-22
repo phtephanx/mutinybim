@@ -250,7 +250,7 @@ export function derivedCheck(model: ModelState): DerivedCheck | null {
 }
 
 function openingMoved(host: Extract<BimElement, { kind: "wall" }>, el: Opening): boolean {
-  const position = roundVec(openingPosition(host, el.offset));
+  const position = roundVec(openingPosition(host, el.offset, el));
   return position.x !== el.position.x || position.y !== el.position.y;
 }
 
@@ -272,7 +272,7 @@ function dimensionChanged(a: BimElement | undefined, b: BimElement | undefined, 
 function rederiveOpening(elements: Readonly<Record<string, BimElement>>, el: Opening): Opening | null {
   const host = elements[el.hostId];
   if (!host || host.kind !== "wall") return null;
-  const position = roundVec(openingPosition(host, el.offset));
+  const position = roundVec(openingPosition(host, el.offset, el));
   return position.x !== el.position.x || position.y !== el.position.y ? { ...el, position } : null;
 }
 

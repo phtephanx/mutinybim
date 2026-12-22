@@ -93,6 +93,19 @@ function FindingRow({ finding, onSelect, acceptBlocked, onAccept, onInspect }: {
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const tooShort = reason.trim().length < 3
+  const accept = async () => {
+    setSaving(true)
+    try {
+      await onAccept(reason.trim())
+      toast.success('Finding accepted')
+      setAccepting(false)
+    } catch (err) {
+      console.error('[coordination] accepting failed', err)
+      toast.error(err instanceof Error ? err.message : 'Accepting failed')
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
     <Item variant="outline" size="sm" data-testid="coordination-finding" data-rule={finding.rule} data-finding-id={finding.id}>
       <ItemHeader className="min-w-0 flex-wrap">
@@ -130,19 +143,7 @@ function FindingRow({ finding, onSelect, acceptBlocked, onAccept, onInspect }: {
                 data-testid="coordination-accept-confirm"
                 disabled={tooShort || saving}
                 title={tooShort ? 'Say why in a few words first' : undefined}
-                onClick={async () => {
-                  setSaving(true)
-                  try {
-                    await onAccept(reason.trim())
-                    toast.success('Finding accepted')
-                    setAccepting(false)
-                  } catch (err) {
-                    console.error('[coordination] accepting failed', err)
-                    toast.error(err instanceof Error ? err.message : 'Accepting failed')
-                  } finally {
-                    setSaving(false)
-                  }
-                }}
+                onClick={() => void accept()}
               >
                 {saving ? <Spinner /> : null}
                 Accept
@@ -198,6 +199,20 @@ function RetractButton({ what, acceptance, blocked, onRetract }: { what: string;
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const tooShort = reason.trim().length < 3
+  const retract = async () => {
+    setSaving(true)
+    try {
+      await onRetract(reason.trim())
+      toast.success('Acceptance retracted; the finding shows again')
+      setOpen(false)
+      setReason('')
+    } catch (err) {
+      console.error('[coordination] retracting failed', err)
+      toast.error(err instanceof Error ? err.message : 'Retracting failed')
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
     <AlertDialog
       open={open}
@@ -230,20 +245,7 @@ function RetractButton({ what, acceptance, blocked, onRetract }: { what: string;
             data-testid="coordination-retract-confirm"
             disabled={tooShort || saving}
             title={tooShort ? 'Say why in a few words first' : undefined}
-            onClick={async () => {
-              setSaving(true)
-              try {
-                await onRetract(reason.trim())
-                toast.success('Acceptance retracted; the finding shows again')
-                setOpen(false)
-                setReason('')
-              } catch (err) {
-                console.error('[coordination] retracting failed', err)
-                toast.error(err instanceof Error ? err.message : 'Retracting failed')
-              } finally {
-                setSaving(false)
-              }
-            }}
+            onClick={() => void retract()}
           >
             {saving ? <Spinner /> : null}
             Retract
@@ -322,7 +324,7 @@ export function CoordinationPane({ actorName, onWitness, onPreviewDecision, proj
   const [review, setReview] = useState<{ shot: DecisionReview; snapshot: ModelState; settings: LintConfig } | null>(null)
   const attempt = useRef(0)
   useEffect(() => () => { attempt.current++ }, [model, config, state])
-  const inspect = onPreviewDecision && model && state.status === 'ready' ? async (finding: Finding) => {
+  const inspectDecision = onPreviewDecision && model && state.status === 'ready' ? async (finding: Finding) => {
     if (state.revision !== model.revision || state.modelId !== model.modelId || state.settings !== config) {
       toast.error('The model or check changed. Wait for the current results.')
       return
@@ -341,6 +343,7 @@ export function CoordinationPane({ actorName, onWitness, onPreviewDecision, proj
       if (current === attempt.current) toast.error(error instanceof Error ? error.message : 'Unable to inspect this decision.')
     }
   } : undefined
+  const inspect: Inspect = inspectDecision && ((finding) => void inspectDecision(finding))
 
   if (review && onPreviewDecision) {
     return <InspectDecisionPanel onWitness={onWitness} review={review.shot} onPreview={onPreviewDecision} onBack={() => setReview(null)}
@@ -455,7 +458,7 @@ export function CoordinationPane({ actorName, onWitness, onPreviewDecision, proj
             disabled={localOnly}
             title={localOnly ? 'Saving defaults requires a coordination service' : 'Save this check and tolerance as your default on this model'}
             onClick={() =>
-              saveSettings(config)
+              void saveSettings(config)
                 .then(() => toast.success('Saved as your default for this model'))
                 .catch((err: unknown) => {
                   console.error('[coordination] saving settings failed', err)

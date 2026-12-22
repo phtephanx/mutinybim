@@ -26,10 +26,11 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   dependency signature, and a `struct.tributary` zone purpose.
 - **The gravity load path**: a `struct.gravity_load` service row and a
   network-to-total adapter (`struct.load_path`); the kernel walks and totals
-  reactions down deck → beam → column → footing (`serviceNetworkTotals`), by
-  load case (dead, live, equipment). Beams expose separate live-load and
-  combined service-load elastic deflections and calculated span-to-deflection
-  ratios when explicit E and catalogue strong-axis Ix are available.
+  reactions down deck → secondary beam → girder → column → footing
+  (`serviceNetworkTotals`), by load case (dead, live, equipment). Beams expose
+  separate live-load and combined service-load elastic deflections and
+  calculated span-to-deflection ratios when explicit E and catalogue
+  strong-axis Ix are available.
 - **Project Structural Load Criteria (#79)**: one catalog-backed `Project`
   record stores explicit floor/roof classification and superimposed dead,
   floor live, roof live, snow, and equipment-allowance criteria by stable
@@ -62,6 +63,126 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   24.2.2). The same check is a live calculation sheet block
   (`CALC_SHEET_POINT`) that reads the span from a beam subject and, unless
   given, the live load from the gravity load path. Needs licensed review.
+
+## Secondary beams framing into girders
+
+The Structural pack keeps the existing simply-supported beam solver and
+`struct.gravity_load` network. A beam end may name a receiving girder through
+the beam instance's values:
+
+```ts
+ctx.edit({
+  type: "set_element_values",
+  elementIds: [secondaryBeamId],
+  values: { "struct.start_support": girderId },
+});
+```
+
+Use `struct.start_support` or `struct.end_support` only for an explicit
+beam-to-girder support. The referenced record must be a placed beam on the
+same level. The model's connector tolerance (0.5 mm by default) applies to
+the combined 3D gap at the projected station, including any distance beyond
+the girder's end. A 20 mm lateral gap and 20 mm vertical gap together exceed
+a 25 mm tolerance.
+The geometric lint can measure the gap to the closest eligible column.
+Gravity analysis requires one unambiguous support for each reaction. A crossing
+beam without a named end support is reported as unsupported; it is never
+promoted to a support from geometry alone. Invalid ids, self-support, multiple
+candidate supports and elevation mismatches are reported and excluded.
+
+The pack analyzes secondary beams before receiving girders. It transfers each
+supported end reaction as an individual girder point load at the projected
+station, preserving the source beam, end and dead/live/equipment case. The
+network adds that child reaction once: a girder's own quantity contains only
+its direct loads, while its analysis includes both direct and incoming loads.
+Girder reactions then reach its supports through the same kernel aggregation.
+Dependency cycles and members that depend on them are refused and omitted from
+the supported load path. The `max_shear` beam field is the largest absolute
+internal shear from the same simple-span equilibrium used for reactions and
+moment.
+
+The implementation remains limited to gravity and simply supported members.
+It does not infer end fixity, run continuous-beam or frame analysis, resolve
+connections from a plan crossing, distribute two-way deck loads or apply load
+combinations. The support ids are add-on-owned instance values; the host's
+generic `Connection` record has no beam-to-interior-girder station, so the pack
+does not claim an authored kernel connection for this relationship.
+
+Scripts can read the same network with the registered
+`struct.gravity_load_path` model-aware calc. Its `detail` is the full
+`LoadPathResult`; the values summarize member and footing counts and unfactored
+service load totals. The runnable `secondary-beam-girder-load-path` example
+creates two supported secondary beams, a girder, a one-way office deck and
+their columns and footings, then reports the transferred point reactions.
+This calc is a read of the existing Structural load path; it does not apply
+load combinations or perform a design check.
+
+## Precast seats and steel connections
+
+A precast member sits on a seat. A steel beam is connected: its physical end
+stops at the support for a shear tab, end plate or angles, while its analytical
+line runs on to the support's centerline. Three rules read this, one finding per
+beam end.
+
+| Rule | Applies to | Reports |
+| --- | --- | --- |
+| `struct.bearing_length` | precast beams; beams that state no material; steel ends said to be seated | error: a seat shorter than max(3 in., clear span/180), or (non-steel) a gap to the column under it |
+| `struct.steel_connectivity` | other steel ends | error: the end misses a support it was meant for, including a column the load path counts under it however far short it stops; warning: rival supports, conflicting material, or a top overlap that stops short of the support axis |
+| `struct.beam_end_unsupported` | all beams | warning: nothing at this end at all |
+
+**Material** is read from the class (`struct.beam_steel`, `struct.beam_precast`),
+the section designation (catalogue, or HSS, pipe, C, Z, angle and tapered
+designations as written) and `material.id` (instance, then type; the word
+`steel` is enough). Timber and cast-in-place beams are never held to the precast
+minimum. A beam that states nothing, or only "concrete", is still held to it,
+as before; set `unstated_material: "skip"` to stop that. Statements that name two materials (a precast section with a steel finish) are a
+`struct.steel_connectivity` warning, and the beam is held to the precast minimum
+until they agree. A short seat still gets flagged, but the designer must resolve the conflict before changing the beam.
+
+**Connectivity** is inferred from centerlines and solids, never from a plan
+crossing alone:
+
+- To a column: the beam's line passes through the column in plan, the end is no
+  further than the tolerance from its face, and their heights meet.
+- To a girder: the line meets the girder's line at any station, the end is no
+  further than the tolerance from the girder's face, and their depths meet (a
+  beam bearing on top of a girder counts). Review the connection detail when a beam rests on a support but stops short of its axis. The measured overlap alone establishes no capacity.
+- To a wall, or to the next collinear piece of a split girder.
+- Two beam ends meeting at a corner hold nothing. A beam's end carries another
+  only if the beam continues past it, or that end is said to be free.
+
+Physical against analytical, with 10 in. columns 20 ft apart:
+
+| Beam drawn | Result |
+| --- | --- |
+| centre to centre | connected |
+| 6 in. short of each centre (1 in. off each face) | connected |
+| 12 in. short of one centre (7 in. off the face) | `steel_connectivity` error |
+| on the line, 18 in. above the column tops | `steel_connectivity` error |
+| parallel, 30 in. to one side | `beam_end_unsupported` warning |
+
+**Settings** (`checks.configureRules`): `connection_tolerance_in` on
+`struct.steel_connectivity` (default 2 in., a modeling default that wants a
+structural engineer's review); `check_steel: true` on `struct.bearing_length`
+measures every steel end as a seat.
+
+**Statements on a beam** (instance or type values):
+`struct.end_condition_start` / `_end` (`seated` or `free`),
+`struct.start_support` / `struct.end_support` (a support's id, the same value the gravity load path reads, subject to the same geometric tolerance as an inferred connection),
+`struct.separation_group` (different names never connect), and
+`struct.boundary_condition: "Cantilever"` (one free end is expected when the other end is supported).
+
+**Limits.** The model has no analytical nodes, rigid links or connection offset
+vectors. Naming a support resolves ambiguity. An offset outside the configured tolerance still gets flagged for review. A connected
+node is not moment restraint, capacity or a designed connection. Whether the
+support is itself carried is not checked here. A separation joint narrower than
+the tolerance is crossed unless `struct.separation_group` says otherwise.
+Lines within 10 degrees of parallel connect only as one split line. The gravity load
+path sends a beam end into a girder only where `struct.start_support` or
+`struct.end_support` names that girder, and this rule reads the same value; a
+plan crossing alone is neither a support there nor a connection here. Steel is
+recognised by what the model states; a steel beam that states nothing is held to
+the precast rule.
 
 ## Steel shapes catalogue
 

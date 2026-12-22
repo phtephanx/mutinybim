@@ -19,10 +19,10 @@ function withValues(model: ModelState, id: string, values: Record<string, unknow
 }
 
 /** Three walls across y; the corridor wall is 1-hour, the next a smoke barrier, the last unrated. Run inside `withPackSet(M14_SET, …)`. */
-export function ratedWalls(modelId = "m14"): Log {
+export function ratedWalls(modelId = "m14", smokeX = 5000): Log {
   const m = twoLevels(modelId);
   m.ok({ type: "create_element", elementId: "corridor", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 3000, y: -2000 }, end: { x: 3000, y: 2000 } } });
-  m.ok({ type: "create_element", elementId: "smoke", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 5000, y: -2000 }, end: { x: 5000, y: 2000 } } });
+  m.ok({ type: "create_element", elementId: "smoke", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: smokeX, y: -2000 }, end: { x: smokeX, y: 2000 } } });
   m.ok({ type: "create_element", elementId: "plain", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 7000, y: -2000 }, end: { x: 7000, y: 2000 } } });
   return new Log(withValues(withValues(m.head, "corridor", { [FIRE_RESISTANCE_KEY]: 1 }), "smoke", { [SMOKE_BARRIER_KEY]: true }));
 }

@@ -1,0 +1,15 @@
+{
+  "//": "What type-aware lint and editors find for a package file. Same project as tsconfig.bim.json. esbuild also reads the nearest tsconfig.json, and `strict: true` would add \"use strict\" to its bundles, so the checks that `strict` turns on are listed instead. TypeScript 7 removed `alwaysStrict: false`.",
+  "extends": "./tsconfig.bim.json",
+  "compilerOptions": {
+    "strict": false,
+    "noImplicitAny": true,
+    "noImplicitThis": true,
+    "strictBindCallApply": true,
+    "strictBuiltinIteratorReturn": true,
+    "strictFunctionTypes": true,
+    "strictNullChecks": true,
+    "strictPropertyInitialization": true,
+    "useUnknownInCatchVariables": true
+  }
+}

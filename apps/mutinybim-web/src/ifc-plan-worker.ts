@@ -5,11 +5,13 @@ import { IfcAPI } from "web-ifc";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { linkedPlanDisplay, matchLinkedStorey } from "@permitzip/bim-kernel";
 import { cutIfcPlan, fromRowMajor, IDENTITY4, listStoreys } from "@permitzip/bim-sheets/ifc-plan";
-import type { CutInput } from "./ifc-plan-backgrounds";
+import { cutInput } from "./ifc-plan-input";
 
 const [file, spec] = process.argv.slice(2);
 if (!file || !spec) throw new Error("Missing plan input.");
-const { id, label, discipline, placement, cut }: CutInput = JSON.parse(spec);
+const input = cutInput.safeParse(JSON.parse(spec));
+if (!input.success) throw new Error("Invalid plan input.");
+const { id, label, discipline, placement, cut } = input.data;
 const bytes = await readFile(file);
 const ifcToHostMetres = placement ? fromRowMajor(placement) : IDENTITY4;
 installFirstPartyAddOns();

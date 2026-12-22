@@ -36,6 +36,8 @@ describe("Showcase G-026: stack schedule over building stories, DFU once per sta
   it("prints building stories only, and a DFU total that is each stack's DFU summed once", () => {
     const set = openScheduleWithFallback(m, def, { viewId: "sched-plumbing-riser-loads", revision: m.revision }).rows();
     const printed = evaluateScheduleV2(set, def, m.settings.unitSystem);
+    expect(set.values.has("count")).toBe(false);
+    expect(printed.rows[0]).toHaveLength(def.columns.length);
     const col = (id: string) => def.columns.findIndex((c) => c.id === id);
     const ranges = printed.rows.map((r) => r[col("level_range")]);
     expect(ranges.some((r) => /Ceiling|Roof/.test(String(r)))).toBe(false);

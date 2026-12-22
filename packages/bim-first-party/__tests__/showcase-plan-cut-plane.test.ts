@@ -4,7 +4,7 @@
  * Showcase M-101: the Level 1 mechanical plan prints the East Studio's
  * ductwork under the insulation between the studio's roof beams. The
  * insulation stands on Level 2 with its underside at 11 ft 2 in, over
- * ductwork at 10 ft 8 in, and the plan cuts Level 1 at 4 ft: the insulation
+ * ductwork at or below 3,200 mm, and the plan cuts Level 1 at 4 ft: the insulation
  * lies wholly above the cut plane, so it hides nothing the plan shows.
  *
  * Fails on the previous code: the insulation reached into the plan's height
@@ -42,14 +42,14 @@ describe("Showcase M-101: ductwork under a building body above the plan's cut pl
     expect(buildViewScene(m, PLAN).scene.primitives).toEqual(buildViewScene(hidden.model, PLAN).scene.primitives);
   });
 
-  it("prints both long edges of the straight studio duct under the insulation as solid ink", () => {
+  it("prints both long edges of the studio ducts under the insulation as solid ink", () => {
     const { scene, frame } = buildViewScene(m, PLAN);
     const solid = scene.primitives.flatMap((p): Array<{ a: Vec2; b: Vec2 }> => (p.kind === "line" && !(p as Line).dash?.length && (p.tone ?? "ink") === "ink" ? [{ a: paperToModel(frame, p.a), b: paperToModel(frame, p.b) }] : []));
     const under = (p: Vec2) => p.x > overhead.min.x && p.x < overhead.max.x && p.y > overhead.min.y && p.y < overhead.max.y;
     const ducts = Object.values(m.elements).flatMap((el) =>
       el.kind === "run_segment" && el.domain === "duct" && el.size.shape === "rect" && !el.flex && el.partition?.level === "Level 1" && under(el.start) && under(el.end) && Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) > 1200 ? [el] : [],
     );
-    expect(ducts.map((d) => d.id)).toEqual(["sa-studio-n-s1"]);
+    expect(ducts.map((d) => d.id).sort()).toEqual(["sa-main-s3", "sa-studio-n-s1"]);
     for (const d of ducts) {
       const len = Math.hypot(d.end.x - d.start.x, d.end.y - d.start.y);
       const u = { x: (d.end.x - d.start.x) / len, y: (d.end.y - d.start.y) / len };

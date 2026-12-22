@@ -52,7 +52,7 @@ function readSource(text: string): unknown {
   const literal = source.startsWith(before) && source.endsWith(after) ? source.slice(before.length, -after.length) : source
   if (!literal.trimStart().startsWith('{')) throw new Error('Open an exported part script or its JSON definition. Run other scripts with the MutinyBIM script runner.')
   try {
-    return JSON.parse(literal, (key, value) => {
+    return JSON.parse(literal, (key, value: unknown) => {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') throw new Error('Invalid key')
       return value
     })

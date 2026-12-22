@@ -80,7 +80,7 @@ describe("Showcase M-402 terminal neck size swap (#1327)", () => {
       const rows = openScheduleWithFallback(m, view.props.scheduleV2, { viewId: view.id, revision: m.revision }).rows();
       return (rows.rowElementIds?.flat() ?? [...rows.elementIds]).sort();
     };
-    const building = ["eg-1", "eg-2", "rg-1", "rg-2", "sd-1", "sd-2", "sd-3", "sd-4"];
+    const building = ["eg-1", "eg-2", "rg-1", "rg-2", "rg-3", "rg-4", "sd-1", "sd-2", "sd-3", "sd-4", "sd-5", "sd-6", "sd-7", "sd-8", "sd-9"];
     let edited = model;
     for (const [id, mark] of [[NECK_SWAP_GRILLES[0], "STUDY-A"], ["eg-1", "EK-1"], [AIRFLOW_GRILLES[0], "STUDY-B"], ["eg-2", "EG-1"]] as const) {
       const result = executeCommand(edited, { type: "set_parameters", scope: "instance", id, mark });

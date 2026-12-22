@@ -11,14 +11,18 @@ import {
   partTravelContact,
   type PartTravelContact,
   dependsOn,
+  describedRecordWords,
   directTouchedIdsOf,
   lastResortFittingWords,
+  liveSheetById,
   elementsOfKind,
   executeCommand,
   isEditBatchCommand,
   linkedDetailImpacts,
+  missingInputsOf,
   modelSetupHostPacks,
   proposersFor,
+  recordsDescribing,
   readActiveCodeAdoptions,
   runProposer,
   storybookIndex,
@@ -48,6 +52,7 @@ import { FIRST_PARTY_PACK_IDS, PACK_READ_POINT, activePackSet, firstPartyPackNam
 import { scriptSourceIssues, type ScriptKind, type ScriptValue } from "@permitzip/bim-library";
 import { activeLintRules, ruleSettingsEntryProblem } from "@permitzip/bim-lint";
 import { CalcModelKey } from "./calc-model-key";
+import { applyConsequences, type ApplyConsequences } from "./consequences";
 import type { ScriptDefinition } from "./define";
 import { deterministicId, seededRandom, type RunSeed } from "./determinism";
 import {
@@ -74,7 +79,7 @@ import type { WorkNotes } from "./provenance";
 import { markScriptRefusal } from "./refusal";
 import { presentationRenderSchema, renderExportIssue } from "./render-job";
 import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceHoldsAll, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
-import { ScriptBuildError, bindWorking, reportKeys } from "./working";
+import { ScriptBuildError, bindWorking, onCompleteWorking, reportKeys } from "./working";
 
 export { ScriptBuildError };
 
@@ -261,6 +266,19 @@ export interface ScriptContext {
    * apply. If the run stops, what it reported so far is in the message.
    */
   report(label: string, value: unknown): void;
+  /**
+   * What applying this run's edits so far would do, read from the staged
+   * steps and the working copy, never from the label: added, changed and
+   * deleted elements grouped by family (delete, export, sign-off, geometry,
+   * property, create, revert) with a bounded sample (moves, turns and
+   * resizes in the model’s units; other values before → after), and
+   * flags for deletes, file exports and bulk changes. The same summary the
+   * preview (`consequences`) and the person's approval show; covers what
+   * the script's reads brought in. The run's work note, recorded when the
+   * output is built, shows in the preview only. A deferred branch discard
+   * requires the host preview and cannot be summarized inside this run.
+   */
+  consequences(): ApplyConsequences;
   /** Use the exact-input model action review. File exports are listed but never written by this run. */
   reviewActions(): void;
   /**
@@ -398,30 +416,38 @@ function addOnSwitchWords(slice: ModelSlice, carried: readonly ScriptAddOn[] | u
  * add to `reads` when the run didn't load or ask for that record. An
  * incomplete slice cannot tell "not on the model" from "not sent".
  */
-function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError, step?: Command): string | null {
-  if (slice.complete) return null;
+function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): { readonly message: string | null; readonly typedIds: readonly string[] } | null {
   const requested = slice.reads.ids === "selection" ? slice.selection : slice.reads.ids;
-  const allRunsInSlice = step?.type === "connect_into" && step.into !== "nearest" && sliceHoldsAll(slice, "run_segment");
+  // When only the declared records happen to exist, the host can mark a
+  // partial request complete. That must not change the script's advice.
+  const declared = { reads: slice.reads };
+  const missing = missingInputsOf(error);
   const { message } = error;
   const outsideScope = (id: string) =>
     id !== "" &&
-    !(allRunsInSlice && id === step.into) &&
-    !(slice.reads.levels && message.includes(`level ${id}`)) &&
+    !(missing === undefined && sliceHoldsAll(declared, "level") && message.includes(`level ${id}`)) &&
     !Object.hasOwn(working.elements, id) &&
     !Object.hasOwn(slice.elements, id) &&
     !requested?.includes(id);
   // A refusal can include the id of a proposed or edited record for context,
   // not just the missing record. Don't tell the script to read that id.
-  const typed = error.elementIds.filter((id) => outsideScope(id) && message.includes(id));
+  const candidates = missing
+    ? missing.filter(({ kind }) => !kind || !sliceHoldsAll(declared, kind)).map(({ id }) => id)
+    : error.elementIds.filter((id) => message.includes(id));
+  const typedIds = [...new Set(candidates.filter(outsideScope))];
+  // The same declared reads must give the same hint for an omitted or absent
+  // ID. Completeness can depend on records outside the slice, so it only
+  // controls the existing prose, not the structured advice.
+  if (slice.complete) return typedIds.length > 0 ? { message: null, typedIds } : null;
   // Older lookup messages can name a missing dependency only in the words
   // (for example a sheet names the missing view, but the ID is the sheet).
-  const named = typed.length > 0 ? typed : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
+  const named = missing || typedIds.length > 0 ? typedIds : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
     .map((m) => m[1] ?? m[2] ?? "").filter(outsideScope);
   const outside = [...new Set(named)];
   if (outside.length === 0) return null;
   const one = outside.length === 1;
   const level = outside.some((id) => message.includes(`level ${id}`)) && !slice.reads.levels;
-  return `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.`;
+  return { typedIds, message: `${outside.join(", ")} ${one ? "isn't" : "aren't"} in what this script reads, so this run can't see ${one ? "it" : "them"}, though the model may have ${one ? "it" : "them"}. Add ${outside.map((id) => `"${id}"`).join(", ")} to reads.ids${level ? ", or set reads.levels to true" : ""}, and run the script again.` };
 }
 
 /**
@@ -797,6 +823,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       reports.push(entry);
       reportBytes += bytes;
     },
+    consequences() {
+      if (steps[0]?.type === "discard_branch_changes") {
+        throw new ScriptRunError("The branch base is available only to the host. Omit ctx.consequences() for a discard and review the host preview for deletions and restorations.");
+      }
+      return applyConsequences({ before: initialModel, after: working, operations: steps.map((step) => step.type), exports: exportsList });
+    },
     reviewActions() {
       readsOnly("ctx.reviewActions");
       if (kind === "part") throw new ScriptRunError("ctx.reviewActions is for model scripts. A part script uses the library approval workflow.");
@@ -811,7 +843,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         throw new ScriptRunError('ctx.render requires { kind: "sheet" | "view", targetId, label }.');
       }
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `${request.kind} ${request.targetId}`;
-      renders.push({ ...request, targetId: request.targetId.trim(), label: cleanLabel });
+      const sheet = request.kind === "sheet" ? liveSheetById(working, request.targetId) : undefined;
+      renders.push({ ...request, targetId: sheet?.id ?? request.targetId.trim(), label: cleanLabel });
     },
     export(request) {
       readsOnly("ctx.export");
@@ -846,7 +879,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           : scope.kind === "view"
             ? { kind: "view" as const, viewId: scope.viewId.trim() }
             : scope.kind === "sheet"
-              ? { kind: "sheet" as const, sheetId: scope.sheetId.trim() }
+              ? { kind: "sheet" as const, sheetId: liveSheetById(working, scope.sheetId)?.id ?? scope.sheetId.trim() }
               : scope.kind === "sheets"
                 ? { kind: "sheets" as const, sheetIds: [...scope.sheetIds] }
                 : scope.kind === "elements"
@@ -963,7 +996,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const words = withPackSet(input.packs, () => pinnedReadMissingWords(id, input.slice, activePackSet(), input.carriedAddOns)) ?? `No add-on read "${id}" on this model. ctx.reads() lists them`;
         throw new ScriptRunError(`${words}${missingTradesWords(input.slice)}.`);
       }
-      const out: unknown = withPackSet(input.packs, () => def.run(working, readInput ?? {}, { holdsAll: (kind) => sliceHoldsAll(input.slice, kind) }));
+      const out: unknown = withPackSet(input.packs, () => def.run(working, readInput ?? {}, {
+        complete: input.slice.complete === true,
+        holdsAll: (kind) => sliceHoldsAll(input.slice, kind),
+      }));
       if (isRefusal(out)) throw new ScriptRunError(`${def.label}: ${out.refused}`);
       return out as T;
     },
@@ -994,6 +1030,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (!parsed.success) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a valid edit: ${commandIssueMessage(parsed.error, one)}${unitWords(command)}${missingTradesWords(input.slice)}`);
       const step = isEditBatchCommand(parsed.data) ? parsed.data.commands[0] : undefined;
       if (!step) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a single edit.`);
+      // The seed can meet any wall or add-on boundary. Guard helper calls and direct script edits alike.
+      if (step.type === "edit_space" && step.retrace) onCompleteWorking(ctx, "edit_space retrace", () => undefined);
       // An undo or a discard is one result on its own (the kernel never batches either): it lands as the bare command.
       const first = steps[0]?.type;
       if (first === "undo" || first === "discard_branch_changes") throw new ScriptRunError(`Step ${n} (${command.type}): ${first === "undo" ? UNDO_ALONE : DISCARD_ALONE}`);
@@ -1024,13 +1062,22 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const priorElements = working.elements;
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
-        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error, step) : null;
-        if (outside) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside}`), result.error);
+        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
+        // The broad already_exists code also covers names and marks. Only a
+        // typed ID matching the requested create ID proves this remedy.
+        const requestedId = step.type === "create_level" ? step.levelId : step.type === "create_element" ? step.elementId : undefined;
+        const duplicateId = result.error.code === "already_exists" && requestedId !== undefined &&
+          result.error.elementIds.length === 1 && result.error.elementIds[0] === requestedId && Object.hasOwn(working.elements, requestedId)
+          ? requestedId : undefined;
+        const outsideReadIds = !input.slice.reads.all && outside?.typedIds.length ? outside.typedIds : undefined;
+        const missingInputIds = missingInputsOf(result.error)?.map(input => input.id);
+        const site = { revision: input.slice.revision, duplicateId, outsideReadIds, missingInputIds };
+        if (outside?.message) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside.message}`), result.error, site);
         const nearest = nearestRunReadWords(input.slice, step, result.error);
-        if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error);
+        if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error, site);
         const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
-        if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error);
-        throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error);
+        if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error, site);
+        throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error, site);
       }
       if (step.type === "undo") {
         // What the undo puts back, by id (#1335): restored elements keep their original ids.
@@ -1072,6 +1119,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       // so the preview shows it rather than the model quietly missing a connection.
       if (step.type === "connect_into" && result.summary && result.summary.length > 1) {
         ctx.report(`Step ${n} (connect_into): not all connected`, result.summary.join(". "));
+      }
+      // Records about something this step deleted, kept or gone with it: said in the preview, never silent.
+      const about = step.type === "delete_elements" ? recordsDescribing(priorElements, new Set(result.removedIds), new Set(step.ids)) : [];
+      if (about.length > 0) {
+        const words = (gone: boolean) => about.filter((el) => (working.elements[el.id] === undefined) === gone).map(describedRecordWords);
+        ctx.report(`Step ${n} (delete_elements): records about what it deleted`, { deletedToo: words(true), keptWithoutIt: words(false) });
       }
       // A resize stretch whose end was on a tap moved that end clear of it; say where it went.
       const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];

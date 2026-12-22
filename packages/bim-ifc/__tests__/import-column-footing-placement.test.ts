@@ -80,6 +80,18 @@ describe("an imported column or footing keeps its height, turn and height above 
     expect(ftg?.kind === "component" ? { rotationDeg: ftg.rotationDeg, size: ftg.size } : null).toEqual({ rotationDeg: 30, size: { x: 1500, y: 1000 } });
   });
 
+  it("keeps the fractional elevations of a pad, a raised column base and its level-tied top", () => {
+    const m = twoLevels("fractional-steel-seat");
+    withUpgradePolicy(() => true, () => {
+      const placement = { kind: "point", position: { x: 0, y: 0 } } as const;
+      m.ok({ type: "create_element", elementId: "steel", levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement, size: { widthMm: 254, depthMm: 254 }, baseOffsetMm: 5.125, topLevelId: "L2", topOffsetMm: -125.375, values: { "struct.section": "W10x33" } });
+      m.ok({ type: "create_element", elementId: "pad", levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", placement, baseOffsetMm: -60.325, size: { widthMm: 1500, depthMm: 1000 }, values: { "struct.footing_thickness_mm": 600 } });
+    });
+    const { of } = roundTrip(m.head);
+    expect(pointOf(of("steel"))).toMatchObject({ offsetMm: 5.125, topOffsetMm: -125.375 });
+    expect(pointOf(of("pad"))).toMatchObject({ offsetMm: -60.325 });
+  });
+
   it("uses a column's section axes when the profile and product placement turn in opposite directions", () => {
     const file = IfcText.start();
     file.storey("Level 1", 0);
@@ -147,11 +159,17 @@ describe("an imported column or footing keeps its height, turn and height above 
     const { after, of } = roundTrip(source);
     const landedIds = new Set<string>();
     const expected = elementsOfKind(source.elements, "column", "component")
-      .filter(el => el.kind === "column" || el.category === "footing")
+      .filter(el => el.kind === "column" || (el.category === "footing" && el.id !== "s505-stepped"))
       .map(el => el.id);
     const checked = new Set<string>();
     for (const el of Object.values(source.elements)) {
       if (el.kind !== "column" && !(el.kind === "component" && el.category === "footing")) continue;
+      // A footing with a stepped bottom (S-505's FB-J1) is written as stacked solids and comes back linked, not native: documented in import-polygon-footing.test.ts.
+      if (el.id === "s505-stepped") {
+        expect(el.kind === "component" && el.values?.["struct.footing_steps"]).toEqual(expect.any(String));
+        expect(of(el.id)).toBeUndefined();
+        continue;
+      }
       const got = of(el.id);
       if (!got) throw new Error(`Missing IFC placement for ${el.id}`);
       if (landedIds.has(got.id)) throw new Error(`${el.id} reused IFC placement ${got.id}`);
@@ -159,12 +177,14 @@ describe("an imported column or footing keeps its height, turn and height above 
       const want = pointOf(el);
       expect([el.id, pointOf(got)?.offsetMm, pointOf(got)?.rotationDeg ?? 0]).toEqual([el.id, want?.offsetMm ?? 0, want?.rotationDeg ?? 0]);
       expect([el.id, drawn(after, got.id)]).toEqual([el.id, drawn(source, el.id)]);
+      // A strip's butt link names element ids, which re-import replaces: it is not written, and the trimmed body stands alone.
+      if (el.kind === "component" && el.values?.["struct.footing_butts_to"] !== undefined) expect(got.kind === "component" ? got.values?.["struct.footing_butts_to"] : undefined).toBeUndefined();
       checked.add(el.id);
     }
     // 48 steel columns (24 Building A + 24 Building B) and 39 pad footings (15 Building A + 24 Building B),
     // S-501's four precast columns on their four pads (#1209), the S-601 precast bearing bay's 4 columns and 4 pad footings (#1226)
     // and its beam pocket's PC24X36 column on its pad,
-    // S-505's pad, strip and turned footings, and S-603's PC-6 on its pad.
+    // S-505's pad, strip, turned and polygon (L) footings, and S-603's PC-6 on its pad.
     // S-506 adds two steel columns with their own section outline.
     // The two precast columns on S-507 keep their placement after re-sectioning.
     // S-508 adds nine timber posts on four pad footings (#1513).
@@ -182,6 +202,7 @@ describe("an imported column or footing keeps its height, turn and height above 
     ];
     expect(new Set(original).size).toBe(127);
     expect(original.filter(id => !checked.has(id))).toEqual([]);
+    for (const id of ["s505-lshape", "s505-butt-pad", "s505-butt-strip"]) expect(checked.has(id)).toBe(true);
     expect(checked).toEqual(new Set(expected));
     expect(landedIds.size).toBe(expected.length);
   }, 180_000);

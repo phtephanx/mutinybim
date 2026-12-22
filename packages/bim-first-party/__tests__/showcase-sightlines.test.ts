@@ -17,11 +17,11 @@ describe("Showcase A-1090: line-of-sight study", () => {
   const sheetId = "sheet-a1090-sightlines";
 
   it("hides RTU-1 behind the parapet from the sidewalk and shows its top from across the street", () => {
-    const from = (feet: number) => sightlineVisibility(model, { eye: { x: 15_000, y: -feet * FT, z: SIGHTLINE_EYE_HEIGHT_MM }, groundMm: 0, targets: ["rtu-1"] }).targets[0]!;
+    const from = (feet: number) => sightlineVisibility(model, { eye: { x: 14_210, y: -feet * FT, z: SIGHTLINE_EYE_HEIGHT_MM }, groundMm: 0, targets: ["rtu-1"] }).targets[0]!;
     const near = from(30);
     expect(near.verdict).toBe("hidden");
     expect(near.critical.occluderLabel).toBe("Wall");
-    expect(near.critical.clearanceMm!).toBeGreaterThan(300);
+    expect(near.critical.clearanceMm!).toBeCloseTo(246.9, 1);
     const far = from(150);
     expect(far.verdict).toBe("partly_visible");
     expect(far.critical.clearanceMm!).toBeLessThan(0);
@@ -50,11 +50,11 @@ describe("Showcase A-1090: line-of-sight study", () => {
     expect(sheetProof(changed.model, sheetId).findings).toEqual([]);
     const svg = sceneToSvg(buildSheetSceneFor(changed.model, sheetId, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("Wall, 4 572 mm");
-    expect(svg).toContain("screened 928 mm");
-    expect(svg).toContain("exposed 199 mm");
+    expect(svg).toContain("screened 247 mm");
+    expect(svg).toContain("exposed 552 mm");
     expect(svg).toContain("EYE 1 676 mm ABOVE GRADE");
     expect(svg).toContain("TOP OF WALL 4 572 mm ABOVE GRADE");
-    expect(svg).toContain("TOP 199 mm ABOVE THE SIGHTLINE");
+    expect(svg).toContain("TOP 552 mm ABOVE THE SIGHTLINE");
     expect(svg).not.toContain("15'-0");
   });
 });

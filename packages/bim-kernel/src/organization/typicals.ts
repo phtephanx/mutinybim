@@ -1,3 +1,4 @@
+import { rotatePlanVector } from "../geometry";
 import type { BimElement, ModelState, PartInstance, Vec2 } from "../types";
 import { organizationOf, type GroupEntry, type TypicalCopy, type TypicalSpec } from "./model";
 
@@ -72,14 +73,16 @@ export function rotationCounts(n: number, modulus: number): number[] {
  * has no `mirror` and lands exactly as it always did.
  */
 export function copyPoint(spec: TypicalSpec, copy: TypicalCopy, p: Vec2): Vec2 {
-  const a = (copy.rotationDeg * Math.PI) / 180;
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  let dx = p.x - spec.basePoint.x;
-  let dy = p.y - spec.basePoint.y;
-  if (copy.mirror?.axis === "x") dx = -dx;
-  else if (copy.mirror?.axis === "y") dy = -dy;
-  return { x: spec.basePoint.x + dx * c - dy * s + copy.offset.x, y: spec.basePoint.y + dx * s + dy * c + copy.offset.y };
+  const v = copyVector(copy, { x: p.x - spec.basePoint.x, y: p.y - spec.basePoint.y });
+  return { x: spec.basePoint.x + v.x + copy.offset.x, y: spec.basePoint.y + v.y + copy.offset.y };
+}
+
+/** The linear part of the copy transform, for axes, normals and edges. */
+export function copyVector(copy: TypicalCopy, v: Vec2): Vec2 {
+  return rotatePlanVector({
+    x: copy.mirror?.axis === "x" ? -v.x : v.x,
+    y: copy.mirror?.axis === "y" ? -v.y : v.y,
+  }, copy.rotationDeg);
 }
 
 /** How a direction of the original (an element's turn, degrees) reads in a copy: reflected when mirrored, then turned with the copy. */
@@ -113,7 +116,9 @@ export function typicalCopiesOf(model: Pick<ModelState, "elements" | "connection
     const spec = part.groupId ? specs.get(part.groupId) : undefined;
     if (!spec) continue;
     for (const copy of spec.copies) {
-      out.push({ ...part, position: copyPoint(spec, copy, part.position), rotationDeg: copy.mirror ? copyRotationDeg(copy, part.rotationDeg) : part.rotationDeg + copy.rotationDeg, mark: copyText(spec, copy, part.mark) });
+      // A virtual typical copy cannot retain the original physical guide relationship.
+      const { straightSlider: _slider, ...copyPart } = part;
+      out.push({ ...copyPart, position: copyPoint(spec, copy, part.position), rotationDeg: copy.mirror ? copyRotationDeg(copy, part.rotationDeg) : part.rotationDeg + copy.rotationDeg, mark: copyText(spec, copy, part.mark) });
     }
   }
   return out;

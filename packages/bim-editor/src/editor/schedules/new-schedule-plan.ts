@@ -1,4 +1,4 @@
-import { PAPER_SIZES, documentIndex, type Command, type FormScheduleDefinition, type ModelState, type ScheduleDefinitionV2, type Sheet, type TitleBlockType, type Vec2, type ViewCommand } from '@permitzip/bim-kernel'
+import { PAPER_SIZES, documentIndex, type Command, type FormScheduleDefinition, type FormTemplate, type ModelState, type ScheduleDefinitionV2, type Sheet, type TitleBlockType, type Vec2, type ViewCommand } from '@permitzip/bim-kernel'
 import type { ReactNode } from 'react'
 
 /**
@@ -103,6 +103,8 @@ export interface NewScheduleFormFieldsProps {
  */
 export interface NewScheduleFormSlot {
   readonly kinds: readonly string[]
+  /** Firm templates available to forms that provide their own subject choices. */
+  readonly templates?: readonly { kind: string; name: string; isDefault: boolean; revision: number; template: FormTemplate }[]
   /** Draws the kind's fields (a render function, so the fields keep what was picked while the window redraws). */
   readonly renderFields: (props: NewScheduleFormFieldsProps) => ReactNode
   /** A new sheet's number and name for these schedules ("the next free schedule sheet"). */

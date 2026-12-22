@@ -7,7 +7,7 @@
  * sheets and the sheet really is not there, it still says it was not found.
  */
 import { DEFAULT_SETTINGS, SHEET_MARKUPS_FEATURE, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { defineScript, documents, markups, runScript, sliceModel } from "../src/index";
+import { defineScript, documents, drafting, markups, modelSliceSchema, runScript, scriptOutputSchema, sliceModel, units } from "../src/index";
 
 const FEATURES = [SHEET_MARKUPS_FEATURE] as const;
 
@@ -124,5 +124,151 @@ describe("documents.renderSheet by sheet number", () => {
     if (output.kind !== "edits") return;
     expect(output.renders).toHaveLength(1);
     expect(output.renders![0]!.targetId).toBe("sheet-m101");
+  });
+});
+
+describe("sheet reference precedence", () => {
+  async function resolve(ref: string, reads: { kinds?: string[]; ids?: string[] } = { kinds: ["sheet"] }) {
+    let model = runCmd(makeModel(), { type: "create_sheet", sheetId: "second", number: "MECHANICAL PLAN", name: "Shared" });
+    model = runCmd(model, { type: "create_sheet", sheetId: "third", number: "sheet-m101", name: "SHARED" });
+    let target = "";
+    const script = defineScript({
+      kind: "layout", reads, parameters: {},
+      run(ctx) {
+        target = documents.renderSheet(ctx, ref).targetId;
+        if (documents.inspectSheet(ctx, ref).id !== target) throw new Error("Inspection disagrees with render");
+      },
+    });
+    await runScript(script, { slice: sliceModel(model, reads, [], FEATURES), values: {}, scriptHash: "precedence" });
+    return target;
+  }
+
+  it("prefers the id, then the exact number even if another title matches first", async () => {
+    await expect(resolve("sheet-m101")).resolves.toBe("sheet-m101");
+    await expect(resolve(" mechanical plan ")).resolves.toBe("second");
+  });
+
+  it("refuses duplicate titles and inconclusive partial title reads", async () => {
+    await expect(resolve("shared")).rejects.toThrow(/ambiguous.*second.*third/);
+    await expect(resolve("MECHANICAL PLAN", { ids: ["sheet-m101"] })).rejects.toThrow(/reads.kinds/);
+    await expect(resolve("sheet-m101", { ids: ["sheet-m101"] })).resolves.toBe("sheet-m101");
+  });
+});
+
+describe("partial sheet resolution in an isolated runner", () => {
+  it("indexes a partial selection once without reusing its authorization on a later run", async () => {
+    const reads = { ids: ["sheet-m101"] };
+    const partial = sliceModel(runCmd(makeModel(), {
+      type: "create_sheet", sheetId: "omitted", number: "X-001", name: "Other",
+    }), reads, [], FEATURES);
+    const keys = partial.sheetReads;
+    if (!keys || keys === "all") throw new Error("Expected partial sheet reads");
+    let visits = 0;
+    const counted = keys.slice();
+    keys.forEach((key, index) => Object.defineProperty(counted, index, {
+      get() { visits++; return key; },
+    }));
+    const script = defineScript({
+      kind: "layout", reads, parameters: {},
+      run(ctx) {
+        for (let i = 0; i < 100; i++) documents.inspectSheet(ctx, "M-101");
+        documents.renderSheet(ctx, "M-101");
+      },
+    });
+    const input = { slice: { ...partial, sheetReads: counted }, values: {}, scriptHash: "selection" };
+    await runScript(script, input);
+    expect(visits).toBeGreaterThan(0);
+    expect(visits).toBeLessThanOrEqual(keys.length);
+    const shadowed = runCmd(makeModel(), {
+      type: "create_sheet", sheetId: "M-101", number: "X-001", name: "Now omitted",
+    });
+    const slice = sliceModel(shadowed, reads, [], FEATURES);
+    await expect(runScript(script, { ...input, slice })).rejects.toThrow(/reads.kinds/);
+  });
+
+  async function run(ref: string, action: "render" | "mark" | "set", renumber?: string) {
+    const model = runCmd(makeModel(), { type: "create_sheet", sheetId: "S-001", number: "UNREAD-007", name: "Unrequested plan" });
+    const reads = { ids: ["sheet-m101", "view-mech", "vp-mech", "lvl-1"] };
+    const slice = modelSliceSchema.parse(JSON.parse(JSON.stringify(sliceModel(model, reads, [], FEATURES))));
+    expect(JSON.stringify(slice)).not.toMatch(/UNREAD-007|Unrequested plan|S-001/);
+    const script = defineScript({
+      kind: "layout", reads, parameters: {},
+      run(ctx) {
+        if (renumber) documents.setSheet(ctx, "sheet-m101", { number: renumber });
+        if (action === "render") documents.renderSheet(ctx, ref);
+        else if (action === "mark") markups.add(ctx, ref, { points: [{ x: 10, y: 10 }, { x: 20, y: 20 }] });
+        else documents.exportModel(ctx, { format: "pdf", scope: { sheets: [ref] } });
+      },
+    });
+    return runScript(script, { slice, values: {}, scriptHash: "number-scope" });
+  }
+
+  it("keeps a verified number usable alongside an unread sheet", async () => {
+    await expect(run(" m-101 ", "render")).resolves.toMatchObject({ renders: [{ targetId: "sheet-m101" }] });
+    await expect(run("M-101", "set")).resolves.toMatchObject({ exports: [{ scope: { sheetIds: ["sheet-m101"] } }] });
+  });
+
+  it.each(["render", "mark", "set"] as const)("refuses an unread ID collision after a renumber for %s", async action => {
+    await expect(run("S-001", action, "S-001")).rejects.toThrow(/reads.kinds/);
+  });
+
+  it("does not use a number when a higher-priority ID was omitted from the start", async () => {
+    const model = runCmd(makeModel(), { type: "create_sheet", sheetId: "M-101", number: "HIDDEN-008", name: "Unrequested plan" });
+    const reads = { ids: ["sheet-m101"] };
+    const slice = sliceModel(model, reads, [], FEATURES);
+    expect(JSON.stringify(slice)).not.toMatch(/HIDDEN-008|Unrequested plan/);
+    const script = defineScript({
+      kind: "layout", reads, parameters: {},
+      run(ctx) { documents.renderSheet(ctx, "M-101"); },
+    });
+    const pending = runScript(script, { slice, values: {}, scriptHash: "hidden-id" });
+    await expect(pending).rejects.toThrow(/reads.kinds/);
+    await expect(pending).rejects.not.toThrow(/HIDDEN-008|Unrequested plan/);
+  });
+});
+
+it("places linework and assemblies on the sheet previewed by number", async () => {
+  const model = runCmd(makeModel(), { type: "create_sheet", sheetId: "target", number: "MECHANICAL PLAN", name: "Details" });
+  const script = defineScript({
+    kind: "layout", reads: { all: true }, parameters: {},
+    run(ctx) {
+      const ref = "MECHANICAL PLAN";
+      drafting.line(ctx, { view: ref, from: { x: units.mm(30), y: units.mm(30) }, to: { x: units.mm(50), y: units.mm(60) } });
+      documents.placeDetailAssembly(ctx, ref, {
+        id: "box", name: "Box", discipline: "structure", category: "Details", widthMm: 50, heightMm: 40,
+        items: [{ kind: "rect", points: [{ x: 0, y: 0 }, { x: 50, y: 40 }] }],
+      });
+      documents.renderSheet(ctx, ref);
+    },
+  });
+  const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "drawing-owner" });
+  if (out.kind !== "edits") throw new Error("Expected layout changes");
+  expect(out.renders?.[0]?.targetId).toBe("target");
+  const owners = out.batches.flatMap(b => b.commands).flatMap(c => c.type === "add_drawing_item" ? [c.ownerId] : []);
+  expect(owners.length).toBeGreaterThan(1);
+  expect(new Set(owners)).toEqual(new Set(["target"]));
+});
+
+it("keeps a whitespace-bearing ID intact through the preview and PDF output schema", async () => {
+  const id = " sheet-m101 ";
+  const model = runCmd(makeModel(), { type: "create_sheet", sheetId: id, number: "P-201", name: "Plumbing" });
+  const reads = { ids: ["sheet-m101"] };
+  const partial = defineScript({
+    kind: "layout", reads, parameters: {},
+    run(ctx) { documents.renderSheet(ctx, id); },
+  });
+  await expect(runScript(partial, { slice: sliceModel(model, reads), values: {}, scriptHash: "omitted-exact" })).rejects.toThrow(/reads.kinds/);
+  const script = defineScript({
+    kind: "layout", reads: { all: true }, parameters: {},
+    run(ctx) {
+      documents.renderSheet(ctx, id);
+      documents.exportModel(ctx, { format: "pdf", scope: { sheet: id } });
+      documents.exportModel(ctx, { format: "pdf", scope: { sheets: [id, "sheet-m101"] } });
+    },
+  });
+  const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "exact-id" });
+  expect(scriptOutputSchema.parse(out)).toMatchObject({
+    renders: [{ targetId: id }],
+    exports: [{ scope: { sheetId: id } }, { scope: { sheetIds: [id, "sheet-m101"] } }],
   });
 });

@@ -5,6 +5,7 @@
  * the source mesh, authored extents, picking, shadows or GLB export.
  */
 import * as THREE from "three";
+import { isInstancedMesh, isMesh } from "./scene-objects";
 import { MM } from "./coords";
 import type { Solid } from "./native-geometry";
 import { ensureBoxUVs } from "./procedural-textures";
@@ -31,7 +32,7 @@ function indexDraws(draws: readonly Draw[]): Bin[] {
   const bins = new Map<string, Bin>();
   const corner = new THREE.Vector3();
   for (const { object, solids } of draws) {
-    if (!(object instanceof THREE.Mesh)) continue;
+    if (!isMesh(object)) continue;
     object.updateWorldMatrix(true, false);
     let offset = 0;
     for (let i = 0; i < solids.length; i++) {
@@ -191,7 +192,7 @@ export class CropCaps {
       for (const { mesh, solid, instance, first } of bin.bodies) {
         const material = mesh.material;
         if (!mesh.visible || Array.isArray(material) || !material.visible || material.transparent || material.opacity < 1) continue;
-        if (mesh instanceof THREE.InstancedMesh) {
+        if (isInstancedMesh(mesh)) {
           mesh.getMatrixAt(instance, matrix);
           matrix.premultiply(mesh.matrixWorld);
         } else matrix.copy(mesh.matrixWorld);
@@ -231,7 +232,7 @@ export class CropCaps {
   }
 
   private clear() {
-    for (const child of this.root.children) if (child instanceof THREE.Mesh) child.geometry.dispose();
+    for (const child of this.root.children) if (isMesh(child)) child.geometry.dispose();
     this.root.clear();
   }
 

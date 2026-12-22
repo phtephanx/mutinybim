@@ -96,7 +96,8 @@ function isGlazingMaterialDef(mat: MaterialDef | null | undefined): boolean {
   if (typeof mat.visibleTransmittance === "number" && mat.visibleTransmittance > 0.1) return true;
   if (typeof mat.transmission === "number" && mat.transmission > 0.1) return true;
   if (typeof mat.opacity === "number" && mat.opacity < 0.7) return true;
-  return GLAZED_MATERIAL_RE.test(`${mat.id} ${mat.name}`);
+  // A display colour's name says nothing of what the surface is ("Glass wool board").
+  return !mat.displayColorOnly && GLAZED_MATERIAL_RE.test(`${mat.id} ${mat.name}`);
 }
 
 function isGlazedOrCurtainWall(model: ModelState, wall: Wall): boolean {

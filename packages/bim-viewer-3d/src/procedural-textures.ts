@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isMesh } from "./scene-objects";
 import type { MaterialPattern } from "@permitzip/bim-kernel";
 import { getDeviceBudgets } from "./device-profile";
 
@@ -680,7 +681,7 @@ const ENV_RENDER_TARGETS = new WeakMap<THREE.Texture, THREE.WebGLRenderTarget>()
 
 function disposeEnvScene(envScene: THREE.Scene): void {
   envScene.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
+    if (isMesh(obj)) {
       obj.geometry.dispose();
       if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
       else obj.material.dispose();

@@ -1,5 +1,5 @@
 import {
-  compareModelSnapshots, documentIndex, fineLengthText, lengthText, parseBranchModelId,
+  compareModelSnapshots, compareSheetNumbers, documentIndex, fineLengthText, lengthText, parseBranchModelId,
   type BimElement, type BranchRef, type ElementFieldDiff, type ImpactedSheet, type ModelState, type UnitSystem,
 } from '@permitzip/bim-kernel'
 import { STATE_AT_MAX_IDS } from '@permitzip/bim-sync/branch-limits'
@@ -58,8 +58,9 @@ export async function readPinnedComparison(channel: BranchChannel, pin: PinnedBr
   }
 
   const target = pin.targetId === null ? 'main' : { branchId: pin.targetId }
-  const beforeElements: Record<string, BimElement | null> = Object.create(null)
-  const afterElements: Record<string, BimElement | null> = Object.create(null)
+  // Null prototypes keep every element ID, including "__proto__", an ordinary key.
+  const beforeElements: Record<string, BimElement | null> = { __proto__: null }
+  const afterElements: Record<string, BimElement | null> = { __proto__: null }
   // Read one pair at a time. Verify both sides before requesting the next batch,
   // and only compute the diff once every changed ID is accounted for.
   for (let start = 0; start < ids.length; start += STATE_AT_MAX_IDS) {
@@ -87,10 +88,11 @@ export async function readPinnedComparison(channel: BranchChannel, pin: PinnedBr
 
 /** Keep changed sheets first, including removed sheets, then the rest of the set. */
 export function comparisonSheets(before: ModelState, after: ModelState, impacted: readonly ImpactedSheet[]) {
-  const sheets = new Map(impacted.map(sheet => [sheet.sheetId, sheet]))
+  const changed = new Map(impacted.map(sheet => [sheet.sheetId, sheet]))
+  const sheets = new Map<string, ImpactedSheet>()
   for (const model of [after, before]) {
     for (const sheet of documentIndex(model).sheets) {
-      if (!sheets.has(sheet.id)) {
+      if (!changed.has(sheet.id) && !sheets.has(sheet.id)) {
         sheets.set(sheet.id, {
           sheetId: sheet.id, number: sheet.number, name: sheet.title, discipline: '',
           changedElementIds: [], reasons: [], highlights: [],
@@ -98,7 +100,7 @@ export function comparisonSheets(before: ModelState, after: ModelState, impacted
       }
     }
   }
-  return [...sheets.values()]
+  return [...changed.values(), ...[...sheets.values()].sort(compareSheetNumbers)]
 }
 
 /** The kernel reports both placement and its projected endpoints. Collapse

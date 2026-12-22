@@ -1,4 +1,4 @@
-import type { StarterOutline } from "./starter-outline";
+import { orderOutlineSheets, type StarterOutline } from "./starter-outline";
 import { SHOWCASE_OUTLINE_ROWS } from "./showcase-outline.generated";
 
 /**
@@ -10,6 +10,6 @@ import { SHOWCASE_OUTLINE_ROWS } from "./showcase-outline.generated";
  */
 export const SHOWCASE_OUTLINE: StarterOutline = {
   levels: SHOWCASE_OUTLINE_ROWS.levels.map(([name, datum]) => ({ name, datum })),
-  sheets: SHOWCASE_OUTLINE_ROWS.sheets.map(([number, title]) => ({ number, title })),
+  sheets: orderOutlineSheets(SHOWCASE_OUTLINE_ROWS.sheets.map(([number, title]) => ({ number, title }))),
   pins: SHOWCASE_OUTLINE_ROWS.pins.map(([id, version]) => ({ id, version })),
 };

@@ -10,13 +10,14 @@
  *
  * Counted: every `.ts` file under packages/bim-kernel/src except tests.
  * Fails when a file's count rises, or when a file the baseline doesn't list
- * uses one. Passes and prints the new numbers when a count falls: lower
- * `a13-kernel-names-no-building-discipline.baseline.json` to them
- * (A13_BUILDING_WRITE=1 rewrites it; only ever commit a baseline that goes
- * down). The coordinator owns the baseline.
+ * uses one. Also fails when a count falls and the baseline doesn't, because
+ * the gap would hide the next one: A13_BUILDING_WRITE=1 rewrites
+ * `a13-kernel-names-no-building-discipline.baseline.json`. Only ever commit
+ * a baseline that goes down. The coordinator owns the baseline.
  */
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { hitsIn, tooHigh, whereNew, type Rise } from "./new-lines";
 
 const SRC = path.join(__dirname, "..", "src");
 const BASELINE_FILE = path.join(__dirname, "a13-kernel-names-no-building-discipline.baseline.json");
@@ -42,6 +43,15 @@ function counts(): Record<string, number> {
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
+const repoFile = (key: string) => `packages/bim-kernel/src/${key}`;
+
+function failure(rises: readonly Rise[]): string {
+  return [
+    "The kernel may not name a building discipline (`architecture`, `architectural` or an `arch.` class id). Move this code to the Architecture add-on (packages/bim-pack-architecture), or if it's only wording, say it without the discipline.",
+    ...rises.flatMap((rise) => whereNew(rise)),
+  ].join("\n");
+}
+
 describe("a13 kernel names no building discipline", () => {
   it("no kernel file names a building discipline more than the baseline allows", () => {
     const now = counts();
@@ -50,8 +60,20 @@ describe("a13 kernel names no building discipline", () => {
     }
     const baseline = (JSON.parse(readFileSync(BASELINE_FILE, "utf8")) as { files: Record<string, number> }).files;
     const rises = Object.entries(now).flatMap(([file, n]) => (n > (baseline[file] ?? 0) ? [`${file}: ${baseline[file] ?? 0} -> ${n}`] : []));
+    if (rises.length > 0) {
+      throw new Error(failure(Object.entries(now).filter(([key, n]) => n > (baseline[key] ?? 0)).map(([key]) => (
+        { file: repoFile(key), was: baseline[key] ?? 0, hits: hitsIn(repoFile(key), readFileSync(path.join(SRC, key), "utf8"), [PATTERN]) }
+      ))));
+    }
     expect(rises).toEqual([]);
-    const total = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
-    if (total(now) < total(baseline)) console.log(`[a13-kernel-names] building-discipline names fell ${total(baseline)} -> ${total(now)}; lower the baseline`);
+    const high = tooHigh(baseline, now, "Run `A13_BUILDING_WRITE=1 npx jest packages/bim-kernel/__tests__/a13-kernel-names-no-building-discipline.test.ts` and commit a13-kernel-names-no-building-discipline.baseline.json.");
+    if (high !== null) throw new Error(high);
+  });
+
+  it("a failure names the line and where the code belongs", () => {
+    const file = repoFile("sample.ts");
+    const text = failure([{ file, was: 0, hits: hitsIn(file, 'const a = 1;\nconst id = "arch.wall";\n', [PATTERN]) }]);
+    expect(text).toContain("packages/bim-pack-architecture");
+    expect(text).toContain('\n  packages/bim-kernel/src/sample.ts:2: const id = "arch.wall";');
   });
 });

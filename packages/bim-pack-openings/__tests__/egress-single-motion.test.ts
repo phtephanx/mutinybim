@@ -6,6 +6,7 @@
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { commandSchema, evaluateFormSchedule, executeCommand, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit } from "@permitzip/bim-lint";
+import { completeLintEdit } from "./helpers/lint-edit";
 import { EGRESS_RULES, HARDWARE_SET_FORM, HARDWARE_SET_TEMPLATE, RULE_IDS } from "../src";
 import { saveExitTable } from "./fixtures/exit-table";
 import { apply, door, emptyModel, level, openingsSet, refusal, saveSet, setValues, wall, type SetFields } from "./helpers/model";
@@ -148,7 +149,7 @@ describe("openings.egress_single_motion", () => {
 });
 
 describe("an acceptance can't go stale when the set changes", () => {
-  function edit(before: ModelState, raw: unknown) {
+  function edit(before: ModelState, raw: unknown, expired = false) {
     return withPackSet(set, () =>
       withUpgradePolicy(
         () => true,
@@ -158,11 +159,26 @@ describe("an acceptance can't go stale when the set changes", () => {
           const res = executeCommand(before, commandSchema.parse(raw));
           if (!res.ok) throw new Error(res.error.message);
           const after: ModelState = { ...res.model, revision: (before.revision + 1) as Revision };
-          return { after, block: lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } }) };
+          const input = { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } };
+          const block = expired ? lintEdit(engine, { ...input, budgetMs: 0 }) : completeLintEdit(engine, input);
+          return { engine, after, block };
         },
       ),
     );
   }
+
+  it("defers an expired edit without resolving the old finding and rechecks the new hardware set", () => {
+    const before = apply(set, exitDoor({ egressRestraints: [sep("deadbolt")] }), [saveSet("HW-2", { egressRestraints: [sep("chain")] })]);
+    const old = motion(before)[0]!;
+    const { engine, after, block } = edit(before, setValues(["D-1"], { "openings.hardware_set": "HW-2" }), true);
+    expect(block.status).toBe("deferred");
+    expect(block.reason).toContain("lint budget");
+    expect(block.resolved).not.toContain(old.id);
+    expect(engine.revision).toBe(after.revision);
+    const fresh = withPackSet(set, () => engine.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.rule === RULE));
+    expect(fresh.map((f) => f.id)).toEqual(motion(after).map((f) => f.id));
+    expect(fresh[0]?.elementIds).toContain(recordId(after, "HW-2"));
+  });
 
   it("switching the door to another set that also takes two operations gives a new id: the old one resolves, the new one is new", () => {
     const before = apply(set, exitDoor({ egressRestraints: [sep("deadbolt")] }), [saveSet("HW-2", { egressRestraints: [sep("chain")] })]);

@@ -1,4 +1,4 @@
-import type { Vec2 } from "@permitzip/bim-kernel";
+import { pointInPolygon2D, type Vec2 } from "@permitzip/bim-kernel";
 import type { OcclusionIndex, RayQueryOptions } from "./occlusion";
 import type { RoomReflectances } from "./standards";
 
@@ -75,22 +75,6 @@ export interface RoomRadiosityInput {
   readonly rayOpts?: RayQueryOptions;
   /** Number of Jacobi bounce iterations (default 4, converges < 1% of infinite bounces). */
   readonly bounces?: number;
-}
-
-function pointInPolygon2D(px: number, py: number, poly: readonly Vec2[]): boolean {
-  const n = poly.length;
-  if (n < 3) return false;
-  let inside = false;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
 }
 
 function signedArea2D(poly: readonly Vec2[]): number {

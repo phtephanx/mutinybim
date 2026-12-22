@@ -1,3 +1,4 @@
+import { withoutOpenEndMark } from "../connections/open-end-keys";
 import { z } from "zod";
 import { lengthText, unitSystemOf } from "../display-units";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
@@ -186,7 +187,7 @@ function splitAt(ctx: Ctx, seg: RunSegment, s: number): { head: RunSegment; tail
   }
   const tailId = newId(ctx, "s");
   const tail: RunSegment = {
-    ...seg,
+    ...withoutOpenEndMark(seg, "start"),
     id: tailId,
     version: 0,
     authoredRev: {},
@@ -194,7 +195,7 @@ function splitAt(ctx: Ctx, seg: RunSegment, s: number): { head: RunSegment; tail
     links: { start: { elementId: seg.id, port: "end" }, ...(seg.links.end ? { end: seg.links.end } : {}) },
     branches: moving.map((b) => b.id),
   };
-  const head: RunSegment = { ...seg, end: P, links: { ...seg.links, end: { elementId: tailId, port: "start" } }, branches: staying };
+  const head: RunSegment = { ...withoutOpenEndMark(seg, "end"), end: P, links: { ...seg.links, end: { elementId: tailId, port: "start" } }, branches: staying };
   put(ctx, head);
   put(ctx, tail);
   if (seg.links.end) {
@@ -311,16 +312,17 @@ interface TransitionChoice {
 /** Place a transition at `seg`'s `end`, between it (taking `size`) and what it was linked to (keeping `outside`). */
 function insertTransition(ctx: Ctx, seg: RunSegment, end: "start" | "end", outside: RunSize, size: RunSize, choice: TransitionChoice | undefined): RunFitting {
   const link = seg.links[end];
-  const why = transitionReason(outside, size);
+  const chosen = choice ? fittingFamily(choice.family) : null;
+  const why = transitionReason(outside, size, chosen);
   if (why) refuse("profile_incompatible", why, [seg.id]);
   const system = systemOf(ctx, seg);
   const { at, out } = endFrame(seg, end);
   const id = newId(ctx, "f");
   let fields: Pick<RunFitting, "family" | "params">;
   if (choice) {
-    const family = fittingFamily(choice.family);
+    const family = chosen;
     if (!family) refuse("element_not_found", `There is no fitting type ${choice.family} in the library`, [seg.id]);
-    const mismatch = familyMismatch(family, { fittingType: "transition", domain: seg.domain, sizes: [outside, size] });
+    const mismatch = familyMismatch(family, { fittingType: "transition", domain: seg.domain, systemKind: system.systemKind, sizes: [outside, size] });
     if (mismatch) refuse("profile_incompatible", `A ${family.name} can't join ${sizeLabel(outside)} to ${sizeLabel(size)}: ${mismatch}`, [seg.id]);
     const bad = paramIssue(family, choice.params);
     if (bad) refuse("invalid_value", `${family.name}: ${bad}`, [seg.id]);

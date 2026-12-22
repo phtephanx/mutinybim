@@ -2,9 +2,7 @@
 import { disciplineBriefMarkdown, prepareDisciplineBrief, projectIntakeBoard } from "@permitzip/bim-kernel";
 
 export const projectIntake = {
-  projectIntakeBoard(input: unknown) {
-    return projectIntakeBoard(input);
-  },
+  projectIntakeBoard,
   portableDisciplineBrief(input: unknown) {
     const brief = prepareDisciplineBrief(input);
     return { brief, markdown: disciplineBriefMarkdown(brief) };

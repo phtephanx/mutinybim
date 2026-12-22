@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { DETAIL_LINE_STYLES, HATCH_PATTERNS, REGION_TONES, detailComponent, detailLineStyleOf, documentIndex, lineStyleFor, type BatchCommand, type DetailLineStyleId, type DrawingItem, type HatchPattern, type ModelState, type RegionFill, type RegionTone, type ViewCommand } from '@permitzip/bim-kernel'
+import { DETAIL_LINE_STYLES, HATCH_PATTERNS, REGION_TONES, detailComponent, expandDetailGroups, detailLineStyleOf, documentIndex, lineStyleFor, sheetsByNumber, type BatchCommand, type DetailLineStyleId, type DrawingItem, type HatchPattern, type ModelState, type RegionFill, type RegionTone, type ViewCommand } from '@permitzip/bim-kernel'
 import { Button } from '../../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../../ui/field'
 import { Input } from '../../../ui/input'
@@ -86,9 +86,11 @@ export function DetailSelectionProperties({
   const pinned = items.filter((i) => i.pinned).length
   const groups = [...new Set(items.flatMap((i) => (i.detailGroup ? [i.detailGroup] : [])))]
   const index = documentIndex(model)
+  // Only offer to delete one complete group. Mixed selections may include unrelated items.
+  const wholeDetail = groups.length === 1 && items.every((i) => i.detailGroup === groups[0]) ? expandDetailGroups(index.itemsByOwner.get(ownerId) ?? [], items.map((i) => i.id)).items : items
   const targets = [
     ...index.views.filter((v) => !v.deleted && v.id !== ownerId && v.viewType !== 'three_d' && v.viewType !== 'schedule').map((v) => ({ id: v.id as string, label: v.name })),
-    ...index.sheets.filter((sh) => !sh.deleted && sh.id !== ownerId).map((sh) => ({ id: sh.id as string, label: `Sheet ${sh.number} ${sh.title}` })),
+    ...sheetsByNumber(index.sheets).filter((sh) => !sh.deleted && sh.id !== ownerId).map((sh) => ({ id: sh.id as string, label: `Sheet ${sh.number} ${sh.title}` })),
   ]
   const restyle = (id: DetailLineStyleId) => {
     const lineStyle = lineStyleFor(id)
@@ -284,6 +286,21 @@ export function DetailSelectionProperties({
       >
         Delete
       </Button>
+      {wholeDetail.length > n && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="text-danger-600"
+          disabled={!canEdit || wholeDetail.some((i) => i.pinned)}
+          onClick={() => {
+            const command = batch(wholeDetail.map((i) => ({ type: 'delete_drawing_item', itemId: i.id })), `Delete the whole detail (${wholeDetail.length} items)`)
+            if (command && send(command, 'delete the whole detail')) onCleared()
+          }}
+          data-testid="detail-delete-whole"
+        >
+          Delete whole detail ({wholeDetail.length} items)
+        </Button>
+      )}
       <span className="text-xs text-muted-foreground">Delete key also removes them. Ctrl+Z brings them back.</span>
     </div>
   )

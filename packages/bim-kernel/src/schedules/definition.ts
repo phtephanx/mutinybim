@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { lengthLabelSchema, type LengthLabel } from "../length-label";
 import { z } from "zod";
 import { UNITS, type Precision, type UnitCode } from "@permitzip/bim-units";
@@ -190,13 +191,26 @@ export type ScheduleSource =
   | { readonly kind: "catalog"; readonly catalog: string }
   | StaticScheduleSource;
 
-export type FilterOp = "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
+/** The conditions that take one value, or none (`present`, `absent`). */
+export const SCHEDULE_VALUE_FILTER_OPS = ["equals", "not_equals", "contains", "greater_than", "less_than", "present", "absent"] as const;
+/** The conditions that take a list of values. */
+export const SCHEDULE_LIST_FILTER_OPS = ["in", "not_in"] as const;
+export type FilterOp = (typeof SCHEDULE_VALUE_FILTER_OPS)[number] | (typeof SCHEDULE_LIST_FILTER_OPS)[number];
 
-export interface ScheduleFilter {
+export interface ScheduleValueFilter {
   readonly path: string;
-  readonly op: FilterOp;
+  readonly op: (typeof SCHEDULE_VALUE_FILTER_OPS)[number];
   readonly value?: string;
 }
+
+/** `in`: the field is any of the values. `not_in`: it is none of them (a blank field is none of them, as with `not_equals`). */
+export interface ScheduleListFilter {
+  readonly path: string;
+  readonly op: (typeof SCHEDULE_LIST_FILTER_OPS)[number];
+  readonly value: readonly string[];
+}
+
+export type ScheduleFilter = ScheduleValueFilter | ScheduleListFilter;
 
 export interface ScheduleSort {
   readonly path: string;
@@ -238,6 +252,14 @@ const FILTER_OP_ALIASES: Readonly<Record<string, FilterOp>> = {
   ">": "greater_than",
   lt: "less_than",
   "<": "less_than",
+  one_of: "in",
+  any_of: "in",
+  is_one_of: "in",
+  "not in": "not_in",
+  nin: "not_in",
+  none_of: "not_in",
+  not_one_of: "not_in",
+  is_not_one_of: "not_in",
   exists: "present",
   not_empty: "present",
   is_not_empty: "present",
@@ -303,7 +325,7 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
         },
       ];
     });
-  } else if (Array.isArray(rec.columns)) {
+  } else if (isReadonlyArray(rec.columns)) {
     next.columns = rec.columns.map((col) => {
       if (!col || typeof col !== "object" || Array.isArray(col)) return col;
       const c = { ...(col as Record<string, unknown>) };
@@ -333,7 +355,7 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
     });
   }
 
-  if (Array.isArray(rec.filters)) {
+  if (isReadonlyArray(rec.filters)) {
     next.filters = rec.filters.map((f) => {
       if (!f || typeof f !== "object" || Array.isArray(f)) return f;
       const fr = { ...(f as Record<string, unknown>) };
@@ -345,7 +367,7 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
     });
   }
 
-  if (Array.isArray(rec.sort)) {
+  if (isReadonlyArray(rec.sort)) {
     next.sort = rec.sort.map((s) => {
       if (!s || typeof s !== "object" || Array.isArray(s)) return s;
       const sr = { ...(s as Record<string, unknown>) };
@@ -358,7 +380,7 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
   }
 
   const promotedSort: Array<{ path: string; direction: "asc" | "desc" }> = [];
-  if (Array.isArray(rec.groups)) {
+  if (isReadonlyArray(rec.groups)) {
     next.groups = rec.groups.map((g) => {
       if (typeof g === "string") {
         return { path: g, header: true, footer: false, totals: false };
@@ -384,10 +406,10 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
   }
 
   if (promotedSort.length > 0) {
-    const existingSort = Array.isArray(next.sort) ? [...next.sort] : [];
+    const existingSort = isReadonlyArray(next.sort) ? [...next.sort] : [];
     const existingPaths = new Set(
       existingSort
-        .map((s) => (s && typeof s === "object" && "path" in s && typeof (s as { path?: unknown }).path === "string" ? (s as { path: string }).path : null))
+        .map((s) => (s && typeof s === "object" && "path" in s && typeof s.path === "string" ? s.path : null))
         .filter((p): p is string => p !== null),
     );
     const additions = promotedSort.filter((s) => !existingPaths.has(s.path));
@@ -408,6 +430,8 @@ export type SchedulePresentation =
       readonly form?: FormScheduleDefinition;
     };
 
+export const SCHEDULE_AUTO_COUNT_FEATURE = "schedules:auto_count";
+
 export interface ScheduleDefinitionV2 {
   readonly name: string;
   readonly source: ScheduleSource;
@@ -418,6 +442,8 @@ export interface ScheduleDefinitionV2 {
   readonly grandTotals: boolean;
   /** False: rows whose shown values all match combine into one, with a count. */
   readonly itemize: boolean;
+  /** False omits the automatic Count on combined rows. Explicit count fields are always kept. */
+  readonly showAutoCount?: boolean;
   readonly presentation: SchedulePresentation;
   readonly display: { readonly profile?: string; readonly textSizeMm: number; readonly emptyText: string; readonly graphics?: SheetTableGraphics };
   readonly pins?: readonly SchedulePin[];

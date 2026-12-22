@@ -2,7 +2,7 @@
  * Press-and-drag on placed drafting items with Select: the same move the
  * ribbon's Move tool makes (one command, one undo step), driven by the pointer.
  */
-import { calloutBoundaryPolygon, drawDetailItem, expandDetailGroups, modifyCommand, type DrawingItem, type Primitive, type Vec2 } from '@permitzip/bim-kernel'
+import { calloutBoundaryPolygon, drawDetailItem, expandDetailGroups, modifyCommand, type DrawingItem, type Primitive, type UnitSystem, type Vec2 } from '@permitzip/bim-kernel'
 
 /** How far the pointer travels on screen before a press on an item becomes a drag; less is a click. */
 export const DRAG_START_PX = 4
@@ -49,6 +49,7 @@ export function dragGhost(input: {
   readonly ids: readonly string[]
   readonly delta: Vec2
   readonly toPaper: (p: Vec2) => Vec2
+  readonly unitSystem?: UnitSystem
   readonly storedPerPaperMm: number
   readonly boxOf: (item: DrawingItem) => Box | null
 }): Primitive[] {
@@ -59,7 +60,7 @@ export function dragGhost(input: {
   }
   const prims: Primitive[] = []
   for (const item of expandDetailGroups(input.items, input.ids).items) {
-    if (drawDetailItem({ toPaper: shifted, scale: input.storedPerPaperMm, prims }, item)) continue
+    if (drawDetailItem({ ...(input.unitSystem ? { unitSystem: input.unitSystem } : {}), toPaper: shifted, scale: input.storedPerPaperMm, prims }, item)) continue
     if (item.shape === 'callout' && item.callout) {
       const poly = calloutBoundaryPolygon(item)
       if (poly && poly.length >= 3) {

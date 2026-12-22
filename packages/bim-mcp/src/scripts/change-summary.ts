@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { branchApprovalsOf, type BranchApprovals, canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, type BranchApprovals, canonicalJson, describedRecordWords, executeCommand, isLiveElement, recordsDescribing, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { landingOf, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
+import { applyConsequences, landingOf, type ApplyConsequences, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
 
 /**
@@ -51,9 +51,17 @@ export interface ScriptChangeReport {
   /** Derived from the checked model transition, independently of the script label. */
   readonly branchApprovalChange?: BranchApprovals;
   readonly resolvedStoreys?: readonly StoryRead[];
+  /** Records about something a step deletes that the script did not read, so its own report couldn't name them. */
+  readonly unreadRecords?: readonly string[];
   readonly summary: ScriptChangeSummary;
   readonly tier: ScriptApprovalTier;
   readonly changedIds: readonly string[];
+  /**
+   * What the apply really does, grouped by consequence family, read from the
+   * staged steps and the checked model transition (never the script's label).
+   * Model edits only; a library save or a branch action has none.
+   */
+  readonly consequences?: ApplyConsequences;
 }
 
 export function partTypesChange(output: Extract<ScriptOutput, { kind: "part_types" }>): ScriptChangeReport {
@@ -87,6 +95,7 @@ export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch
 /** A batch the kernel refuses on the head: its words, and beside them its code and the elements it named. */
 export interface ScriptChangeRefusal {
   readonly refused: string;
+  readonly next?: string;
   readonly kernel_code: string;
   readonly element_ids: readonly string[];
 }
@@ -101,10 +110,15 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
     let model = head;
     const changed = new Set<string>();
     const resolvedStoreys: StoryRead[] = [];
+    const unreadRecords = new Set<string>();
     for (const batch of output.batches) {
+      const deleting = new Set(batch.commands.flatMap((c) => (c.type === "delete_elements" ? c.ids : [])));
       const landing = landingOf(batch, previewCtx, { ...(slice.undo ? { undo: slice.undo } : {}), ...(branchBase ? { branchBase } : {}) });
       const applied = withUpgradePolicy((f) => features.has(f), () => executeCommand(model, landing.command, landing.context));
       if (!applied.ok) return { refused: applied.error.message, kernel_code: applied.error.code, element_ids: [...applied.error.elementIds] };
+      if (deleting.size) for (const el of recordsDescribing(model.elements, new Set(applied.removedIds), deleting)) {
+        if (!slice.elements[el.id]) unreadRecords.add(describedRecordWords(el));
+      }
       if (applied.resolvedStoreys) resolvedStoreys.push(...applied.resolvedStoreys);
       for (const id of applied.changedIds) changed.add(id);
       for (const id of applied.removedIds) changed.add(id);
@@ -115,12 +129,12 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
     let deletes = 0;
     let outside = false;
     for (const id of changed) {
-      const before = head.elements[id];
-      const after = model.elements[id];
+      const before = isLiveElement(head.elements[id]);
+      const after = isLiveElement(model.elements[id]);
       if (!before && after) creates++;
       else if (before && !after) deletes++;
       else if (before && after) edits++;
-      if (before && !slice.elements[id]) outside = true;
+      if (head.elements[id] && !Object.hasOwn(slice.elements, id)) outside = true;
     }
     const nextRule = branchApprovalsOf(model.settings);
     const policyChanged = nextRule !== branchApprovalsOf(head.settings);
@@ -130,6 +144,10 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
       const other = editsChange(head, output, slice, branchBase, ALTERNATE_CONTEXT);
       return "after" in other ? other.after : undefined;
     };
-    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model, alternate, ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
+    const consequences = applyConsequences({
+      before: head, after: model, changedIds: changed, previewedElements: slice.elements, exports: output.exports ?? [],
+      operations: output.batches.flatMap((b) => b.commands.map((c) => c.type)),
+    });
+    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], consequences, after: model, alternate, ...(unreadRecords.size > 0 ? { unreadRecords: [...unreadRecords] } : {}), ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
   });
 }

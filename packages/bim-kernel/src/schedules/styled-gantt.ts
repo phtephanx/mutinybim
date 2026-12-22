@@ -1,3 +1,5 @@
+import { isReadonlyArray } from "../is-readonly-array";
+
 export interface GanttHeaderConfirmation {
   readonly header: string;
   readonly start: string;
@@ -187,7 +189,7 @@ export function styledGanttSelection(layout: StyledGanttLayout) {
   if (layout.period !== "week" && layout.period !== "month") throw new Error("Choose week or month columns explicitly.");
   if ((bounds.lastColumn - bounds.firstColumn + 1) * (bounds.lastRow - bounds.firstRow + 1) > MAX_CELLS) throw new Error(`Select at most ${MAX_CELLS} timeline cells per review.`);
   const legend = new Map<string, string>();
-  if (!Array.isArray(layout.legend) || !layout.legend.length || layout.legend.length > 128) throw new Error("Supply a legend for the colors this sheet uses.");
+  if (!isReadonlyArray(layout.legend) || !layout.legend.length || layout.legend.length > 128) throw new Error("Supply a legend for the colors this sheet uses.");
   for (const swatch of layout.legend) {
     const rgb = rgbOf(swatch.rgb);
     const label = swatch.label.trim();

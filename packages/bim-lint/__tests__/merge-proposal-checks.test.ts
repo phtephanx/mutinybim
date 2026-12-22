@@ -5,8 +5,8 @@
  * changed, validation issues naming it, and Print Proof on the sheets it
  * changed. They inform the review and never block it.
  */
-import { MODEL_SETTINGS_MERGE_ID } from "@permitzip/bim-kernel";
-import { changedSheets, mergeProposalChecks, mergeProposalChecksAsync } from "../src";
+import { MODEL_SETTINGS_MERGE_ID, OPENING_SILL_KEY, withUpgradePolicy } from "@permitzip/bim-kernel";
+import { ProposalCheckReuse, changedSheets, mergeProposalChecks, mergeProposalChecksAsync } from "../src";
 import { FT, id, Model, RETURN, SUPPLY } from "./fixtures";
 
 const LONG_CLIENT = "Metropolitan Regional Transit Authority, Capital Programs and Facilities Design Division";
@@ -16,6 +16,32 @@ function seg(m: Model, ids: readonly string[]): string {
 }
 
 describe("mergeProposalChecks", () => {
+  it("names the source-only snapshot when the target introduces a clash", async () => {
+    const m = new Model();
+    const baseRevision = m.head.revision;
+    const changed = m.duct("return", RETURN, [[30, 0], [30, 30]], 9);
+    const source = m.head;
+    // A supply run added independently on the target only meets this branch after integration.
+    m.duct("supply", SUPPLY, [[10, 10], [50, 10]], 9);
+    const mainHead = baseRevision + 1;
+    const checks = await mergeProposalChecksAsync(source, changed, { comparison: { baseRevision, mainHead } });
+    expect(checks).toMatchObject({ revision: source.revision, complete: true, total: 0, blocking: false,
+      scope: { model: "source", baseRevision, targetRevision: mainHead } });
+    expect(checks.words).toContain("Source branch r" + source.revision + " only");
+    expect(checks.words).toContain("Rebase");
+    expect(mergeProposalChecks(m.head, changed).checks.clash.error).toBe(1);
+  });
+
+  it("never infers integration from equal revision numbers or a reparented branch", () => {
+    const m = new Model();
+    for (const mainHead of [5, 3]) {
+      const checks = mergeProposalChecks(m.head, [], { comparison: { baseRevision: 5, mainHead } });
+      expect(checks.words).toContain("Source branch");
+      expect(checks.words).toContain("target r" + mainHead);
+      expect(checks.words).not.toMatch(/ahead|behind|merged result checked/);
+    }
+  });
+
   it("reports the clash a changed duct makes and leaves out an old clash it didn't touch", () => {
     const m = new Model();
     // An old clash far away, on Main already.
@@ -110,6 +136,58 @@ describe("mergeProposalChecks", () => {
     const overflow = checks.top.find((f) => f.check === "sheet" && f.rule === "title_block_overflow");
     expect(overflow).toMatchObject({ severity: "error", sheet: "A-102" });
     expect(checks.checks.sheet.error).toBeGreaterThan(0);
+  });
+
+  it("checks the surviving host when the only change removes a wall opening", async () => {
+    const m = new Model();
+    withUpgradePolicy(() => true, () => {
+      m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "lvl-1",
+        size: { thicknessMm: 150, heightMm: 3200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+      m.ok({ type: "create_hosted", elementId: "cut", kind: "opening", openingType: "opening",
+        hostId: "wall", s: 10 * FT, side: 1, size: { widthMm: 700, heightMm: 500 }, values: { [OPENING_SILL_KEY]: 8 * FT - 250 } });
+    });
+    const run = seg(m, m.duct("through", SUPPLY, [[10, -6], [10, 6]], 8));
+    const before = m.head;
+    expect(mergeProposalChecks(before, ["wall"]).checks.clash.error).toBe(0);
+    const ids = m.ok({ type: "delete_elements", ids: ["cut"], policy: "disconnect" });
+    expect(ids).toEqual(["cut"]);
+    expect(m.head.elements.cut).toBeUndefined();
+    const reuse = new ProposalCheckReuse();
+    expect(mergeProposalChecks(m.head, ids, { reuse }).total).toBe(0);
+    const options = { removedOpeningHostIds: ["wall", "wall", "gone"], reuse };
+    const checks = await mergeProposalChecksAsync(m.head, ids, options);
+    expect(checks).toMatchObject({ checked: 0, removed: 1, checks: { clash: { error: 1 } }, blocking: false });
+    expect(checks.top).toContainEqual(expect.objectContaining({ rule: "clash-hard", elementIds: expect.arrayContaining(["wall", run]) }));
+    expect(checks.words).toContain("1 error");
+    expect(checks.words).toContain("1 removed element");
+    expect(mergeProposalChecks(m.head, [...ids, "wall", run], options).checks.clash.error).toBe(1);
+    expect(mergeProposalChecks(before, ids).checks.clash.error).toBe(0);
+  });
+
+  it("proofs the owning sheet once when only a viewport moves off the page", async () => {
+    const m = new Model();
+    for (const sheetId of ["first", "other"]) {
+      m.ok({ type: "create_sheet", sheetId, number: sheetId === "first" ? "M-101" : "M-102", name: "Plan" });
+    }
+    m.ok({ type: "create_view", viewId: "plan", name: "Floor", viewType: "floor_plan", props: { level: "Level 1", scale: 48 },
+      crop: { min: { x: 0, y: 0 }, max: { x: 4800, y: 4800 } } });
+    m.ok({ type: "place_viewport", sheetId: "first", viewportId: "vp", viewId: "plan", center: { x: 210, y: 210 } });
+    expect(mergeProposalChecks(m.head, ["first"]).checks.sheet.warning).toBe(0);
+    const ids = m.ok({ type: "move_viewport", viewportId: "vp", center: { x: 1, y: 1 } });
+    expect(ids).toEqual(["vp"]);
+    const checks = await mergeProposalChecksAsync(m.head, ids);
+    expect(checks.sheets).toEqual(["M-101"]);
+    expect(checks.top).toContainEqual(expect.objectContaining({ rule: "viewport_overhang", sheet: "M-101" }));
+    expect(changedSheets(m.head, ["vp", "first", "plan"])).toEqual(["first"]);
+    expect(mergeProposalChecks(m.head, ids, { maxSheets: 0 }).complete).toBe(false);
+    m.ok({ type: "move_viewport", viewportId: "vp", center: { x: 210, y: 210 } });
+    expect(mergeProposalChecks(m.head, ids).checks.sheet.warning).toBe(0);
+    for (const touched of [
+      m.ok({ type: "resize_viewport", viewportId: "vp", size: { x: 80, y: 90 } }),
+      m.ok({ type: "set_viewport_scale", viewportId: "vp", scale: 96 }),
+    ]) expect(changedSheets(m.head, touched)).toEqual(["first"]);
+    const removed = m.ok({ type: "remove_viewport", viewportId: "vp" });
+    expect(mergeProposalChecks(m.head, removed).sheets).toEqual(["M-101"]);
   });
 
   it("distinguishes unchecked removals from an empty change", () => {

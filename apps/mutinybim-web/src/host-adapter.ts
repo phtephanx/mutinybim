@@ -38,8 +38,8 @@ async function loadAdapter(dataDir: string, pin: string) {
   try {
     const entry = join(directory, "adapter.mjs");
     writeFileSync(entry, bytes, { flag: "wx", mode: 0o400 });
-    const adapter = await import(pathToFileURL(entry).href);
-    if (typeof adapter.startWebAppV1 !== "function") throw new Error("Unsupported host adapter.");
+    const adapter: unknown = await import(pathToFileURL(entry).href);
+    if (typeof adapter !== "object" || adapter === null || !("startWebAppV1" in adapter) || typeof adapter.startWebAppV1 !== "function") throw new Error("Unsupported host adapter.");
     return adapter.startWebAppV1 as (context: HostContext) => App | Promise<App>;
   } finally {
     rmSync(directory, { recursive: true, force: true });

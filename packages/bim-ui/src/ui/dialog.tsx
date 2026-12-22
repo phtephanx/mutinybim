@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Dialog as Primitive } from "radix-ui";
-import { X } from "lucide-react";
+import X from "lucide-react/icons/x";
 import { MutinyContext } from "../mutiny-context";
 import { Button } from "./button";
 import { cn } from "./cn";

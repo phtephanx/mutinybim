@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "./is-readonly-array";
 import { isBuildingStoryLevel } from "./routing/levels-across";
 import { elementsOfKind } from "./store";
 import type { Level, ModelState } from "./types";
@@ -41,6 +42,10 @@ export function storyReadOn(model: ModelState, key: string): string | null {
   } catch {
     return null;
   }
-  if (!Array.isArray(row) || row.length !== 5 || row[0] !== "nextStory" || !Number.isFinite(row[1]) || !Number.isFinite(row[2]) || typeof row[3] !== "boolean" || !Array.isArray(row[4])) return null;
-  return candidateKey(model, row[1], row[2], row[3]);
+  if (!isReadonlyArray(row) || row.length !== 5 || row[0] !== "nextStory") return null;
+  const [, baseMm, topMm, topIsStory, candidates] = row;
+  if (typeof baseMm !== "number" || !Number.isFinite(baseMm) ||
+      typeof topMm !== "number" || !Number.isFinite(topMm) ||
+      typeof topIsStory !== "boolean" || !isReadonlyArray(candidates)) return null;
+  return candidateKey(model, baseMm, topMm, topIsStory);
 }

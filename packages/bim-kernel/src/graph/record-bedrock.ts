@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { z } from "zod";
 import type { SignatureEnvelope } from "../authorship/types";
 import { defineExtensionPoint } from "../packs/contract";
@@ -249,7 +250,7 @@ export function privateNotesFor(
   if (!body || !readerPartyId || !readerPartyId.trim()) return [];
   const party = readerPartyId.trim();
   const out: PartyPrivateNote[] = [];
-  if (Array.isArray(body.privateNotes)) {
+  if (isReadonlyArray(body.privateNotes)) {
     for (const n of body.privateNotes) {
       if (!n || typeof n.partyId !== "string" || typeof n.text !== "string") continue;
       if (party === "*" || n.partyId === party) out.push(n);
@@ -282,7 +283,7 @@ export function filterPrivateNotesFor<T extends BimElement>(el: T, readerPartyId
 
   const party = readerPartyId?.trim() || null;
   const filteredScoped =
-    party && Array.isArray(body.privateNotes)
+    party && isReadonlyArray(body.privateNotes)
       ? (body.privateNotes as readonly PartyPrivateNote[]).filter((n) => n && typeof n.partyId === "string" && (party === "*" || n.partyId === party))
       : [];
 

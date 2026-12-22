@@ -791,6 +791,89 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
     });
   });
 
+  it.each([
+    { kind: HVAC_SYSTEM_SCHEMATIC_KIND, graph: hvacSystemSchematicGraph },
+    { kind: HYDRONIC_SCHEMATIC_KIND, graph: hydronicSchematicGraph },
+  ])("$kind follows visible sensor and control links in either order, including cycles", ({ kind, graph }) => {
+    const elements: Record<string, BimElement> = {};
+    for (const el of [
+      makePartType("pt-ahu", modularAhuDef()),
+      makePartType("pt-ddc", ddcControllerDef()),
+      makePartType("pt-sensor", { ...ddcControllerDef(), sections: [{ id: "sensor", role: "sensor", name: "Sensor", order: 0 }] }),
+      makePart("ahu", "pt-ahu", "AHU-1"),
+      makePart("ddc", "pt-ddc", "DDC-1"),
+      makePart("sat", "pt-sensor", "SAT-1"),
+      makePart("remote", "pt-ddc", "DDC-2"),
+      makePart("other", "pt-sensor", "SAT-2"),
+      makeMechLink("m-control", "ddc", "ao_1", "ahu", "sa_out", "Fan command", { kind: "control" }),
+      makeMechLink("island", "remote", "ao_1", "other", "ao_1", "Remote sensor", { kind: "signal", service: "hydronic_supply" }),
+    ]) elements[el.id] = el;
+
+    withPackSet(testPackSet(), () => {
+      for (const id of ["a-sensor", "z-sensor"]) {
+        const signal = makeMechLink(id, "sat", "ao_1", "ddc", "ao_1", "Supply air temperature", { kind: "signal" });
+        const linked = { ...elements, [id]: signal };
+        const full = graph(linked);
+        expect(full.roots.map((r) => r.name).sort()).toEqual(["AHU-1", "DDC-1", "SAT-1"]);
+        expect(full.edges?.map((e) => e.selects).sort()).toEqual([id, "m-control"].sort());
+        const drawing = evaluateDiagram(linked, { id: asElementId("controls-view"), props: { diagram: { kind } } }, "imperial");
+        expect(drawing?.equipment).toContain("sat");
+        for (const hints of [{ hidden: ["m-control"] }, { hidden: ["ddc"] }, { showControls: false }]) {
+          const isolated = graph(linked, hints);
+          expect(isolated.roots.map((r) => r.name)).toEqual(["AHU-1"]);
+          expect(isolated.edges ?? []).toHaveLength(0);
+        }
+        const feedback = makeMechLink("feedback", "ddc", "ao_1", "sat", "ao_1", "Setpoint", { kind: "control" });
+        const loop = graph({ ...linked, feedback });
+        expect(loop.edges?.map((e) => e.selects).sort()).toEqual([id, "m-control", "feedback"].sort());
+      }
+    });
+  });
+
+  it("a signal or hidden flow link cannot suppress a disconnected run warning", () => {
+    const elements: Record<string, BimElement> = {};
+    const service = "chilled_water_supply";
+    const end = { elementId: asElementId("unused"), port: "out" };
+    const orphan = { ...makePipeSegment("unconnected", "chw", 100, end, end), links: {} };
+    for (const el of [
+      makeSystem("chw", "Chilled Water", "pipe", service), orphan,
+      makePartType("pt-ahu", modularAhuDef()), makePart("ahu", "pt-ahu", "AHU-1"),
+      makePartType("pt-ddc", ddcControllerDef()), makePart("ddc", "pt-ddc", "DDC-1"),
+      makePartType("pt-ch", chillerDef()), makePart("ch", "pt-ch", "CH-1"),
+      makeMechLink("ctl", "ddc", "ao_1", "ahu", "chw_in", "Valve", { kind: "control", service }),
+      makeMechLink("pipe", "ch", "chw_out", "ahu", "chw_in", "Coil feed", { kind: "flow", service }),
+    ]) elements[el.id] = el;
+    withPackSet(testPackSet(), () => {
+      for (const graph of [hvacSystemSchematicGraph, hydronicSchematicGraph]) {
+        expect(graph(elements).warnings).toHaveLength(0);
+        const hidden = graph(elements, { hidden: ["pipe"] });
+        expect(hidden.warnings).toEqual([expect.objectContaining({ elementId: orphan.id, kind: "not_fed" })]);
+        expect(hidden.edges?.map((edge) => edge.selects)).toEqual(["ctl"]);
+      }
+    });
+  });
+
+  it("a shared controller cannot pull equipment outside the selected air or plant scope into a schematic", () => {
+    const elements: Record<string, BimElement> = {};
+    for (const el of [
+      makePartType("pt-ahu", modularAhuDef()), makePart("ahu", "pt-ahu", "AHU-1"),
+      makePartType("pt-ddc", ddcControllerDef()), makePart("ddc", "pt-ddc", "DDC-1"),
+      makePartType("pt-boiler", boilerDef()), makePart("boiler", "pt-boiler", "B-1"),
+      makeMechLink("a-ctl", "ddc", "ao_1", "ahu", "sa_out", "Fan command", { kind: "control" }),
+      makeMechLink("b-ctl", "ddc", "ao_1", "boiler", "hw_out", "Boiler enable", { kind: "control" }),
+    ]) elements[el.id] = el;
+    withPackSet(testPackSet(), () => {
+      expect(hvacSystemSchematicGraph(elements).roots.map((r) => r.name)).toContain("B-1");
+      for (const graph of [
+        hvacSystemSchematicGraph(elements, { systemScope: "air" }),
+        hydronicSchematicGraph(elements, { systemScope: "chilled_water" }),
+      ]) {
+        expect(graph.roots.map((r) => r.name).sort()).toEqual(["AHU-1", "DDC-1"]);
+        expect(graph.edges?.map((edge) => edge.selects)).toEqual(["a-ctl"]);
+      }
+    });
+  });
+
   it("hides the parts on a hidden system's runs instead of listing them as unrouted equipment", () => {
     const elements: Record<string, BimElement> = {};
     const add = (el: BimElement) => {
@@ -801,6 +884,10 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
     add(makePartType("pt-sd", diffuserDef()));
     add(makeSystem("sys-sa", "Supply Air 1", "duct", "supply_air"));
     add(makeSystem("sys-detail", "Detail sheet supply", "duct", "supply_air"));
+    add(makePartType("pt-ddc", ddcControllerDef()));
+    add(makePart("ddc", "pt-ddc", "DDC-1"));
+    add(makeMechLink("ctl-1", "ddc", "ao_1", "ahu-1", "sa_out", "Fan command", { kind: "control" }));
+    add(makeMechLink("ctl-2", "sd-9", "neck", "ddc", "ao_1", "Terminal sensor", { kind: "signal" }));
     // AHU-1 feeds VAV-101 on the shown system; VAV-101 feeds SD-9 on a system a detail sheet draws on its own.
     const ahu = makePart("ahu-1", "pt-ahu", "AHU-1", { supply_cfm: 4000 }, { sa_out: { elementId: asElementId("duct-main"), port: "start" } });
     const vav = makePart("vav-1", "pt-vav", "VAV-101", { max_cfm: 1200 }, {

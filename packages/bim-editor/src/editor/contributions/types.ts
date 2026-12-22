@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react'
 import type { Command, ElementId, IntakeChoice, ModelState, PartInstance, PartMount, PartTypeDefinition, RunFitting, RunSegment, RunSize, Sheet, StoredDiagramKind, Vec2, ViewElement } from '@permitzip/bim-kernel'
-import type { ScalarHeatmapOverlay, SceneLightEmitter, SceneLightingPreset } from '@permitzip/bim-viewer-3d'
+import type { ModelViewer3D, ScalarHeatmapOverlay, SceneLightEmitter, SceneLightingPreset } from '@permitzip/bim-viewer-3d'
 import type { BuildingModelRibbonContext } from '../building-model-ribbon'
 import type { ClickHandler, ProposalGhost } from '../model-session'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from '../ribbon/types'
@@ -49,6 +49,8 @@ export interface RibbonTabContribution extends ContributionBase {
   readonly plan?: string
   /** What New schedule… starts on from this tab. */
   readonly scheduleStart?: string
+  /** A secondary tab can offer its own analysis commands. */
+  readonly inheritAnalyze?: boolean
 }
 
 /** Existing ribbon groups an add-on can add a command to. */
@@ -136,7 +138,11 @@ export interface FlexCandidate {
 export interface PartSectionProps {
   readonly part: PartInstance
   readonly type: PartTypeDefinition
+  /** The model as saved and predicted; null until it is read. */
+  readonly model: ModelState | null
   readonly canEdit: boolean
+  /** One undoable edit; what stopped it, or null. */
+  readonly onCommand: (command: Command, label?: string) => string | null
   readonly onMount: (mount: 'as_drawn' | PartMount) => string | null
   readonly onIntake: (connectorId: string, choice: IntakeChoice | null) => string | null
   readonly flexCandidates: () => readonly FlexCandidate[]
@@ -158,6 +164,8 @@ export interface RailSectionProps {
   /** The level the open plan shows; null: the whole model. */
   readonly levelId: ElementId | null
   readonly levelName: string | null
+  /** What is selected in the model, so a section can open on it. */
+  readonly selectedIds?: readonly string[]
   readonly onSelectSpace: (spaceId: ElementId) => void
   readonly onOpenSpaces: () => void
   /** Opens a schedule or model view directly in the center pane (e.g. an editable spreadsheet schedule). */
@@ -218,6 +226,8 @@ export interface WorkflowServices {
   readonly openDiagram: (kind: StoredDiagramKind) => string | null
   /** Show proposed parts as ghosts in the plan (null clears). */
   readonly previewParts: (ghosts: readonly ProposalGhost[] | null) => void
+  /** Project world points onto the active 3D canvas. Overlays do not own the camera. */
+  readonly view3d?: Pick<ModelViewer3D, 'canvasPointOf' | 'onProjectionChange'>
   /** Display or clear a trade-agnostic 3D false-color scalar heatmap overlay over floors/workplanes. */
   readonly setScalarHeatmap?: (overlay: ScalarHeatmapOverlay | null) => void
   /** Set active 3D scene light emitters (glowing emitter lenses + physical spotlights rendered in evening/night/blackout presets). */
@@ -321,6 +331,8 @@ export interface AddonUiManifest {
     readonly plan?: string
     /** What New schedule… starts on from this tab. */
     readonly scheduleStart?: string
+    /** A secondary tab can offer its own analysis commands. */
+    readonly inheritAnalyze?: boolean
   }[]
   readonly commands: readonly {
     readonly id: string

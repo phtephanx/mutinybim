@@ -96,6 +96,7 @@ describe("wave7-title-block-script-1063", () => {
 
   it("documents.titleBlockDefinition normalizes typed Measure and mm inputs for graphic right-edge and bottom-edge definitions", () => {
     const rightDef = documents.titleBlockDefinition({
+      borderStyles: { left: "dashed", right: "hidden" },
       paperName: "ARCH D",
       paper: { width: units.in(36), height: units.in(24) },
       margins: { top: units.in(0.5), right: units.in(0.5), bottom: units.in(0.5), left: units.in(1.5) },
@@ -119,6 +120,7 @@ describe("wave7-title-block-script-1063", () => {
     });
 
     expect(rightDef.schema).toBe(1);
+    expect(rightDef.borderStyles).toEqual({ left: "dashed", right: "hidden" });
     expect(rightDef.orientation).toBe("right");
     expect(rightDef.paperMm.x).toBeCloseTo(914.4, 3);
     expect(rightDef.paperMm.y).toBeCloseTo(609.6, 3);

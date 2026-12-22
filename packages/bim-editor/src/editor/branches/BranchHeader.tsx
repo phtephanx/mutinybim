@@ -4,7 +4,9 @@ import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import type { BranchRef } from '@permitzip/bim-kernel'
-import { Archive, GitPullRequest, RefreshCw } from 'lucide-react'
+import Archive from 'lucide-react/icons/archive'
+import GitPullRequest from 'lucide-react/icons/git-pull-request'
+import RefreshCw from 'lucide-react/icons/refresh-cw'
 import { DropdownMenuItem } from '../../ui/dropdown-menu'
 import { useWorkspace } from '../layout/Workspace'
 import { toast } from 'sonner'
@@ -192,7 +194,7 @@ export function BranchHeader({ channel, connected, canEdit, approvals, revision,
             currentActions={compact ? (
               <>
                 {canEdit && connected && (
-                  <DropdownMenuItem disabled={updatingFromMain} onSelect={handleUpdateFromMain} data-testid="branch-update-from-main">
+                  <DropdownMenuItem disabled={updatingFromMain} onSelect={() => void handleUpdateFromMain()} data-testid="branch-update-from-main">
                     <RefreshCw />{updatingFromMain ? `Updating from ${parent.name}…` : `Update from ${parent.name}`}
                   </DropdownMenuItem>
                 )}
@@ -247,7 +249,7 @@ export function BranchHeader({ channel, connected, canEdit, approvals, revision,
             parentName={parent.name}
             onBackToMain={() => open(null)}
             {...(canEdit ? { onClose: () => setClosing(current) } : {})}
-            {...(canEdit && connected ? { onUpdateFromMain: handleUpdateFromMain, updatingFromMain } : {})}
+            {...(canEdit && connected ? { onUpdateFromMain: () => void handleUpdateFromMain(), updatingFromMain } : {})}
             {...(trailing ? { proposeMergeAction: trailing } : {})}
             {...(onProposeMerge ? { onProposeMerge } : {})}
             rebaseConflict={rebaseConflict}

@@ -8,6 +8,7 @@ import type {
   SchematicRoleGlyphDef,
   Vec2,
 } from "@permitzip/bim-kernel";
+import { CASING_GLYPHS } from "./casing-glyphs";
 
 /**
  * Mechanical & hydronic schematic section glyphs contributed on
@@ -300,7 +301,7 @@ function renderTank(section: PartSection, box: SchematicBox, ctx: SchematicGlyph
   ];
 }
 
-export const MECHANICAL_SCHEMATIC_GLYPHS: readonly SchematicRoleGlyphDef[] = [
+const CUTAWAY_GLYPHS: readonly SchematicRoleGlyphDef[] = [
   // ------------------------------------------------------------------ Air-side sections
   {
     role: "intake",
@@ -952,7 +953,34 @@ export const MECHANICAL_SCHEMATIC_GLYPHS: readonly SchematicRoleGlyphDef[] = [
       ];
     },
   },
+  {
+    role: "smoke_detector",
+    label: "Duct smoke detector",
+    defaultWidthMm: 10,
+    defaultHeightMm: 11,
+    render(section, box, ctx) {
+      const { center: c, widthMm: w, heightMm: h } = box;
+      const r = r2(h * 0.17);
+      const head = pt(c.x, c.y + h * 0.24);
+      const tube = c.y - h * 0.24;
+      return [
+        frameItem(box, ctx.nodeId, "thin"),
+        // The airstream passes the housing's sampling tube.
+        lineItem(pt(c.x - w * 0.5, c.y), pt(c.x + w * 0.5, c.y), ctx.nodeId, "thin"),
+        lineItem(pt(head.x, head.y - r), pt(c.x, tube), ctx.nodeId, "medium"),
+        lineItem(pt(c.x - 1.2, tube), pt(c.x + 1.2, tube), ctx.nodeId, "medium"),
+        { shape: "circle", center: head, radiusMm: r, weight: "medium", nodeId: ctx.nodeId, fill: "mask" },
+        { shape: "circle", center: head, radiusMm: 0.5, weight: "medium", nodeId: ctx.nodeId, fill: "solid" },
+        bottomTag(box, labelFor(section, "SD"), ctx.nodeId),
+      ];
+    },
+  },
 ];
+
+export const MECHANICAL_SCHEMATIC_GLYPHS: readonly SchematicRoleGlyphDef[] = CUTAWAY_GLYPHS.map((g) => {
+  const renderInCasing = CASING_GLYPHS[g.role];
+  return renderInCasing ? { ...g, renderInCasing } : g;
+});
 
 export const MECHANICAL_SCHEMATIC_GLYPH_BY_ROLE: ReadonlyMap<string, SchematicRoleGlyphDef> = new Map(
   MECHANICAL_SCHEMATIC_GLYPHS.map((g) => [g.role, g] as const),

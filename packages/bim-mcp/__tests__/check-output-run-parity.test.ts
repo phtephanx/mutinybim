@@ -74,7 +74,8 @@ describe("bim_check_output refuses what bim_run_script refuses, in the same word
     const before = await models.head("strict");
     const checked = await check("strict", source);
     expect(checked.status).toBe("has_issues");
-    expect(checked).not.toHaveProperty("next");
+    // A check with findings never says to run the script; its next is the fix (the kit's next convention).
+    expect(String(checked.next ?? "")).not.toMatch(/^Run it with bim_run_script/);
     const findings = checked.findings as Finding[];
     expect(findings).toHaveLength(1);
     expect(findings[0]).toMatchObject({ rule, message: expect.stringMatching(words) });
@@ -100,7 +101,7 @@ describe("bim_check_output refuses what bim_run_script refuses, in the same word
     const source = script('{ n: { type: "number", label: "N", default: 2 } }', '    ctx.report("n", ctx.params.n);');
     const checked = await check("open", source);
     expect(checked.status).toBe("ok");
-    expect(checked.warnings).toEqual([{ line: 7, rule: "parameters", message: "Line 7 reads ctx.params, which is undefined: the script context has no parameters. A script's parameter values arrive as run's second argument: run(ctx, values) { ... values.width ... }." }]);
+    expect(checked.warnings).toEqual([{ line: 7, rule: "parameters", message: "Line 7 reads ctx.params, which is undefined: the script context has no parameters. A script's parameter values arrive as run's second argument: run(ctx, values) { ... values.width ... }.", next: "run(ctx, values) { ... values.<name> ... }" }]);
     expect(await run("open", source)).toMatchObject({ status: "stopped", message: expect.stringContaining("Line 7:") });
   }, 180_000);
 

@@ -7,14 +7,15 @@ import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
 import { ProposeMergeDialog } from '../src/editor/merge/ProposeMergeDialog'
 
 const part = { discipline: 'mechanical', elementIds: [asElementId('ahu')], responsibilityIds: [], approvers: ['Rao'], lastChangedRevision: 2, deltaDigest: 'd'.repeat(64) }
+const ANSWER = { modelId: 'site', viewerId: 'u', powers: { canName: false, canApprove: true, canPropose: true } }
 const preview = { branchId: 'b', branchName: 'Option', baseRevision: 1, branchHead: 2, mainHead: 1, parts: [part], conflicts: [], alreadyOnMain: 0 }
 function review(digest: string, targetName?: string) {
   const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
-  const proposal = { ...preview, id: 'p', status: 'open', proposedBy: 'u', proposedByLabel: 'Rao',
-    parts: [{ discipline: part.discipline, deltaDigest: digest, waiting: null, elementCount: 1, approvers: [] }] }
-  const recordLanded = jest.fn(async () => jsonAnswer({ ok: true }))
+  const proposal = { ...preview, id: 'p', status: 'open', proposedBy: 'u', proposedByLabel: 'Rao', createdAt: '2026-12-01T00:00:00Z',
+    parts: [{ discipline: part.discipline, uncovered: true, deltaDigest: digest, waiting: null, elementCount: 1, approvers: [] }] }
+  const recordLanded = jest.fn(async () => jsonAnswer({ id: 'p', status: 'merged' }))
   const host = { ...local, data: { ...local.data, responsibilities: { ...local.data.responsibilities!,
-    merges: async () => jsonAnswer({ proposals: [{ ...proposal, id: 'old', status: 'merged' }, proposal], viewerId: 'u' }),
+    merges: async () => jsonAnswer({ ...ANSWER, proposals: [{ ...proposal, id: 'old', status: 'merged' }, proposal] }),
     recordLanded,
   } } }
   const requestPreview = jest.fn(async () => preview)
@@ -62,11 +63,11 @@ function localReview({ blockedReason = null, revision = 2 }: { blockedReason?: s
   const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync', devProposalQueue: true })
   const ink = { ...part, discipline: 'documentation', elementIds: [asElementId('ink')] }
   const reviewPreview = { ...preview, parts: [ink], alreadyOnMain: 3 }
-  const proposal = { ...reviewPreview, id: 'p', status: 'open', proposedBy: 'u',
-    parts: [{ ...ink, waiting: 'Waiting', elementCount: 1, mine: { asLead: true, responsibilityId: null }, approvers: [] }] }
-  const decideMergePart = jest.fn(async () => jsonAnswer({ id: 'p', decision: 'declined', signoffSeq: 1 }))
+  const proposal = { ...reviewPreview, id: 'p', status: 'open', proposedBy: 'u', proposedByLabel: 'Rao', createdAt: '2026-12-01T00:00:00Z',
+    parts: [{ ...ink, uncovered: true, waiting: 'Waiting', elementCount: 1, mine: { asLead: true, responsibilityId: null }, approvers: [] }] }
+  const decideMergePart = jest.fn(async ({ input }: { readonly input: unknown }) => jsonAnswer({ id: 'p', decision: (input as { decision: string }).decision, signoffSeq: 1 }))
   const host = { ...local, data: { ...local.data, responsibilities: { ...local.data.responsibilities!,
-    merges: async () => jsonAnswer({ proposals: [proposal], viewerId: 'u' }), decideMergePart,
+    merges: async () => jsonAnswer({ ...ANSWER, proposals: [proposal] }), decideMergePart,
   } } }
   const model = { revision, elements: {
     ink: { kind: 'drawing_item', ownerId: 'sheet', shape: 'markup', markup: { status: 'open', tool: 'marker' } },

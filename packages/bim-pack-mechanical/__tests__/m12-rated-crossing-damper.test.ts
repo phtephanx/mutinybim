@@ -78,6 +78,18 @@ describe("m12 dampers at rated crossings", () => {
     };
     withPackSet(SET, () => {
       expect(hits(checkRouteSpan(placed, DUCT)).map((h) => h.ruleId)).toEqual(["mechanical.smoke_damper_at_smoke_barrier"]);
+      // A preview has no route id. A damper on a different crossing still cannot satisfy it.
+      const parallel = { ...DUCT, start: { x: 0, y: 450 }, end: { x: 8000, y: 450 } };
+      const stacked = { ...DUCT, bottomMm: 2100, topMm: 2400 };
+      for (const span of [parallel, stacked]) {
+        expect(hits(checkRouteSpan(placed, span)).map(h => h.hostId)).toEqual(["corridor", "smoke"]);
+      }
+      // A round section has no corners. A point 120 mm high and 120 mm
+      // across misses a 150 mm radius, but 90 mm across is on the rim.
+      const round = (y: number): RouteSpan => ({ ...DUCT, section: "round", widthMm: 300, bottomMm: 2820, topMm: 3120, start: { x: 0, y }, end: { x: 8000, y } });
+      expect(hits(checkRouteSpan(placed, round(120))).map(h => h.hostId)).toEqual(["corridor", "smoke"]);
+      expect(hits(checkRouteSpan(placed, round(90))).map(h => h.hostId)).toEqual(["smoke"]);
+      expect(hits(checkRouteSpan(model, { ...DUCT, serviceId: "mechanical.transfer_air" })).map(h => h.hostId)).toEqual(["corridor", "smoke"]);
       expect(hits(checkRouteSpan(model, { ...DUCT, serviceId: "domestic_cold_water" }))).toEqual([]);
     });
   });

@@ -3,7 +3,7 @@
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { elementClass, fieldProviderRegistry, quantityText, displayProfileOf, unitSystemOf, type SheetReference, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
+import { elementClass, elementKindTable, fieldProviderRegistry, kindNatureOf, quantityText, displayProfileOf, unitSystemOf, type SheetReference, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
 import { Button } from '../ui/button'
 import { Field, FieldGroup, FieldLabel } from '../ui/field'
 import { Input } from '../ui/input'
@@ -20,9 +20,10 @@ import type { ModelStore } from './model-store'
 import { MountingPlaneProperties } from './MountingPlaneDialog'
 import { AddonComponent, useContributionsVersion } from './contributions/AddonComponent'
 import { componentContributions } from './contributions/registry'
-import { PART_SECTION } from './contributions/slots'
-import type { PartSectionProps } from './contributions/types'
+import { INSPECTOR_SECTION, PART_SECTION } from './contributions/slots'
+import type { InspectorSectionProps, PartSectionProps } from './contributions/types'
 import { PartProperties, type SaveLabel } from './PartProperties'
+import { savedSliderSource } from './inspector/saved-slider-source'
 import type { PartPositionPreview } from './inspector/PartPositionControls'
 import { PartSpaceProperties } from './PartSpaceProperties'
 import { ElementLinkedDetails } from './LinkedDetailsSection'
@@ -33,11 +34,14 @@ const ClassificationSection = dynamic(() => import('./construction/Classificatio
 const MaterialFinishPanel = dynamic(() => import('./architecture/MaterialFinishPanel').then((m) => m.MaterialFinishPanel), { ssr: false })
 const WhySection = dynamic(() => import('./graph/WhySection').then((m) => m.WhySection), { ssr: false })
 const SpaceBoundaryProperties = dynamic(() => import('./spaces/SpaceBoundaryProperties').then((m) => m.SpaceBoundaryProperties), { ssr: false })
+const StructuralWallControls = dynamic(() => import('./structural/StructuralWallControls').then((m) => m.StructuralWallControls), { ssr: false })
+const StructuralAnnotationControls = dynamic(() => import('./structural/StructuralAnnotationControls').then((m) => m.StructuralAnnotationControls), { ssr: false })
 const StructuralMemberDesignSettings = dynamic(() => import('./structural/StructuralMemberDesignSettings').then((m) => m.StructuralMemberDesignSettings), { ssr: false })
 // Only when a run is selected: its sizing and hydraulics stay out of the page's first load.
 const RunProperties = dynamic(() => import('./RunProperties').then((m) => m.RunProperties), { ssr: false })
 // Reads the firm library only when a placed part is selected.
 const PartUpdateReview = dynamic(() => import('./part-editor/PartUpdateReview').then((m) => m.PartUpdateReview), { ssr: false })
+const SavedSliderCard = dynamic(() => import('./inspector/SavedSliderCard').then((m) => m.SavedSliderCard), { ssr: false })
 
 const INSPECTOR_BLOCKED = "Live editing isn't connected, so changes can't be saved"
 
@@ -137,6 +141,7 @@ export function SelectionPanel({
         problem={selection.problem}
         revit={selection.revit}
         unplaced={selection.unplaced}
+        authoringTool={selection.authoringTool ?? null}
       />
     )
   }
@@ -178,6 +183,8 @@ export function SelectionPanel({
     const type = view?.elements[el.typeId] ?? null
     const level = view?.elements[el.levelId] ?? null
     const definition = type?.kind === 'part_type' ? type.definition : null
+    const sliderModel = el.straightSlider !== undefined ? savedSliderSource(view, session.syncChannel(), saveLabel === 'saved') : null
+
     const submitInstance = (
       values: Record<string, ParamValue | null>,
       mark: string | undefined,
@@ -263,7 +270,9 @@ export function SelectionPanel({
             <PartSections
               part={el}
               type={definition}
+              model={view}
               canEdit={canEdit}
+              onCommand={(c, label) => session.submitCommand(c, label)}
               onMount={(mount) => session.setPartMount(el.id, mount)}
               onIntake={(connectorId, choice) => session.setPartIntake(el.id, connectorId, choice)}
               flexCandidates={() => session.flexCandidates(el.id)}
@@ -274,7 +283,12 @@ export function SelectionPanel({
         linkedSupply={linkedSupplyOf(view, el.id)}
         library={equipmentParameters}
         onCommand={(c) => session.submitCommand(c)}
-      />
+      >
+        {el.straightSlider !== undefined && (
+          <SavedSliderCard model={sliderModel} part={el}
+            onPark={canEdit ? () => session.submitCommand({ type: 'park_straight_slider', childId: el.id }, 'Realign saved slider') : undefined} />
+        )}
+      </PartProperties>
     )
   }
   const info = selectionRows(selection.element, units)
@@ -291,10 +305,13 @@ export function SelectionPanel({
           </Item>
         ))}
       </ItemGroup>
+      {view && session && <RecordSections model={view} elementId={el.id} elementKind={el.kind} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />}
       {view && <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />}
       {view && <ComputedFieldsSection model={view} element={el} />}
+      {view && session && <StructuralWallControls model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
+      {view && session && <StructuralAnnotationControls model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
       {view && session && <StructuralMemberDesignSettings model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
-      {view && session && !NON_SURFACE_KINDS.has(el.kind) && (
+      {view && session && !NON_SURFACE_KINDS.has(el.kind) && !isRecordKind(el.kind) && (
         <>
           <Separator />
           <MaterialFinishPanel
@@ -343,7 +360,7 @@ function ComputedFieldsSection({ model, element }: { readonly model: ModelState;
   const cls = elementClass(model.elements, element)
   if (!cls) return null
   const groups = new Map<string, [string, string][]>()
-  const ctx = { elements: model.elements }
+  const ctx = { elements: model.elements, connectorToleranceMm: model.settings.connectorToleranceMm }
   for (const f of fieldProviderRegistry().fieldsFor(cls)) {
     if (f.writer.kind !== 'none' || !f.read || !f.group || SKIP_COMPUTED_GROUPS.has(f.group)) continue
     const raw = f.read(element, ctx)
@@ -437,6 +454,26 @@ function ResizeForm({
         {!canEdit && <TooltipContent>Live editing isn&apos;t connected, so changes can&apos;t be saved</TooltipContent>}
       </Tooltip>
     </form>
+  )
+}
+
+/** An add-on's record (a control point) has no surface to finish. */
+function isRecordKind(kind: string): boolean {
+  const row = elementKindTable().row(kind)
+  return row !== undefined && kindNatureOf(row) === 'record'
+}
+
+/** The add-on sections that edit an element of this kind (`inspector-section`). */
+function RecordSections({ elementKind, ...props }: InspectorSectionProps & { readonly elementKind: string }) {
+  useContributionsVersion()
+  return (
+    <>
+      {componentContributions(INSPECTOR_SECTION)
+        .filter((c) => c.elementKind === elementKind)
+        .map((c) => (
+          <AddonComponent key={`${c.id}:${props.elementId}`} contribution={c} props={props} />
+        ))}
+    </>
   )
 }
 

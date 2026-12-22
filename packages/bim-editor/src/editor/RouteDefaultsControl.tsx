@@ -54,11 +54,11 @@ export function RouteDefaultsControl({ choices, api }: { choices: RouteChoices; 
         <ToggleGroupItem value="project">This project</ToggleGroupItem>
       </ToggleGroup>
       <div className="grid grid-cols-2 gap-2">
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => run(settings, `Saved: new ${domain} routes on ${where} start like this.`)} data-testid="route-defaults-save">
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(settings, `Saved: new ${domain} routes on ${where} start like this.`)} data-testid="route-defaults-save">
           {busy ? <Spinner data-icon="inline-start" /> : <Save data-icon="inline-start" />}
           Save as my default
         </Button>
-        <Button size="sm" variant="ghost" disabled={busy || !saved} title={saved ? undefined : `Nothing is saved for ${where}`} onClick={() => run(null, `Forgot your ${domain} defaults for ${where}.`)} data-testid="route-defaults-clear">
+        <Button size="sm" variant="ghost" disabled={busy || !saved} title={saved ? undefined : `Nothing is saved for ${where}`} onClick={() => void run(null, `Forgot your ${domain} defaults for ${where}.`)} data-testid="route-defaults-clear">
           Forget
         </Button>
       </div>

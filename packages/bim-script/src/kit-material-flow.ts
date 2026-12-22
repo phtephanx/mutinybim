@@ -1,5 +1,5 @@
-import { canonicalJson, clipPolygonToPieces, decomposePolygonConvex, isPlaced, levelOf,
-  partFootprint, pointInPolygon, sha256HexOf, signedPolygonArea, spaceOutlines, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { isReadonlyArray, canonicalJson, clipPolygonToPieces, decomposePolygonConvex, isPlaced, levelOf,
+  partFootprint, pointInPolygon, serviceHasMember, sha256HexOf, signedPolygonArea, spaceOutlines, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { handoffValue, savedHandoff, type HandoffSnapshot, type HandoffValue } from "./handoff-evidence";
@@ -163,10 +163,10 @@ function connection(model: ModelState, part: Extract<BimElement, { kind: "part" 
   if (!actual) return "not_connected";
   if (actual !== elementId) return "connection_differs";
   const other = model.elements[actual];
-  if (expected.kind === "service") return other?.kind === "service_link" && other.members.some((end) => end.elementId === part.id && end.connector === connector) ? "matched" : "unresolved";
+  if (expected.kind === "service") return other?.kind === "service_link" && serviceHasMember(other, part.id, connector) ? "matched" : "unresolved";
   const opposite = part.links?.[connector]?.port;
   const back = other?.kind === "run_segment" && (opposite === "start" || opposite === "end") ? other.links?.[opposite]
-    : other?.kind === "run_fitting" && Array.isArray(other.ports) ? other.ports.find((port) => port.id === opposite)?.link : undefined;
+    : other?.kind === "run_fitting" && isReadonlyArray(other.ports) ? other.ports.find((port) => port.id === opposite)?.link : undefined;
   return back?.elementId === part.id && back.port === connector ? "matched" : "unresolved";
 }
 
@@ -197,7 +197,7 @@ export function materialFlow(ctx: ScriptContext, spec: MaterialFlowSpec): Materi
     const previous = spec.previous;
     const usable = previous?.schema === "material-flow-footprints/1" && previous.layoutFingerprint === layoutFingerprint &&
       previous.snapshot?.modelId === model.modelId && Number.isSafeInteger(previous.snapshot.revision) && previous.snapshot.revision >= 0 && previous.snapshot.revision < model.revision &&
-      Array.isArray(previous.zones) && Array.isArray(previous.equipment) &&
+      isReadonlyArray(previous.zones) && isReadonlyArray(previous.equipment) &&
       previous.zones.length === spec.zones.length && previous.equipment.length === spec.equipment.length &&
       distinct(previous.zones.map((z) => z.id)) && distinct(previous.equipment.map((e) => e.id)) &&
       previous.zones.every((z) => ids.has(z.id) && (z.stamp === null || stampValid(z.stamp))) &&

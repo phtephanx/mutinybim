@@ -3,7 +3,6 @@ import {
   evaluateCrossingClearances,
   evaluateRunCoverDepth,
   findRunCrossings,
-  querySurfaceElevation,
   resolveServiceHandoffs,
   siteOf,
   type ModelState,
@@ -19,8 +18,8 @@ import { evaluateGradingChecks } from "./grading-checks";
 import { solveStormHydraulics } from "./hec22";
 import { exportLandXmlPipeNetworks } from "./landxml-networks";
 import { solveStormNetwork, stormOptionsIn } from "./network";
-import { GRADING_SURFACE_KIND, gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
-import { analyzeSiteUtilities } from "./utility-checks";
+import { gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
+import { analyzeSiteUtilities, resolveGradingSurfaceEvaluator } from "./utility-checks";
 import { evaluateSiteStatistics } from "./site-zoning";
 import { evaluateEscPlan } from "./esc";
 import { evaluateLandscaping } from "./landscaping";
@@ -200,21 +199,16 @@ export const CIVIL_SITE_DIAGNOSTICS_READ: PackReadDef = {
     const minHorizontalFt = typeof opts.minHorizontalClearanceFt === "number" && Number.isFinite(opts.minHorizontalClearanceFt) ? opts.minHorizontalClearanceFt : 10;
 
     const site = siteOf(model);
-    const { surfaces } = readGradingSurfaces(model.elements);
-    const proposedIds = new Set(surfaces.filter((s) => s.role === "proposed").map((s) => s.id));
-    const surfaceElevationAt = (xMm: number, yMm: number): number | null => {
-      const sample = querySurfaceElevation(model.elements, xMm, yMm, {
-        kinds: [GRADING_SURFACE_KIND],
-        ...(proposedIds.size > 0 ? { filter: (el) => proposedIds.has(el.id) } : {}),
-      });
-      return sample ? sample.elevationMm : null;
-    };
+    const ground = resolveGradingSurfaceEvaluator(model.elements);
+    const surfaceElevationAt = ground.elevationAt ?? (() => null);
 
     const solved = solveStormNetwork(model.elements);
     const coverChecks = solved.site.pipes.map((p) => {
       const seg = model.elements[p.id];
       if (!seg || seg.kind !== "run_segment") return null;
+      const surfaceProfile = ground.profileAlong?.(seg.start, seg.end);
       const res = evaluateRunCoverDepth(seg, surfaceElevationAt, {
+        ...(surfaceProfile ? { surfaceProfile } : {}),
         minCoverMm: to(qty("length", minCoverFt, "ft"), "mm"),
       });
       return {
@@ -224,6 +218,7 @@ export const CIVIL_SITE_DIAGNOSTICS_READ: PackReadDef = {
         max_cover_ft: res.maxCoverMm === null ? null : round(res.maxCoverMm / 304.8, 2),
         min_trench_ft: res.minTrenchDepthMm === null ? null : round(res.minTrenchDepthMm / 304.8, 2),
         max_trench_ft: res.maxTrenchDepthMm === null ? null : round(res.maxTrenchDepthMm / 304.8, 2),
+        ground_missing_ft: round(res.uncoveredLengthMm / 304.8, 2),
         meets_min_cover: res.meetsMinCover,
       };
     }).filter((row): row is NonNullable<typeof row> => row !== null);
@@ -240,7 +235,7 @@ export const CIVIL_SITE_DIAGNOSTICS_READ: PackReadDef = {
 
     return {
       crs: site.crs ?? null,
-      proposed_surface_ids: [...proposedIds],
+      proposed_surface_ids: ground.proposedIds,
       min_cover_threshold_ft: minCoverFt,
       cover_checks: coverChecks,
       crossings: crossings.map((c) => ({
@@ -423,6 +418,7 @@ export const CIVIL_SITE_UTILITIES_READ: PackReadDef = {
         slope_pct: round(p.slopePct, 2),
         min_cover_ft: p.minCoverFt === null ? null : round(p.minCoverFt, 2),
         max_trench_ft: p.maxTrenchDepthFt === null ? null : round(p.maxTrenchDepthFt, 2),
+        ground_missing_ft: p.groundMissingFt === null ? null : round(p.groundMissingFt, 2),
         meets_min_cover: p.meetsMinCover,
         velocity_fps: p.velocityFps === null ? null : round(p.velocityFps, 2),
       })),

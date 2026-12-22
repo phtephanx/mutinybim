@@ -4,7 +4,7 @@ import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { documentIndex } from "../commands/views";
 import { TrackedReader } from "../model";
-import { draftElements, elementOrder, elementValues, isFrozenElements } from "../store";
+import { draftElements, elementsById, elementValues, isFrozenElements } from "../store";
 import { organizationMembersOf } from "./members";
 import { laterPhaseWork, laterPhaseWorkWarning, phaseName, phaseOrderProblem } from "./phase-order";
 import { isLockableCategory, LOCKABLE_CATEGORIES, nearestLockableCategory } from "../categories/locks";
@@ -55,7 +55,8 @@ import {
 } from "./model";
 import { MAX_TYPICAL_COPIES, arrayCopies } from "./typicals";
 import { ORG_FIELDS, organizationFieldValue } from "./fields";
-import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TYPICALS_MIRROR_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
+import { keepFallbackLine, unresolvableTagStyleFields } from "../annotation/tag-types";
+import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TAG_STYLE_CATEGORIES_STRUCTURAL, TYPICALS_MIRROR_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
 import { ORGANIZATION_SETUP_FEATURE, addonSetupId, disciplineSetupId, modelSetupHostPacks, setupProblems, setupWithFirm, setupWithSwitch } from "./setup";
 import { peerReads } from "../elements/feature";
 import { lockOf } from "../elements/read";
@@ -153,6 +154,28 @@ const firmDisciplineSchema = z
 function tagStyleKindsStored(kinds: readonly TagStyleCategory[]): void {
   if (kinds.some((k) => TAG_STYLE_CATEGORIES_B16.includes(k)) && !peerReads(TAGS_MASK_LEADER_FEATURE)) {
     refuse("invalid_value", "Room and space tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+}
+
+/** Beam, column and footing tag styles are stored only by peers that read them; say so before an older one refuses the shape. */
+function tagStyleStructuralKindsStored(kinds: readonly TagStyleCategory[]): void {
+  if (kinds.some((k) => TAG_STYLE_CATEGORIES_STRUCTURAL.includes(k)) && !peerReads(TAGS_STRUCTURAL_STYLES_FEATURE)) {
+    refuse("invalid_value", "Beam, column and footing tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+}
+
+/** A line may not name a dotted field no add-on in force answers: it would print nothing, or its fallback, whatever the element. */
+function tagStyleFieldsKnown(lines: readonly string[] | undefined, columns: readonly string[] | undefined): void {
+  const unknown = unresolvableTagStyleFields([...(lines ?? []), ...(columns ?? [])]);
+  if (unknown.length > 0) {
+    refuse("invalid_value", `No add-on in this model answers the field ${unknown.map((f) => `{${f}}`).join(", ")}. Check the spelling, or switch on the add-on that provides it`, []);
+  }
+}
+
+/** A line that keeps a fallback-only line (`!{field|text}`) is stored only by peers that read it. */
+function tagStyleKeepLinesStored(lines: readonly string[] | undefined, columns: readonly string[] | undefined): void {
+  if ([...(lines ?? []), ...(columns ?? [])].some((l) => keepFallbackLine(l).keep) && !peerReads(TAGS_STRUCTURAL_STYLES_FEATURE)) {
+    refuse("invalid_value", "A line that keeps its fallback text can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
   }
 }
 
@@ -519,22 +542,15 @@ function checkPhaseOrder(org: Organization, el: BimElement, created: string, dem
   if (message) refuse("invalid_value", message, [el.id]);
 }
 
-/** `ids` as elements in model order; null when the record can't be ordered without sealing it (an unconfirmed prediction). */
-function inModelOrder(model: ModelState, ids: Iterable<ElementId>): BimElement[] | null {
-  if (!isFrozenElements(model.elements)) return null;
-  const order = elementOrder(model.elements);
-  const out: BimElement[] = [];
-  for (const id of ids) {
-    const el = model.elements[id];
-    if (el) out.push(el);
-  }
-  return out.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+/** Unconfirmed edits still need the full membership check. */
+function inModelOrder(model: ModelState, ids: ReadonlySet<ElementId>): BimElement[] | null {
+  return isFrozenElements(model.elements) ? elementsById(model.elements, ids) : null;
 }
 
 function membersOfGroup(model: ModelState, org: Organization, groupId: string): BimElement[] {
   const member = (el: BimElement) => isOrganized(el) && !("deleted" in el && el.deleted) && groupIdOf(org, el) === groupId;
   // Elements in a named group store its id; the default group also holds everything that names none.
-  const candidates = groupId === DEFAULT_GROUP_ID ? null : inModelOrder(model, organizationMembersOf(model.elements).byGroup.get(groupId) ?? []);
+  const candidates = groupId === DEFAULT_GROUP_ID ? null : inModelOrder(model, organizationMembersOf(model.elements).byGroup.get(groupId) ?? new Set<ElementId>());
   if (candidates) return candidates.filter(member);
   const out: BimElement[] = [];
   for (const el of elementValues(model.elements)) if (member(el)) out.push(el);
@@ -790,6 +806,9 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "create_tag_style": {
         tagStyleKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleStructuralKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleFieldsKnown(command.lines, command.columns);
+        tagStyleKeepLinesStored(command.lines, command.columns);
         tagStyleArrowStored(command.arrow);
         if ((command.mask !== undefined || (command.textStyleId !== undefined && command.textStyleId !== "")) && !peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
           refuse("invalid_value", "Tag style text types and masks can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
@@ -818,6 +837,9 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "update_tag_style": {
         tagStyleKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleStructuralKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleFieldsKnown(command.lines, command.columns);
+        tagStyleKeepLinesStored(command.lines, command.columns);
         tagStyleArrowStored(command.arrow);
         if ((command.mask !== undefined || (command.textStyleId !== undefined && command.textStyleId !== "")) && !peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
           refuse("invalid_value", "Tag style text types and masks can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);

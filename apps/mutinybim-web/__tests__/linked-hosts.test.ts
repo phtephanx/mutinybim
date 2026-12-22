@@ -49,6 +49,8 @@ interface FakeHost {
   tokenExchanges: number;
   subject: string | null;
   accessToken: string;
+  /** What its tools answer, beside the ids they were sent. */
+  answer: Record<string, unknown>;
   close(): Promise<void>;
 }
 
@@ -66,12 +68,12 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 }
 
 async function startHost(): Promise<FakeHost> {
-  const host: FakeHost = { url: "", calls: [], revoked: [], listStatus: 200, refreshStatus: 200, tokenExchanges: 0, subject: "host-person-1", accessToken: "pass-access-1", close: async () => undefined };
+  const host: FakeHost = { url: "", calls: [], revoked: [], listStatus: 200, refreshStatus: 200, tokenExchanges: 0, subject: "host-person-1", accessToken: "pass-access-1", answer: { status: "ok" }, close: async () => undefined };
   const toolServer = (headers: IncomingMessage["headers"]) => {
     const server = new McpServer({ name: "fake-host", version: "1.0.0" });
     const record = (tool: string) => async (args: Record<string, unknown>) => {
       host.calls.push({ tool, args, agentName: typeof headers["x-linked-agent-name"] === "string" ? headers["x-linked-agent-name"] : null, authorization: typeof headers.authorization === "string" ? headers.authorization : null });
-      return { content: [{ type: "text" as const, text: JSON.stringify({ status: "ok", tool, model_id: args.model_id, project_id: args.project_id }) }] };
+      return { content: [{ type: "text" as const, text: JSON.stringify({ ...host.answer, tool, model_id: args.model_id, project_id: args.project_id }) }] };
     };
     for (const tool of ["bim_model_summary", "bim_run_script", "bim_apply_output"]) {
       server.registerTool(tool, { inputSchema: { project_id: z.string(), model_id: z.string(), label: z.string().optional() }, annotations: {} }, record(tool) as never);
@@ -441,7 +443,7 @@ test("an assistant works on linked models through the host, in this app's ids; v
   await client.close();
 }, 30_000);
 
-test("a change approved on the approvals page after the call returned lands on the host once", async () => {
+test.each(["current", "revoked", "legacy"])("after a linked call returns, approval checks the original grant and lands at most once (%s)", async mode => {
   await start();
   const cookie = await signInWithHost();
   await page("/models", cookie);
@@ -452,11 +454,69 @@ test("a change approved on the approvals page after the call returned lands on t
   const id = textOf(waiting).match(/approvals\/([0-9a-f-]{36})/)?.[1] ?? "";
   expect(id).not.toBe("");
   expect(host.calls.filter((c) => c.tool === "bim_apply_output")).toHaveLength(0);
+  if (mode === "revoked") await app!.db.deleteAssistantGrantsOf(user!.id);
+  if (mode === "legacy") {
+    const row = (await app!.db.assistantApproval(id))!;
+    // Existing queued edits did not bind the grant. Do not guess from the assistant name.
+    const { forward } = row.landing as { forward: unknown };
+    await app!.db.updateAssistantApproval({ ...row, landing: { forward } }, "waiting");
+  }
   const approved = await post(`/approvals/${id}`, { decision: "approve" }, cookie);
-  expect(await approved.text()).toContain("Approved and applied in Example.");
+  expect(await approved.text()).toContain(mode === "current" ? "Approved and applied in Example." : mode === "legacy" ? "new preview" : "disconnected");
   const again = await post(`/approvals/${id}`, { decision: "approve" }, cookie);
   expect(again.status).toBeLessThan(500);
-  expect(host.calls.filter((c) => c.tool === "bim_apply_output")).toHaveLength(1);
+  expect(host.calls.filter((c) => c.tool === "bim_apply_output")).toHaveLength(mode === "current" ? 1 : 0);
+  await client.close();
+});
+
+test.each([false, true])("a linked approval while the call waits checks the grant and tracks an unconfirmed host (revoked: %s)", async revoked => {
+  await start();
+  const cookie = await signInWithHost();
+  await page("/models", cookie);
+  const user = await app!.db.userByEmail("pat@example.com");
+  const editable = (await app!.db.linkedModelsOf(user!.id, "example")).find(r => r.can_edit)!.alias_id;
+  const client = await assistant(cookie, null);
+  try {
+    host.answer = { status: "pending", apply_id: "apply_live" };
+    const call = client.callTool({ name: "bim_apply_output", arguments: { model_id: editable, ...APPLY } });
+    let id: string | undefined;
+    for (let i = 0; i < 40 && !id; i++) {
+      await new Promise(r => setTimeout(r, 50));
+      id = (await page("/approvals", cookie)).match(/ action="\/approvals\/([0-9a-f-]{36})"/)?.[1];
+    }
+    expect(id).toBeTruthy();
+    if (revoked) await app!.db.deleteAssistantGrantsOf(user!.id);
+    await post(`/approvals/${id}`, { decision: "approve" }, cookie);
+    const reply = textOf(await call);
+    expect(reply).toContain(revoked ? "disconnected" : "pending");
+    expect(host.calls.filter(c => c.tool === "bim_apply_output")).toHaveLength(revoked ? 0 : 1);
+    const shown = await page(`/approvals/${id}`, cookie);
+    expect(shown).toContain(revoked ? "disconnected" : "confirmed");
+    expect(shown).not.toContain("Applying it now");
+  } finally { await client.close(); }
+}, 30_000);
+
+test.each([
+  ["refuses it", { status: "refused", message: "The level is locked." }, "didn&#x27;t apply it: The level is locked.", true],
+  ["returns a failure", { status: "failed", message: "Host refused." }, "didn&#x27;t apply it: Host refused.", true],
+  ["cannot confirm delivery", { status: "refused", code: "host_unavailable" }, "hasn&#x27;t confirmed it yet", false],
+  ["saved only part of it", { status: "partly_saved" }, "hasn&#x27;t confirmed it yet", false],
+  ["reports an unknown result", { status: "queued_elsewhere" }, "hasn&#x27;t confirmed it yet", false],
+  ["is still working on it", { status: "pending", apply_id: "apply_1" }, "hasn&#x27;t confirmed it yet", false],
+])("a change approved after the call returned isn't shown as applied when the host %s", async (_what, answer, words, failed) => {
+  await start();
+  const cookie = await signInWithHost();
+  await page("/models", cookie);
+  const user = await app?.db.userByEmail("pat@example.com");
+  const editable = user ? ((await app?.db.linkedModelsOf(user.id, "example"))?.find((r) => r.can_edit)?.alias_id ?? "") : "";
+  const client = await assistant(cookie, null);
+  const waiting = await client.callTool({ name: "bim_apply_output", arguments: { model_id: editable, ...APPLY } });
+  const id = textOf(waiting).match(/approvals\/([0-9a-f-]{36})/)?.[1] ?? "";
+  host.answer = answer;
+  const shown = await (await post(`/approvals/${id}`, { decision: "approve" }, cookie)).text();
+  expect(shown).toContain(words);
+  expect(shown).not.toContain("Approved and applied");
+  expect(shown.includes("Couldn&#x27;t apply")).toBe(failed);
   await client.close();
 });
 

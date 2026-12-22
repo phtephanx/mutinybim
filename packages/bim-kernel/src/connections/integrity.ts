@@ -7,7 +7,7 @@ import { runLabel } from "../routing/run-label";
 import { connectorDomainOf, sizeWidth } from "../routing/rules";
 import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../routing/types";
 import { partLabelOf } from "../routing/validate";
-import { isKnownSystemKind, serviceLabel } from "../services/registry";
+import { isKnownSystemKind, isMemberPort, serviceLabel } from "../services/registry";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, PartInstance } from "../types";
 import { articleFor, connectorEndTypeTable, endTypeWords, type ConnectorEndTypeTable } from "./end-types";
@@ -63,6 +63,8 @@ export interface IntegrityPort {
   readonly direction: RunPoint;
   /** Null: the end has no size of its own (a part connector with no shape). */
   readonly profile: PortProfile | null;
+  /** A member must explicitly declare a shapeless face. A missing size alone is not evidence of bearing. */
+  readonly shape?: ResolvedConnector["shape"];
   readonly endType?: string;
   /** Connector domain (registry id). */
   readonly domain: string;
@@ -177,6 +179,7 @@ function partPorts(elements: Elements, part: PartInstance): IntegrityPort[] {
       profile,
       ...(c.endType !== undefined ? { endType: c.endType } : {}),
       domain: c.domain,
+      ...(isMemberPort(c) ? { shape: c.shape } : {}),
       systemKind: c.systemKind,
       ...(link ? { link } : {}),
       owner: "part" as const,

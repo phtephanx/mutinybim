@@ -10,7 +10,7 @@ import { setPath } from "../shape";
 import type { ShapedRequest } from "../shape";
 import { readSse, type ByteSource } from "../sse";
 import type { FinishReason, LlmMessage, Opaque, Part, Usage } from "../types";
-import { isObject, num, parseToolInput, type DialectAdapter, type AdapterContext, type AdapterEvent } from "./adapter";
+import { isObject, num, parseStreamObject, parseToolInput, type DialectAdapter, type AdapterContext, type AdapterEvent } from "./adapter";
 
 type Json = Record<string, unknown>;
 
@@ -105,7 +105,9 @@ function merged(old: unknown, value: unknown, key: string): unknown {
 }
 
 const FINISH: Readonly<Record<string, FinishReason>> = {
-  stop: "stop", length: "length", tool_calls: "tool-calls", function_call: "tool-calls", content_filter: "content-filter",
+  // Some compatible endpoints pass through the upstream token-limit reason.
+  stop: "stop", length: "length", max_tokens: "length", max_output_tokens: "length",
+  tool_calls: "tool-calls", function_call: "tool-calls", content_filter: "content-filter",
 };
 
 /** Usage from a Chat Completions `usage` object (OpenAI, OpenRouter, LiteLLM and compatible servers). */
@@ -164,8 +166,8 @@ export const openAiChatAdapter: DialectAdapter = {
     for await (const { data } of readSse(source)) {
       const raw = data.trim();
       if (raw === "[DONE]") { done = true; continue; }
-      let chunk: Json;
-      try { chunk = JSON.parse(raw) as Json; } catch { continue; }
+      const chunk = parseStreamObject(raw);
+      if (!chunk) continue;
       if (isObject(chunk.error)) throw streamError(chunk.error, ctx.endpoint.id);
       if (!sawModel && typeof chunk.model === "string" && chunk.model) { sawModel = true; yield { type: "response-model", model: chunk.model }; }
       if (isObject(chunk.usage)) yield { type: "usage", usage: chatUsage(chunk.usage) };

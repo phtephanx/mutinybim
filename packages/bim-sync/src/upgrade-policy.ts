@@ -7,6 +7,7 @@ import { withUpgradePolicy, withoutUpgrades, type Command, type UpgradePolicy } 
  * The sequencer (what is stored) and the client (its prediction) both decide through this.
  */
 export function decideWithUpgrades<T>(command: Command, policy: UpgradePolicy, decide: () => T): T {
-  if (command.type === "undo") return withoutUpgrades(decide);
-  return withUpgradePolicy(policy, decide);
+  // Restore the exact stored shape on undo. Readability still depends on the
+  // current peers, which may have changed since the original edit.
+  return withUpgradePolicy(policy, command.type === "undo" ? () => withoutUpgrades(decide) : decide);
 }

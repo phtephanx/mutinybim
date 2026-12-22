@@ -61,10 +61,10 @@ export type PublishOutcome = { readonly ok: true } | { readonly ok: false; reado
 /** Save one limit as a library item revision (`baseRevision` 0 for a new one); `deprecated` puts it back to the default. */
 export async function publishDesignLimitFrom(port: LibraryPort, scope: string, limit: DesignLimit, baseRevision: number, opts: { readonly deprecated?: boolean } = {}): Promise<PublishOutcome> {
   if (!port) return { ok: false, message: `${limit.label} wasn't saved. ${unavailableWords(LIBRARY)}` }
-  const { designLimitItemBody } = await import('@permitzip/bim-library')
-  const { setBy: _shownOnly, ...toSave } = limit
-  const body = { ...designLimitItemBody(toSave, baseRevision + 1), ...(opts.deprecated ? { deprecated: true } : {}) }
   try {
+    const { designLimitItemBody } = await import('@permitzip/bim-library')
+    const { setBy: _shownOnly, ...toSave } = limit
+    const body = { ...designLimitItemBody(toSave, baseRevision + 1), ...(opts.deprecated ? { deprecated: true } : {}) }
     const res = await port.publish({ scope, item: { type: 'design_limit', body }, baseRevision })
     const answer: unknown = await res.json().catch((err: unknown) => {
       console.error('[design-limits] the publish answer was not JSON', err)

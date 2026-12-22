@@ -361,6 +361,28 @@ describe("grouped (itemize: false) schedule rows: <varies>, inline editing, and 
     display: { textSizeMm: 2.5, emptyText: "" },
   };
 
+  it("can omit only the automatic Count on screen and paper without losing members or totals", () => {
+    const registry = testRegistry();
+    const h = seedHarness();
+    const rowsFor = (def: ScheduleDefinitionV2) => openSchedule(h.head, def, { registry, viewId: "sched-grouped", revision: h.head.revision }).rows();
+    const implicit = { ...groupedDef, columns: groupedDef.columns.filter((c) => c.id !== "count") };
+    const baseline = rowsFor(implicit);
+    expect(baseline.values.has("count")).toBe(true);
+    const hidden = { ...implicit, showAutoCount: false };
+    const rows = rowsFor(hidden);
+    expect(rows.values.has("count")).toBe(false);
+    expect(rows.columns.map((c) => c.id)).toEqual(implicit.columns.map((c) => c.id));
+    expect(rows.rowElementIds).toEqual(baseline.rowElementIds);
+    expect(rows.rowCount).toBe(2);
+    expect(rows.totals?.get("airflow")?.value).toBeCloseTo(toSI(710, "cfm"), 5);
+    expect(evaluateScheduleV2(rows, hidden).rows[0]).toHaveLength(hidden.columns.length);
+    expect(rowsFor({ ...groupedDef, showAutoCount: false }).values.has("count")).toBe(true);
+    const combined = { ...hidden, groups: [], columns: [hidden.columns[0]!] };
+    expect(rowsFor(combined).rowCount).toBe(2);
+    expect(rowsFor(combined).columns).toHaveLength(1);
+    expect(rowsFor({ ...combined, itemize: true }).rowCount).toBe(3);
+  });
+
   it("marks differing instance columns as <varies>, prints <varies> on paper, and preserves true grand totals", () => {
     const registry = testRegistry();
     const h = seedHarness();

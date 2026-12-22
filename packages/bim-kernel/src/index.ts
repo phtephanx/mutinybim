@@ -14,10 +14,12 @@ export * from "./validate-state";
 export * from "./solver";
 export * from "./commands";
 export * from "./parts";
+export * from "./straight-slider";
 export * from "./part-model/travel-contact";
 export * from "./services";
 export * from "./ids";
 export * from "./derived-id";
+export { isReadonlyArray } from "./is-readonly-array";
 export { editDistance } from "./edit-distance";
 export * from "./part-commands";
 export { planWallFacePartCopy, wallFacePartCopyInputSchema, type WallFacePartCopyBasis, type WallFacePartCopyInput, type WallFacePartCopyOptions, type WallFacePartCopyPlan } from "./part-model/storey-wall-face-copy";
@@ -60,6 +62,7 @@ export * from "./commands/views";
 export * from "./commands/batch";
 export * from "./schedules/schedule";
 export * from "./schedules/definition";
+export { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter } from "./schedules/filter-list";
 // The schedule engine is on `@permitzip/bim-kernel/schedules` (round 13): schedules open on demand, so the first download leaves it out.
 export * from "./schedules/paper";
 export { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM, clampScheduleColumnWidth, scheduleViewColumns, type ScheduleViewColumn } from "./schedules/view";
@@ -68,8 +71,10 @@ export * from "./layout/one-line";
 export * from "./drawing/views";
 export * from "./drawing/linked-3d";
 export * from "./drawing/plan-visibility";
+export { hasPartPlanSymbol } from "./drawing/part-outline";
 export { liftTextOverColour, overlayLabelWriter } from "./drawing/text-over-colour";
 export * from "./drawing/sheet-proof";
+export * from "./drawing/print-hash";
 export { STANDARD_SHEET_CAP_RATIO, usesCourier } from "./drawing/printed-text";
 export * from "./drawing/title-block-definition";
 export * from "./drawing/inline-picture";
@@ -80,7 +85,7 @@ export * from "./project-publication";
 export * from "./construction/calendar-review";
 export * from "./annotation/keynotes";
 export * from "./drawing/insulation";
-export { FaceIndex, cellFor, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
+export { FaceIndex, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
 export * from "./crop";
 export * from "./view3d";
 export * from "./reference-contact";
@@ -155,6 +160,10 @@ export * from "./annotation/detail-modify";
 export * from "./annotation/detail-curves";
 export * from "./annotation/detail-lines";
 export * from "./annotation/detail-assemblies";
+export * from "./annotation/detail-assembly-capture";
+export * from "./annotation/detail-assembly-preview";
+export * from "./annotation/detail-source";
+export * from "./annotation/detail-source-state";
 export * from "./annotation/drafting-migrations";
 export * from "./schema-version";
 export * from "./annotation/detail-snaps";
@@ -162,6 +171,7 @@ export * from "./drawing/detail-check";
 export * from "./drawing/detail-staleness";
 export { NOTE_FONT_FACES, NOTE_FONT_FILES } from "./annotation/font-metrics.generated";
 export * from "./organization/model";
+export { explicitGroupMemberIds } from "./organization/members";
 export * from "./organization/rules";
 export * from "./organization/existing-conditions";
 export { laterPhaseWork, laterPhaseWorkWarning, type PhaseWork } from "./organization/phase-order";
@@ -189,6 +199,7 @@ export * from "./part-model/clearance";
 export * from "./spatial";
 export * from "./commands/spatial";
 export * from "./annotation/callouts";
+export * from "./annotation/grid-heads";
 export * from "./drawing/polygon-clip";
 export * from "./annotation/figures";
 export * from "./organization/typicals";
@@ -243,7 +254,7 @@ export type { Perimeter } from "./propose/perimeter";
 export * from "./catalog/entry-point";
 export * from "./layout/diagram-layout-point";
 export * from "./layout/view-graphics-point";
-export { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, partPlanOutline, type BatchedClearanceZone, type DrawPartSymbolOptions, type FillFn, type PartLabelBox, type PartLabelStore, type PlanOutline } from "./drawing/runs";
+export { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRunFitting, drawRunSegment, partPlanOutline, type BatchedClearanceZone, type DrawPartSymbolOptions, type FillFn, type PartLabelBox, type PartLabelStore, type PlanOutline } from "./drawing/runs";
 export type * from "./connections/faces";
 export type * from "./registry/kind-row-faces";
 export { kindRowFaceProblems } from "./registry/kind-row-faces";
@@ -267,6 +278,7 @@ export * from "./diagrams/selection";
 // Contract 1.12.0 (round 14 wave 0): add-on library rows, the diagram layout row reader,
 // rated segments that don't bound rooms, tap offsets across a face and parts inserted on a run.
 export * from "./library/rows-point";
+export * from "./library/schedule-templates";
 export { layoutRowFor } from "./diagrams/evaluate";
 export * from "./routing/insert-part";
 export * from "./registry/class-plan-graphics-point";
@@ -280,13 +292,16 @@ export { createCommandSchemas, CREATE_COMMAND_TYPES, isCreateCommand, type Creat
 export { wallEndAttachmentContact, lineJoinsOf, joinsChangeNothing, joinLinesNear, JOIN_TOLERANCE_MM, type LineJoins, type WallEndAttachmentContact } from "./joins/solve";
 export { WALL_JOIN_ROW, JOIN_PRIORITY_KEY } from "./joins/rows";
 export { lineJoinPlanGraphics } from "./joins/plan";
-export { hostVoidsOf, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
+export { openingBottomOffsetMm, hostVoidsOf, planHostHoles, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
 export { OPENING_CUT_KEYS, OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingSillProblem, type OpeningCut, type OpeningCutSide } from "./hosting/rows";
 export { type KindCreateFace, type KindCreateInput, type KindCreateValueDef, KIND_CREATE_PLACEMENTS, kindCreateValueMax } from "./registry/kind-row-faces";
+export { hostedIds, hostIdOf } from "./qto/hosted";
+export { describedRecordWords, recordsDescribing } from "./kinds/describes";
+export { OPENING_KEEP_OUT_RULE, openingKeepOutZones } from "./opening-keep-out";
 // Contract 1.13.0 (round 15, A15): bodies by class (`kernel.class_solids`), with a see-through `glazing` look.
 export * from "./kinds/class-solids-point";
 // Round 15 (A15): the live plan draws the same plan graphics the printed drawing draws.
-export { planGraphicsOf, planGraphicsContext, graphicSegments } from "./drawing/plan-graphics";
+export { planGraphicsOf, planGraphicsContext, graphicSegments, rectCorners } from "./drawing/plan-graphics";
 // Contract 1.13.0 (round 15 wave 0): connect into a run, the solid program (part model schema 2),
 // sheet sets, schedule edit steps, library views and the round's peer feature ids.
 export * from "./routing/connect-into";
@@ -301,6 +316,10 @@ export * from "./placement/top-tie";
 // Nov 8: a wall's top and base bound to surfaces (the structure above, a ceiling, a roof, the floor under it).
 export * from "./placement/surface-bind";
 export { followSurfaceEdits } from "./placement/surface-follow";
+export * from "./placement/anchor";
+export { followAnchors } from "./placement/anchor-follow";
+export { anchorCommandSchemas, type AnchorCommand } from "./placement/anchor-commands";
+export * from "./placement/anchor-read";
 export { surfaceBindingSchema, toBinding } from "./elements/create";
 export { joinLinesInBox } from "./joins/solve";
 // Nov 7 follow-ups: starter element types an add-on ships, adopted by the drawing that names one.
@@ -324,6 +343,7 @@ export * from "./analysis/weather-asset";
 export * from "./requirements/scenario";
 // Generic 1D/2D piecewise-linear lookup tables (`TableLookup`).
 export * from "./math/table-lookup";
+export * from "./math/complete-sum";
 export * from "./performance";
 export * from "./part-model/sections";
 export * from "./part-model/schematic";
@@ -334,6 +354,7 @@ export * from "./drawing/external-plot";
 // Unified Record Bedrock: typed cross-record links, party-scoped private notes, universal evidence, PE-issued deliverables & unified Storybook.
 export * from "./graph/record-bedrock";
 export * from "./graph/audience-projection";
+export * from "./model-change";
 export * from "./graph/model-diff";
 export * from "./drawing/sheet-impact";
 export * from "./graph/unified-storybook";
@@ -342,6 +363,7 @@ export * from "./coordination/technical-room-fit";
 export * from "./coordination/element-removals";
 export * from "./coordination/register-crosswalk";
 // Field-level 3-way merge, conflict resolution & command/proposal rebase primitives.
+export { hasMergeResolutionValue, mergeResolutionInputSchema } from "./branches/merge-types";
 export { threeWayMerge, resolveThreeWayMerge, landMergePart, mergeParts, partDeltaDigest } from "./branches/merge";
 export type {
   ConnectionChanges,
@@ -371,7 +393,13 @@ export * from "./sightline";
 export * from "./circulation";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
-export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
+export {
+  samePlanBoundary, outlineProblem as planOutlineProblem, unionPolygons as unionPlanOutlines, unionRegion as unionPlanRegion,
+  containsPoint as planOutlineContains, SNAP_MM as PLAN_OUTLINE_SNAP_MM,
+  OUTLINE_MIN_VERTICES as PLAN_OUTLINE_MIN_VERTICES, OUTLINE_MAX_VERTICES as PLAN_OUTLINE_MAX_VERTICES,
+  MIN_AREA_MM2 as PLAN_OUTLINE_MIN_AREA_MM2, type UnionResult as PlanUnionResult, type RegionResult as PlanRegionResult,
+} from "./placement/outline-union";
+export { areaConvexPieces, convexIntersectionArea, isConvexRing, signedPolygonArea, subtractPlanPrisms, type PlanPrism, type PlanPoint } from "./placement/area-pieces";
 export { areaRingsProblem, roundBore } from "./placement/area-holes";
 export { planAreaCoverage, type PlanAreaCoverage } from "./placement/plan-coverage";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.

@@ -2,7 +2,7 @@
 // Only the AWS GLO-30 Public single-band, PixelIsPoint, Float32 COG layout.
 // https://registry.opendata.aws/copernicus-dem/ • no user-supplied URLs.
 import { inflateSync } from "node:zlib";
-import type { DemSource } from "./dem-source";
+import { isLandElevationM, type DemSource } from "@permitzip/bim-site-context";
 
 // Copernicus WorldDEM-30 licence, articles 4 and 6. Data retain their own terms.
 export const COPERNICUS_NOTICE = "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. " +
@@ -127,7 +127,7 @@ export function copernicusGlo30(): DemSource {
             for (const sample of samples) {
               for (let b = 0; b < 4; b++) value[b] = data[sample.offset + b * SIDE]!;
               const z = value.readFloatBE();
-              if (z >= -500 && z <= 9000) accept(sample.index, z);
+              if (isLandElevationM(z)) accept(sample.index, z);
             }
           });
         });

@@ -37,10 +37,12 @@ import type { ObjectClass, Registry, RelationshipDef } from "../../registry/type
 import { elementOrder, elementsOfKind } from "../../store";
 import { connectorEndsTable } from "../../kinds/ends";
 import type { BimElement, ElementKind, ModelState } from "../../types";
-import { scheduleColumnPin, type ScheduleColumnDef, type ScheduleDefinitionV2, type ScheduleFilter, type SchedulePin } from "../definition";
-import { planFieldEdit, type CellEditPlan, type ScheduleCellEdit } from "./edit";
+import { scheduleColumnPin, type ScheduleColumnDef, type ScheduleDefinitionV2, type SchedulePin } from "../definition";
+import { compileScheduleFilter, filterValueProblem, type CellPredicate } from "../filter-list";
+import { planFieldEdit, type CellEditPlan, type ScheduleCellEdit, type TypeEditDraft } from "./edit";
 import { V1_SCHEDULE_PROFILE_ID } from "./v1";
 import { FieldReaders, resolveStep, type Elements, type FieldType, type PathReader } from "./fields";
+import { cellAt, rebuildColumn, toColumnValues } from "./column-values";
 import { isStaticScheduleDefinition, openStaticSchedule, validateStaticScheduleDefinition } from "./static-rows";
 import { ScheduleDefinitionError, type CellValue, type ColumnId, type ColumnValues, type RowGroup, type RowHighlight, type RowKey, type RowPatch, type RowSet, type RowSetColumn, type RowUpsert, type ScheduleChange, type ScheduleProblem } from "./types";
 
@@ -86,7 +88,7 @@ const NETWORK_KINDS: ReadonlySet<ElementKind> = new Set<ElementKind>(["run_segme
 
 const COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
-type StorageType = "quantity" | "text" | "boolean";
+type StorageType = ColumnValues["type"];
 
 interface Highlighter {
   readonly formula: CompiledFormula;
@@ -112,6 +114,7 @@ interface ColumnPlan {
   readonly sharedBy?: (el: BimElement, elements: Elements) => string | null;
 }
 
+const EMPTY_CHILDREN: ReadonlyMap<ColumnId, RowSet> = new Map();
 const EMPTY_VARYING: ReadonlySet<ColumnId> = new Set();
 
 interface Row {
@@ -123,7 +126,7 @@ interface Row {
   readonly cells: CellValue[];
   readonly varying: ReadonlySet<ColumnId>;
   readonly reads: readonly string[];
-  readonly children: Map<ColumnId, RowSet>;
+  readonly children: ReadonlyMap<ColumnId, RowSet>;
   readonly highlights: Map<ColumnId, RowHighlight>;
   readonly sortKeys: readonly (number | string | null)[];
   readonly groupKeys: readonly string[];
@@ -167,7 +170,7 @@ export interface ScheduleSession {
   /** The substituted expression behind a formula or aggregate cell ("199 MBH × 1000 = 199,000 Btu/h"), null when it has none. */
   explain(rowKey: RowKey, columnId: ColumnId): string | null;
   /** The model commands a cell edit becomes (through the field's writer), and what to ask first for a type-scope edit. Commits nothing. */
-  planEdit(edit: ScheduleCellEdit): CellEditPlan;
+  planEdit(edit: ScheduleCellEdit, draft?: TypeEditDraft): CellEditPlan;
 }
 
 // ---------------------------------------------------------------- plan
@@ -583,26 +586,6 @@ function formulaCell(v: FormulaValue): CellValue {
   return v.value;
 }
 
-function toColumnValues(storage: StorageType, kind: Kind | undefined, cells: readonly CellValue[]): ColumnValues {
-  if (storage === "quantity") {
-    const values = new Float64Array(cells.length);
-    for (let i = 0; i < cells.length; i++) {
-      const c = cells[i];
-      values[i] = typeof c === "number" ? c : Number.NaN;
-    }
-    return { type: "quantity", kind: kind ?? "dimensionless", values };
-  }
-  if (storage === "boolean") {
-    const values = new Int8Array(cells.length);
-    for (let i = 0; i < cells.length; i++) {
-      const c = cells[i];
-      values[i] = c === true ? 1 : c === false ? 0 : -1;
-    }
-    return { type: "boolean", values };
-  }
-  return { type: "text", values: cells.map((c) => (c === null || c === undefined ? null : String(c))) };
-}
-
 function compareKeys(a: readonly (number | string | null)[], b: readonly (number | string | null)[], desc: readonly boolean[]): number {
   for (let i = 0; i < a.length; i++) {
     const x = a[i] ?? null;
@@ -690,7 +673,7 @@ class Session implements ScheduleSession {
   private readonly plans: readonly ColumnPlan[];
   private readonly sortSpecs: readonly { readonly path: string; readonly reader: PathReader | null; readonly desc: boolean }[];
   private readonly groupReaders: readonly (PathReader | null)[];
-  private readonly filterReaders: readonly (PathReader | null)[];
+  private readonly filters: readonly { reader: PathReader; passes: CellPredicate }[];
   private readonly levelReader: PathReader | null;
   private readonly candidateClasses: readonly ObjectClass[];
   /** The candidate classes by id: an element that names one of them (`classId`) belongs even when no rule recognises it. */
@@ -703,6 +686,7 @@ class Session implements ScheduleSession {
 
   private readonly rowsByKey = new Map<RowKey, Row>();
   private order: Row[] = [];
+  // apply() already revisits each changed ID. Only index reads of other elements.
   private readonly readersOf = new Map<string, Set<RowKey>>();
   private out: readonly OutRow[] = [];
   private outByKey: ReadonlyMap<RowKey, OutRow> = new Map();
@@ -720,7 +704,12 @@ class Session implements ScheduleSession {
     this.registry = registry;
     this.elements = model.elements;
     this.revision = revision;
-    this.readers = new FieldReaders(registry, () => this.elements, model.settings?.unitSystem === "metric" ? "metric" : model.settings?.unitSystem === "imperial" ? "imperial" : undefined);
+    this.readers = new FieldReaders(
+      registry,
+      () => this.elements,
+      model.settings?.unitSystem === "metric" ? "metric" : model.settings?.unitSystem === "imperial" ? "imperial" : undefined,
+      model.settings?.connectorToleranceMm,
+    );
     this.profile = scheduleProfile(definition, model.settings?.unitSystem);
 
     const problems: ScheduleProblem[] = [];
@@ -760,7 +749,7 @@ class Session implements ScheduleSession {
       if (p) plans.push(p);
     }
     let countColumn = plans.findIndex((p) => p.path === "count");
-    if (!definition.itemize && countColumn < 0) {
+    if (!definition.itemize && definition.showAutoCount !== false && countColumn < 0) {
       const usedIds = new Set(plans.map((p) => p.def.id));
       let countId = "count";
       if (usedIds.has(countId)) {
@@ -782,10 +771,21 @@ class Session implements ScheduleSession {
     const parameterPaths = new Set(definition.columns.flatMap((c) => (c.kind === "parameter" ? [c.path] : [])));
     this.sortSpecs = sortSpecs.map((s) => ({ path: s.path, reader: planner.reader(s.path, undefined, parameterPaths.has(s.path)), desc: s.direction === "desc" }));
     this.groupReaders = groupPaths.map((p) => planner.reader(p, undefined, parameterPaths.has(p)));
-    this.filterReaders = definition.filters.map((f) => planner.reader(f.path, undefined, parameterPaths.has(f.path)));
+    const filterReaders = definition.filters.map((f) => planner.reader(f.path, undefined, parameterPaths.has(f.path)));
     this.levelReader = src.kind === "classes" && src.scope?.levels?.length ? planner.reader("level") : null;
     problems.push(...planner.problems);
+    for (const f of definition.filters) {
+      const why = filterValueProblem(f);
+      if (why) problems.push({ code: "filter_value", message: why });
+    }
     if (problems.length > 0) throw new ScheduleDefinitionError(problems);
+    this.filters = definition.filters.flatMap((filter, i) => {
+      const reader = filterReaders[i];
+      if (!reader) return [];
+      const { kind, unit } = reader.type;
+      const passes = compileScheduleFilter(filter, (cell) => cellText(cell, kind, this.profile), unit ? (n) => toSI(n, unit) : null);
+      return [{ reader, passes }];
+    });
 
     this.plans = plans;
     this.classes = classes;
@@ -898,7 +898,7 @@ class Session implements ScheduleSession {
 
   private cellReader(classId: string | null, path: string, parameter = false): PathReader | null {
     let byPath = this.cellReaders.get(classId);
-    if (!byPath) this.cellReaders.set(classId, (byPath = new Map()));
+    if (!byPath) this.cellReaders.set(classId, (byPath = new Map<string, PathReader | null>()));
     const cacheKey = parameter ? `${path}\u0001p` : path;
     const known = byPath.get(cacheKey);
     if (known !== undefined) return known;
@@ -943,11 +943,8 @@ class Session implements ScheduleSession {
       const level = this.levelReader.read(row.el, this.elements, reads);
       if (!wanted.includes(String(level ?? "").trim().toLowerCase())) return false;
     }
-    for (let i = 0; i < this.definition.filters.length; i++) {
-      const f = this.definition.filters[i];
-      const r = this.filterReaders[i];
-      if (!f || !r) continue;
-      if (!passesFilter(r.read(row.el, this.elements, reads), r.type, f, this.profile)) return false;
+    for (const filter of this.filters) {
+      if (!filter.passes(filter.reader.read(row.el, this.elements, reads))) return false;
     }
     return true;
   }
@@ -958,13 +955,14 @@ class Session implements ScheduleSession {
     const at = { el, classId };
     if (!this.passes(at, reads)) return null;
     const cells: CellValue[] = new Array<CellValue>(this.plans.length).fill(null);
-    const children = new Map<ColumnId, RowSet>();
+    let children: Map<ColumnId, RowSet> | undefined;
     for (let i = 0; i < this.plans.length; i++) {
       const plan = this.plans[i];
       if (!plan) continue;
       if (plan.path) {
         cells[i] = this.readCell(at, plan.path, reads, plan.def.kind === "parameter");
       } else if (plan.expand) {
+        children ??= new Map();
         children.set(plan.def.id, this.childRows(el, classId, plan, reads));
       }
     }
@@ -978,7 +976,7 @@ class Session implements ScheduleSession {
       return cellText(v, r.type.kind, this.profile);
     });
     const slot = elementOrder(this.elements).get(el.id) ?? Number.MAX_SAFE_INTEGER;
-    return { key: el.id, el, elementId: el.id, elementIds: [el.id], classId, cells, varying: EMPTY_VARYING, reads: [...new Set(reads)], children, highlights: new Map(), sortKeys, groupKeys, slot };
+    return { key: el.id, el, elementId: el.id, elementIds: [el.id], classId, cells, varying: EMPTY_VARYING, reads: [...new Set(reads)], children: children ?? EMPTY_CHILDREN, highlights: new Map(), sortKeys, groupKeys, slot };
   }
 
   private childRows(el: BimElement, classId: string | null, plan: ColumnPlan, reads: string[]): RowSet {
@@ -996,6 +994,34 @@ class Session implements ScheduleSession {
       values.set(col.id, toColumnValues(col.valueType === "quantity" ? "quantity" : col.valueType === "boolean" ? "boolean" : "text", col.quantityKind, cells));
     });
     return { viewId: this.viewId, revision: this.revision, columns: expand.columns, rowCount: targets.length, rowKeys: targets.map((t) => t.id), elementIds: targets.map((t) => t.id), values, children: new Map() };
+  }
+
+  /**
+   * Sub-lists are sets of related elements. Merge each relationship separately,
+   * in displayed parent order and then child order. Use the existing child cells
+   * so each parent's dependency tracking and field resolution remain intact.
+   */
+  private combinedChildren(first: Row, rows: readonly Row[]): ReadonlyMap<ColumnId, RowSet> {
+    if (rows.length === 1 || !first.children.size) return first.children;
+    const children = new Map<ColumnId, RowSet>();
+    for (const [columnId, template] of first.children) {
+      const targets = new Map<string, { set: RowSet; index: number }>();
+      for (const row of rows) {
+        const set = row.children.get(columnId);
+        if (!set) continue;
+        set.elementIds.forEach((id, index) => {
+          if (!targets.has(id)) targets.set(id, { set, index });
+        });
+      }
+      const ids = [...targets.keys()];
+      const sources = [...targets.values()];
+      const values = new Map<ColumnId, ColumnValues>();
+      for (const [id, column] of template.values) {
+        values.set(id, rebuildColumn(column, sources.map(({ set, index }) => cellAt(set.values.get(id), index))));
+      }
+      children.set(columnId, { ...template, revision: this.revision, rowCount: ids.length, elementIds: ids, rowKeys: ids, values });
+    }
+    return children;
   }
 
   /** Formula columns and highlights for these rows: columnar on a full build, per row on a patch. */
@@ -1038,6 +1064,7 @@ class Session implements ScheduleSession {
   private index(row: Row): void {
     this.rowsByKey.set(row.key, row);
     for (const id of row.reads) {
+      if (id === row.key) continue;
       let set = this.readersOf.get(id);
       if (!set) this.readersOf.set(id, (set = new Set()));
       set.add(row.key);
@@ -1047,6 +1074,7 @@ class Session implements ScheduleSession {
   private unindex(row: Row): void {
     this.rowsByKey.delete(row.key);
     for (const id of row.reads) {
+      if (id === row.key) continue;
       const set = this.readersOf.get(id);
       if (!set) continue;
       set.delete(row.key);
@@ -1132,7 +1160,7 @@ class Session implements ScheduleSession {
           elementIds: g.ids,
           cells,
           varying: varying.size > 0 ? varying : EMPTY_VARYING,
-          children: g.first.children,
+          children: this.combinedChildren(g.first, g.rows),
           highlights,
           groupKeys: g.first.groupKeys,
         };
@@ -1157,12 +1185,12 @@ class Session implements ScheduleSession {
           });
         }
         if (this.countColumn >= 0) cells[this.countColumn] = g.ids.length;
-        return { key: `combined:${g.ids[0]}`, elementId: g.first.el.id, elementIds: g.ids, cells, varying: EMPTY_VARYING, children: g.first.children, highlights: g.first.highlights, groupKeys: g.first.groupKeys };
+        return { key: `combined:${g.ids[0]}`, elementId: g.first.el.id, elementIds: g.ids, cells, varying: EMPTY_VARYING, children: this.combinedChildren(g.first, g.rows), highlights: g.first.highlights, groupKeys: g.first.groupKeys };
       });
       this.outByKey = new Map(this.out.map((r) => [r.key, r]));
     }
     this.groups = this.computeGroups();
-    this.totals = this.definition.grandTotals ? this.computeTotals(0, this.out.length) : new Map();
+    this.totals = this.definition.grandTotals ? this.computeTotals(0, this.out.length) : new Map<ColumnId, Measure | null>();
   }
 
   private computeTotals(start: number, count: number): Map<ColumnId, Measure | null> {
@@ -1245,12 +1273,12 @@ class Session implements ScheduleSession {
     for (const r of out) {
       for (const [col, set] of r.children) {
         let m = children.get(col);
-        if (!m) children.set(col, (m = new Map()));
+        if (!m) children.set(col, (m = new Map<RowKey, RowSet>()));
         m.set(r.key, set);
       }
       for (const [col, h] of r.highlights) {
         let m = highlights.get(col);
-        if (!m) highlights.set(col, (m = new Map()));
+        if (!m) highlights.set(col, (m = new Map<RowKey, RowHighlight>()));
         m.set(r.key, h);
       }
       for (const col of r.varying) {
@@ -1459,7 +1487,7 @@ class Session implements ScheduleSession {
     };
   }
 
-  planEdit(edit: ScheduleCellEdit): CellEditPlan {
+  planEdit(edit: ScheduleCellEdit, draft?: TypeEditDraft): CellEditPlan {
     const out = this.outByKey.get(edit.rowKey);
     if (!out) return { ok: false, reason: "That row isn't in the schedule any more; it may have just changed." };
     const plan = this.plans.find((p) => p.def.id === edit.columnId);
@@ -1483,7 +1511,7 @@ class Session implements ScheduleSession {
         break;
       }
     }
-    return planFieldEdit(this.elements, rows.map((r) => r.el), fieldType, edit.value);
+    return planFieldEdit(this.elements, rows.map((r) => r.el), fieldType, edit.value, draft);
   }
 
   explain(rowKey: RowKey, columnId: ColumnId): string | null {
@@ -1504,36 +1532,6 @@ function sameTotals(a: ReadonlyMap<ColumnId, Measure | null>, b: ReadonlyMap<Col
     } else if (v.value !== o.value || v.kind !== o.kind) return false;
   }
   return true;
-}
-
-function passesFilter(v: CellValue, type: FieldType, f: ScheduleFilter, profile: DisplayProfile): boolean {
-  if (f.op === "present") return v !== null && v !== "";
-  if (f.op === "absent") return v === null || v === "";
-  const want = (f.value ?? "").trim();
-  if (typeof v === "number" && type.unit) {
-    const n = Number(want);
-    if (Number.isFinite(n)) {
-      const target = toSI(n, type.unit);
-      if (f.op === "greater_than") return v > target;
-      if (f.op === "less_than") return v < target;
-      if (f.op === "equals") return Math.abs(v - target) <= 1e-9 * Math.max(1, Math.abs(target));
-      if (f.op === "not_equals") return Math.abs(v - target) > 1e-9 * Math.max(1, Math.abs(target));
-    }
-  }
-  const text = cellText(v, type.kind, profile).toLowerCase();
-  const w = want.toLowerCase();
-  switch (f.op) {
-    case "equals":
-      return text === w;
-    case "not_equals":
-      return text !== w;
-    case "contains":
-      return text.includes(w);
-    case "greater_than":
-      return COLLATOR.compare(text, w) > 0;
-    case "less_than":
-      return COLLATOR.compare(text, w) < 0;
-  }
 }
 
 /** Catalog sources: rows that are definitions, not placed elements. */

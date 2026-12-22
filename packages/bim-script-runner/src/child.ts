@@ -116,7 +116,10 @@ export function scriptErrorWords(err: unknown): string {
 
 /** A stopped run's line, with the kernel's details when it refused an edit. */
 export function stoppedLine(err: unknown, words = scriptErrorWords(err)): Extract<ChildLine, { ok: false }> {
-  return { ok: false, message: words, ...kit.scriptRefusalOf(err) };
+  const { repair_hint, ...refusal } = kit.scriptRefusalOf(err, { repairHint: true }) ?? {};
+  const ids = repair_hint?.element_ids.slice(0, 8);
+  return { ok: false, message: words, ...refusal,
+    ...(repair_hint && ids?.length ? { repair: { action: repair_hint.action, element_ids: ids } } : {}) };
 }
 
 async function main(): Promise<void> {

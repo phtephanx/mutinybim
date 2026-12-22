@@ -16,7 +16,7 @@
  * has no dependencies, so its bundle stays small.
  */
 
-import type { DiscoveryRequest } from "@permitzip/bim-script";
+import type { DiscoveryRequest, RefusalRepair } from "@permitzip/bim-script";
 
 export const SCRIPT_RUNNER_FILE = "script-runner.cjs";
 export const SCRIPT_CHILD_FILE = "script-child.cjs";
@@ -80,7 +80,7 @@ export function childEnv(): Record<string, string> {
 export type ChildLine =
   | { readonly ready: true; readonly heapLimitMb: number }
   | { readonly ok: true; readonly output: unknown; readonly manifest: unknown }
-  | { readonly ok: false; readonly message: string; readonly manifest?: unknown; readonly kernel_code?: string; readonly element_ids?: readonly string[] };
+  | { readonly ok: false; readonly message: string; readonly manifest?: unknown; readonly kernel_code?: string; readonly element_ids?: readonly string[]; readonly repair?: RefusalRepair };
 
 /** The longest failure message a run result carries (the host's result schema takes 4,000 characters; longer ones were refused whole). */
 export const RUN_MESSAGE_MAX = 3500;

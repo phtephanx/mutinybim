@@ -50,7 +50,7 @@ export function showcaseSweptTerrain(): readonly Command[] {
     note("limit", 62, 4, `Project input   /   ${terrain.maxGradePct}% maximum grade for this synthetic study. No code limit assumed.`, true),
     note("route", 78, 3.5, "Both routes run east from the flat approach. Station zero is the starting front axle. The heavy outline shows the first conflict or the final pose."),
     note("method", 510, 3.5, "Grade is the rise between axles divided by the wheelbase. The marker identifies the first failing sample. Short features can fall between samples."),
-    note("replay", 527, 3.5, "Grade only   /   Run civil-swept-terrain on Showcase to read both routes. Check clearance and overhangs separately with vehicle-specific limits."),
+    note("replay", 527, 3.5, "Grade only   /   Run civil-swept-terrain on Showcase to compare both SU-30 routes and a read-time custom truck on route B. Saved lines are unchanged."),
     ...clearanceCases(),
   ];
 }

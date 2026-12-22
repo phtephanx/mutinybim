@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isReadonlyArray } from "../is-readonly-array";
 import { measure, type Measure } from "@permitzip/bim-units";
 import { areaRingsProblem } from "./area-holes";
 import { ringEdges, xAt, type Edge } from "./area-pieces";
@@ -149,10 +150,10 @@ export function planAreaCoverage(target: Footprint, exclusions: readonly Footpri
   const shapes = [target, ...exclusions, ...measured];
   let corners = 0;
   for (const [i, shape] of shapes.entries()) {
-    if (!Array.isArray(shape?.outline) || (shape.holes !== undefined && !Array.isArray(shape.holes))) return "Supply a polygon with readable holes.";
+    if (!isReadonlyArray(shape?.outline) || (shape.holes !== undefined && !isReadonlyArray(shape.holes))) return "Supply a polygon with readable holes.";
     if ((shape.holes?.length ?? 0) > 512) return tooComplex;
     for (const ring of [shape.outline, ...(shape.holes ?? [])]) {
-      if (!Array.isArray(ring)) return "Supply a closed polygon for each hole.";
+      if (!isReadonlyArray(ring)) return "Supply a closed polygon for each hole.";
       corners += ring.length;
       if (corners > 512) return tooComplex;
       for (const p of ring) if (!Number.isFinite(p?.x) || !Number.isFinite(p?.y)) return "Each corner needs two finite coordinates.";

@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { wholeOf } = require("./parts.cjs").default;
 
 const hasDom = typeof window !== "undefined";
 let cleanup = () => {};
@@ -36,10 +37,17 @@ afterEach(() => {
   }
 });
 
+// The first createShowcaseDemoModel() of a run builds the Showcase; the rest get exact copies of it.
+require("./shared-showcase.js");
+
 // Models open with the first-party add-ons installed, as every host does.
 // A test that proves the bare kernel opts out with the marker @mutinybim-bare-kernel.
 {
-  const testPath = expect.getState().testPath;
+  // A part of a slow test file is set up like the whole file, whose text has the marker.
+  const testPath = expect.getState().testPath && wholeOf(expect.getState().testPath);
+  const suite = testPath && path.relative(path.resolve(__dirname, "../.."), testPath).split(path.sep).join("/");
+  const examples = globalThis.ruleExamples[suite];
+  if (examples) require("./watch-rule-examples.js").watchRuleExamples(examples);
   if (testPath && !fs.readFileSync(testPath, "utf8").includes("@mutinybim-bare-kernel")) {
     require(path.resolve(__dirname, "../../packages/bim-first-party/src/index.ts")).installFirstPartyAddOns();
   }

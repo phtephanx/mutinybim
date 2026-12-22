@@ -9,31 +9,14 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { z } from "zod";
-import { isReferencePlan, linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS, modelLevels, type ModelState, type ReferenceDiscipline, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
+import { planRequest, type CutInput } from "./ifc-plan-input";
+import { isReferencePlan, modelLevels, type ModelState, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
 import { backgroundCutFor, sheetReferenceOf } from "@permitzip/bim-editor/contracts/building-model/view-background-request";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { packagePlanWorker } from "./ifc-plan-package";
 import { matchesRegistration } from "./ifc-surfaces";
 import type { HostedUploads } from "./uploads";
 
-const mm = z.number().min(-1e8).max(1e8);
-const level = z.string().min(1).max(240);
-const request = z.object({
-  kind: z.literal("plan"), level, levelElevationMm: mm.optional(), cutHeightMm: mm,
-  topAboveLevelMm: mm.optional(), lowestAboveLevelMm: mm.optional(),
-  lookingUp: z.boolean().optional(), underlayBelow: z.boolean().optional(),
-  hiddenLines: z.boolean().optional(), minObjectMm: mm.nonnegative().optional(),
-  detailLevel: z.enum(["coarse", "medium", "fine"]).optional(),
-  linkedStoreys: z.record(z.string().max(128), level).optional(),
-  excludeReferenceIds: z.array(z.string().max(128)).max(64).optional(),
-  hiddenElements: z.record(z.string().max(128), z.array(linkedGlobalIdSchema).max(MAX_REFERENCE_HIDDEN_ELEMENTS))
-    .refine(r => Object.keys(r).length <= 64, "At most 64 linked models.").optional(),
-}).strict();
-export type CutInput = {
-  id: string; label: string; discipline: ReferenceDiscipline;
-  placement: number[][] | null; cut: z.infer<typeof request>;
-};
 type Skipped = { referenceId: string; label: string; reason: string; levelChoice?: { linkId: string; level: string; options: string[] } };
 type Drawn = { label: string; plan: ReferencePlan };
 type WorkerFailure = { failure: "frame" | "cut" };
@@ -60,7 +43,7 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
   uploads: Pick<HostedUploads, "find" | "open">, placement: (a: IfcReference["adjustment"]) => number[][] | null) {
   let active = 0;
   return async (model: string, input: unknown, allowed: Allowed, expected?: readonly string[]) => {
-    const cut = request.parse(input);
+    const cut = planRequest.parse(input);
     if (!await allowed()) throw new Error("Plan unavailable.");
     if (active >= 2) throw new PlanCutFailure("busy");
     const refs = await list(model);

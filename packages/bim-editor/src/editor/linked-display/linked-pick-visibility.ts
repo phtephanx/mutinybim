@@ -1,3 +1,4 @@
+import { linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS } from '@permitzip/bim-kernel'
 import type { LinkedDisplay } from './use-linked-display'
 
 /**
@@ -33,11 +34,16 @@ export function linkedPickVisibility(
   notify: (message: string) => void,
 ): { readonly hideElement: Action; readonly hideCategory: Action } {
   const id = pick.referenceId
-  const globalId = pick.globalId ?? null
+  const globalId = linkedGlobalIdSchema.safeParse(pick.globalId).success ? pick.globalId : null
   const ifcClass = pick.properties?.ifcClass?.toUpperCase() ?? null
   const entry = id ? display.entry(id) : null
   const already = entry && globalId ? entry.resolved.hiddenElements.includes(globalId) : false
-  const elementBlocked = !id || !pick.properties ? NOT_READ : !globalId ? LINKED_PICK_NO_GLOBAL_ID : already ? `It is already hidden in ${display.targetLabel}.` : null
+  const elementBlocked = !id || !pick.properties ? NOT_READ
+    : !globalId ? LINKED_PICK_NO_GLOBAL_ID
+    : already ? `It is already hidden in ${display.targetLabel}.`
+    : entry && entry.resolved.hiddenElements.length >= MAX_REFERENCE_HIDDEN_ELEMENTS
+      ? `This view already hides ${MAX_REFERENCE_HIDDEN_ELEMENTS} elements of this linked model. Show some before hiding more.`
+      : null
   const categoryBlocked = !id || !ifcClass ? NOT_READ : entry?.resolved.categories[ifcClass]?.visible === false ? `${ifcClass} is already hidden in ${display.targetLabel}.` : null
   return {
     hideElement: {
@@ -45,9 +51,11 @@ export function linkedPickVisibility(
       blocked: elementBlocked,
       run: () => {
         if (!id || !globalId || elementBlocked) return
-        display.setElementsHidden(id, pick.referenceLabel, [globalId], true)
+        const result = display.setElementsHidden(id, pick.referenceLabel, [globalId], true)
+        if (result === 'refused') return
         clearSelection()
-        notify(`Hidden in ${display.targetLabel}. The rest of its category still shows; show it again from the view's properties.`)
+        if (result === 'local') return
+        notify(`Hidden in ${display.targetLabel}. The rest of its category still shows; Show all on the linked model's card brings it back.`)
       },
     },
     hideCategory: {
@@ -55,8 +63,10 @@ export function linkedPickVisibility(
       blocked: categoryBlocked,
       run: () => {
         if (!id || !ifcClass || categoryBlocked) return
-        display.setCategory(id, pick.referenceLabel, ifcClass, { ...(entry?.stored?.categories?.[ifcClass] ?? {}), visible: false })
+        const result = display.setCategory(id, pick.referenceLabel, ifcClass, { ...(entry?.stored?.categories?.[ifcClass] ?? {}), visible: false })
+        if (result === 'refused') return
         clearSelection()
+        if (result === 'local') return
         notify(`Hidden ${ifcClass} of ${pick.referenceLabel} in ${display.targetLabel}.`)
       },
     },

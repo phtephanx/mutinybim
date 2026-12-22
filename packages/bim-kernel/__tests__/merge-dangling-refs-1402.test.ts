@@ -105,3 +105,41 @@ describe("merges and the records a removal would strand (#1402)", () => {
     expect(moved.writes).toEqual([{ elementId: "bw", record: expect.objectContaining({ levelId: "L1" }) }]);
   });
 });
+
+describe("a removal waits for what still stands on it on the receiving side", () => {
+  const rec = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({ id: asElementId(id), kind, version: 1, authoredRev: {}, ...extra }) as unknown as BimElement;
+  const link = (id: string, realizedBy: string[], extra: Record<string, unknown> = {}) => rec(id, "service_link", { source: { elementId: "panel", positions: [] }, members: [], realizedBy, ...extra });
+  const order = (main: readonly BimElement[], branch: Record<string, BimElement | null>) =>
+    Object.fromEntries(mergeDependencies(new Map(Object.entries(branch).map(([id, el]) => [asElementId(id), el])), { connectionsOf: () => [], targetOf: reader(main) }));
+  const old = rec("old", "slab");
+  const gone = { ...old, deleted: true } as unknown as BimElement;
+
+  test.each([["dropped", null], ["marked deleted", gone]])("the record is %s", (_how, removed) => {
+    // Moved off it, or removed too: either way the removal can't land first.
+    expect(order([old, link("c", ["old"])], { old: removed, c: link("c", []) })).toEqual({ old: ["c"] });
+    expect(order([old, link("c", ["old"])], { old: removed, c: null })).toEqual({ old: ["c"] });
+    expect(order([old, link("c", ["old"])], { old: removed, c: link("c", ["old"], { deleted: true }) })).toEqual({ old: ["c"] });
+  });
+
+  test("a removal nothing on the receiving side stands on waits for nothing", () => {
+    expect(order([old, link("c", [])], { old: null, c: link("c", [], { description: "New" }) })).toEqual({});
+    // Made and removed on the branch: the receiving side never had it.
+    expect(order([link("c", [])], { old: gone, c: link("c", [], { description: "New" }) })).toEqual({});
+    // Without the receiving side's records only what the branch needs is ordered.
+    expect(mergeDependencies(new Map([[old.id, null], [asElementId("c"), link("c", [])]]), { connectionsOf: () => [] }).size).toBe(0);
+  });
+
+  test("a run moved to the other port on the same equipment waits for both records", () => {
+    const unit = (port: string) => rec("unit", "part", { links: { [port]: { elementId: "pipe", port: "start" } } });
+    const pipe = (port: string) => rec("pipe", "run_segment", { links: { start: { elementId: "unit", port } }, branches: [] });
+    const main = [unit("left"), pipe("left")];
+    expect(order(main, { unit: unit("right"), pipe: pipe("right") })).toEqual({ unit: ["pipe"], pipe: ["unit"] });
+    expect(order(main, { unit: unit("left"), pipe: pipe("left") })).toEqual({});
+  });
+
+  test("a view's removal does not wait for the drawings on it: the kernel keeps those as orphans", () => {
+    const view = rec("v", "view");
+    const placed = rec("vp", "viewport", { viewId: "v", sheetId: "s" });
+    expect(order([view, placed], { v: { ...view, deleted: true } as unknown as BimElement, vp: { ...placed, deleted: true } as unknown as BimElement })).toEqual({});
+  });
+});

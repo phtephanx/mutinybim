@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { asRevision, DEFAULT_SETTINGS, landImport, measureElement, sectionProperties, type ModelState } from "@permitzip/bim-kernel";
+import { asRevision, DEFAULT_SETTINGS, planIfcImport, landImport, measureElement, sectionProperties, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 
@@ -37,6 +37,35 @@ it("sweeps the selected catalogue section after a type or instance edit, keeping
   }
   expect(out.text).toContain("'CatalogueSectionArea'");
   expect(out.text).toContain("'DrawnSectionArea'");
+});
+
+it("carries a section given with its own dimensions through the file, from the member and from its type", () => {
+  // Made up, not a rolled shape: 13 x 10 in., 0.4 in. web, 0.6 in. flanges, 58 lb/ft, no published area.
+  const definition = JSON.stringify({ name: "DW13X58", depth: 330.2, flangeWidth: 254, webThickness: 10.16, flangeThickness: 15.24, weight: 846.4463, source: "Made-up section" });
+  const values = { "struct.section": "DW13X58", "struct.section_definition": definition };
+  const m = twoLevels("stated-section");
+  m.ok({ type: "create_element_type", typeId: "profile", name: "Old beam", forKinds: ["beam"], values });
+  m.ok({ type: "create_element", elementId: "beam", levelId: "L1", kind: "beam", classId: "struct.beam_steel", typeId: "profile", size: { widthMm: 254, depthMm: 330.2 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_element", elementId: "post", levelId: "L1", kind: "column", classId: "struct.column_steel", placement: { kind: "point", position: { x: 9000, y: 0 }, rotationDeg: 30 }, size: { widthMm: 254, depthMm: 330.2, heightMm: 3000 }, values });
+  const out = exportIfc({ model: m.head, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+  expect(out.text).toContain("'SectionDefinition'");
+  expect(out.text).toMatch(/'SectionSource',\$,IFCLABEL\('Stated'\)|'SectionSource',\$,IFCTEXT\('Stated'\)/);
+  // No area was given, so the file gives only the drawn one.
+  expect(out.text).not.toContain("'CatalogueSectionArea'");
+  expect(out.text).not.toContain("'StatedSectionArea'");
+  const source = readIfcSource(out.text, READ);
+  const after = landImport(blank(), importIfc(out.text, { model: blank(), referenceId: "ref", sourceKey: "rt", ...READ }).records).model;
+  for (const id of ["beam", "post"]) {
+    const guid = out.report.globalIds[id];
+    expect(source.products.find((p) => p.sourceId === guid)!.geometry.extrusions[0]!.base).toHaveLength(13); // closed: the first corner again
+    const got = Object.values(after.elements).find((el) => "provenance" in el && el.provenance?.ifcGlobalId === guid);
+    if (got?.kind !== "beam" && got?.kind !== "column") throw new Error(id + " did not land");
+    expect(got.sectionOutline).toBeUndefined();
+    expect(got.values).toMatchObject(values);
+    const measured = measureElement(after.elements, got)!.values;
+    expect(measured).toEqual(measureElement(m.head.elements, m.head.elements[id]!)!.values);
+    expect(measured["qto.mass"]).toBeCloseTo(58 * 0.45359237 / 0.3048 * (id === "beam" ? 6 : 3), 3);
+  }
 });
 
 it("does not use a plain rectangular beam's free label as a steel weight or profile", () => {
@@ -81,3 +110,32 @@ it.each([{}, { widthMm: 200 }, { depthMm: 400 }, { widthMm: 200, depthMm: 400 }]
     }
   },
 );
+
+it("retains the void of a rotated catalogue column and refuses an altered or missing inner ring", () => {
+  const m = twoLevels("catalogue-hollow");
+  m.ok({ type: "create_element", elementId: "tube", levelId: "L1", kind: "column", classId: "struct.column_steel",
+    material: "steel", values: { "struct.section": "HSS10X6X3/8" },
+    placement: { kind: "point", position: { x: 1000, y: 1500 }, rotationDeg: 30 }, size: { widthMm: 152.4, depthMm: 254, heightMm: 3000 } });
+  const out = exportIfc({ model: m.head, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+  const source = readIfcSource(out.text, READ);
+  const tube = source.products.find((p) => p.sourceId === out.report.globalIds.tube);
+  const body = tube?.geometry.extrusions[0];
+  if (!tube || !body || !body.holes?.[0]) throw new Error("Expected a hollow profile");
+  expect(tube.catalogueProfile).toBe(true);
+  expect(body.holes).toHaveLength(1);
+  const volume = (10 * 6 - 9.25 * 5.25) * 0.0254 ** 2 * 3;
+  const after = landImport(blank(), importIfc(out.text, { model: blank(), referenceId: "ref", sourceKey: "rt", ...READ }).records).model;
+  for (const model of [m.head, after]) {
+    const col = Object.values(model.elements).find((el) => el.kind === "column");
+    if (!col) throw new Error("Tube did not land");
+    const values = measureElement(model.elements, col)?.values;
+    expect(values?.["qto.volume"]).toBeCloseTo(volume, 8);
+    expect(values?.["qto.mass"]).toBeUndefined();
+  }
+  const accepts = (product: typeof tube) => planIfcImport({ ...source, products: [product] },
+    { model: blank(), referenceId: "ref", sourceKey: "rt" }).records.some((r) => r.kind === "column");
+  expect(accepts({ ...tube, catalogueProfile: false })).toBe(false);
+  const moved = body.holes[0].map((p) => ({ ...p, x: p.x + 2 }));
+  expect(accepts({ ...tube, geometry: { ...tube.geometry, extrusions: [{ ...body, holes: [moved] }] } })).toBe(false);
+  expect(accepts({ ...tube, geometry: { ...tube.geometry, unread: null, extrusions: [{ ...body, holes: [] }] } })).toBe(false);
+});

@@ -13,6 +13,7 @@ import {
   asElementId,
   asRevision,
   commandSchema,
+  executeCommand,
   setBagChannel,
   type BimElement,
   type Command,
@@ -28,7 +29,8 @@ import {
   type Wall,
   type Zone,
 } from '@permitzip/bim-kernel'
-import { THERMAL_LOAD_CHANNELS, mechanicalStarterTypes } from '@permitzip/bim-pack-mechanical'
+import { THERMAL_LOAD_CHANNELS, mechanicalStarterTypes, renderHvacLoadsTable } from '@permitzip/bim-pack-mechanical'
+import { savedAirflowBasis, thermalLoadBag } from '@permitzip/bim-pack-thermal'
 import {
   ThermalLoadsPanel,
   buildThermalLoadCommands,
@@ -191,6 +193,79 @@ function makePerimeterWalls(prefix: string, x0: number, y0: number, w: number, d
     { ...rec(`${prefix}-w`), kind: 'wall', start: { x: x0, y: y0 + d }, end: { x: x0, y: y0 }, height, thickness: 200, wallType: 'Exterior', partition: part },
   ]
 }
+
+describe('room supply airflow', () => {
+  const room = () => makeRectangularSpace('sp-101', '101', 'OPEN OFFICE', 0, 0, 6096, 6096)
+
+  it("comes from the room's own load, with the outdoor air's load left on the coil", () => {
+    const loads = computeThermalPanelSnapshot(modelWith(LEVEL_1, RICHMOND_SITE, { ...room(), occupants: 10 }), 'summer-0.4-rtu').spaces[0]!.preview
+    // Dividing the whole coil load, outdoor air included, gives too much air.
+    expect(loads.supplyCfm).toBeLessThan((0.95 * loads.coolingSensibleBtuh) / (1.048 * 19.98))
+    const basis = loads.airflowBasis!
+    expect(basis.governedBy).toBe('cooling')
+    // Coil sensible holds the outdoor air; the room's own load is less, and it alone sets the airflow.
+    const roomBtuh = basis.roomCoolingSensibleW / 0.29307107
+    expect(roomBtuh).toBeLessThan(loads.coolingSensibleBtuh - 500)
+    // Dry air at 75 °F, 50 % RH and 165 ft is 1.164 kg/m³: 1.164 × 1006 J/(kg·K) is 1.048 Btu/h per cfm and °F, over 19.98 °F.
+    expect(loads.supplyCfm).toBeCloseTo(roomBtuh / (1.048 * 19.98), -1)
+  })
+
+  it('is saved with how it was sized, and EnergyPlus loads are saved under their own name', () => {
+    const model = modelWith(LEVEL_1, RICHMOND_SITE, room())
+    const snapshot = computeThermalPanelSnapshot(model, 'summer-0.4-rtu')
+    const [command] = buildThermalLoadCommands(model, snapshot)
+    if (command?.type !== 'create_load') throw new Error('expected create_load')
+    expect(command.loads[0]!.source).toEqual({ kind: 'calc', ref: 'thermal-loads:summer-0.4-rtu' })
+    expect(savedAirflowBasis(command.loads[0]!)?.coolingSupplyDeltaTC).toBeCloseTo(11.1, 6)
+
+    const row = snapshot.spaces[0]!
+    const { airflowBasis: _, ...solved } = row.preview
+    const [native] = buildThermalLoadCommands(model, { ...snapshot, spaces: [{ ...row, preview: { ...solved, engine: 'energyplus_native' } }] })
+    if (native?.type !== 'create_load') throw new Error('expected create_load')
+    expect(native.loads[0]!.source).toEqual({ kind: 'calc', ref: 'thermal:energyplus_native:summer-0.4-rtu' })
+  })
+
+  it('replaces the loads and airflow another tool saved for the room, so every reader sees the new ones', () => {
+    const native = thermalLoadBag({ coolingSensibleW: 9000, coolingLatentW: 1000, coolingTotalW: 10_000, heatingTotalW: 8000, supplyAirflowM3PerS: 0.9 })
+    const saved: LoadPointElement = {
+      ...rec('lp-native'), kind: 'load_point', connectionType: '', anchor: { kind: 'space', id: asElementId('sp-101') },
+      basis: 'calc', source: { kind: 'calc', ref: 'thermal:energyplus_native:abc' }, values: native,
+    }
+    const model = modelWith(LEVEL_1, RICHMOND_SITE, room(), saved)
+    const snapshot = computeThermalPanelSnapshot(model, 'summer-0.4-rtu')
+    const [edit] = buildThermalLoadCommands(model, snapshot)
+    if (!edit) throw new Error('expected an edit')
+    const result = executeCommand(model, edit)
+    if (!result.ok) throw new Error(result.error.message)
+    const preview = snapshot.spaces[0]!.preview
+    const reread = computeThermalPanelSnapshot(result.model, 'summer-0.4-rtu').spaces[0]!.persisted
+    expect(reread).toMatchObject({ coolingTotalBtuh: preview.coolingTotalBtuh, heatingTotalBtuh: preview.heatingTotalBtuh, supplyCfm: preview.supplyCfm })
+    const printed = renderHvacLoadsTable(result.model, { kind: 'model' }).text
+    expect(printed).toContain(` | ${new Intl.NumberFormat('en-US').format(preview.supplyCfm)} | `)
+  })
+
+  it('shows an old saved airflow as out of date until the loads are saved again', () => {
+    const old: LoadPointElement = {
+      ...rec('lp-old'),
+      kind: 'load_point',
+      anchor: { kind: 'space', id: asElementId('sp-101') },
+      connectionType: '',
+      basis: 'calc',
+      source: { kind: 'calc', ref: 'thermal-loads:summer-0.4-rtu' },
+      values: setBagChannel({ cfm: 650 }, THERMAL_LOAD_CHANNELS.coolingTotal, measure('thermal_power', 4000, 'W')),
+    }
+    const model = modelWith(LEVEL_1, RICHMOND_SITE, room(), old)
+    const snapshot = computeThermalPanelSnapshot(model, 'summer-0.4-rtu')
+    expect(snapshot.spaces[0]!.persistedAirflowOutOfDate).toBe(true)
+    render(<ThermalLoadsPanel model={model} canEdit={true} onClose={jest.fn()} />)
+    expect(screen.getByTestId('thermal-airflow-out-of-date').textContent).toContain('1 of 1 room airflow is out of date')
+
+    const [edit] = buildThermalLoadCommands(model, snapshot)
+    if (edit?.type !== 'edit_load_point') throw new Error('expected edit_load_point')
+    const saved: LoadPointElement = { ...old, values: edit.values!, source: edit.source! }
+    expect(computeThermalPanelSnapshot(modelWith(LEVEL_1, RICHMOND_SITE, room(), saved), 'summer-0.4-rtu').spaces[0]!.persistedAirflowOutOfDate).toBe(false)
+  })
+})
 
 describe('computeThermalPanelSnapshot', () => {
   it('derives Richmond site psychrometrics and switches cleanly between RTU DB and DOAS Peak Enthalpy', () => {
@@ -391,6 +466,54 @@ describe('ThermalLoadsPanel UI', () => {
     expect(screen.getByTestId('thermal-action-status')).toHaveTextContent('Applied design-day loads to 1 space.')
   })
 
+  it('keeps failed calculations preview-only and clears a successful run when the source changes', async () => {
+    const space = makeRectangularSpace('sp-101', '101', 'CONFERENCE', 0, 0, 6096, 6096)
+    const model = modelWith(LEVEL_1, RICHMOND_SITE, space, ...makePerimeterWalls('w1', 0, 0, 6096, 6096))
+    const onCommand = jest.fn()
+    const panel = (source: ModelState) => <ThermalLoadsPanel model={source} canEdit onCommand={onCommand} onClose={jest.fn()} />
+    const previous = globalThis.fetch
+    const solver = jest.fn()
+    globalThis.fetch = solver as typeof fetch
+    try {
+      const { rerender } = render(panel(model))
+      const run = screen.getByTestId('thermal-run-loads-btn')
+      const apply = screen.getByTestId('thermal-apply-loads-btn')
+      for (const response of [
+        { ok: false, status: 502 },
+        { ok: true, json: async () => ({ ok: false, mode: 'ashrae_design_day_reference', result: { status: 'failed', spaces: [] } }) },
+        { ok: true, json: async () => ({}) },
+        null,
+      ]) {
+        if (response) solver.mockResolvedValueOnce(response)
+        else solver.mockRejectedValueOnce(new Error('Disconnected'))
+        fireEvent.click(run)
+        await waitFor(() => expect(run).toBeEnabled())
+        expect(screen.getByTestId('thermal-run-error')).toHaveTextContent('Local ASHRAE preview only')
+        expect(screen.getByTestId('thermal-total-cooling')).toHaveTextContent('Btu/h')
+        expect(screen.queryByTestId('thermal-action-status')).toBeNull()
+        expect(apply).toBeDisabled()
+        fireEvent.click(apply)
+        expect(onCommand).not.toHaveBeenCalled()
+      }
+      solver.mockResolvedValueOnce({ ok: true, json: async () => ({
+        ok: true, mode: 'http_worker', result: { status: 'succeeded', spaces: [{
+          spaceId: 'sp-101', loadBasis: 'coil_with_ventilation', coolingSensibleW: 20_000, coolingLatentW: 8_000,
+          coolingTotalW: 28_000, heatingTotalW: 5_000, supplyAirflowM3PerS: 0.5, outdoorAirM3PerS: 0.05,
+        }] },
+      }) })
+      fireEvent.click(run)
+      await waitFor(() => expect(apply).toBeEnabled())
+      expect(screen.queryByTestId('thermal-run-error')).toBeNull()
+      expect(screen.getByTestId('thermal-total-cooling')).toHaveTextContent('95,540 Btu/h')
+      rerender(panel({ ...model, revision: asRevision(2) }))
+      expect(apply).toBeDisabled()
+      expect(screen.queryByTestId('thermal-action-status')).toBeNull()
+      expect(screen.queryByTestId('thermal-total-cooling')).toBeNull()
+    } finally {
+      globalThis.fetch = previous
+    }
+  })
+
   it('keeps the design-day preview for a room-only solver result and adopts a coil-side one', async () => {
     const space = makeRectangularSpace('sp-101', '101', 'CONFERENCE', 0, 0, 6096, 6096)
     const model = modelWith(LEVEL_1, RICHMOND_SITE, space, ...makePerimeterWalls('w1', 0, 0, 6096, 6096))
@@ -457,7 +580,7 @@ describe('ThermalLoadsPanel UI', () => {
       use: { libraryId: SPACE_USE_LIBRARY_ID, useId: kitchenUse.id, name: kitchenUse.name },
       occupants: 10,
     }
-    const rtuStarter = mechanicalStarterTypes('1.0.0').find((d) => d.id === 'builtin:rtu-5-ton@2')!
+    const rtuStarter = mechanicalStarterTypes('1.0.0').find((d) => d.id === 'builtin:rtu-5-ton@3')!
     const rtuTypeEl: PartTypeElement = {
       ...rec('type-rtu'),
       kind: 'part_type',

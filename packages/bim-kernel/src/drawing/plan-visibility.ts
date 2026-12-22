@@ -1,3 +1,6 @@
+import { cropIsOn } from "../crop";
+import { elementInCrop } from "./element-in-crop";
+import { keynoteTagFilter } from "../annotation/keynotes";
 import { elementLook } from "../categories/element";
 import { elementMarkText } from "../annotation/annotations";
 import { documentIndex } from "../commands/views";
@@ -6,7 +9,7 @@ import { lengthText, unitSystemOf } from "../display-units";
 import { resolveViewElement } from "../documents";
 import { viewLevelNames } from "../levels";
 import { DEFAULT_PARTITION, type BimElement, type ModelState, type ViewElement } from "../types";
-import { planTagDrawn, planToneResolver, planAutoTopDescription, planElements, planHeightRange, planReachRange, planViewRangeExcludes, leftOutOfDisciplineView, visibleViewLevelElements } from "./views";
+import { planTagAnnotationFilter, planTagDrawn, planToneResolver, planAutoTopDescription, planElements, planHeightRange, planReachRange, planViewRangeExcludes, leftOutOfDisciplineView, visibleViewLevelElements } from "./views";
 
 /**
  * Why a plan draws what it draws: a read-only report for a person asking "why is roof bracing, or an MEP tag, on my
@@ -20,6 +23,7 @@ export type PlanVisibilityReason =
   | "another discipline's run, left out of this discipline's plan"
   | "its category is hidden in this view"
   | "outside the view range"
+  | "outside the view crop"
   | "hidden by a group, phase or hidden-element setting";
 
 export interface PlanVisibilityElement {
@@ -39,7 +43,7 @@ export interface PlanVisibilityTag {
   readonly itemId: string;
   readonly hostId: string;
   readonly hostDrawn: boolean;
-  /** A tag on an element the plan doesn't draw is left off the plan too. */
+  /** Tag eligibility follows host range and keynote rules. Annotation can extend past the model crop. */
   readonly drawn: boolean;
 }
 
@@ -68,7 +72,9 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
   if (raw?.kind !== "view" || (raw.viewType !== "floor_plan" && raw.viewType !== "ceiling_plan")) return null;
   const view: ViewElement = resolveViewElement(model.elements, raw);
   const props = view.props ?? {};
-  const drawn = new Set<string>(visibleViewLevelElements(model, view).map((e) => e.id));
+  const eligible = new Set<string>(visibleViewLevelElements(model, view).map((e) => e.id));
+  const inCrop = cropIsOn(view) ? elementInCrop(model, view) : null;
+  const drawn = new Set<string>();
   const outside = planViewRangeExcludes(model, view);
   const reach = planReachRange(model, view);
   const candidates = planElements(model, view);
@@ -80,7 +86,9 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
   for (const el of candidates) {
     if (el.kind === "view" || el.kind === "drawing_item") continue;
     const discipline = (el.partition ?? DEFAULT_PARTITION).discipline;
-    const isDrawn = drawn.has(el.id);
+    const passesFilters = eligible.has(el.id);
+    const isDrawn = passesFilters && inCrop?.(el) !== false;
+    if (isDrawn) drawn.add(el.id);
     const fromOtherLevel = !standsOnLevel(el);
     elements.push({
       id: el.id,
@@ -90,16 +98,22 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
       drawn: isDrawn,
       tone: isDrawn ? tone(el) : null,
       fromOtherLevel,
-      reason: isDrawn ? "drawn" : hiddenReason(model, view, el, outside, fromOtherLevel),
+      reason: isDrawn ? "drawn" : passesFilters ? "outside the view crop" : hiddenReason(model, view, el, outside, fromOtherLevel),
     });
   }
 
+  const showKeynote = keynoteTagFilter(model, view);
   const tags: PlanVisibilityTag[] = [];
+  let annotationShown: ReturnType<typeof planTagAnnotationFilter> | undefined;
+  let suppressed = 0;
   for (const item of documentIndex(model).itemsByOwner.get(view.id) ?? []) {
     if (!item.tag || item.deleted) continue;
     const host = model.elements[item.tag.elementId];
     const hostDrawn = drawn.has(item.tag.elementId);
-    tags.push({ itemId: item.id, hostId: item.tag.elementId, hostDrawn, drawn: planTagDrawn(host, drawn) });
+    const hostAllowsTag = planTagDrawn(host, eligible);
+    if (!hostAllowsTag) suppressed++;
+    annotationShown ??= planTagAnnotationFilter(model, view);
+    tags.push({ itemId: item.id, hostId: item.tag.elementId, hostDrawn, drawn: hostAllowsTag && showKeynote(item.tag) && annotationShown(item) });
   }
 
   const range = planHeightRange(view, 0, model);
@@ -112,7 +126,7 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
     findings.push({
       code: "view_range_unset",
       severity: "setting",
-      message: `This plan sets no view range. It draws everything filed on its level, whatever height it stands at${reach ? ` and reaches other levels' work up to ${length(reach.highMm)} (${planAutoTopDescription(model, view) ?? "automatic top"})` : ""}.`,
+      message: `This plan sets no view range. It accepts every height on its level${reach ? ` and reaches other levels' work up to ${length(reach.highMm)} (${planAutoTopDescription(model, view) ?? "automatic top"})` : ""}.`,
       fix: `Set cutHeightMm, viewBottomMm and viewTopMm. A foundation plan might use a ${length(600)} cut, a bottom of ${length(-1500)} and a top of ${length(1200)}.`,
     });
   }
@@ -134,9 +148,8 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
       fix: "Hide those categories in the view (hiddenCategories) or hide single elements (hiddenElementIds).",
     });
   }
-  const suppressed = tags.filter((t) => !t.drawn);
-  if (suppressed.length > 0) {
-    findings.push({ code: "tags_on_hidden_elements", severity: "info", message: `${suppressed.length} placed tag${suppressed.length === 1 ? "" : "s"} point at elements this plan doesn't draw, and stay off it.`, fix: "Delete them, or bring the elements into the plan's range." });
+  if (suppressed > 0) {
+    findings.push({ code: "tags_on_hidden_elements", severity: "info", message: `${suppressed} placed tag${suppressed === 1 ? "" : "s"} point at elements this plan doesn't draw, and stay off it.`, fix: "Delete them, or bring the elements into the plan's range." });
   }
   return {
     viewId: view.id,

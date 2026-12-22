@@ -67,6 +67,7 @@ const COPIED_FIELDS = [
   "densityKgPerM3",
   "specificHeatJPerKgK",
   "reflectance",
+  "displayColorOnly",
   "solarReflectance",
   "thermalEmittance",
   "clearcoat",

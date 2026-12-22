@@ -1,6 +1,8 @@
 "use client";
 
-import { ExternalLink, Maximize2, Minimize2 } from "lucide-react";
+import ExternalLink from "lucide-react/icons/external-link";
+import Maximize2 from "lucide-react/icons/maximize-2";
+import Minimize2 from "lucide-react/icons/minimize-2";
 import { useMutinyComponents } from "./theme-provider";
 import { FULLSCREEN_UNSUPPORTED, openInNewWindow, useFullscreen } from "./fullscreen";
 

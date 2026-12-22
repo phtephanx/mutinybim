@@ -1,6 +1,9 @@
+import type { z } from "zod"
 import { base64UrlDecode, base64UrlEncode, COSE_ES256, hexToBytes } from "@permitzip/bim-kernel"
-import type { AttachResponse, CodeCheckView, EnrolmentOptions, SignoffEntriesResponse, SigningKeyView, SigningKeysResponse, TotpConfirmView, TotpEnrolmentView } from "./api"
+import type { CodeCheckView, SignoffEntriesResponse, SigningKeyView, SigningKeysResponse, TotpConfirmView, TotpEnrolmentView } from "./api"
+import { attachSchema, codeCheckSchema, codeRefusalSchema, enrolmentOptionsSchema, signingKeySchema, signingKeysSchema, signoffEntriesSchema, totpConfirmSchema, totpEnrolmentSchema, totpRemovedSchema } from "./schemas"
 import { SIGNING_WORDS } from "./words"
+import { readAnswer } from "../../read-answer"
 import type { EditorDataAnswer, EditorDataHost } from "@permitzip/bim-editor-host"
 import { EditorServiceUnavailableError } from "@permitzip/bim-editor/host/unavailable"
 
@@ -11,31 +14,15 @@ import { EditorServiceUnavailableError } from "@permitzip/bim-editor/host/unavai
  */
 
 type SigningPort = EditorDataHost["signing"]
+type CodeRefusal = z.infer<typeof codeRefusalSchema>
 
 function portOf(port: SigningPort): NonNullable<SigningPort> {
   if (!port) throw new EditorServiceUnavailableError("Signing and verifying sign-offs")
   return port
 }
 
-async function call<T>(port: SigningPort, send: (port: NonNullable<SigningPort>) => Promise<EditorDataAnswer>, what: string): Promise<T> {
-  const ready = portOf(port)
-  let res: EditorDataAnswer
-  try {
-    res = await send(ready)
-  } catch (err) {
-    console.error(`[bim/signing] ${what} unreachable`, err)
-    throw new Error(`Couldn't reach the app to ${what}. Check your connection and try again.`)
-  }
-  const body: unknown = await res.json().catch((err: unknown) => {
-    console.error(`[bim/signing] ${what} answered without JSON`, { status: res.status, err })
-    return null
-  })
-  if (!res.ok) {
-    const message = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : `Couldn't ${what} (error ${res.status}).`
-    console.error(`[bim/signing] ${what} refused`, { status: res.status, message })
-    throw new Error(message)
-  }
-  return body as T
+async function call<T>(port: SigningPort, send: (port: NonNullable<SigningPort>) => Promise<EditorDataAnswer>, schema: z.ZodType<T>, what: string): Promise<T> {
+  return readAnswer(send(portOf(port)), schema, what)
 }
 
 /** The browser can make and use passkeys at all. */
@@ -62,13 +49,13 @@ function ceremonyError(err: unknown, cancelled: string): Error {
 }
 
 export function fetchSigningKeysFrom(port: SigningPort, signal?: AbortSignal): Promise<SigningKeysResponse> {
-  return call(port, (p) => p.keys({ signal }), "load your signing keys")
+  return call(port, (p) => p.keys({ signal }), signingKeysSchema, "load your signing keys")
 }
 
 /** Settings › You › Signing › Add Touch ID: make a passkey on this device and add it to your key history. */
 export async function addPasskeyFrom(port: SigningPort, label: string): Promise<SigningKeyView> {
   if (!passkeysSupported()) throw new Error(SIGNING_WORDS.noPasskeyBrowser)
-  const options = await call<EnrolmentOptions>(port, (p) => p.beginPasskey(), "start adding a passkey")
+  const options = await call(port, (p) => p.beginPasskey(), enrolmentOptionsSchema, "start adding a passkey")
   let credential: Credential | null
   try {
     credential = await navigator.credentials.create({
@@ -100,19 +87,21 @@ export async function addPasskeyFrom(port: SigningPort, label: string): Promise<
     publicKeyAlgorithm: response.getPublicKeyAlgorithm(),
     label,
   }
-  return call<SigningKeyView>(port, (p) => p.addPasskey({ body: enrolled }), "add the passkey")
+  return call(port, (p) => p.addPasskey({ body: enrolled }), signingKeySchema, "add the passkey")
 }
 
 export function renamePasskeyFrom(port: SigningPort, id: string, label: string): Promise<SigningKeyView> {
-  return call(port, (p) => p.renamePasskey({ id, label }), "rename the passkey")
+  return call(port, (p) => p.renamePasskey({ id, label }), signingKeySchema, "rename the passkey")
 }
 
 export function removePasskeyFrom(port: SigningPort, id: string): Promise<SigningKeyView> {
-  return call(port, (p) => p.removePasskey({ id }), "remove the passkey")
+  return call(port, (p) => p.removePasskey({ id }), signingKeySchema, "remove the passkey")
 }
 
 export function fetchSignoffEntriesFrom(port: SigningPort, projectId: string, subjectId: string, signal?: AbortSignal): Promise<SignoffEntriesResponse> {
-  return call(port, (p) => p.entries({ projectId, subjectId }, { signal }), "load the sign-off entries")
+  const requestedLog = signoffEntriesSchema.refine(({ entries }) =>
+    entries.every((entry) => entry.projectId === projectId && entry.subjectId === subjectId), { path: ["entries"] })
+  return call(port, (p) => p.entries({ projectId, subjectId }, { signal }), requestedLog, "load the sign-off entries")
 }
 
 // ---------------------------------------------------------------------------
@@ -120,40 +109,25 @@ export function fetchSignoffEntriesFrom(port: SigningPort, projectId: string, su
 // ---------------------------------------------------------------------------
 
 /** A code answer that isn't a transport failure: refused in words (400 / 429) or accepted. */
-async function codeCall<T extends { readonly ok: boolean }>(port: SigningPort, send: (port: NonNullable<SigningPort>) => Promise<EditorDataAnswer>, what: string): Promise<T> {
-  const ready = portOf(port)
-  let res: EditorDataAnswer
-  try {
-    res = await send(ready)
-  } catch (err) {
-    console.error(`[bim/signing] ${what} unreachable`, err)
-    throw new Error(`Couldn't reach the app to ${what}. Check your connection and try again.`)
-  }
-  const body: unknown = await res.json().catch((err: unknown) => {
-    console.error(`[bim/signing] ${what} answered without JSON`, { status: res.status, err })
-    return null
-  })
-  if (typeof body === "object" && body !== null && "ok" in body && typeof body.ok === "boolean") return body as T
-  const message = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : `Couldn't ${what} (error ${res.status}).`
-  console.error(`[bim/signing] ${what} refused`, { status: res.status, message })
-  throw new Error(message)
+async function codeCall<T>(port: SigningPort, send: (port: NonNullable<SigningPort>) => Promise<EditorDataAnswer>, schema: z.ZodType<T | CodeRefusal>, what: string): Promise<T | CodeRefusal> {
+  return readAnswer(send(portOf(port)), schema, what, { refusal: codeRefusalSchema })
 }
 
 export function beginTotpEnrolmentFrom(port: SigningPort): Promise<TotpEnrolmentView> {
-  return call(port, (p) => p.beginTotp(), "start adding the authenticator")
+  return call(port, (p) => p.beginTotp(), totpEnrolmentSchema, "start adding the authenticator")
 }
 
 export function confirmTotpEnrolmentFrom(port: SigningPort, factorId: string, code: string): Promise<TotpConfirmView> {
-  return codeCall(port, (p) => p.confirmTotp({ factorId, code }), "confirm the authenticator")
+  return codeCall(port, (p) => p.confirmTotp({ factorId, code }), totpConfirmSchema, "confirm the authenticator")
 }
 
 export function removeTotpFrom(port: SigningPort, code: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string; readonly locked: boolean }> {
-  return codeCall(port, (p) => p.removeTotp({ code }), "remove the authenticator")
+  return codeCall(port, (p) => p.removeTotp({ code }), totpRemovedSchema, "remove the authenticator")
 }
 
 /** Check a code before recording (a wrong code records nothing). */
 export function checkTotpCodeFrom(port: SigningPort, code: string): Promise<CodeCheckView> {
-  return codeCall(port, (p) => p.checkTotp({ code }), "check the code")
+  return codeCall(port, (p) => p.checkTotp({ code }), codeCheckSchema, "check the code")
 }
 
 /** How the person chose to back a decision: a passkey signature, or a checked one-time code. */
@@ -175,7 +149,7 @@ export async function secureLatestEntryFrom(port: SigningPort, projectId: string
     const { entries } = await fetchSignoffEntriesFrom(port, projectId, subjectId)
     const entry = [...entries].reverse().find((e) => e.signableByViewer)
     if (!entry) return { level: "recorded", words: "Recorded, not verified: there was no new entry of yours to verify." }
-    const out = await call<AttachResponse>(port, (p) => p.attachVerification({ projectId, entryId: entry.id, grantId: assurance.grantId }), "attach the verification")
+    const out = await call(port, (p) => p.attachVerification({ projectId, entryId: entry.id, grantId: assurance.grantId }), attachSchema(entry, "code"), "attach the verification")
     return { level: "verified", seq: out.seq }
   } catch (err) {
     console.error("[bim/signing] verifying after the decision failed; the decision stays recorded", { projectId, subjectId, err })
@@ -226,7 +200,7 @@ async function signLatestEntry(port: SigningPort, projectId: string, subjectId: 
       authenticatorData: b64(response.authenticatorData),
       signature: b64(response.signature),
     }
-    const out = await call<AttachResponse>(port, (p) => p.attachSignature({ projectId, entryId: entry.id, body: signature }), "attach your signature")
+    const out = await call(port, (p) => p.attachSignature({ projectId, entryId: entry.id, body: signature }), attachSchema(entry, "passkey"), "attach your signature")
     return { signed: true, seq: out.seq }
   } catch (err) {
     console.error("[bim/signing] signing after the decision failed; the decision stays recorded", { projectId, subjectId, err })

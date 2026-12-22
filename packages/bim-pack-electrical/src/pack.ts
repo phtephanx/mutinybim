@@ -37,6 +37,7 @@ import { AGENT_TOOL_POINT, PACK_READ_POINT, contribute, definePack, type ErasedC
 import { DISCIPLINE_POINT, FITTING_FAMILY_POINT, MATERIAL_POINT, MEASURE_RULE_POINT, PROPOSER_POINT, SERVICE_LINE_CODE_POINT, SERVICE_POINT } from "@permitzip/bim-kernel";
 import { ELECTRICAL_MATERIALS } from "./materials";
 import { ELECTRICAL_ELEMENT_ROW_FACTS, ELECTRICAL_PLANNED_ROW_FACTS } from "./planned-row-facts";
+import { FIRE_ALARM_READS, fireAlarmStarterTypes } from "./fire-alarm";
 import { BATTERY_DC_SERVICE, CONTROL_SERVICE, ELECTRICAL_PROFILE_FITTINGS, ELECTRICAL_PROFILE_SERVICE_ROWS, ELECTRICAL_SERVICE_LINE_CODES, ELECTRICAL_SERVICE_ROWS } from "./services/rows";
 import { ELECTRICAL_DISCIPLINES } from "./disciplines";
 import { RECEPTACLE_PROPOSER } from "./propose/proposer";
@@ -51,6 +52,7 @@ import { necRuleSets } from "./calc/aggregation-rules";
 import { ELECTRICAL_CALCS, PREVIEW_ELECTRICAL_CALCS } from "./calc/plugins";
 import { deviceProducts } from "./library/device-products";
 import { gearProducts } from "./library/gear-products";
+import { fireAlarmProducts } from "./library/fire-alarm-products";
 import { electricalStarterTypes, supersededElectricalStarterTypes } from "./library/electrical";
 import { ELECTRICAL_LINT_RULES } from "./lint";
 import { LINT_RULE_POINT } from "@permitzip/bim-lint";
@@ -62,6 +64,7 @@ import { CLASS_POINT } from "@permitzip/bim-pack/runtime";
 import { ELECTRICAL_KEYNOTE_TABLES } from "./keynotes";
 import { LIBRARY_ROWS_POINT, PARAMETER_SET_POINT, type PackParameterSet } from "@permitzip/bim-kernel";
 import { ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, PHOTOMETRIC_GRID_ROW } from "./photometrics";
+import { STANDBY_ROLE_PARAMETERS } from "./connections/standby-role";
 import { ELECTRICAL_CONTROL_ZONE_PARAMETER_SET } from "./controls/values";
 
 const DISCONNECT_PARAM_CLASSES = [
@@ -191,7 +194,7 @@ const ELECTRICAL_DIAGRAM_UI = {
 const ONE_LINE: DiagramGraphDef = {
   kind: "one_line",
   ui: ELECTRICAL_DIAGRAM_UI,
-  build: (elements, hints) => electricalDiagramGraph(elements, hints),
+  build: (elements, hints, context) => electricalDiagramGraph(elements, hints, "dotted", context.units),
   roots(elements, graph, hints) {
     if (hints.utility === false) return graph.roots;
     // A root drawn only because its feeders loop is not a service either.
@@ -200,7 +203,7 @@ const ONE_LINE: DiagramGraphDef = {
   },
 };
 
-const RISER: DiagramGraphDef = { kind: "electrical_riser", ui: ELECTRICAL_DIAGRAM_UI, build: (elements, hints) => electricalDiagramGraph(elements, hints) };
+const RISER: DiagramGraphDef = { kind: "electrical_riser", ui: ELECTRICAL_DIAGRAM_UI, build: (elements, hints, context) => electricalDiagramGraph(elements, hints, "dashed", context.units) };
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -317,10 +320,13 @@ const SOURCE_SUPPLY: SourceSupplyRow = {
 /** The starter part types (switches, 277/480 V distribution, a transformer, a 480 V makeup air unit); earlier versions stay readable. */
 const electricalStarters = electricalStarterTypes(BUILTIN_LIBRARY_VERSION);
 const productBases = [...BUILTIN_PART_TYPES, ...electricalStarters];
+const fireAlarmStarters = fireAlarmStarterTypes(BUILTIN_LIBRARY_VERSION);
 const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...electricalStarters.map((entry) => ({ entry })),
   ...deviceProducts(productBases).map((entry) => ({ entry })),
   ...gearProducts(productBases).map((entry) => ({ entry })),
+  ...fireAlarmStarters.map((entry) => ({ entry })),
+  ...fireAlarmProducts(fireAlarmStarters).map((entry) => ({ entry })),
   ...supersededElectricalStarterTypes(BUILTIN_LIBRARY_VERSION).map((entry) => ({ entry, superseded: true })),
 ];
 
@@ -328,7 +334,7 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
 export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DISCIPLINE_POINT, ELECTRICAL_DISCIPLINES),
   contribute(CLASS_POINT, ELECTRICAL_CLASSES),
-  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET]),
+  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, STANDBY_ROLE_PARAMETERS]),
   contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND, WALL_FACE_DEVICE_COPY_COMMAND]),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(DERIVED_ZONE_RULE_POINT, [DEDICATED_SPACE]),
@@ -360,7 +366,7 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(PART_TYPE_POINT, PART_TYPES),
   contribute(LINT_RULE_POINT, ELECTRICAL_LINT_RULES),
   contribute(AGENT_TOOL_POINT, ELECTRICAL_AGENT_TOOLS),
-  contribute(PACK_READ_POINT, [...ELECTRICAL_PACK_READS, ELECTRICAL_PLANNED_ROW_FACTS, ELECTRICAL_ELEMENT_ROW_FACTS, ...ELECTRICAL_SCRIPT_READS, MODELED_CONDUIT_FILL_READ]),
+  contribute(PACK_READ_POINT, [...ELECTRICAL_PACK_READS, ELECTRICAL_PLANNED_ROW_FACTS, ELECTRICAL_ELEMENT_ROW_FACTS, ...ELECTRICAL_SCRIPT_READS, ...FIRE_ALARM_READS, MODELED_CONDUIT_FILL_READ]),
   contribute(MEASURE_RULE_POINT, [ELECTRICAL_MEASURE_RULE]),
   contribute(PROPOSER_POINT, [RECEPTACLE_PROPOSER]),
   contribute(LIBRARY_ROWS_POINT, [...ELECTRICAL_SCHEDULE_TEMPLATES, ...ELECTRICAL_KEYNOTE_TABLES]),

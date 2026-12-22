@@ -13,6 +13,7 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, asRevision, landImport, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readStep, type ReadEntity, type StepFile } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { showcaseBeamInventory } from "./showcase-beams-support";
 import { num, ofType, ref, refs, text } from "./a13a-ifc-support";
 
 const PROJECT = { id: "3f6b2d18-9c4e-4a71-8e05-b2d7c9a1e640", name: "Synthetic beams" };
@@ -123,17 +124,12 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
   });
 
-  it("lands all 72 campus beams, two S-503 tie beams, two S-506 steel beams, four S-601 envelopes and four S-508 timber beams on their original axes", () => {
+  it("preserves the edited S-522 ends and all level beam axes, including S-509, S-532 and S-605", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
     // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
-    const level = beams(model).filter((b) => b.classId !== "struct.beam_precast");
-    const bay = level.filter((b) => b.id.startsWith("pc-"));
-    expect(bay.map((b) => b.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
-    // S-506 adds two steel beams with their own section outline: they go out and come back as that outline.
-    // S-508's timber frame: a plain rectangular beam along each side (#1513).
-    expect(level.map((b) => b.id).filter((id) => id.startsWith("s508-")).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
-    expect(level).toHaveLength(84);
+    const originals = beams(model).filter((b) => b.classId !== "struct.beam_precast");
+    const { edge, level, steelCount, moved, stretched } = showcaseBeamInventory(originals);
     const { back, of, out, file } = roundTrip(model);
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
     const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
@@ -145,15 +141,38 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       "s507-it1", "s603-dt-a", "s603-dt-b",
     ]);
     const products = new Map(ofType(file, "IFCBEAM").map((beam) => [text(beam, 0), beam]));
+    // Inspect the actual swept bodies as well as the importer’s reconstructed axes.
+    // The S-601 sloped edge is a swept rectangle, retained on the reference instead of flattened.
+    const edgeProduct = products.get(out.report.globalIds[edge.id] ?? "");
+    if (!edgeProduct) throw new Error("Missing S-601 edge extrusion");
+    const sweep = extrusionOf(file, edgeProduct);
+    const profile = file.entities.get(ref(sweep, 0))!;
+    expect([num(profile, 3), num(profile, 4)]).toEqual([305, 457]);
+    const sweepLength = num(sweep, 3);
+    if (sweepLength === null) throw new Error("Missing S-601 extrusion length");
+    expect(sweepLength).toBeCloseTo(Math.hypot(edge.end.y - edge.start.y, 305), 3);
+    const ratios = file.entities.get(ref(sweep, 2))?.args[0];
+    if (ratios?.kind !== "list" || ratios.items[1]?.kind !== "number") throw new Error("Missing fall direction");
+    expect(ratios.items[1].value * sweepLength).toBeCloseTo(-305, 2);
+    expect(of(edge)).toBeUndefined();
+    for (const beam of [...stretched, ...moved]) {
+      const product = products.get(out.report.globalIds[beam.id] ?? "");
+      if (!product) throw new Error(`${beam.id} was not written`);
+      const solid = extrusionOf(file, product);
+      const profile = file.entities.get(ref(solid, 0));
+      if (profile?.type !== "IFCRECTANGLEPROFILEDEF") throw new Error(`${beam.id} lost its rectangular profile`);
+      expect([num(profile, 3), num(profile, 4)]).toEqual([beam.widthMm, beam.depthMm]);
+      expect(num(solid, 3)).toBeCloseTo(Math.hypot(beam.end.x - beam.start.x, beam.end.y - beam.start.y), 3);
+    }
     for (const beam of meshes) {
       const product = products.get(out.report.globalIds[beam.id] ?? "");
       if (!product) throw new Error(`${beam.id} was not written`);
       expect(bodyItems(file, product).map((item) => item.type)).toEqual(["IFCTRIANGULATEDFACESET"]);
       expect(of(beam)).toBeUndefined();
     }
-    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 74, linked: [] });
+    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: steelCount, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }, { reason: "it slopes", count: 1 }] });
     for (const el of level) {
       const got = of(el);
       if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);

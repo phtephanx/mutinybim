@@ -12,6 +12,7 @@
 import {
   DEFAULT_SETTINGS,
   buildSheetSceneFor,
+  explainPlanVisibility,
   planCommit,
   type Command,
   type CommandRequest,
@@ -156,12 +157,44 @@ describe("annotation-crop clipping on cropped plan views", () => {
     expect(tagTexts.length).toBe(1);
     expect(tagTexts[0]!.clipId).toBeUndefined();
 
+    const report = explainPlanVisibility(m, "v-plan")!;
+    expect(report.tags.find(t => t.itemId === "tag-in-margin")).toMatchObject({ hostDrawn: true, drawn: true });
+    expect(report.tags.find(t => t.itemId === "tag-far-out")).toMatchObject({ hostDrawn: true, drawn: false });
+    expect(report.findings.some(f => f.code === "tags_on_hidden_elements")).toBe(false);
+
     // The boxed tag's outline lines and leader sit past the model crop right edge and have NO clipId.
     const vpClip = Object.values(scene.clipRegions!)[0]!;
     const unclippedMarginLines = scene.primitives.filter(
       (p) => p.kind === "line" && p.clipId === undefined && (p.a.x > vpClip.max.x || p.b.x > vpClip.max.x),
     );
     expect(unclippedMarginLines.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("keeps the tag independent of a cropped-out host and honors the placed tag switch", () => {
+    let m = commit(seedModel(), {
+      type: "place_part",
+      partId: "eq-out",
+      typeId: "pt-eq",
+      levelId: "lvl-1",
+      position: { x: 20 * FT, y: 5 * FT },
+      offsetMm: 0,
+      mark: "EQ-OUT",
+    });
+    m = commit(m, {
+      type: "add_drawing_item",
+      itemId: "tag-in",
+      ownerId: "v-plan",
+      shape: "tag",
+      points: [{ x: 2 * FT, y: 5 * FT }],
+      tag: { elementId: "eq-out", template: "fields", leader: false, styleId: "ts-box" },
+    });
+    const printed = (state: ModelState) => buildSheetSceneFor(state, "s-1", { projectName: "Test" }).primitives
+      .filter(p => p.kind === "text" && p.text === "EQ-OUT").length;
+    expect(printed(m)).toBe(1);
+    expect(explainPlanVisibility(m, "v-plan")!.tags[0]).toMatchObject({ hostDrawn: false, drawn: true });
+    const hidden = commit(m, { type: "set_view_properties", viewId: "v-plan", props: { hiddenCategories: ["explicit_tags"] } });
+    expect(printed(hidden)).toBe(0);
+    expect(explainPlanVisibility(hidden, "v-plan")!.tags[0]).toMatchObject({ hostDrawn: false, drawn: false });
   });
 
   it("does not crop explicit tags when annotationCrop is explicitly false", () => {
@@ -183,6 +216,7 @@ describe("annotation-crop clipping on cropped plan views", () => {
     const scene = buildSheetSceneFor(m, "s-1", { projectName: "Test" });
     const tagTexts = scene.primitives.filter((p) => p.kind === "text" && p.text === "EQ-1");
     expect(tagTexts.length).toBe(1);
+    expect(explainPlanVisibility(m, "v-plan")!.tags[0]).toMatchObject({ hostDrawn: true, drawn: true });
     expect(tagTexts[0]!.clipId).toBeUndefined();
   });
 });

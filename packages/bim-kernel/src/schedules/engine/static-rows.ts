@@ -4,11 +4,11 @@ import type { Kind, Measure } from "@permitzip/bim-units";
 import type {
   ScheduleColumnDef,
   ScheduleDefinitionV2,
-  ScheduleFilter,
   StaticScheduleColumn,
   StaticScheduleRow,
   StaticScheduleSource,
 } from "../definition";
+import { compileScheduleFilter, filterValueProblem } from "../filter-list";
 import type { CellEditPlan, ScheduleCellEdit } from "./edit";
 import type { ScheduleEngineContext, ScheduleSession } from "./session";
 import {
@@ -146,35 +146,6 @@ function compareKeys(
   return 0;
 }
 
-function passesStaticFilter(raw: CellValue, filter: ScheduleFilter): boolean {
-  if (filter.op === "present") return raw !== null && raw !== "";
-  if (filter.op === "absent") return raw === null || raw === "";
-  const want = (filter.value ?? "").trim();
-  if (typeof raw === "number") {
-    const target = Number(want);
-    if (Number.isFinite(target)) {
-      if (filter.op === "greater_than") return raw > target;
-      if (filter.op === "less_than") return raw < target;
-      if (filter.op === "equals") return Math.abs(raw - target) <= 1e-9 * Math.max(1, Math.abs(target));
-      if (filter.op === "not_equals") return Math.abs(raw - target) > 1e-9 * Math.max(1, Math.abs(target));
-    }
-  }
-  const text = cellText(raw).toLowerCase();
-  const w = want.toLowerCase();
-  switch (filter.op) {
-    case "equals":
-      return text === w;
-    case "not_equals":
-      return text !== w;
-    case "contains":
-      return text.includes(w);
-    case "greater_than":
-      return COLLATOR.compare(text, w) > 0;
-    case "less_than":
-      return COLLATOR.compare(text, w) < 0;
-  }
-}
-
 function planStaticSchedule(definition: ScheduleDefinitionV2): {
   readonly plans: readonly StaticColumnPlan[];
   readonly countColumn: number;
@@ -310,7 +281,11 @@ function planStaticSchedule(definition: ScheduleDefinitionV2): {
       problems.push({ code: "unknown_field", message: `"${path}" isn't a column key in this static table.` });
     }
   };
-  for (const f of definition.filters) checkPath(f.path);
+  for (const f of definition.filters) {
+    checkPath(f.path);
+    const why = filterValueProblem(f);
+    if (why) problems.push({ code: "filter_value", message: why });
+  }
   for (const s of definition.sort) checkPath(s.path);
   for (const g of definition.groups) checkPath(g.path);
 
@@ -344,6 +319,7 @@ class StaticScheduleSession implements ScheduleSession {
     const desc = sortSpecs.map((s) => s.direction === "desc");
 
     const rows: StaticInternalRow[] = [];
+    const filters = definition.filters.map((f) => ({ path: f.path, passes: compileScheduleFilter(f, cellText, (n) => n) }));
     const srcRows = definition.source.rows;
     for (let idx = 0; idx < srcRows.length; idx++) {
       const rawRow = srcRows[idx] ?? {};
@@ -354,9 +330,8 @@ class StaticScheduleSession implements ScheduleSession {
         return raw && typeof raw === "object" ? lengthLabelText(raw, units) : raw;
       };
       let ok = true;
-      for (const f of definition.filters) {
-        const val = value(f.path);
-        if (!passesStaticFilter(val, f)) {
+      for (const f of filters) {
+        if (!f.passes(value(f.path))) {
           ok = false;
           break;
         }

@@ -38,8 +38,7 @@ function CommentBox({ pull, save, busy, thread, anchor, cancel }: {
     if (thread?.id !== undefined || anchor) ref.current?.focus()
   }, [thread?.id, anchor])
   const id = thread ? 'reply-' + thread.id : 'pr-comment-body'
-  return <form className="flex flex-col gap-2" onSubmit={async e => {
-    e.preventDefault()
+  const submit = async () => {
     if (busy || !body.trim() || (anchor && anchor.revision !== pull.branchHead)) return
     const saved = await save({ action: 'pullComment', id: pull.id, version: pull.version, body: body.trim(),
       ...(thread ? { threadId: thread.id } : { anchor }) })
@@ -47,6 +46,10 @@ function CommentBox({ pull, save, busy, thread, anchor, cancel }: {
       setBody('')
       cancel?.()
     }
+  }
+  return <form className="flex flex-col gap-2" onSubmit={e => {
+    e.preventDefault()
+    void submit()
   }}>
     {anchor && <div className="flex items-center gap-2 text-xs">
       <Badge variant="secondary">{anchor.kind} · Rev {anchor.revision}</Badge>{anchor.label}

@@ -14,7 +14,7 @@ import { defineCalc, type CalcOutput, type CalcValue, type RuleContext, type Rul
 import { civilStationText } from "./stationing";
 import { GRADING_SURFACE_KIND } from "./surfaces";
 import {
-  evaluateSweptPathTerrain, SWEPT_PATH_TRACK_RATIO, sweptPathTerrainSchema,
+  evaluateSweptPathTerrain, SWEPT_PATH_TRACK_RATIO, sweptPathLimitsSchema, sweptPathTerrainSchema,
   type SweptPathLimits, type SweptPathTerrainConflict,
 } from "./swept-path-terrain";
 import { decodeFeatureLineRecord, readFeatureLines, resolveFeatureLinePoints, type FeatureLine } from "./feature-lines";
@@ -92,6 +92,30 @@ export interface DesignVehicleSpec extends SweptPathLimits {
     readonly widthFt: number;
   };
 }
+
+// Per-dimension analysis bounds, not vehicle design defaults. The lower bound
+// keeps axle and track math above its numerical epsilon. The upper bound keeps
+// the existing 300 mm terrain sampling work bounded for each solved station.
+const dimensionFt = z.number().finite().min(0.1).max(100);
+const overhangFt = z.number().finite().min(0).max(100);
+const bodyDimensionsSchema = z.object({
+  widthFt: dimensionFt,
+  wheelbaseFt: dimensionFt,
+  frontOverhangFt: overhangFt,
+  rearOverhangFt: overhangFt,
+});
+const customVehicleSchema = sweptPathLimitsSchema.extend({
+  ...bodyDimensionsSchema.shape,
+  id: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(120),
+  // Below 3°, the existing solver floors tan(steer) for its radius receipt.
+  maxSteerAngleDeg: z.number().finite().min(3).max(80),
+  trailer: bodyDimensionsSchema.extend({
+    kingpinOffsetFt: z.number().finite().min(-100).max(100),
+  }).strict().optional(),
+}).strict();
+
+const sweptPathVehicleInput = z.union([z.enum(DESIGN_VEHICLE_IDS), customVehicleSchema]);
 
 export const DESIGN_VEHICLES: Readonly<Record<DesignVehicleId, DesignVehicleSpec>> = {
   fire_apparatus: {
@@ -176,8 +200,12 @@ export interface SweptPathObstacleConflict {
 
 export interface SweptPathResult {
   readonly vehicle: DesignVehicleSpec;
+  /** Present only when the input supplied custom dimensions rather than a preset id. */
+  readonly vehicleSource?: "custom";
   readonly centerlineMm: readonly Vec2[];
   readonly totalLengthFt: number;
+  /** A finite turn can also round to the historical 999 ft tangent marker. */
+  readonly hasTurn: boolean;
   readonly minTurningRadiusFt: number;
   readonly theoreticalMinRadiusFt: number;
   readonly maxSteerAngleUsedDeg: number;
@@ -302,6 +330,7 @@ export function solveVehicleSweptPath(
       vehicle,
       centerlineMm,
       totalLengthFt: 0,
+      hasTurn: false,
       minTurningRadiusFt: Infinity,
       theoreticalMinRadiusFt: round(theoreticalMinRadiusFt, 1),
       maxSteerAngleUsedDeg: 0,
@@ -315,7 +344,7 @@ export function solveVehicleSweptPath(
       leftTireTrackMm: [],
       rightTireTrackMm: [],
       conflicts: [],
-      pass: true,
+      pass: false,
     };
   }
 
@@ -362,24 +391,40 @@ export function solveVehicleSweptPath(
           if (rMm < minRadiusMm) minRadiusMm = rMm;
         }
 
-        // Kinematic bicycle integration
-        const dTheta = (ds / wbMm) * Math.tan(delta);
-        const midTheta = theta + 0.5 * dTheta;
-        frontPos = {
-          x: frontPos.x + ds * Math.cos(midTheta + delta),
-          y: frontPos.y + ds * Math.sin(midTheta + delta),
-        };
-        theta = wrapAngle(theta + dTheta);
+        // ds is the FRONT wheel chord, not the rear-wheel arc length.
+        // No lateral rear slip requires 2 L sin(turn / 2) = ds sin(steer).
+        // Keep each internal turn on the near branch. A long step or a short
+        // custom vehicle may also need subdivisions at the trailer hitch.
+        const sinSteer = Math.sin(delta), cosSteer = Math.cos(delta);
+        const kp = (vehicle.trailer?.kingpinOffsetFt ?? 0) * MM_PER_FT;
+        const trailerWb = vehicle.trailer ? vehicle.trailer.wheelbaseFt * MM_PER_FT : Infinity;
+        const hitchRatio = Math.hypot(cosSteer, kp * sinSteer / wbMm);
+        const steps = Math.ceil(Math.max(1, ds * Math.abs(sinSteer) / wbMm, ds * hitchRatio / trailerWb));
+        if (!Number.isSafeInteger(steps) || steps > 4096) throw new Error("Vehicle turn needs a shorter station spacing or corrected axle dimensions.");
+        const chord = ds / steps;
+        const dTheta = 2 * Math.asin(chord * sinSteer / (2 * wbMm));
+        for (let part = 0; part < steps; part++) {
+          const midTheta = theta + 0.5 * dTheta;
+          frontPos = {
+            x: frontPos.x + chord * Math.cos(midTheta + delta),
+            y: frontPos.y + chord * Math.sin(midTheta + delta),
+          };
+          if (vehicle.trailer) {
+            // The trailer follows the kingpin, including its signed offset
+            // from the rear axle. Resolve its chord in the old trailer frame.
+            // Zero side-slip at the trailer axle gives this half-angle update.
+            const angle = midTheta - trailerTheta;
+            const along = chord * cosSteer, across = chord * kp * sinSteer / wbMm;
+            const forward = along * Math.cos(angle) - across * Math.sin(angle);
+            const side = along * Math.sin(angle) + across * Math.cos(angle);
+            trailerTheta = wrapAngle(trailerTheta + 2 * Math.atan2(side, 2 * trailerWb + forward));
+          }
+          theta = wrapAngle(theta + dTheta);
+        }
         rearPos = {
           x: frontPos.x - wbMm * Math.cos(theta),
           y: frontPos.y - wbMm * Math.sin(theta),
         };
-
-        if (vehicle.trailer) {
-          const trWbMm = vehicle.trailer.wheelbaseFt * MM_PER_FT;
-          const dTrailerTheta = (ds / trWbMm) * Math.sin(theta - trailerTheta);
-          trailerTheta = wrapAngle(trailerTheta + dTrailerTheta);
-        }
       }
     }
 
@@ -570,6 +615,7 @@ export function solveVehicleSweptPath(
     vehicle,
     centerlineMm,
     totalLengthFt: round(samples.at(-1)!.stationMm / MM_PER_FT, 1),
+    hasTurn: Number.isFinite(minRadiusMm),
     minTurningRadiusFt: Number.isFinite(minRadiusMm) ? round(minRadiusMm / MM_PER_FT, 1) : 999,
     theoreticalMinRadiusFt: round(theoreticalMinRadiusFt, 1),
     maxSteerAngleUsedDeg: round(maxSteerUsedDeg, 1),
@@ -596,6 +642,22 @@ function sweptCenterline(line: FeatureLine): Vec2[] {
   return points;
 }
 
+/** Use the first swept path only when the caller left the route unspecified. */
+function selectedCenterline(
+  model: Pick<ModelState, "elements"> | null,
+  input: { readonly featureLineId?: string | undefined; readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[] | undefined },
+): Vec2[] {
+  // A caller who supplied two routes did not identify which one to check.
+  // Never substitute a curb or other drawing geometry for a vehicle path.
+  if (input.featureLineId !== undefined && input.centerlineFt !== undefined) return [];
+  if (input.centerlineFt !== undefined) return input.centerlineFt.map(p => ({ x: p.xFt * MM_PER_FT, y: p.yFt * MM_PER_FT }));
+  const lines = model ? readFeatureLines(model.elements).featureLines : [];
+  const line = input.featureLineId === undefined
+    ? lines.find(f => f.role === "swept_path")
+    : lines.find(f => f.id === input.featureLineId && f.role === "swept_path");
+  return line ? sweptCenterline(line) : [];
+}
+
 /**
  * Model-aware convenience wrapper around `solveVehicleSweptPath`: accepts either
  * a `featureLineId` (`civil.feature_line` with role `swept_path`), an explicit
@@ -605,30 +667,21 @@ function sweptCenterline(line: FeatureLine): Vec2[] {
 export function evaluateSweptPath(
   model: Pick<ModelState, "elements">,
   options: {
-    readonly vehicle?: DesignVehicleId;
+    readonly vehicle?: DesignVehicleId | DesignVehicleSpec;
     readonly featureLineId?: string;
     readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[];
     readonly clearanceBufferFt?: number;
     readonly checkModelObstacles?: boolean;
   } = {},
 ): SweptPathResult {
-  const spec = DESIGN_VEHICLES[options.vehicle ?? "fire_apparatus"];
-  let centerlineMm: Vec2[] = [];
-  if (options.centerlineFt && options.centerlineFt.length >= 2) {
-    centerlineMm = options.centerlineFt.map((p) => ({ x: p.xFt * MM_PER_FT, y: p.yFt * MM_PER_FT }));
-  } else {
-    const fls = readFeatureLines(model.elements).featureLines;
-    const fl =
-      (options.featureLineId ? fls.find((f) => f.id === options.featureLineId) : undefined) ??
-      fls.find((f) => f.role === "swept_path");
-    if (fl) {
-      centerlineMm = sweptCenterline(fl);
-    }
-  }
-  return solveVehicleSweptPath(centerlineMm, spec, {
+  const vehicle = sweptPathVehicleInput.parse(options.vehicle === undefined ? "fire_apparatus" : options.vehicle);
+  const spec = typeof vehicle === "string" ? DESIGN_VEHICLES[vehicle] : vehicle;
+  const centerlineMm = selectedCenterline(model, options);
+  const result = solveVehicleSweptPath(centerlineMm, spec, {
     clearanceBufferFt: options.clearanceBufferFt ?? 1.0,
     ...(options.checkModelObstacles !== false ? { model } : {}),
   });
+  return typeof vehicle === "string" ? result : { ...result, vehicleSource: "custom" };
 }
 
 /** Generate clean 2D vector primitives for plan sheets (body envelope, tire tracks, clearance buffer). */
@@ -691,10 +744,13 @@ export function sweptPathPrimitives(
 
 const TERRAIN_CRITERIA: Citation = {
   source: "design_criteria", code: "Project vehicle limits", edition: null, clause: "civil.swept_path terrain",
-  text: "Sampled axle chords, wheel tracks and overhang lines against user-specified limits. Needs licensed civil review.",
+  text: "At each solved pose, Civil grading checks coverage through both bumpers and breakover between axles. Wheel supports, overhang angles and other surface kinds are sampled. Project limits need licensed civil review.",
 };
 
 function terrainMessage(c: SweptPathTerrainConflict, units: UnitSystem): string {
+  if (c.kind === "ambiguous_surface") {
+    return `Overlapping ground faces disagree at ${civilStationText(c.stationMm, units)} (${c.body}). Check the elevations on ${c.surfaceId}.`;
+  }
   const margin = c.marginMm === null ? "not evaluated" : `margin ${fineLengthText(c.marginMm, units)}`;
   return `${c.kind} at ${civilStationText(c.stationMm, units)} (${c.body}), ${margin} on ${c.surfaceId}.`;
 }
@@ -714,7 +770,9 @@ const ptFtSchema = z.object({ xFt: z.number().finite(), yFt: z.number().finite()
 
 export const sweptPathInput = z
   .object({
-    vehicle: z.enum(DESIGN_VEHICLE_IDS).default("fire_apparatus").describe("Standard AASHTO/NFPA design vehicle ('fire_apparatus', 'su_30', 'refuse_truck', 'wb_50', 'wb_67')."),
+    vehicle: sweptPathVehicleInput.default("fire_apparatus").describe(
+      "Preset AASHTO/NFPA vehicle id or a custom vehicle: width and wheelbase 0.1–100 ft, overhangs 0–100 ft, steer 3–80°. Optional trailer needs complete dimensions plus signed kingpin offset ±100 ft. These are analysis bounds, not design criteria.",
+    ),
     featureLineId: z.string().min(1).max(120).optional().describe("Optional civil.feature_line id (role 'swept_path') to trace; if omitted, uses `centerlineFt` or the first swept_path feature line in the model."),
     centerlineFt: z.array(ptFtSchema).min(2).max(500).optional().describe("Optional explicit centerline polyline points in feet [{ xFt, yFt }]."),
     clearanceBufferFt: z.number().finite().min(0).max(10).default(1.0).describe("Lateral/longitudinal clearance buffer outside vehicle body in feet (default 1.0 ft)."),
@@ -726,11 +784,11 @@ export const sweptPathInput = z
 
 export const SWEPT_PATH_CALC = defineCalc({
   id: "civil.swept_path",
-  version: "1.1.0",
+  version: "1.2.1",
   domain: "civil",
   title: "Vehicle swept-path turning envelope & obstacle clearance (AASHTO / NFPA 1901)",
   summary:
-    "Runs a pure-TS kinematic Ackerman / bicycle & articulated-trailer swept-path simulation for fire apparatus, SU-30, refuse truck, WB-50, or WB-67 along a centerline, outputting body envelope, tire tracks, clearance buffer, min turning radius, and obstacle conflicts. Optional terrain checks screen grade, cross slope, break-over and overhangs on a named surface. Needs licensed civil review.",
+    "Runs a pure-TS kinematic Ackerman / bicycle & articulated-trailer swept-path simulation for fire apparatus, SU-30, refuse truck, WB-50, WB-67, or a project-supplied custom vehicle along a centerline, outputting body envelope, tire tracks, clearance buffer, min turning radius, and obstacle conflicts. Optional terrain checks screen grade, cross slope, break-over and overhangs on a named surface. Needs licensed civil review.",
   codeFamily: null,
   needsModel: false,
   input: sweptPathInput,
@@ -749,33 +807,23 @@ export const SWEPT_PATH_CALC = defineCalc({
     checkModelObstacles: false,
   },
   run: (input, ctx) => {
-    const spec = DESIGN_VEHICLES[input.vehicle];
-    let centerlineMm: Vec2[] = [];
-
-    if (input.centerlineFt && input.centerlineFt.length >= 2) {
-      centerlineMm = input.centerlineFt.map((p) => ({ x: p.xFt * MM_PER_FT, y: p.yFt * MM_PER_FT }));
-    } else if (ctx.model) {
-      const fls = readFeatureLines(ctx.model.elements).featureLines;
-      const selected = input.featureLineId ? fls.find(f => f.id === input.featureLineId) : undefined;
-      if (input.terrain && input.featureLineId && !selected) {
-        throw new Error("Cannot check terrain for a missing feature line.");
-      }
-      const fl = selected ?? fls.find(f => f.role === "swept_path");
-      if (fl) {
-        centerlineMm = sweptCenterline(fl);
-      }
-    }
-
+    const vehicle = input.vehicle;
+    const custom = typeof vehicle !== "string";
+    const spec = custom ? vehicle : DESIGN_VEHICLES[vehicle];
+    const vehicleLabel = custom ? `Custom vehicle: ${spec.name}` : spec.name;
+    const centerlineMm = selectedCenterline(ctx.model, input);
     if (centerlineMm.length < 2) {
-      throw new Error("civil.swept_path requires `centerlineFt` (at least 2 points) or a model feature line with role 'swept_path'.");
+      throw new Error("civil.swept_path requires one route, either `centerlineFt` (at least 2 points) or a model feature line with role 'swept_path'.");
     }
 
+    const obstacleModel = input.checkModelObstacles ? ctx.model : undefined;
     const res = solveVehicleSweptPath(centerlineMm, spec, {
       ...(input.stepFt !== undefined ? { stepMm: input.stepFt * MM_PER_FT } : {}),
       clearanceBufferFt: input.clearanceBufferFt,
-      ...(input.checkModelObstacles && ctx.model ? { model: ctx.model } : {}),
+      ...(obstacleModel ? { model: obstacleModel } : {}),
     });
 
+    if (!res.poses.length) throw new Error("The swept path needs two distinct points.");
     const terrain = input.terrain ? evaluateSweptPathTerrain(res, ctx.model?.elements ?? {}, input.terrain) : undefined;
     const pass = res.pass && (!terrain || terrain.pass);
     const issues: CalcIssue[] = [];
@@ -805,13 +853,14 @@ export const SWEPT_PATH_CALC = defineCalc({
     const steps: CalcStep[] = [
       {
         label: "Design vehicle & kinematic integration",
-        detail: `${spec.name} (W=${spec.widthFt}', WB=${spec.wheelbaseFt}', max steer ${spec.maxSteerAngleDeg}°, min R=${res.theoreticalMinRadiusFt}'): ${res.totalLengthFt} LF path, max steer used ${res.maxSteerAngleUsedDeg}°, min achieved R=${res.minTurningRadiusFt > 900 ? "tangent" : `${res.minTurningRadiusFt}'`}.`,
+        detail: `${vehicleLabel} (W=${spec.widthFt}', WB=${spec.wheelbaseFt}', max steer ${spec.maxSteerAngleDeg}°, min R=${res.theoreticalMinRadiusFt}'): ${res.totalLengthFt} LF path, max steer used ${res.maxSteerAngleUsedDeg}°, min achieved R=${res.hasTurn ? `${res.minTurningRadiusFt}'` : "tangent"}.`,
         cite: [CITE_AASHTO_GDHS],
       },
       {
         label: "Obstacle & curb clearance check",
-        detail:
-          res.conflicts.length === 0
+        detail: !obstacleModel
+          ? "Model obstacles were not checked."
+          : res.conflicts.length === 0
             ? `Zero conflicts across curbs, landscape islands, parking bays, and building footprints (${res.clearanceBufferFt} ft clearance buffer).`
             : `${res.conflicts.length} conflict(s): ${res.conflicts.map((c) => c.obstacleName).join(", ")}.`,
         cite: [CITE_AASHTO_GDHS],
@@ -831,7 +880,7 @@ export const SWEPT_PATH_CALC = defineCalc({
     });
     const values: CalcValue[] = [
       { key: "path_length_ft", label: "Swept path length", value: res.totalLengthFt, unit: "ft", cite: [CITE_AASHTO_GDHS] },
-      { key: "min_turning_radius_ft", label: "Minimum achieved turning radius", value: res.minTurningRadiusFt > 900 ? 0 : res.minTurningRadiusFt, unit: "ft", cite: [CITE_AASHTO_GDHS] },
+      { key: "min_turning_radius_ft", label: "Minimum achieved turning radius", value: res.hasTurn ? res.minTurningRadiusFt : 0, unit: "ft", cite: [CITE_AASHTO_GDHS] },
       { key: "max_steer_angle_deg", label: "Maximum steering angle used", value: res.maxSteerAngleUsedDeg, unit: "deg", cite: [CITE_AASHTO_GDHS] },
       { key: "conflict_count", label: "Obstacle conflicts", value: res.conflicts.length, unit: "ea", cite: [CITE_AASHTO_GDHS] },
       { key: "status", label: "Swept-path clearance status", value: res.pass ? terrain?.status ?? "PASS" : "CONFLICT",
@@ -849,7 +898,9 @@ export const SWEPT_PATH_CALC = defineCalc({
       issues,
       detail: {
         vehicle: res.vehicle,
+        ...(custom ? { vehicleSource: "custom" as const } : {}),
         totalLengthFt: res.totalLengthFt,
+        hasTurn: res.hasTurn,
         minTurningRadiusFt: res.minTurningRadiusFt,
         theoreticalMinRadiusFt: res.theoreticalMinRadiusFt,
         maxSteerAngleUsedDeg: res.maxSteerAngleUsedDeg,
@@ -931,7 +982,7 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
   },
   {
     id: "civil.swept_path_terrain",
-    version: 1,
+    version: 2,
     pack: CIVIL_PACK_ID,
     severity: "error",
     title: "Vehicle exceeds a terrain limit or lacks ground coverage",

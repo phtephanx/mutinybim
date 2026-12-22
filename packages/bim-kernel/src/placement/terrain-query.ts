@@ -1,5 +1,6 @@
 import { elementKindTable, kernelKindRow, kernelKindRowKinds } from "../registry/element-kind-point";
-import type { KindSurfaceQueryFace, SurfaceEvaluator, SurfaceSample } from "../registry/kind-row-faces";
+import type { KindSurfaceQueryFace, SurfaceEvaluator, SurfaceProfilePiece, SurfaceSample } from "../registry/kind-row-faces";
+import { combineSurfaceProfiles, PROFILE_EPS_MM } from "../surfaces/profile";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Vec2 } from "../types";
 
@@ -192,6 +193,52 @@ export function sampleSurfaceAlongPath(
     emit(b.x, b.y, cumStation);
   }
   return out;
+}
+
+/** A line drawn on a surface's outer edge can round to just outside its box. The surface itself decides whether it is on it. */
+const BOX_PAD_MM = 1e-3;
+
+/**
+ * The ground along the straight plan line from `a` to `b`, without sampling:
+ * pieces in order, none overlapping, split where one surface passes another
+ * under `pick`. A stretch between pieces has no surface. Conflicting faces of
+ * one surface keep the first face's heights but flag the affected stretch.
+ * Null for a zero-length line or a nearby point-only evaluator.
+ */
+export function surfaceProfileAlong(
+  surfaces: readonly SurfaceEvaluator[],
+  a: Vec2,
+  b: Vec2,
+  pick: "highest" | "lowest" | "first" = "highest",
+): readonly SurfaceProfilePiece[] | null {
+  const lengthMm = Math.hypot(b.x - a.x, b.y - a.y);
+  if (!(lengthMm > PROFILE_EPS_MM && Number.isFinite(lengthMm))) return null;
+  const profiles: (readonly SurfaceProfilePiece[])[] = [];
+  for (const evaluator of surfaces) {
+    const box = evaluator.boundsMm();
+    if (Math.max(a.x, b.x) < box.minX - BOX_PAD_MM || Math.min(a.x, b.x) > box.maxX + BOX_PAD_MM) continue;
+    if (Math.max(a.y, b.y) < box.minY - BOX_PAD_MM || Math.min(a.y, b.y) > box.maxY + BOX_PAD_MM) continue;
+    if (!evaluator.profileAlong) return null;
+    profiles.push(evaluator.profileAlong(a, b));
+  }
+  return combineSurfaceProfiles(profiles, lengthMm, pick);
+}
+
+/** `surfaceProfileAlong` over the model's indexed `surfaceQuery` elements, chosen as `querySurfaceElevation` chooses them. */
+export function querySurfaceProfile(
+  elements: Elements,
+  a: Vec2,
+  b: Vec2,
+  opts?: Omit<SurfaceQueryOptions, "includeSlope">,
+): readonly SurfaceProfilePiece[] | null {
+  const { kinds, faces } = queryableSurfaceFaces();
+  const surfaces: SurfaceEvaluator[] = [];
+  for (const el of candidateRecords(elements, faces, kinds, opts)) {
+    const face = faces.get(el.kind);
+    const evaluator = face ? getEvaluator(elements, el, face) : null;
+    if (evaluator) surfaces.push(evaluator);
+  }
+  return surfaceProfileAlong(surfaces, a, b, opts?.pick);
 }
 
 export type { SurfaceSample };

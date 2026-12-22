@@ -125,6 +125,9 @@ describe("standard-font text in a sheet PDF", () => {
     expect(winAnsiText("½ ¾", supported)).toBe("\u00bd \u00be");
     expect(winAnsiText("≤ 4 ≥ 2 → ok", supported)).toBe("<= 4 >= 2 -> ok");
     expect(winAnsiText("漢", supported)).toBe("?");
+    const standard = new Set([...supported, 0xb5]);
+    expect(winAnsiText("μ = 0.40, 5 μm", standard)).toBe("µ = 0.40, 5 µm");
+    expect(winAnsiText("μ", new Set([...standard, 0x3bc]))).toBe("μ");
     expect(winAnsiText("plain", supported)).toBe("plain");
   });
 });

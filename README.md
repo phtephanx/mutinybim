@@ -1,37 +1,115 @@
-<p align="left">
-  <img src="packages/bim-ui/assets/mutiny-logo.png" alt="MUTINY" width="96" height="96" />
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/wordmark-dark.svg">
+  <img src="docs/images/wordmark-light.svg" alt="MUTINY" width="320">
+</picture>
+
+<h3>Open-source BIM that runs in your browser</h3>
+
+<p>Model a building with the whole project team, print the drawings from it,<br>and let your own AI assistant help with the work.</p>
+
+<p>
+<a href="https://app.mutinybim.com"><img src="https://img.shields.io/badge/Open_the_free_app-D7E620?style=for-the-badge" alt="Open the free app"></a>
+<a href="#run-it-on-your-computer"><img src="https://img.shields.io/badge/Run_it_locally-1C1E1B?style=for-the-badge" alt="Run it locally"></a>
+<a href="https://docs.mutinybim.com"><img src="https://img.shields.io/badge/Read_the_docs-5C6B00?style=for-the-badge" alt="Read the docs"></a>
 </p>
 
-# MUTINY
+<p>
+<a href="https://github.com/permitzip/mutinybim/stargazers"><img src="https://img.shields.io/github/stars/permitzip/mutinybim?style=flat&label=stars&color=5C6B00" alt="GitHub stars"></a>
+<a href="https://github.com/permitzip/mutinybim/graphs/contributors"><img src="https://img.shields.io/github/contributors/permitzip/mutinybim?color=5C6B00" alt="Contributors"></a>
+<a href="https://github.com/permitzip/mutinybim/commits/main"><img src="https://img.shields.io/github/commit-activity/w/permitzip/mutinybim?label=commits&color=5C6B00" alt="Commits per week"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-5C6B00" alt="License: Apache 2.0"></a>
+</p>
 
-Open-source BIM software
+<a href="https://mutinybim-site-six.vercel.app/model"><img src="docs/images/film.webp" alt="A two-storey studio building lifts apart into architecture, structure, ductwork, power and piping. Each trade settles onto its own drawing sheet, and the building comes back together." width="100%"></a>
 
-## Download and run MUTINY locally
+<b><a href="https://mutinybim-site-six.vercel.app/model">Turn this building in your browser</a></b><br>
+<sub>Switch the trades on and off or pull it apart. No account needed.</sub>
 
-You need [Node.js](https://nodejs.org/) 22.13 or newer.
+</div>
 
-**Download** — [clone](https://github.com/permitzip/mutinybim), grab a
-[ZIP of `main`](https://github.com/permitzip/mutinybim/archive/refs/heads/main.zip),
-or pick a tagged build from
-[Releases](https://github.com/permitzip/mutinybim/releases):
+## What it is
+
+MutinyBIM (Mutiny for short) is building information modeling software for
+architects, engineers, contractors and owners. Several people can edit the same
+model at once from a browser. Plans, sections, schedules and one-lines are
+drawn from the model, so they update when it changes.
+
+[PermitZIP](https://permitzip.com), an MEP engineering firm, maintains it and
+uses it on its own projects. The code is free under the Apache 2.0 license. It
+is under active development, and the [roadmap](ROADMAP.md) lists what is done
+and what is next.
+
+## What each trade gets
+
+The sample project with one trade lit up at a time.
+
+<table>
+<tr>
+<td width="33%" valign="top"><img src="docs/images/trade-architecture.webp" alt="The studio building turning, with its walls, windows, roof and furniture" width="100%"><br><b>Architecture</b><br><sub>Walls, doors, windows, floors, ceilings, roofs and stairs.</sub></td>
+<td width="33%" valign="top"><img src="docs/images/trade-structural.webp" alt="Steel frame and footings lit up inside a ghosted building" width="100%"><br><b>Structural</b><br><sub>Steel and precast framing, footings, and the gravity load path.</sub></td>
+<td width="33%" valign="top"><img src="docs/images/trade-civil.webp" alt="Trees, paving and buried storm, water, sewer and power lines around two ghosted buildings" width="100%"><br><b>Civil</b><br><sub>Grading, storm networks and runoff, and site utilities.</sub></td>
+</tr>
+<tr>
+<td width="33%" valign="top"><img src="docs/images/trade-mechanical.webp" alt="Rooftop unit, ductwork and exhaust fan lit up inside a ghosted building" width="100%"><br><b>Mechanical</b><br><sub>Duct design and sizing, ventilation, hydronics, and load calculations through EnergyPlus.</sub></td>
+<td width="33%" valign="top"><img src="docs/images/trade-electrical.webp" alt="Data hall busway, panels and lighting lit up inside a ghosted building, with the server racks in gray" width="100%"><br><b>Electrical</b><br><sub>Panels, circuits, feeders, fault current, one-lines and photometrics.</sub></td>
+<td width="33%" valign="top"><img src="docs/images/trade-plumbing.webp" alt="Water, waste and vent piping lit up inside a ghosted building" width="100%"><br><b>Plumbing and gas</b><br><sub>Water, waste, vent and fuel gas, with sizing, risers and isometrics.</sub></td>
+</tr>
+</table>
+
+There are also add-ons for fire protection systems, site constraints such as
+setbacks and easements, and development pro formas. The
+[repository map](docs/REPOSITORY-MAP.md) covers all of them.
+
+## Follow one change through the app
+
+An assistant has been asked for a standby cooling unit in Data Hall 01. The
+demo opens with this request waiting for review, so you can do these steps
+yourself.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/job-ask.webp" alt="Opening the review queue and picking the request for cooling unit CRAH-1B" width="100%"><br><b>1. The request arrives</b><br><sub>It sits in the review queue with a summary of what it adds and edits.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/job-see.webp" alt="The data hall in 3D, switching between before and after to show the new unit in green" width="100%"><br><b>2. Look at it in the model</b><br><sub>Switch between before and after to see the new unit and the one it backs up.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/job-sheet.webp" alt="Sheet M-152 with the new unit in green, and a slider wiping between the current and proposed sheet" width="100%"><br><b>3. Check it on the sheet</b><br><sub>New work is green and what it replaces is red. The other sheets it changes are listed beside it.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/job-approve.webp" alt="Clicking Approve and apply, and the request changing to approved" width="100%"><br><b>4. Approve it</b><br><sub>Or decline it, or send it back with a comment.</sub></td>
+</tr>
+<tr>
+<td colspan="2" valign="top"><img src="docs/images/job-schedule.webp" alt="The equipment schedule gaining a row for CRAH-1B" width="100%"><br><b>5. The schedule has the new unit</b><br><sub>CRAH-1B is now a row on sheet M-152. Nobody typed it in.</sub></td>
+</tr>
+</table>
+
+## Also in the app
+
+<table>
+<tr>
+<td width="33%" valign="top"><img src="docs/images/pull-request.webp" alt="A pull request on a model with a reviewer asking about door clearance" width="100%"><br><b>Pull requests on a model</b><br><sub>Work on a branch, compare it in 2D or 3D, talk it over, and merge when the reviewers agree.</sub></td>
+<td width="33%" valign="top"><img src="docs/images/sheet.webp" alt="Sheet E-101 with power plans and two panel schedules" width="100%"><br><b>Drawing sets</b><br><sub>Sheets go out as vector PDF, and the model exports to IFC 4.3.</sub></td>
+<td width="33%" valign="top"><img src="docs/images/schedule.webp" alt="A Gantt schedule for the campus with the critical path marked" width="100%"><br><b>Project records</b><br><sub>Schedule, RFIs, submittals, change orders and decisions, kept with the model.</sub></td>
+</tr>
+</table>
+
+## Run it on your computer
+
+You need Git and [Node.js](https://nodejs.org/) 22.13 or newer. The demo needs no
+database, Docker, account or keys.
 
 ```bash
 git clone https://github.com/permitzip/mutinybim.git
 cd mutinybim
-```
-
-**Install and run** the in-memory editor demo (no database, Docker, accounts,
-or keys):
-
-```bash
-npm install
+npm ci
 npm run demo
 ```
 
-Open <http://127.0.0.1:3095>.
+Open <http://127.0.0.1:3095/m/showcase-demo?view=plan>. The first start
+takes about a minute. The demo
+keeps its model in memory, so your edits are gone when you stop it.
 
-**Or run the full stack in Docker** (Postgres, model server, local sign-in,
-editor):
+To start a separate project that saves edits in Postgres, stop the demo with
+Ctrl+C to free port 3095. Then run Docker Compose from the repository root.
 
 ```bash
 docker compose up --build
@@ -39,388 +117,79 @@ docker compose up --build
 
 Open <http://localhost:3095/m/demo?view=plan>.
 
-**Hosted (no install):** [https://app.mutinybim.com](https://app.mutinybim.com)
+[Run MutinyBIM on your computer](docs/RUNNING-LOCALLY.md) covers the smaller
+demos, sign-in, the other commands and how to change ports. You can also
+download a tagged version from [Releases](https://github.com/permitzip/mutinybim/releases).
 
----
+## Use it with Claude, ChatGPT or Cursor
 
-# MutinyBIM
+Add this address to your assistant as a custom connector (an MCP server), then
+sign in with your Mutiny account:
 
-MutinyBIM is a browser-based building information modeling (BIM) engine. It is
-built for many people and many AI agents editing the same model at the same
-time. It is meant for every trade on a building project: architecture,
-structural, civil, mechanical, electrical, plumbing, fire protection, the
-general contractor, and the owner or developer who tracks cost.
-
-The core idea is one shared kernel with trade add-ons on top. The kernel knows
-elements, types, parameters, typed units, connected networks, spaces, phases,
-sheets and commits. It does not know what a duct, a panel or a beam is. Each
-trade is an add-on that plugs into versioned extension points. The add-ons in
-this repository are built only through that contract, and tests hold them to
-it.
-
-MutinyBIM is open source under the Apache License 2.0. PermitZIP maintains it
-and runs it in production in its own engineering work.
-
-**Start here:** [`packages/bim-script/examples`](packages/bim-script/examples)
-has over 30 runnable scripts covering full buildings, MEP routing, calculations,
-drawing sets, deliverables, wall-alternative comparisons, and governance checks.
-Run one with `npm run example -- rooftop-unit`, or paste it to an assistant
-connected to the tool server.
-
-## Current status
-
-MutinyBIM is under active development and already runs end to end — from a
-zero-config local browser editor (`npm run demo`) to a durable multi-user
-Postgres model server (`services/bim-authority`), the hosted app
-([app.mutinybim.com](https://app.mutinybim.com)), a standalone CLI
-(`packages/bim-cli`), and an MCP tool server (`packages/bim-mcp`).
-
-**In this repository now**
-
-- **Shared kernel and core services:** discipline-agnostic model engine
-  (`packages/bim-kernel`), typed units (`bim-units`), unit-aware formulas
-  (`bim-formula`), solid geometry (`bim-geometry`), CAD/DXF/DWG helpers
-  (`bim-cad`), real-time sync & branching (`bim-sync`), vector PDF sheets &
-  plot verification (`bim-sheets`), IFC 4.3 export (`bim-ifc`), deterministic
-  calculation plugins (`bim-calc`), read-only coordination lint (`bim-lint`),
-  firm libraries (`bim-library`), and the versioned add-on contract (`bim-pack`).
-- **Trade add-ons:** architecture, structural, civil (grading TINs, storm &
-  site utilities, parking/photometrics), site constraints, development
-  (quantity-only pro forma), electrical (panels, circuits, feeders, fault
-  current, one-line), mechanical (air networks, ducts, ventilation), plumbing
-  and gas (water, sanitary, vent, fuel gas, risers/isometrics), thermal &
-  EnergyPlus modeling (`bim-pack-thermal`), plus fire protection inside the
-  first-party bundle.
-- **Multi-firm collaboration, branches & visual review:** working copies &
-  independent forks, copy-rights governance, fail-closed audience privacy
-  (`projectModelForAudience` strips firm-scoped private notes outside their
-  authorized party), visual 3D branch comparison (`Compare` in the editor),
-  and an in-editor **Agent Review Queue** for inspecting proposed agent edits
-  as before/after 3D overlays and property diffs before approving, returning
-  with pinned feedback, or declining.
-- **Project Hub & governance:** determinations & provenance Storybook,
-  questions/RFIs with custody, submittals & divergence checks, responsibilities,
-  deliverable matrices, exact-audience date schedules, budget/quantity reviews,
-  change orders, and issued drawing-set receipts.
-- **Viewers, schedules & Building Model editor (`packages/bim-editor`):** plan,
-  3D, section/elevation and Arch D sheet views, placing, routing and sizing,
-  live schedules (`bim-grid`, `bim-schedules-ui`), callouts, redlines, and
-  drawing control. Runs in any host implementing `packages/bim-editor-host`,
-  including the zero-setup in-memory demo (`npm run demo`).
-- **Agent-first scripting & core MCP (`bim-script`, `bim-script-runner`, `bim-mcp`,
-  `bim-plugin`):** a small core MCP server (at most 10 tools) backed by the
-  TypeScript scripting kit (`@permitzip/bim-script`), sealed per-script
-  execution, pinned editor selections, and exact action review receipts. All
-  other single-purpose MCP servers and tool packs (`packages/bim-mcp-packs`,
-  `--packs`) are **deprecated** in favor of the core MCP server + scripting kit.
-- **CLI, model server & hosted web app:** `packages/bim-cli` (`mutinybim`),
-  `services/bim-authority` (durable Postgres commits, WebSocket live sync,
-  native OIDC sign-in and per-model RBAC), `apps/mutinybim-web`
-  ([app.mutinybim.com](https://app.mutinybim.com)), and a one-command Docker
-  stack (`docker compose up`).
-- **Performance gate:** measured budgets for 250,000-element models enforced in
-  CI ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
-
-**Host-provided features**
-
-- Optional enterprise integrations (external file storage, linked Revit/ACC
-  models, hosted auth and persistent firm libraries) plug into
-  `packages/bim-editor-host`. The local demo runs standalone in memory (with
-  optional SQLite persistence for firm parts).
-
-See [ROADMAP.md](ROADMAP.md).
-
-## Quick start
-
-You need Node 22.13 or newer.
-
-```bash
-npm install
-npm run demo
+```text
+https://app.mutinybim.com/mcp
 ```
 
-Open <http://127.0.0.1:3095>. The editor opens the **Showcase Campus** model —
-a full multi-discipline creative studio and data hall campus (architecture,
-structural steel frame & footings, mechanical RTU/CRAH & flex ductwork,
-480V/208V electrical distribution & photometrics, plumbing/gas risers & site
-utilities, civil grading TINs, thermal envelope, Project Hub determinations &
-deliverables, 50+ Arch D drawing sheets, working copies with revision history,
-and a seeded Agent Review Queue) against an in-memory model
-on the dev server. The first start
-builds the editor (about a minute); later starts reuse that build. Open the
-same address in a second window with `&name=Priya` added to edit together.
-Nothing is saved when you stop the server.
-
-[Open revision history](http://127.0.0.1:3095/m/showcase-demo?view=history)
-to explore the local showcase. Choose **All** and search for `Cooling` to
-compare closed, conflicting and merged alternatives. Search for `Rack power`
-to expand a long run of edits, or `Rack layout` to compare a moved row in 3D.
-The `MEP · Phase 2` branch has landed its electrical changes while mechanical
-work remains open. Use `BIM_DEV_SHOWCASE_HISTORY=0 npm run demo` to start
-with only the three original working copies.
-
-Other focused showcase demos:
+In Claude Code:
 
 ```bash
-npm run demo:arch        # two-story architectural pavilion (walls, roofs, stair, RCP, sections)
-npm run demo:electrical  # commercial electrical power, lighting, controls, schedules & one-line
-npm run demo:enlarged    # enlarged plans, sections & elevations with live callout bubbles
-npm run demo:mechanical  # legacy mechanical-only rooftop unit & duct fixture (f-a-demo)
+claude mcp add --transport http mutinybim https://app.mutinybim.com/mcp
 ```
 
-### The full stack, with Docker
+Then ask for something, for example:
 
-You need Docker with Compose v2.
+> Put a 10 ton rooftop unit on the roof, duct it down into the two classrooms,
+> and add a mechanical plan with the ducts tagged.
+
+The assistant writes a short script and shows you a preview. The model changes
+after you approve it. The assistant can only open models you can open, and you
+use your own AI account.
+
+There are more than 250 [example scripts](packages/bim-script/examples) to
+start from. This one builds that rooftop unit:
 
 ```bash
-docker compose up --build
+npm run example -- rooftop-unit
 ```
 
-Open <http://localhost:3095/m/demo?view=plan>. This time the editor talks to
-the real model server, which keeps every edit in Postgres: stop the stack,
-start it again, and the model is still there. Open a second window with
-`&name=Avery` to edit together. The people who can sign in are You, Avery,
-Priya and Sam (a local sign-in for one computer; never expose it).
-`docker compose down -v` deletes the model. What each service does:
-[docker-compose.yml](docker-compose.yml).
+Setup for each assistant: [Connect Claude or another assistant](docs/guide/connect-claude.md).
+To run the tool server yourself: [Connect an AI assistant](docs/CONNECT-AN-AGENT.md).
 
-### Standalone model server with browser sign-in
+## How it is built
 
-Use Docker with the Compose plugin. The standalone stack has its own project and
-database volume. An existing project-backed installation can continue using
-the command above with its original volume and project permissions. Both
-stacks use the same loopback ports, so stop the running stack before switching.
+Mutiny is written in TypeScript. A shared kernel handles elements, units,
+connected networks, sheets and commits. Trade add-ons provide specialized
+parts, calculations and checks through a
+[versioned contract](docs/ADD-ON-CONTRACT.md), and tests enforce that boundary.
 
-```bash
-docker compose -f compose.native.yml up --build -d
-```
+Edits are sent as commands such as `route_run` or `create_level`. Your browser
+previews the command, then the server runs it again on the current model,
+checks for conflicts and saves it. Assistants send the same commands and go
+through the same checks. CI holds [performance budgets](docs/PERFORMANCE.md) on
+models with 250,000 elements.
 
-1. Open `http://127.0.0.1:3095/m/east-plant?view=plan`. Use the exact host in
-   this address. The local development accounts are `mara` and `jules`, with
-   the demo password `east-plant-local-demo`. An operator may set
-   `MUTINYBIM_DEMO_PASSWORD` to a replacement of at least 16 characters.
-2. Sign in as Mara. Open **Manage → Manage members** and copy **Your person ID**.
-   A first sign-in creates a person. The operator then designates the first
-   owner. Substitute Mara’s copied ID for `PERSON_UUID` in this command.
-
-   ```bash
-   docker compose -f compose.native.yml exec authority node --import tsx src/create-native-model.ts east-plant --owner PERSON_UUID
-   ```
-
-3. Reload the model and sign in again. In a second browser profile sign in as
-   Jules and copy Jules’s person ID. From Mara’s **Manage members**, look up
-   that ID, choose a role and confirm. Jules can now reopen East plant with
-   those permissions. **Manage → Sign out** ends the current tab’s session.
-4. To stop and resume with the saved model and roles, run
-   `docker compose -f compose.native.yml down`, then
-   `docker compose -f compose.native.yml up -d`. Keep the named volume.
-
-For another provider, register `http://127.0.0.1:3095/auth/native/callback`
-for local testing, set `MUTINYBIM_OIDC_ISSUER` and `MUTINYBIM_OIDC_CLIENT_ID`
-and, for a confidential client, `MUTINYBIM_OIDC_CLIENT_SECRET`. Recreate
-the authority with the new configuration. The bundled development provider still
-listens on `127.0.0.1:9999`. The authority accepts sign-in from its configured
-issuer. An identity at a different issuer
-is a separate person. [Native session and role guide](services/bim-authority/NATIVE-SESSIONS.md)
-
-Other root commands:
-
-```bash
-npm test           # unit tests (Jest)
-npm run typecheck  # TypeScript across the packages
-npm run lint       # ESLint, including the boundary and license rules
-npm run example -- rooftop-unit   # run an example script against a fresh model (packages/bim-script/examples)
-npm run mutinybim-script -- run script.json --slice slice.json   # run a script against a model slice
-npm run mcp        # the tool server on stdio, for an assistant to start (see below)
-npm run mcp:http   # the tool server at http://127.0.0.1:3333/mcp
-npm run perf:bim:ci    # the perf gate at 250k (MUTINYBIM_PERF_BUDGETS=relative on a busy machine)
-npm run perf:suites    # the perf tests that build a full-size model, one at a time
-npm run proof-packs -- origin/main HEAD   # the proof-pack commit rule over a range
-```
-
-`BIM_DEV_PORT=3096 npm run demo` starts the demo on another port.
-
-To keep a reusable parts catalog on this computer, run the in-process demo with
-`BIM_DEV_FIRM_PARTS_DB="$HOME/mutinybim-parts.sqlite" npm run demo`.
-This starts the editor on loopback. Publish a drawn part and its sizes in one
-project, then open **Place part** in another. Restart with the same database
-file to keep revisions and publish receipts. If a save reply was lost, opening
-the editor at the same address with the same browser profile and demo name
-recovers the original publish. Demo project models still live in memory.
-The [RTU-10 walkthrough](packages/bim-editor/demo/firm-parts.md) includes two
-sample projects for trying publish, placement and update review.
-
-### Measure the sync hub
-
-Run `npm run soak -- --peers 16 --minutes 5 --seed 1 --out tmp/soak-16` on a quiet machine.
-A separate loopback WebSocket hub uses an in-memory store. Every 500 ms one seeded peer
-edits the model and each active peer sends presence. Half reconnect together and one later
-reads slowly. Latencies start at the scheduled tick and end at receipt of a changeset,
-author outcome or another peer's presence. Workers handle up to eight peers each.
-Inspect `soak.json` for generator lag flags, revision and idempotency checks, snapshot
-catch-up, the stream hash and hub heap and RSS every 10 seconds. Post `soak.md` on
-[#1522](https://github.com/permitzip/mutinybim/issues/1522) with hardware, OS, Node,
-commit, arguments, concurrent work and any lag flag. Compare runs with matching inputs.
-
-## Repository map
-
-Package names use the `@permitzip/bim-*` prefix. Tagged releases publish
-them to GitHub Packages (see [docs/RELEASING.md](docs/RELEASING.md)). To
-change the code, work in this workspace.
-
-**Foundations**
-
-| Package | What it does |
+| To learn about | Read |
 | --- | --- |
-| `packages/bim-units` | Typed quantities: dimensions, quantity kinds, a unit registry for every trade, explicit conversion, display profiles. No dependencies. |
-| `packages/bim-formula` | A small, pure formula language over fields with units, for schedule columns, tags and library calculations. |
-| `packages/bim-geometry` | Solid programs (profiles, extrude, revolve, join, cut, intersect) turned into triangle meshes with manifold-3d, with a mesh cache. |
-| `packages/bim-cad` | CAD/DXF geometry, layers, blocks, and 2D drawing import/export helpers. |
-
-**Kernel**
-
-| Package | What it does |
-| --- | --- |
-| `packages/bim-kernel` | The model engine: element kinds and types, intent commands, connected routing, propagation, validation, derived values, the commit policy, the sheet scene graph and the add-on extension points. Runs the same in the browser, on a server and in workers. |
-
-**Services on the kernel**
-
-| Package | What it does |
-| --- | --- |
-| `packages/bim-sync` | Backend-neutral sync: the wire protocol, the sequencer, the commit store contract (leases, idempotency), group commit, the client with catch-up, and the authorization contract. |
-| `packages/bim-sheets` | Vector PDF output for sheets, and IFC plan backgrounds cut on Node. |
-| `packages/bim-ifc` | IFC 4.3 export: kernel model to STEP Part 21, reading the add-on registries so anything an add-on defines exports with no exporter change. |
-| `packages/bim-calc` | Calculation plugins: one deterministic, unit-typed interface for every trade, with versioned code and design-criteria packs. Every result names the clause or method it rests on. |
-| `packages/bim-lint` | Coordination checks over a model revision: clashes, equipment placement, nearby elements, document checks. Read-only. |
-| `packages/bim-library` | The firm library format (classes, fields, calculations, schedule and tag templates, scripts), layering and pinning, the add-on package format, and a file-backed library provider. |
-
-**Add-on contract**
-
-| Package | What it does |
-| --- | --- |
-| `packages/bim-pack` | The one import an add-on uses: the versioned pack contract, every extension point, a test harness and the conformance suite. |
-| `packages/bim-plugin` | MutinyBIM's Agent Plugins 1.0 package: the core MCP server (`/mcp`) + `@permitzip/bim-script` skill, plus the legacy tool-pack catalogue (non-core per-pack MCP servers and tool families are **deprecated** in favor of scripting). |
-| `packages/bim-first-party` | Installs the add-ons every host loads: electrical, plumbing and gas, mechanical, fire protection, architecture and structural. One call: `installFirstPartyAddOns()`. |
-
-**Trade add-ons**
-
-| Package | What it does |
-| --- | --- |
-| `packages/bim-pack-architecture` | Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and stairs, with joins, host voids and room bounding. |
-| `packages/bim-pack-structural` | Steel beams, columns and pad footings, a small wide-flange catalogue, live loads by use, tributary areas and the gravity load path. |
-| `packages/bim-pack-civil` | Storm catchments, inlets, manholes, outfalls and alignments, with rational-method runoff down a gravity network. |
-| `packages/bim-pack-site` | Site constraints (setbacks, easements, flood zones, utility capacity) and parcels as records, so site rules hold before a building is drawn. |
-| `packages/bim-pack-development` | Program areas and deal assumptions, and a pro forma priced with the reader's own cost source. The model never stores money. |
-| `packages/bim-pack-electrical` | Panels, circuits, feeders and loads, load flow, the one-line diagram, panel schedules, symbols and electrical calcs and checks. |
-| `packages/bim-pack-mechanical` | Air networks, duct design and sizing, insulation, ventilation, pressurization and make-up air. |
-| `packages/bim-pack-plumbing` | Water, drainage, vent and fuel gas networks, fixture units, hydraulics, gas pressure zones, risers and isometrics. |
-| `packages/bim-pack-thermal` | Thermal envelopes, design-day analytical solver, and EnergyPlus (`epJSON`) export/simulation bridge. |
-| `packages/bim-pack-tutorial` | Minimal reference add-on demonstrating the pack extension points end to end. |
-
-**Viewers and UI**
-
-| Package | What it does |
-| --- | --- |
-| `packages/bim-viewer` | The browser plan editor used by the demo: plan editing, live presence and a live sheet. |
-| `packages/bim-viewer-3d` | The 3D view: three.js geometry from the kernel, linked IFC references, plan cut, section box and picking. |
-| `packages/bim-ui` | Brand, theme contract and provider (scoped `--mutiny-*` CSS variables), and vendored shadcn/ui primitives. |
-| `packages/bim-grid` | A virtualized data grid: windowing, keyboard, ranges, clipboard, editors, frozen columns, ARIA grid. Knows nothing about BIM. |
-| `packages/bim-schedules-ui` | Schedule screens: the schedule grid, the schedule builder and the library browser. |
-
-**Tools and servers**
-
-| Package | What it does |
-| --- | --- |
-| `packages/bim-script` | The scripting kit: `defineScript`, typed parameters, a recorder over kernel commands, checks, the runner contract and the `mutinybim-script` command. |
-| `packages/bim-script-runner` | Runs one script per fresh Node process with the kit's caps and an empty environment. Bundles to two files a sealed host bakes into its image; `LocalScriptRunner` runs them on your own computer, and `ContainerScriptRunner` runs them in a fresh sealed container per script for hosting other people's scripts. |
-| `packages/bim-mcp-packs` | **Deprecated.** Legacy single-purpose MCP tool packs (`--packs`), being retired in favor of the core MCP server (`@permitzip/bim-mcp`) + `@permitzip/bim-script`. |
-| `packages/bim-mcp` | The core MCP tool server (at most 10 tools: run/check/apply scripts and core reads), a host interface (identity, permissions, approvals, script runner, model server), and the `mutinybim-mcp` command (stdio or HTTP). |
-| `packages/bim-editor` | The Building Model editor: its screens, vendored shadcn/ui primitives, the host provider and a standalone host for this computer. |
-| `packages/bim-editor-host` | The host contract the editor runs on (model server address, identity, storage, optional services) and its conformance check. |
-| `packages/bim-object-store` | Where a host keeps stored files (sets, exports, pictures): one small `ObjectStore` interface, an in-memory store and a disk store (`/disk`). Bucket backends plug in behind it. No dependencies. |
-| `packages/bim-devserver` | The dev server and demo editor: an in-memory sequencer behind the real sync protocol, seeded working copies, and local Agent Review Queue. Not a production service. |
-| `packages/bim-cli` | Local command-line interface (`mutinybim`) for model workflows, script execution, and author PDF plot verification. |
-| `apps/mutinybim-web` | The free hosted web application ([app.mutinybim.com](https://app.mutinybim.com)): accounts, saved models, sharing, editor, bring-your-own AI, and hosted `/mcp` endpoint. |
-| `services/bim-authority` | The model server: sign-in first, one lease-holding owner per model, durable commits in Postgres, live sync and live schedules over WebSocket. |
-
-## Architecture in one page
-
-Layers, lowest first. A lower layer never imports a higher one. A test walks
-every import and fails on a new violation or a new import cycle.
-
-1. Units, formula and geometry.
-2. The kernel.
-3. Sync, sheets, IFC, calculations, lint and the library.
-4. Add-ons, through the contract only.
-5. Viewers and UI.
-6. The dev server and the model server.
-
-Every change to a model is an **intent command** (`route_run`, `move_elements`,
-`create_level`, …). A client runs the command locally to preview it. The server
-runs the same command again on the current model with its own code, checks for
-conflicts with edits made since the client's base revision, and commits a
-**changeset**. Everyone else receives the changeset. People and agents use the
-same commands and the same checks.
-
-More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
-[docs/ADD-ON-CONTRACT.md](docs/ADD-ON-CONTRACT.md),
-[docs/SCRIPTING.md](docs/SCRIPTING.md),
-[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
-
-## Working with AI assistants
-
-MutinyBIM is agent-first. Connect Claude, ChatGPT, Cursor or any other MCP
-client to the tool server and ask it to change the model:
-
-```bash
-npm run mcp:http    # or let your assistant start `npm run mcp` itself (stdio)
-```
-
-The core tool server has a deliberately small tool list (at most 10 tools). Its
-main job is running scripts: the assistant reads the kit's reference, writes a
-script, checks it, runs it for a preview that changes nothing, and lands it
-after you approve in your assistant. Walls, routes, equipment, circuits, sheets
-and schedules are kit functions inside `@permitzip/bim-script`, not separate MCP
-servers or tools, so the assistant's context stays small however much the kit
-grows. All non-core MCP servers and legacy `--packs` tool families in
-`packages/bim-mcp-packs` are **deprecated** in favor of the core MCP server +
-scripting kit. Setup for each assistant and a worked example:
-[docs/CONNECT-AN-AGENT.md](docs/CONNECT-AN-AGENT.md).
-
-Assistants can also work without the tool server:
-
-- **Scripts on the command line.** `mutinybim-script` runs a script against a
-  slice of a model and checks the output.
-- **The sync protocol.** A program connects to the dev server (or the model
-  server) over WebSocket and sends the same commands a person's editor sends.
-- **The plugin standard.** `packages/bim-plugin` describes MutinyBIM as an
-  [Agent Plugins 1.0](https://agent-plugins.org) package: `plugin.json`,
-  `mcp.json` (shipping the single core `/mcp` server), and skills. Legacy
-  per-pack MCP servers (`/packs/<slug>/mcp`) are **deprecated** in favor of
-  the core MCP server + `@permitzip/bim-script`.
-
-Agents never get more access than the person they act for. An agent edits
-under its own name, tied to that person, and nothing lands until a person
-approves it.
+| The layers and how an edit travels | [Architecture](docs/ARCHITECTURE.md) |
+| The packages and what they do | [Repository map](docs/REPOSITORY-MAP.md) |
+| Writing scripts | [Scripting](docs/SCRIPTING.md) |
+| Adding a trade or a firm's own tools | [Your first add-on](docs/YOUR-FIRST-ADD-ON.md) |
+| Everything else | [Docs index](docs/README.md) |
 
 ## Contributing
 
-We welcome contributions from engineers, architects, contractors, developers
-and software people. You do not need to be added to the repository. Fork it,
-open an issue, or send a pull request. Start with
-[CONTRIBUTING.md](CONTRIBUTING.md).
+Engineers, architects, contractors and developers are all welcome, and you
+don't need to write code to help. You can report what is wrong or missing for
+your trade, or review a calculation if you are licensed in that discipline.
 
-- A starting task: [good first issue](https://github.com/permitzip/mutinybim/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
-- Questions, ideas and show-and-tell go in [Discussions](https://github.com/permitzip/mutinybim/discussions). Bug reports and feature requests use the issue forms.
-- Every commit needs a DCO sign-off (`git commit -s`). No other paperwork.
-- Build on the shared kernel, never beside it. Trade logic goes in add-ons.
-- Engineering calculations get the `needs licensed review` label: an
-  invitation to a courtesy review by a licensed professional in that
-  discipline, not a seal or a sign-off. A maintainer decides when the pull
-  request proceeds.
+- Ask a question or share an idea in [Discussions](https://github.com/permitzip/mutinybim/discussions).
+- Pick up a [good first issue](https://github.com/permitzip/mutinybim/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. Commits need a sign-off (`git commit -s`), and there is no other paperwork.
+- Report security problems privately, as described in [SECURITY.md](SECURITY.md). [GOVERNANCE.md](GOVERNANCE.md) explains how decisions are made.
 
-Please read [Governance](GOVERNANCE.md). Report security problems privately: see
-[SECURITY.md](SECURITY.md).
+<a href="https://github.com/permitzip/mutinybim/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=permitzip/mutinybim" alt="People who have contributed to MutinyBIM">
+</a>
 
 ## Engineering disclaimer
 
@@ -441,3 +210,7 @@ use. The Apache-2.0 license does not grant trademark rights. See
 [TRADEMARKS.md](TRADEMARKS.md).
 
 Copyright 2026 PermitZIP.
+
+<div align="center">
+<img src="docs/images/ship.webp" alt="Woodcut of two sailors throwing a lime crate off a ship. It breaks open in the water and a building rises out of it." width="460">
+</div>

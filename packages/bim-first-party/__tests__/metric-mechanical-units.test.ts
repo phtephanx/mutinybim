@@ -66,7 +66,7 @@ describe("mechanical load sheets print in the model's units", () => {
   });
 
   it("prints load assumptions in m², metres, W/m², L/s and °C", () => {
-    expect(si.assumptions).toContain("SPACE | ZONE | AREA (m²) | CLG HT | OCC (m²/P) | LPD (W/m²) | EPD (W/m²) | INFIL (ACH / L/s) | OA (L/s) | CLG / HTG SP | E+ GEOM");
+    expect(si.assumptions).toContain("SPACE | ZONE | AREA (m²) | CLG HT | OCC (m²/P) | LPD (W/m²) | EPD (W/m²) | INFIL (ACH / L/s) | OA (L/s) | CLG / HTG SP | GAIN HOURS | E+ GEOM");
     expect(si.assumptions).toMatch(/^102 RESTROOM \| [^|]+ \| 11\.7 \| 2\.74 m \|/m);
     expect(si.assumptions).toContain("23.9°C / 21.1°C");
     expect(si.assumptions).toMatch(/Elev [\d.]+ m, Patm [\d.]+ kPa/);

@@ -17,6 +17,7 @@ import {
   createTagStyleFromPreset,
   defaultTagStyleFor,
   detailItemBounds,
+  unitSystemOf,
   dimensionLabels,
   dimensionPoints,
   documentIndex,
@@ -160,7 +161,7 @@ function boxOf(model: ModelState, owner: Owner, item: DrawingItem): { min: Vec2;
   }
   if (!item.dim && item.shape !== "text") {
     // Circles and arcs store a centre and an edge point, components an insertion point: box what prints.
-    const drawn = detailItemBounds(item, owner.toPaper);
+    const drawn = detailItemBounds(item, owner.toPaper, unitSystemOf(model));
     if (drawn) return { min: { x: drawn.min.x - 0.5, y: drawn.min.y - 0.5 }, max: { x: drawn.max.x + 0.5, y: drawn.max.y + 0.5 } };
   }
   const pts = (item.dim ? dimensionPoints(model, owner.view, item).points : item.points).map(owner.toPaper);

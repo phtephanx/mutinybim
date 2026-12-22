@@ -17,7 +17,9 @@ import {
   type PartSection,
   type PartTypeDefinition,
   type ServiceLink,
+  type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { airflowText, airLinkFlow, isReturnAirStream, type LinkFlow } from "./air-link-flow";
 
 /**
  * Cross-network equipment couplings for the Mechanical add-on
@@ -92,6 +94,7 @@ export const AIR_SYSTEM_KINDS: ReadonlySet<string> = new Set([
   "outside_air",
   "relief_air",
   "transfer_air",
+  "mechanical.transfer_air",
 ]);
 
 const HYDRONIC_PAIRS: Readonly<Record<string, string>> = {
@@ -677,6 +680,8 @@ export interface MechanicalLogicalLink {
   readonly label: string;
   readonly load: string;
   readonly dashed: boolean;
+  /** Which way it runs. `sourceId` and `targetId` stay the link's own ends: what serves, and what is served. */
+  readonly flow: LinkFlow;
 }
 
 function asMechanicalLinkDesign(raw: unknown): MechanicalLinkDesign {
@@ -697,45 +702,59 @@ function inferConnectorService(elements: Elements, elementId: ElementId, portId:
 }
 
 /**
- * Extract mechanical logical & control links (`ServiceLink` with
- * `adapter === "mechanical"` or `trade === "mechanical"`), sorted
- * deterministically by link id and member index.
+ * The adapter of a control link fed from an air source (a rooftop unit's own controller to a space sensor or an
+ * exhaust fan). `mechanical` from an air source is an airflow link, whose members need a duct connector; a signal
+ * needs none. Its design is stored under `mechanical`, like every other mechanical link's.
  */
-export function mechanicalLogicalLinks(elements: Elements): readonly MechanicalLogicalLink[] {
+export const CONTROLS_LINK_ADAPTER = "controls";
+
+/**
+ * Extract mechanical logical & control links (`ServiceLink` with
+ * `adapter === "mechanical"`, `adapter === "controls"` or `trade === "mechanical"`),
+ * sorted deterministically by link id and member index.
+ */
+export function mechanicalLogicalLinks(elements: Elements, units: UnitSystem = "imperial"): readonly MechanicalLogicalLink[] {
   const links = elementsOfKind(elements, "service_link")
-    .filter((l) => l.adapter === "mechanical" || (l.adapter === undefined && l.trade === "mechanical"))
+    .filter((l) => l.adapter === "mechanical" || l.adapter === CONTROLS_LINK_ADAPTER || (l.adapter === undefined && l.trade === "mechanical"))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const out: MechanicalLogicalLink[] = [];
   for (const link of links) {
     const design = asMechanicalLinkDesign(linkDesign(link, "mechanical"));
     for (const member of link.members) {
-      const inferredService =
+      const linkService =
         design.service ??
         inferConnectorService(elements, link.source.elementId, link.source.port) ??
         inferConnectorService(elements, member.elementId, member.connector) ??
         "hydronic_supply";
-      const kind: MechanicalLinkKind = isLinkKind(design.kind)
+      const linkKind: MechanicalLinkKind = isLinkKind(design.kind)
         ? design.kind
-        : isHydronicReturnKind(inferredService)
-          ? "return"
-          : /control|signal|interlock|sensor|vfd|ddc|bas/i.test(`${link.description} ${link.source.port} ${member.connector}`)
-            ? "control"
-            : /bypass/i.test(`${link.description} ${link.source.port} ${member.connector}`)
-              ? "bypass"
-              : "flow";
+        : link.adapter === CONTROLS_LINK_ADAPTER
+          ? "control"
+          : isHydronicReturnKind(linkService)
+            ? "return"
+            : /control|signal|interlock|sensor|vfd|ddc|(?:^|[^a-z])bas(?![a-z])/i.test(`${link.description} ${link.source.port} ${member.connector}`)
+              ? "control"
+              : /bypass/i.test(`${link.description} ${link.source.port} ${member.connector}`)
+                ? "bypass"
+                : "flow";
+      // One air link can serve supply, return and exhaust: each member's connector says which it is.
+      const air = linkKind === "control" || linkKind === "signal" ? null : airLinkFlow(elements, link.source, member);
+      const service = design.service ?? air?.service ?? linkService;
+      const kind = air && !isLinkKind(design.kind) && linkKind === "flow" && isReturnAirStream(service) ? "return" : linkKind;
       const gpm = positiveNum(design.flowGpm) ?? positiveNum(design.gpm);
       const cfm = positiveNum(design.flowCfm) ?? positiveNum(design.cfm);
       const load =
         gpm !== null
           ? `${Math.round(gpm * 10) / 10} GPM`
           : cfm !== null
-            ? `${Math.round(cfm).toLocaleString("en-US")} CFM`
+            ? airflowText(cfm, units)
             : "";
-      const label = [design.label, design.pipeSize, design.ductSize, !design.label && link.description ? link.description : undefined]
+      // Air lines print like routed ducts: a description covers the whole link, not each member's line.
+      const label = [design.label, design.pipeSize, design.ductSize, !design.label && !air && link.description ? link.description : undefined]
         .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
         .join(" ");
-      const dashed = design.dashed ?? (kind === "return" || kind === "bypass" || kind === "control" || kind === "signal");
+      const dashed = design.dashed ?? ((air !== null && service === "outside_air") || kind === "return" || kind === "bypass" || kind === "control" || kind === "signal");
       out.push({
         link,
         sourceId: link.source.elementId,
@@ -743,10 +762,11 @@ export function mechanicalLogicalLinks(elements: Elements): readonly MechanicalL
         targetId: member.elementId,
         targetPort: member.connector,
         kind,
-        service: inferredService,
+        service,
         label,
         load,
         dashed,
+        flow: air ? { from: air.from, to: air.to } : { from: { id: link.source.elementId, port: link.source.port }, to: { id: member.elementId, port: member.connector } },
       });
     }
   }

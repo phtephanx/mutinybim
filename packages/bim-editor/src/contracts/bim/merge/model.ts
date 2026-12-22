@@ -1,5 +1,6 @@
 import { z } from "zod"
 import {
+  isReadonlyArray,
   approvalEvaluator,
   MERGE_CONFLICT_WORDS_MAX,
   SCOPE_WORDS_MAX,
@@ -24,6 +25,26 @@ const NO_ONE_NAMED = "No one is named for this part."
  * the kernel's evaluator. Display only: the model server recomputes coverage
  * from the model and re-reads approvals when it applies.
  */
+
+/**
+ * What a merge that didn't land everything did, in words: which parts landed,
+ * which didn't and why. `part` and `landed` are discipline labels; one reason
+ * shared by several parts is said once. One line per reason.
+ */
+export function mergeResultWords(result: {
+  readonly landed: readonly string[]
+  readonly waiting: readonly { readonly part: string; readonly words: string }[]
+}): string {
+  const list = (names: Iterable<string>) => [...new Set(names)].filter(Boolean).join(", ")
+  const partsOf = new Map<string, string[]>()
+  for (const { part, words } of result.waiting) partsOf.set(words, [...(partsOf.get(words) ?? []), part])
+  const landed = list(result.landed)
+  return [
+    landed ? `Merged: ${landed}. Not merged: ${list(result.waiting.map(w => w.part))}.` : "Nothing was merged.",
+    // Some reasons already open with the part's name.
+    ...[...partsOf].map(([words, parts]) => !list(parts) || parts.some(p => p && words.startsWith(p)) ? words : `${list(parts)}: ${words}`),
+  ].join("\n")
+}
 
 // db-shape: the columns of a `bim_merge_proposals` row this view reads; lib/bim/editor-shape-checks.ts holds them to the database row
 export type MergeProposalRowForView = {
@@ -177,6 +198,14 @@ export interface ProposalEvidence {
   }[]
 }
 
+/** A listed proposal as far as a branch badge reads it. */
+export interface StoredProposal extends ProposalEvidence {
+  readonly id: string
+  readonly branchId: string
+  readonly status: string
+  readonly createdAt?: string
+}
+
 export type ProposalReview = "pending" | "waiting" | "partly_approved" | "approved" | "declined" | "conflict"
 
 /**
@@ -185,14 +214,14 @@ export type ProposalReview = "pending" | "waiting" | "partly_approved" | "approv
  * landing only. A host may omit decision details, even for an open proposal.
  */
 export function proposalReview({ conflicts, parts }: ProposalEvidence): ProposalReview {
-  if (!Array.isArray(conflicts)) return "pending"
+  if (!isReadonlyArray(conflicts)) return "pending"
   if (conflicts.length) return "conflict"
-  if (!Array.isArray(parts) || !parts.length) return "pending"
+  if (!isReadonlyArray(parts) || !parts.length) return "pending"
   let waiting = false
   let approved = false
   let declined = false
   for (const part of parts) {
-    if (!Array.isArray(part?.approvers) || !part.approvers.length) return "pending"
+    if (!isReadonlyArray(part?.approvers) || !part.approvers.length) return "pending"
     let hasApproval = false
     let needsDecision = false
     let hasDecline = false

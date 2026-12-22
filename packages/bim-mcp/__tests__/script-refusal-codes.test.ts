@@ -13,7 +13,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asElementId, type MepSystem } from "@permitzip/bim-kernel";
-import { KIT_RECIPES, type ScriptOutput, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
+import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
+import { KIT_RECIPES, RUNNER_CONTRACT, type ScriptOutput, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
 import { CORE_TOOLS, LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalHostOptions, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { outputHash } from "../src/scripts/change-summary";
@@ -39,6 +40,8 @@ function bodyOf(result: unknown): Body {
 }
 
 describe("script-refusal-codes: bim_run_script says what kind of refusal stopped the script", () => {
+  // Share the read-only bundle, never the child process or input model.
+  const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: RUNNER_CONTRACT });
   let models: LocalModelServer;
   beforeAll(async () => {
     installFirstPartyAddOns();
@@ -51,10 +54,10 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
     await models.seed(gasModel);
     await models.seed({ ...gasModel, modelId: "gas-pressure-removed" });
   });
-  afterAll(() => models.close());
+  afterAll(() => { runner.dispose(); return models.close(); });
 
   async function connect(options: Partial<LocalHostOptions> = {}) {
-    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto", ...options });
+    const host = createLocalHost({ runner, server: models, repoRoot: REPO_ROOT, approve: "auto", ...options });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const client = new Client({ name: "refusal-codes", version: "1.0.0" });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
@@ -117,6 +120,7 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
     expect(stopped).toMatchObject({ status: "stopped", code: "step_refused", kernel_code: "element_not_found", element_ids: ["level-1"] });
     expect(String(stopped.message)).toContain(`was refused: level-1 isn't in what this script reads`);
     expect(String(stopped.message)).toContain('Add "level-1" to reads.ids');
+    expect(stopped.next).toBe('reads: { ids: ["level-1"] }');
     await c.close();
   }, 180_000);
 
@@ -207,6 +211,7 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
     const preview = await run(c, script('    ctx.edit({ type: "create_level", levelId: "level-1", name: "Mine", elevationMm: 0 });', "{}"), {});
     expect(preview).toMatchObject({
       status: "has_issues", kernel_code: "already_exists", element_ids: ["level-1"], nothing_changed: true,
+      next: 'reads: { ids: ["level-1"] }',
       // The words name the cause: the script read no levels, so it couldn't see level-1 (idea #243).
       message:
         `Step 1 of 1 (create level): level-1 already exists; choose a new id. This ID wasn't in the script's reads. Check the ID with reads.ids or set reads.levels to true for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`,
@@ -285,6 +290,8 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
         excerpt: expect.stringContaining("> 7|"),
         fix_with: expect.any(String),
         fix_hint: expect.stringContaining("bim_script_reference"),
+        // No kernel code to go on: next is only the lines around the error.
+        next: `bim_script_reference({ script_id: ${JSON.stringify(scriptId)}, lines: { start: 4, end: 10 } })`,
         nothing_changed: true,
       });
       expect(rest).not.toHaveProperty("refusal");

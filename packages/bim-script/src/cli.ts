@@ -1,4 +1,4 @@
-import { assemblePackage, contentHashOf, makeItem, markRegistryVersion, packPackageTgz, parseItem, publishToRegistry, type PackageCodec, type RegistryStore } from "@permitzip/bim-library";
+import { assemblePackage, contentHashOf, makeItem, markRegistryVersion, checkPackageDraft, PACKAGE_MANIFEST_PATH, readManifestJson, packPackageTgz, parseItem, publishToRegistry, type PackageCodec, type RegistryStore } from "@permitzip/bim-library";
 import { checkScriptOutput } from "./check";
 import { runScript } from "./context";
 import { resolveValues, type ScriptDefinition } from "./define";
@@ -112,10 +112,12 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       if (!dir) throw new Error(USAGE);
       const files = new Map<string, Uint8Array>();
       for (const rel of await io.listFiles(dir)) files.set(rel, await io.readFile(`${dir}/${rel}`));
-      const draft = files.get("mutinybim.json");
-      if (!draft) throw new Error(`${dir} has no mutinybim.json.`);
-      const assembled = assemblePackage(JSON.parse(text(draft)), files);
-      const manifest = JSON.parse(text(assembled.get("mutinybim.json") ?? new Uint8Array())) as { name: string; version: string };
+      if (!files.has(PACKAGE_MANIFEST_PATH)) throw new Error(`${dir} has no ${PACKAGE_MANIFEST_PATH}.`);
+      const draft = readManifestJson(files);
+      if (!draft.ok) throw new Error(`${dir}/${draft.reason}`);
+      const manifest = draft.json;
+      checkPackageDraft(manifest, `${dir}/${PACKAGE_MANIFEST_PATH}`);
+      const assembled = assemblePackage(manifest, files);
       const out = named.get("out") ?? `${manifest.name.replace(/^@/, "").replace("/", "-")}-${manifest.version}.tgz`;
       await io.writeFile(out, await packPackageTgz(assembled, io.codec));
       io.stdout(`Packed ${manifest.name} ${manifest.version} → ${out} (unsigned: a person signs it to publish).`);

@@ -56,22 +56,26 @@ describe("a recorded code that isn't the NEC", () => {
 
 describe("a verified NEC basis", () => {
   it.each([
-    ["NEC", "2020", "2020"],
-    ["NEC", "2023", "2023"],
-    ["NFPA 70", "2023", "2023"],
-    ["NFPA 70 (NEC) 2023", "2023", "2023"],
-    ["National Electrical Code", "2020", "2020"],
-    ["Virginia Electrical Code", "2020 NEC", "2020"],
-    ["Maryland Electrical Code", "2020", "2020"],
-    ["DC Electrical Code", "2020", "2020"],
-  ] as const)("%s %s runs under NEC %s with the same run key", (codeName, edition, year) => {
+    ["NEC", "2020", "2020", "NEC 2020"],
+    ["NEC", "2023", "2023", "NEC 2023"],
+    ["NFPA 70", "2023", "2023", "NFPA 70 2023"],
+    // The Code Study's own name for the code may carry its year: say it once.
+    ["NFPA 70 (NEC) 2023", "2023", "2023", "NFPA 70 (NEC) 2023"],
+    // The year must stand alone. A local ordinance number is not the edition.
+    ["NEC (Ordinance 12023)", "2023", "2023", "NEC (Ordinance 12023) 2023"],
+    ["National Electrical Code", "2020", "2020", "National Electrical Code 2020"],
+    ["Virginia Electrical Code", "2020 NEC", "2020", "Virginia Electrical Code 2020 NEC"],
+    ["Maryland Electrical Code", "2020", "2020", "Maryland Electrical Code 2020"],
+    ["DC Electrical Code", "2020", "2020", "DC Electrical Code 2020"],
+  ] as const)("%s %s runs under NEC %s with the same run key", (codeName, edition, year, words) => {
     const r = run(adopted(codeName, edition));
     const asked = run({ necEdition: year });
     if (!r.ok || !asked.ok) throw new Error(r.ok ? "asked" : r.reason);
     expect(r.run.code).toEqual(asked.run.code);
     expect(r.run.values).toEqual(asked.run.values);
     expect(r.run.runKey).toBe(asked.run.runKey);
-    expect(r.run.steps[0]?.detail).toBe(`The project's Code Study lists ${codeName} ${edition}`);
+    expect(r.run.steps[0]?.detail).toBe(`The project's Code Study lists ${words}`);
+    expect(r.run.citations.find((c) => c.clause === "adoption")?.text).toBe(`${words}: NEC ${year} (this project's Code Study, confirmed)`);
   });
 
   it.each([

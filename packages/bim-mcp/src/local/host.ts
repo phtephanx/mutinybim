@@ -7,9 +7,9 @@ import type { BimToolHost, ScriptAnalysisRunner, ScriptRunnerAvailability, Scrip
 import { MemoryScriptLibrary } from "./library";
 import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, type EnergyPlusAnalysisHandlerConfig } from "../scripts/analysis-runner";
 import { MemoryScriptPreviewStore } from "../scripts/previews";
-import { renderScriptRequests } from "../scripts/render-images";
 import { localScriptFileExporter } from "./export-files";
 import type { PresentationRenderer } from "../render/job";
+import { renderViewsApart } from "../render/views";
 import type { LocalModelServer } from "./model-server";
 import { localCaller, localModelAccess, READ_ONLY_REFUSAL, type LocalModelAccessOptions } from "./models";
 import type { ResolveBimCaller } from "../caller";
@@ -111,7 +111,11 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     },
     approvals,
     previews: () => kept,
-    renderImages: (_extra, _args, model, requests, context) => renderScriptRequests(model, requests, context?.linkedSources ? { linked3d: context.linkedSources } : {}),
+    renderImages: (_extra, _args, model, requests, context) => renderViewsApart(model, requests, {
+      ...(context?.linkedSources ? { linked3d: context.linkedSources } : {}),
+      ...(context?.onNote ? { onNote: context.onNote } : {}),
+      ...(context?.signal ? { signal: context.signal } : {}),
+    }),
     exportFiles: localScriptFileExporter(options.exportsDir, undefined, options.renderer),
     runAnalyses:
       options.runAnalyses ??

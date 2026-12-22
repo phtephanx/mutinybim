@@ -3,6 +3,7 @@ import {
   findLevelByName,
   openingSillMm,
   parseHexColor,
+  pointInPolygon2D,
   resolveElementMaterial,
   type BimElement,
   type Ceiling,
@@ -14,6 +15,7 @@ import {
   type Slab,
   type Vec2,
   type Wall,
+  materialStatesSurface,
 } from "@permitzip/bim-kernel";
 import { collectLuminaires, collectModelSpaces, emitsNormalLight } from "./calc";
 import { isGlazingMaterial, materialReflectance, materialTransmittance } from "./materials";
@@ -98,7 +100,8 @@ export function radianceGlassTransmissivity(tVis: number): number {
 
 function rgbReflectanceFromMaterial(mat: MaterialDef | null, fallbackRho: number): readonly [number, number, number] {
   const targetRho = materialReflectance(mat, fallbackRho);
-  const rgb = mat ? parseHexColor(mat.color) : null;
+  // A colour shown only for display tints nothing: the surface stays a neutral grey of its reflectance.
+  const rgb = materialStatesSurface(mat) ? parseHexColor(mat.color) : null;
   if (rgb === null) return [targetRho, targetRho, targetRho];
   const r = srgbToLinear((rgb >> 16) & 0xff);
   const g = srgbToLinear((rgb >> 8) & 0xff);
@@ -144,18 +147,6 @@ function opKindIsWindow(op: Opening): boolean {
   return op.openingType === "window";
 }
 
-function pointInPolygon2D(px: number, py: number, poly: readonly Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
 /**
  * Export a MutinyBIM `ModelState` into standard LBNL Radiance `.rad`, `.ies`, and `.pts` text files.
  */
@@ -168,7 +159,9 @@ export function exportRadianceScene(
 
   // Material registry collector
   const emittedMaterials = new Map<string, string>();
-  const registerMaterial = (mat: MaterialDef | null, fallbackId: string, fallbackRho: number, forceGlazingTVis?: number): string => {
+  const registerMaterial = (given: MaterialDef | null, fallbackId: string, fallbackRho: number, forceGlazingTVis?: number): string => {
+    // An opaque colour shown only for display is no surface: the element's own default surface stands, as with none.
+    const mat = given && forceGlazingTVis === undefined && !isGlazingMaterial(given) && !materialStatesSurface(given) ? null : given;
     const id = sanitizeId(mat?.id ?? fallbackId);
     if (emittedMaterials.has(id)) return id;
 

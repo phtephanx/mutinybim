@@ -6,6 +6,7 @@ import {
   documentIndex,
   evaluateFormSchedule,
   formScheduleKindLabel,
+  formScheduleRow,
   parseFieldTemplate,
   parseScheduleCellLink,
   type Command,
@@ -191,9 +192,10 @@ export function FormScheduleViewer({
   const kindLabel = formScheduleKindLabel(form.kind)
   const viewport = useMemo(() => documentIndex(model).viewportByView.get(view.id), [model, view.id])
   const sheet = useMemo(() => (viewport ? documentIndex(model).sheets.find((s) => s.id === viewport.sheetId) : undefined), [model, viewport])
-  const canOpenFormEditor = Boolean(form.kind && form.elementId && onOpenFormEditor)
+  const readOnlyHint = formScheduleRow(form.kind)?.readOnlyHint
+  const canOpenFormEditor = Boolean(!readOnlyHint && form.kind && form.elementId && onOpenFormEditor)
 
-  const rowEditors = formEditors?.rows(model, form.kind)
+  const rowEditors = readOnlyHint ? null : formEditors?.rows(model, form.kind)
   const rowTemplates = form.template.body.layout === 'rows' ? form.template.body.columns : null
   const headerTemplates = form.template.header.fields
 
@@ -284,7 +286,9 @@ export function FormScheduleViewer({
             </Alert>
           )}
 
-          {!editBlocked && (
+          {readOnlyHint ? (
+            <p className="text-xs text-muted-foreground">{readOnlyHint}</p>
+          ) : !editBlocked && (
             <div id={statusId} role="status" className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background py-1 text-xs text-muted-foreground">
               {impact && <span className="rounded border border-warning-300 bg-warning-50 px-2 py-1 font-medium text-warning-800">{impact}</span>}
               <span>{active?.hint ?? (active ? 'Enter moves down · Tab moves across · Esc cancels' : 'Click a cell to edit · Enter moves down · Tab moves across')}</span>
@@ -298,7 +302,7 @@ export function FormScheduleViewer({
               data-testid="form-schedule-header"
             >
               {evaluated.header.map((field, idx) => {
-                const writer = !editBlocked && form.elementId ? parameterWriter(model, [form.elementId], headerTemplates[idx]?.value) : null
+                const writer = !readOnlyHint && !editBlocked && form.elementId ? parameterWriter(model, [form.elementId], headerTemplates[idx]?.value) : null
                 return (
                   <div key={`${field.label}-${idx}`} className="flex items-center justify-between gap-2 rounded px-1.5 py-0.5 hover:bg-muted/40">
                     <span className="font-medium text-muted-foreground">{field.label}:</span>
@@ -357,7 +361,7 @@ export function FormScheduleViewer({
                           const link = parseScheduleCellLink(rawCell)
                           const shownText = link ? link.label : rawCell
                           const colTemplate = rowTemplates?.[colIdx]?.value
-                          const writer = editBlocked || link ? null
+                          const writer = readOnlyHint || editBlocked || link ? null
                             : formEditors?.cell?.(model, form, rowIdx, colIdx, fields?.[colIdx]) ?? parameterWriter(model, rowIds, colTemplate)
                           const splitBorder = evaluated.grid.splitAt === colIdx ? 'border-l-2 border-l-border' : ''
                           return (

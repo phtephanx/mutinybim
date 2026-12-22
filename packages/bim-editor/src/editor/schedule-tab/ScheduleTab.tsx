@@ -30,7 +30,7 @@ export interface ScheduleTabProps {
 }
 
 class ScheduleErrorBoundary extends Component<{ readonly onRetry: () => void; readonly resetKey: string; readonly children: ReactNode }, { readonly message: string | null; readonly key: string }> {
-  state = { message: null as string | null, key: this.props.resetKey }
+  override state = { message: null as string | null, key: this.props.resetKey }
 
   static getDerivedStateFromError(err: unknown): { message: string } {
     return { message: err instanceof Error ? err.message : String(err) }
@@ -40,11 +40,11 @@ class ScheduleErrorBoundary extends Component<{ readonly onRetry: () => void; re
     return props.resetKey === state.key ? null : { message: null, key: props.resetKey }
   }
 
-  componentDidCatch(err: unknown) {
+  override componentDidCatch(err: unknown) {
     console.error('[ScheduleTab] the schedule could not be drawn', err)
   }
 
-  render() {
+  override render() {
     if (this.state.message === null) return this.props.children
     return (
       <Alert variant="destructive" className="m-3 w-auto" data-testid="schedule-tab-error">

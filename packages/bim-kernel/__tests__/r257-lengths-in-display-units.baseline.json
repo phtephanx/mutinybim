@@ -5,11 +5,10 @@
     "bim-pack-plumbing/calc/plumbing/drainage-checks.ts": 8,
     "bim-pack-plumbing/routing/pipe/products.ts": 1,
     "kernel/connections/integrity.ts": 3,
-    "kernel/drawing/views.ts": 1,
     "kernel/import/plan.ts": 1,
     "kernel/part-model/resolve-2.ts": 2,
     "kernel/part-model/resolve.ts": 2,
-    "kernel/routing/rules.ts": 7,
+    "kernel/routing/rules.ts": 6,
     "kit/kit-drafting.ts": 1,
     "kit/kit-parts.ts": 4,
     "kit/reference-entries.ts": 4

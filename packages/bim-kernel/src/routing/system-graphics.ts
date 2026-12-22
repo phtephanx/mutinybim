@@ -106,7 +106,7 @@ const LOOKS_BY_REGISTRY = new WeakMap<ServiceRegistry, Map<string, KindLook>>();
 export function systemKindLook(kind: string): KindLook {
   const registry = activeServiceRegistry();
   let byKind = LOOKS_BY_REGISTRY.get(registry);
-  if (!byKind) LOOKS_BY_REGISTRY.set(registry, (byKind = new Map()));
+  if (!byKind) LOOKS_BY_REGISTRY.set(registry, (byKind = new Map<string, KindLook>()));
   let look = byKind.get(kind);
   if (!look) byKind.set(kind, (look = lookOf(kind, registry)));
   return look;

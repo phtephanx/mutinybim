@@ -2,7 +2,7 @@ import { editDistance } from "../../edit-distance";
 import { parameterUnit, PARAM_UNIT_BINDINGS, toSI, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { PARAM_NAME } from "../../part-dim";
 import { paramUnitBinding, paramValue, type ParamDef } from "../../parts";
-import type { FieldDef, FieldValue, Registry, RelationshipDef } from "../../registry/types";
+import type { FieldDef, FieldReadContext, FieldValue, Registry, RelationshipDef } from "../../registry/types";
 import { elementsOfKind } from "../../store";
 import type { BimElement, ModelState, ParamValue } from "../../types";
 import { isRelationshipField, isResolvableFieldPath } from "../../fields/resolver";
@@ -34,10 +34,11 @@ export interface FieldType {
   readonly sourceRef?: string;
   /** How an edit gets back into the model (the field's `writer`); absent when locked. */
   readonly target?: FieldWriteTarget;
+  readonly prepareTypeEdit?: FieldDef["prepareTypeEdit"];
 }
 
 /** A field's writer, as the cell-edit planner needs it (`edit.ts`). */
-export type FieldWriteTarget = { readonly kind: "parameter"; readonly scope: "instance" | "type"; readonly name: string } | { readonly kind: "command"; readonly command: string; readonly argument: string };
+export type FieldWriteTarget = { readonly kind: "parameter"; readonly scope: "instance" | "type"; readonly name: string } | Extract<FieldDef["writer"], { kind: "command" }>;
 
 /** Reads a path off an element. `reads` collects every element id the value came from. */
 export interface PathReader {
@@ -64,7 +65,7 @@ export interface PathReader {
 function writerOf(field: FieldDef): Pick<FieldType, "writer" | "lockedReason" | "sourceRef" | "target"> {
   const w = field.writer;
   if (w.kind === "parameter") return { writer: { scope: w.scope }, target: { kind: "parameter", scope: w.scope, name: w.name } };
-  if (w.kind === "command") return { writer: { scope: "instance" }, target: { kind: "command", command: w.command, argument: w.argument } };
+  if (w.kind === "command") return { writer: { scope: w.scope ?? "instance" }, target: w };
   return { writer: null, lockedReason: w.reason, ...(w.sourceRef === undefined ? {} : { sourceRef: w.sourceRef }) };
 }
 
@@ -77,6 +78,7 @@ function registryType(field: FieldDef): FieldType {
     ...(field.choices === undefined ? {} : { choices: field.choices }),
     label: field.label,
     ...writerOf(field),
+    ...(field.prepareTypeEdit ? { prepareTypeEdit: field.prepareTypeEdit } : {}),
   };
 }
 
@@ -97,13 +99,13 @@ function typeIdOf(el: BimElement): string | null {
 }
 
 /** Elements a relationship step reaches from each of `from`, deduplicated in order. */
-export function resolveStep(step: RelationshipDef, from: readonly BimElement[], elements: Elements, reads: string[]): BimElement[] {
+export function resolveStep(step: RelationshipDef, from: readonly BimElement[], elements: Elements, reads: string[], context: Omit<FieldReadContext, "elements"> = {}): BimElement[] {
   const resolve = step.resolve;
   if (!resolve) return [];
   const out: BimElement[] = [];
   const seen = new Set<string>();
   for (const el of from) {
-    for (const id of resolve(el, { elements })) {
+    for (const id of resolve(el, { elements, ...context })) {
       if (seen.has(id)) continue;
       seen.add(id);
       // Recorded even when it doesn't exist yet: the row must re-read when it appears.
@@ -118,20 +120,20 @@ export function resolveStep(step: RelationshipDef, from: readonly BimElement[], 
   return out;
 }
 
-function registryReader(registry: Registry, classId: string, path: string, unitSystem: "imperial" | "metric" | undefined): PathReader | null {
+function registryReader(registry: Registry, classId: string, path: string, context: Omit<FieldReadContext, "elements">): PathReader | null {
   const d = registry.describePath(classId, path);
   if (!d.ok || !d.field.read) return null;
   const field = d.field;
   const read = field.read;
   if (!read) return null;
-  const units = unitSystem === undefined ? {} : { unitSystem };
+  const readContext = (elements: Elements): FieldReadContext => ({ elements, ...context });
   const type: FieldType = d.steps.length === 0 ? registryType(field) : { ...withoutTarget(registryType(field)), writer: null, lockedReason: `Read through ${d.steps.map((s) => s.label.toLowerCase()).join(" › ")}`, sourceRef: path };
   return {
     type,
     steps: d.steps,
     ...(field.deps ? { deps: field.deps } : {}),
     ...(field.aggregation ? { aggregation: field.aggregation } : {}),
-    ...(field.sharedBy && d.steps.length === 0 ? { sharedBy: (el: BimElement, elements: Elements) => field.sharedBy?.(el, { elements, ...units }) ?? null } : {}),
+    ...(field.sharedBy && d.steps.length === 0 ? { sharedBy: (el: BimElement, elements: Elements) => field.sharedBy?.(el, readContext(elements)) ?? null } : {}),
     many: d.many,
     coarse: false,
     read(el, elements, reads) {
@@ -139,15 +141,15 @@ function registryReader(registry: Registry, classId: string, path: string, unitS
       const t = typeIdOf(el);
       if (t) reads.push(t);
       let at: BimElement[] = [el];
-      for (const step of d.steps) at = resolveStep(step, at, elements, reads);
+      for (const step of d.steps) at = resolveStep(step, at, elements, reads, context);
       const first = at[0];
-      return first === undefined ? null : registryCell(read(first, { elements, ...units }), type);
+      return first === undefined ? null : registryCell(read(first, readContext(elements)), type);
     },
     readAt(el, elements, reads) {
       reads.push(el.id);
       const t = typeIdOf(el);
       if (t) reads.push(t);
-      return registryCell(read(el, { elements, ...units }), type);
+      return registryCell(read(el, readContext(elements)), type);
     },
   };
 }
@@ -378,7 +380,16 @@ export class FieldReaders {
     private readonly elements: () => Elements,
     /** The model's units, handed to every field read (`FieldReadContext.unitSystem`). */
     private readonly unitSystem?: "imperial" | "metric",
+    /** The model's configured tolerance, handed to every field read in millimetres. */
+    private readonly connectorToleranceMm?: number,
   ) {}
+
+  private fieldReadContext(): Omit<FieldReadContext, "elements"> {
+    return {
+      ...(this.unitSystem === undefined ? {} : { unitSystem: this.unitSystem }),
+      ...(this.connectorToleranceMm === undefined ? {} : { connectorToleranceMm: this.connectorToleranceMm }),
+    };
+  }
 
   private partCategoriesOf(classId: string | null): ReadonlySet<string> | undefined {
     if (!classId) return undefined;
@@ -409,7 +420,7 @@ export class FieldReaders {
   get(classId: string | null, path: string): PathReader | null {
     const key = `${classId ?? ""}\u0000${path}`;
     if (this.cache.has(key)) return this.cache.get(key) ?? null;
-    const own = classId ? registryReader(this.registry, classId, path, this.unitSystem) : null;
+    const own = classId ? registryReader(this.registry, classId, path, this.fieldReadContext()) : null;
     const categories = this.partCategoriesOf(classId);
     const reader = own ?? (this.registryOwns(path) ? null : legacyReader(path, this.elements(), categories)) ?? (classId ? this.parameterField(classId, path) : null);
     this.cache.set(key, reader);
@@ -427,7 +438,7 @@ export class FieldReaders {
     if (path.includes(".")) return null;
     const field = this.registry.fieldsFor(classId).find((f) => f.writer.kind === "parameter" && f.writer.name === path && f.read !== undefined);
     if (!field) return null;
-    const reader = registryReader(this.registry, classId, field.path, this.unitSystem);
+    const reader = registryReader(this.registry, classId, field.path, this.fieldReadContext());
     return reader ? { ...reader, type: { ...reader.type, label: path.replace(/_/g, " ").toUpperCase() } } : null;
   }
 

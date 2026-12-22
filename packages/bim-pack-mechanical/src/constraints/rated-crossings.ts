@@ -1,7 +1,7 @@
-import { elementsOfKind, paramValue, type ElementId, type ModelState } from "@permitzip/bim-kernel";
+import { elementsOfKind, partsNear, partOffsetOnLevel, paramValue, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import { DUCT_CEILING_CLEARANCE_LIMIT_ID } from "../design-limits";
-import { type ClearanceRule, type CrossingPlacement, type CrossingRule, type RouteConstraintHit, type RouteConstraintRow, type RouteSpan } from "@permitzip/bim-kernel/rated-routes";
+import { routeSpanFrame, type ClearanceRule, type CrossingPartMatch, type CrossingPlacement, type CrossingRule, type RouteConstraintHit, type RouteConstraintRow, type RouteSpan } from "@permitzip/bim-kernel/rated-routes";
 
 /**
  * Mechanical's route rules (`kernel.route_constraint`): a duct crossing a
@@ -16,7 +16,7 @@ import { type ClearanceRule, type CrossingPlacement, type CrossingRule, type Rou
  * crossing stays on the Checklist saying what to add.
  */
 
-const AIR_SERVICES: ReadonlySet<string> = new Set(["supply_air", "return_air", "exhaust_air", "outside_air"]);
+const AIR_SERVICES: ReadonlySet<string> = new Set(["supply_air", "return_air", "exhaust_air", "outside_air", "mechanical.transfer_air"]);
 const IN = 25.4;
 
 /** A damper part's type value: `fire`, `smoke` or `fire_smoke`. Part parameter names are lower_snake_case (`place_part` refuses others). */
@@ -38,16 +38,23 @@ function damperTypes(model: ModelState): ReadonlyMap<ElementId, string> {
   return out;
 }
 
-function damperAt(model: ModelState, hit: RouteConstraintHit, kinds: readonly string[]): boolean {
-  const types = damperTypes(model);
-  if (types.size === 0) return false;
-  const levelId = hit.levelId;
-  for (const part of elementsOfKind(model.elements, "part")) {
-    if (!types.has(part.typeId)) continue;
-    if (levelId !== undefined && part.levelId !== levelId) continue;
-    if (Math.hypot(part.position.x - hit.at.x, part.position.y - hit.at.y) > AT_CROSSING_MM) continue;
+function damperAt(model: ModelState, hit: RouteConstraintHit, kinds: readonly string[], span?: RouteSpan, matches?: CrossingPartMatch): boolean {
+  // A preview need not have a route id. Without a span we cannot establish
+  // which duct the damper protects, even if it is on the same wall.
+  if (!span) return false;
+  const frame = routeSpanFrame(span);
+  for (const part of partsNear(model.elements, null, hit.at, AT_CROSSING_MM)) {
     const type = model.elements[part.typeId];
     if (type?.kind !== "part_type") continue;
+    const declared = type.definition.typeValues[DAMPER_KIND_PARAM] ?? type.definition.typeValues[LEGACY_DAMPER_KIND_PARAM];
+    if (typeof declared !== "string") continue;
+    if (part.host?.kind === "wall_face" && part.host.elementId !== hit.hostId) continue;
+    if (part.supportedRunId && part.supportedRunId !== hit.routeId) continue;
+    const runs = Object.values(part.links ?? {}).filter(link => model.elements[link.elementId]?.kind === "run_segment");
+    if (runs.length && !runs.some(link => link.elementId === hit.routeId)) continue;
+    const offset = partOffsetOnLevel(model.elements, part, span.levelId);
+    if (offset === null || !frame.contains(part.position, offset, runs.length > 0)) continue;
+    if (matches && !matches(part, AT_CROSSING_MM)) continue;
     const kind = paramValue(type.definition, part.values, DAMPER_KIND_PARAM) ?? paramValue(type.definition, part.values, LEGACY_DAMPER_KIND_PARAM);
     if (typeof kind === "string" && kinds.includes(kind)) return true;
   }
@@ -73,7 +80,7 @@ export const FIRE_DAMPER_AT_RATED_WALL: CrossingRule = {
   ratingKind: "fire_resistance",
   atLeast: Number.EPSILON,
   requires: { id: "mechanical.fire_damper", label: "fire damper" },
-  satisfied: (model, hit) => damperAt(model, hit, ["fire", "fire_smoke"]),
+  satisfied: (model, hit, span, matches) => damperAt(model, hit, ["fire", "fire_smoke"], span, matches),
   place: (model) => placeDamper(model, ["fire", "fire_smoke"], "fire damper"),
 };
 
@@ -86,7 +93,7 @@ export const SMOKE_DAMPER_AT_SMOKE_BARRIER: CrossingRule = {
   ratingKind: "smoke_barrier",
   atLeast: 1,
   requires: { id: "mechanical.smoke_damper", label: "smoke damper" },
-  satisfied: (model, hit) => damperAt(model, hit, ["smoke", "fire_smoke"]),
+  satisfied: (model, hit, span, matches) => damperAt(model, hit, ["smoke", "fire_smoke"], span, matches),
   place: (model) => placeDamper(model, ["smoke", "fire_smoke"], "smoke damper"),
 };
 

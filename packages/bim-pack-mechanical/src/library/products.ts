@@ -1,3 +1,4 @@
+import { unitAirPath } from "@permitzip/bim-pack-thermal";
 import { productBody, productOption, type Dim, type LibraryEntry, type PartConnector, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { MECHANICAL_MATERIAL as metal } from "../materials";
 
@@ -187,6 +188,12 @@ function vav(base: LibraryEntry): LibraryEntry {
  * from -Y. Carrier's front is the kernel's right, rear is left. Dimensions
  * follow the metric annotations in 48TC003093 Rev D sheets 1–3. */
 function rooftop(base: LibraryEntry, coolingOnly = false): LibraryEntry {
+  // Version 1 is the unit before its air path was given (`supersededRooftopProducts`).
+  const airPath = base.definition.sections ? unitAirPath({
+    fan: "draw_through", economizer: true, relief: "barometric", ...(coolingOnly ? {} : { heat: "gas" }),
+    connectors: { supply: "supply", return: "return", outdoor: "outdoor_air", relief: "relief" },
+  }) : null;
+  const version = airPath ? 2 : 1;
   const { geometry, box, cylinder } = productBody();
   const length = 1889, width = 1186, height = 847;
   const x = length / 2, y = width / 2;
@@ -248,9 +255,9 @@ function rooftop(base: LibraryEntry, coolingOnly = false): LibraryEntry {
 
   const connectors: PartConnector[] = [
     { id: "supply", label: "SA · downflow", domain: "duct", systemKind: "supply_air", position: [saX, saY, 0], direction: [0, 0, -1], widthAxis: [1, 0, 0], shape: "rect", width: 307, height: 451, flow: p("supply_cfm"), flowDirection: "out", role: "source", endType: "mechanical.flanged" },
-    { id: "return", label: "RA · downflow", domain: "duct", systemKind: "return_air", position: [raX, raY, 0], direction: [0, 0, -1], widthAxis: [1, 0, 0], shape: "rect", width: 652, height: 277, flow: p("supply_cfm"), flowDirection: "in", role: "source", endType: "mechanical.flanged" },
+    { id: "return", label: "RA · downflow", domain: "duct", systemKind: "return_air", position: [raX, raY, 0], direction: [0, 0, -1], widthAxis: [1, 0, 0], shape: "rect", width: 652, height: 277, flow: airPath ? { formula: "supply_cfm - outdoor_cfm + relief_cfm" } : p("supply_cfm"), flowDirection: "in", role: "source", endType: "mechanical.flanged" },
     { id: "outdoor_air", label: "OA · economizer", domain: "duct", systemKind: "outside_air", position: [hoodX, y + 407, 365], direction: [0, 1, 0], shape: "rect", width: 820, height: 320, flow: p("outdoor_cfm"), flowDirection: "in", role: "load", openAsDesigned: true, endType: "mechanical.atmosphere" },
-    { id: "relief", label: "Barometric relief", domain: "duct", systemKind: "exhaust_air", position: [hoodX, y + 154, 144], direction: [0, 0, -1], shape: "rect", width: 793, height: 280, flowDirection: "out", openAsDesigned: true, endType: "mechanical.atmosphere" },
+    { id: "relief", label: "Barometric relief", domain: "duct", systemKind: "exhaust_air", position: [hoodX, y + 154, 144], direction: [0, 0, -1], shape: "rect", width: 793, height: 280, ...(airPath ? { flow: p("relief_cfm") } : {}), flowDirection: "out", openAsDesigned: true, endType: "mechanical.atmosphere" },
     { id: "gas", label: "Natural gas · ½ in NPT", domain: "pipe", systemKind: "natural_gas", position: [gasX, -y - 4, 214], direction: [0, -1, 0], shape: "round", diameter: inch / 2, flowDirection: "in", role: "load", endType: "plumbing_gas.threaded" },
     { id: "condensate", label: "Condensate · ¾ in NPT", domain: "pipe", systemKind: "condensate", position: [x + 8, drainY, 177], direction: [1, 0, 0], shape: "round", diameter: inch * 0.75, flowDirection: "out", role: "source", endType: "plumbing_gas.threaded" },
     { id: "flue", label: "Combustion flue hood", domain: "duct", systemKind: "mechanical.flue", position: [0, -y - 101, 394], direction: [0, -1, 0], shape: "rect", width: 54, height: 91, flowDirection: "out", openAsDesigned: true, endType: "mechanical.atmosphere" },
@@ -260,11 +267,14 @@ function rooftop(base: LibraryEntry, coolingOnly = false): LibraryEntry {
   ];
   const cite = coolingOnly ? "Carrier 48TC003094 rev C, sheet 2" : "Carrier 48TC003093 rev D, sheet 2";
   const selected = revise(base, {
+    ...airPath,
     typeParams: [
       ...base.definition.typeParams,
       { name: "heating_mbh", label: "Heating output (MBH)", kind: "number", min: 0 },
       { name: "service_depth", kind: "length", unit: "mm", label: "Control panel access", min: 1219, max: 6000 },
+      ...(airPath ? [{ name: "relief_cfm", label: "Relief airflow at minimum outdoor air", kind: "number" as const, unit: "cfm" as const, min: 0 }] : []),
     ],
+    ...(airPath ? { typeValues: { ...base.definition.typeValues, relief_cfm: 0 } } : {}),
     clearances: [
       { id: "front_access", name: "Control panel · conductive barrier", purpose: "service_access", face: "right", depth: p("service_depth"), cite },
       { id: "coil_access", name: "Condenser · conductive barrier", purpose: "service_access", face: "back", depth: 1219, cite },
@@ -286,14 +296,14 @@ function rooftop(base: LibraryEntry, coolingOnly = false): LibraryEntry {
   // Carrier 50FC uses the same curb openings, economizer and side entry.
   // The cooling-only configuration has no burner, fuel tap or flue.
   if (coolingOnly) return productOption(selected, {
-    manufacturer: "Carrier", model: "50FC-A06 · 5 ton · cooling only",
+    version, manufacturer: "Carrier", model: "50FC-A06 · 5 ton · cooling only",
     sheet: "https://brandportal.carrier.com/asset/1b93ce80-5078-457f-a16f-11afbb1d7e9e/48-50FC-4-7-07PD.pdf",
     reference: "48/50FC pp. 14, 27–29, 116. 460 V, three phase, standard static, no electric heat, no powered outlet. 511 lb base without options. VA estimated from cooling currents. Check economizer trim and access on final submittal.",
     values: { length, width, height, weight: 511, service_depth: 1219, heating_btuh: 0, heating_mbh: 0, mca: 13, mocp: 20 },
     geometry, material: enamel, connectors: connectors.filter(c => !["gas", "flue", "combustion"].includes(c.id)),
   });
   return productOption(selected, {
-    manufacturer: "Carrier", model: "48FCDA06 · 5 ton · gas heat",
+    version, manufacturer: "Carrier", model: "48FCDA06 · 5 ton · gas heat",
     sheet: "https://hvacdirect.com/media/pdf/Carrier-3-6-ton-packaged-units-product-info.pdf",
     reference: "48FC pp. 9, 20–22, 98, 100. Standard static, low gas, economizer, side entry. 556 lb base weight without options. VA estimate from cooling currents. Project flows, open-air faces and trim schematic. Confirm clearances and ratings on final submittal.",
     values: { length, width, height, weight: 556, service_depth: 1219, heating_btuh: 67000, heating_mbh: 54, mca: 13, mocp: 15 },
@@ -312,10 +322,15 @@ export function mechanicalProducts(entries: readonly LibraryEntry[]): LibraryEnt
     terminal(source("supply-diffuser-24@1"), true),
     terminal(source("return-grille-24@1"), false),
     terminal(source("exhaust-grille-12@1"), false),
-    rooftop(source("rtu-5-ton@2")),
-    rooftop(source("rtu-5-ton@2"), true),
+    rooftop(source("rtu-5-ton@3")),
+    rooftop(source("rtu-5-ton@3"), true),
     fan(source("inline-fan-10@1"), false),
     fan(source("inline-fan-oa-10@1"), true),
     vav(source("vav-8@2")),
   ];
+}
+
+/** The rooftop products as first shipped, for models that hold them. */
+export function supersededRooftopProducts(base: LibraryEntry): LibraryEntry[] {
+  return [rooftop(base), rooftop(base, true)];
 }

@@ -100,6 +100,19 @@ export function useCrop3d(args: Args): Crop3d {
 
   const extent = useCallback(async (): Promise<Aabb3 | undefined> => (await viewer?.sceneExtentMm()) ?? undefined, [viewer])
 
+  /** Run one crop action. Measuring the model can fail (a linked model that can't be read): say so and leave the box as it was. */
+  const attempt = useCallback(
+    async (work: () => Promise<void>) => {
+      try {
+        await work()
+      } catch (err) {
+        console.error('[useCrop3d] measuring the model for the crop box failed', err)
+        notify("Couldn't measure the model, so the crop box wasn't changed. Try again; if it keeps happening, reload the page.", 'error')
+      }
+    },
+    [notify],
+  )
+
   /** Make your working 3D view (free model, first crop). Returns the refusal, if any. */
   const createWorking = useCallback(
     async (fit: { box?: CropBox3d; elementIds?: readonly string[]; region?: Aabb3 } | null, change: { enabled?: boolean; show?: boolean }): Promise<string | null> => {
@@ -127,23 +140,31 @@ export function useCrop3d(args: Args): Crop3d {
       if (!active) return
       if (!canEdit) {
         const base = box ?? null
+        const hereOnly = () => notify(`Cropping here only, in this tab. ${blockedReason}`, 'info')
         if (!base) {
-          void extent().then((e) => {
+          void attempt(async () => {
+            const e = await extent()
             if (!e) return notify('There is nothing loaded to crop yet.', 'info')
             setLocal({ key: localKey, box: boxAroundAabb(e, model ? workingAngleOf(model, view) : 0), on: change.enabled ?? true, shown: change.show ?? true })
+            hereOnly()
           })
-        } else setLocal({ key: localKey, box: base, on: change.enabled ?? on, shown: change.show ?? shown })
-        notify(`Cropping here only, in this tab. ${blockedReason}`, 'info')
+        } else {
+          setLocal({ key: localKey, box: base, on: change.enabled ?? on, shown: change.show ?? shown })
+          hereOnly()
+        }
         return
       }
       if (!view) {
-        void createWorking(null, change).then((refusal) => refusal && notify(refusal, 'error'))
+        void attempt(async () => {
+          const refusal = await createWorking(null, change)
+          if (refusal) notify(refusal, 'error')
+        })
         return
       }
       const refusal = submit({ type: 'set_3d_crop_box', viewId: view.id, ...(change.enabled !== undefined ? { enabled: change.enabled } : {}), ...(change.show !== undefined ? { show: change.show } : {}) }, change.enabled === undefined ? (change.show ? 'show the 3D crop box' : 'hide the 3D crop box') : change.enabled ? 'crop to the 3D box' : 'stop cropping')
       if (refusal) notify(refusal, 'error')
     },
-    [active, canEdit, view, box, extent, localKey, on, shown, notify, blockedReason, createWorking, submit, model],
+    [active, canEdit, view, box, extent, localKey, on, shown, notify, blockedReason, attempt, createWorking, submit, model],
   )
 
   const setBox = useCallback(
@@ -172,7 +193,7 @@ export function useCrop3d(args: Args): Crop3d {
     return region ? { region } : null
   }, [selection, viewer])
 
-  const toSelection = useCallback(async () => {
+  const toSelection = useCallback(() => attempt(async () => {
     if (selectionBlocked) return notify(selectionBlocked, 'info')
     const target = await selectionTarget()
     if (!target) return notify("That element's size couldn't be read, so the box can't be fitted to it. Drag the box's faces instead.", 'error')
@@ -187,9 +208,9 @@ export function useCrop3d(args: Args): Crop3d {
       'crop the 3D view to the selection',
     )
     if (refusal) notify(refusal, 'error')
-  }, [selectionBlocked, selectionTarget, canEdit, view, createWorking, submit, notify, blockedReason])
+  }), [attempt, selectionBlocked, selectionTarget, canEdit, view, createWorking, submit, notify, blockedReason])
 
-  const reset = useCallback(async () => {
+  const reset = useCallback(() => attempt(async () => {
     if (!active) return
     const e = await extent()
     if (!canEdit || !view) {
@@ -202,9 +223,9 @@ export function useCrop3d(args: Args): Crop3d {
     }
     const refusal = submit({ type: 'set_3d_crop_box', viewId: view.id, fit: 'model', ...(e ? { extent: e } : {}) }, 'reset the 3D crop box')
     if (refusal) notify(refusal, 'error')
-  }, [active, extent, canEdit, view, free3d, createWorking, submit, notify])
+  }), [attempt, active, extent, canEdit, view, free3d, createWorking, submit, notify])
 
-  const newViewOfSelection = useCallback(async () => {
+  const newViewOfSelection = useCallback(() => attempt(async () => {
     if (selectionBlocked) return notify(selectionBlocked, 'info')
     if (!canEdit) return notify(blockedReason, 'info')
     const target = await selectionTarget()
@@ -225,7 +246,7 @@ export function useCrop3d(args: Args): Crop3d {
     if (refusal) return notify(refusal, 'error')
     onOpenView(id)
     notify(`${name} created, cropped to the storey and grid bay around your selection. Rename it from its properties.`, 'info')
-  }, [selectionBlocked, canEdit, blockedReason, selectionTarget, views, submit, onOpenView, notify])
+  }), [attempt, selectionBlocked, canEdit, blockedReason, selectionTarget, views, submit, onOpenView, notify])
 
   const workingAngleDeg = model ? workingAngleOf(model, view) : 0
   const alignBlocked = !active ? 'Works in 3D: open the 3D model or a 3D view.' : !box ? 'Turn on the 3D crop box first.' : null

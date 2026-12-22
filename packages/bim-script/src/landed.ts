@@ -1,7 +1,7 @@
 import { canonicalJson, readAuthorRef, validateModel, withTypeInstances, writeAuthorRef, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Finding, Severity } from "@permitzip/bim-lint";
-import { evaluateClashes, type RawClashReportOptions } from "./kit-checks";
+import { clashChecksRead, evaluateClashes, type RawClashReportOptions } from "./kit-checks";
 import { touchedScopeWarning } from "./touched-scope";
 
 /**
@@ -23,13 +23,22 @@ import { touchedScopeWarning } from "./touched-scope";
  * Deterministic (ids and findings sorted) and bounded: at most
  * `LANDED_MAX_IDS` ids and `LANDED_MAX_FINDINGS` findings are listed, the rest
  * are counted. The findings part reads the whole model, so past
- * `LANDED_FINDINGS_MAX_RECORDS` records it is skipped with a note.
+ * `LANDED_FINDINGS_MAX_RECORDS` records it is skipped with a note. The clash
+ * part also counts the linked elements it would index, and does not run for
+ * an edit no clash rule reads (a sheet title, a text note).
+ *
+ * A server that answers other people uses `verifyLandedInTurns`: the same
+ * check in steps, with a pause after each and a time limit. A step that is
+ * left out always says so in `findings.note`.
  */
 
 export const LANDED_MAX_IDS = 10;
 export const LANDED_MAX_FINDINGS = 8;
-/** Past this many records the findings part is skipped (it reads the whole model twice, about 25 ms per 1,000 records); the landed-against-preview part always runs. */
+/** Past this many records the findings part is skipped (it reads the whole model twice, about 25 ms per 1,000 records); the landed-against-preview part always runs. Linked elements count toward it for the clash part. */
 export const LANDED_FINDINGS_MAX_RECORDS = 25_000;
+/** `verifyLandedInTurns`: how long the findings part may take in all, and how long the clash rules may run in one step (indexing the model comes on top). */
+export const LANDED_FINDINGS_MS = 10_000;
+export const LANDED_CLASH_STEP_MS = 2_000;
 
 export type LandedVerdict = "verified" | "verified with new findings" | "mismatch";
 
@@ -116,8 +125,10 @@ export interface VerifyLandedInput {
   readonly clashes?: RawClashReportOptions;
   /** The linked models the clash check reads, the same for before and after (the preview's linked clashes). */
   readonly linked?: readonly LinkedSurfaceSource[];
-  /** Why the linked models could not be read; the findings then say they are incomplete. */
+  /** Why the linked models could not be read; the findings then say they are incomplete, if the edit needed them. */
   readonly linkedNote?: string;
+  /** `landedDiff(before, after)`, when the caller has it already. */
+  readonly diff?: LandedDiff;
 }
 
 const DEFAULT_CLASHES: RawClashReportOptions = {
@@ -186,30 +197,28 @@ function modelCheckFindings(model: ModelState): LandedFinding[] {
   });
 }
 
-/**
- * Findings that touch `ids` (model checks) or that the touched-scope clash check reports for them.
- * An edited part type touches its placed parts (they change shape with it), on both sides of the save.
- */
-function findingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, notes: string[]): Map<string, LandedFinding> {
-  const out = new Map<string, LandedFinding>();
-  const reach = withTypeInstances(model.elements, ids);
-  const cut = touchedScopeWarning(reach);
-  if (cut) notes.push(cut);
-  const touched = new Set(reach.ids);
-  try {
-    for (const f of modelCheckFindings(model)) if (f.element_ids.some((id) => touched.has(id))) out.set(f.id, f);
-  } catch (err) {
-    notes.push(`The model checks did not run: ${err instanceof Error ? err.message : String(err)}`);
-  }
+/** Findings that touch `touched`, under the model's own add-ons. */
+function modelFindingsOn(model: ModelState, touched: ReadonlySet<string>): Map<string, LandedFinding> {
+  return new Map(modelCheckFindings(model).filter((f) => f.element_ids.some((id) => touched.has(id))).map((f) => [f.id, f]));
+}
+
+/** What the touched-scope clash check reports for `ids`. */
+function clashFindingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, deadline: number | undefined): Map<string, LandedFinding> {
   const present = ids.filter((id) => id in model.elements);
-  if (present.length > 0) {
-    try {
-      for (const f of withModelStatePacks(model, () => evaluateClashes(model, clashes, present, undefined, linked))) out.set(f.id, clashFinding(f));
-    } catch (err) {
-      notes.push(`The clash check did not run: ${err instanceof Error ? err.message : String(err)}`);
+  if (present.length === 0) return new Map();
+  return new Map(withModelStatePacks(model, () => evaluateClashes(model, clashes, present, undefined, linked, deadline)).map((f) => [f.id, clashFinding(f)]));
+}
+
+/** Whether the clash check could answer differently after this save. When not, a host need not read the linked models. */
+export function landedNeedsClashCheck(before: ModelState, after: ModelState, diff: LandedDiff = landedDiff(before, after), clashes: RawClashReportOptions = DEFAULT_CLASHES): boolean {
+  const kinds = new Set<string>();
+  for (const id of [...diff.created, ...diff.changed, ...diff.deleted]) {
+    for (const model of [before, after]) {
+      const kind = model.elements[id]?.kind;
+      if (kind !== undefined) kinds.add(kind);
     }
   }
-  return out;
+  return withModelStatePacks(after, () => clashChecksRead(after, clashes, kinds));
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -257,7 +266,39 @@ function byWorst(a: LandedFinding, b: LandedFinding): number {
 
 /** Compares what a save landed with what its preview said, and checks the landed records for findings the save introduced. */
 export function verifyLanded(input: VerifyLandedInput): LandedVerification {
-  const diff = landedDiff(input.before, input.after);
+  const steps = landedSteps(input);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+export interface LandedTurnOptions {
+  /** `performance.now()` past which no further findings step starts (default: LANDED_FINDINGS_MS from now). */
+  readonly endsAt?: number;
+  readonly clashStepMs?: number;
+}
+
+/**
+ * `verifyLanded` for a server with other people to answer: it lets them in
+ * between steps and stops looking for findings at a time limit. The
+ * comparison with the preview always runs in full.
+ */
+export async function verifyLandedInTurns(input: VerifyLandedInput, options: LandedTurnOptions = {}): Promise<LandedVerification> {
+  const steps = landedSteps(input, {
+    endsAt: options.endsAt ?? performance.now() + LANDED_FINDINGS_MS,
+    clashStepMs: options.clashStepMs ?? LANDED_CLASH_STEP_MS,
+  });
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    await new Promise<void>((resume) => setTimeout(resume, 0));
+  }
+}
+
+function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptions>): Generator<void, LandedVerification> {
+  const diff = input.diff ?? landedDiff(input.before, input.after);
+  yield;
   const landedIds = [...diff.created, ...diff.changed, ...diff.deleted];
   const landedSet = new Set(landedIds);
   const previewSet = new Set(input.preview.changedIds);
@@ -299,14 +340,52 @@ export function verifyLanded(input: VerifyLandedInput): LandedVerification {
     reasons.push(`landed ${countsText(landed)}; the preview said ${countsText(previewed)}`);
   }
 
+  yield;
+
   const clashes = input.clashes ?? DEFAULT_CLASHES;
-  const notes: string[] = input.linkedNote ? [input.linkedNote] : [];
+  const notes: string[] = [];
+  const had = new Map<string, LandedFinding>();
+  const has = new Map<string, LandedFinding>();
+  // Both sides or neither: findings from one side alone would read as introduced, or as fixed.
+  function* bothSides(what: string, find: (model: ModelState) => Map<string, LandedFinding>): Generator<void, void> {
+    const found: Map<string, LandedFinding>[] = [];
+    for (const model of [input.before, input.after]) {
+      if (limit && performance.now() >= limit.endsAt) {
+        notes.push(`${what} did not run or finish: the time for checking after a save ran out. Run checks.clashes in a read-only script, or bim_validation_issues.`);
+        return;
+      }
+      try {
+        found.push(find(model));
+      } catch (err) {
+        notes.push(`${what} did not finish: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      yield;
+    }
+    const [was, now] = found;
+    for (const [id, f] of was ?? []) had.set(id, f);
+    for (const [id, f] of now ?? []) has.set(id, f);
+  }
   // The model checks and the clash index read the whole model; past the cap the save's answer stays fast and says so.
   const records = Math.max(Object.keys(input.before.elements).length, Object.keys(input.after.elements).length);
   const checkFindings = records <= LANDED_FINDINGS_MAX_RECORDS;
-  if (!checkFindings) notes.push(`Findings were not checked: the model has ${records} records, over the ${LANDED_FINDINGS_MAX_RECORDS} this check reads after a save. Run checks.clashes in a read-only script, or bim_validation_issues.`);
-  const had = checkFindings ? findingsOn(input.before, landedIds, clashes, input.linked, notes) : new Map<string, LandedFinding>();
-  const has = checkFindings ? findingsOn(input.after, landedIds, clashes, input.linked, notes) : new Map<string, LandedFinding>();
+  if (!checkFindings) {
+    notes.push(`Findings were not checked: the model has ${records} records, over the ${LANDED_FINDINGS_MAX_RECORDS} this check reads after a save. Run checks.clashes in a read-only script, or bim_validation_issues.`);
+  } else {
+    // An edited part type touches its placed parts (they change shape with it), on both sides of the save.
+    const cut = [input.before, input.after].map((model) => touchedScopeWarning(withTypeInstances(model.elements, landedIds))).find(Boolean);
+    if (cut) notes.push(cut);
+    yield* bothSides("The model checks", (model) => modelFindingsOn(model, new Set(withTypeInstances(model.elements, landedIds).ids)));
+    if (landedNeedsClashCheck(input.before, input.after, diff, clashes)) {
+      if (input.linkedNote) notes.push(input.linkedNote);
+      const linkedCount = (input.linked ?? []).reduce((n, source) => n + source.elements.length, 0);
+      if (records + linkedCount > LANDED_FINDINGS_MAX_RECORDS) {
+        notes.push(`Clashes were not checked: the model has ${records} records and its linked models ${linkedCount} elements, together over the ${LANDED_FINDINGS_MAX_RECORDS} this check reads after a save. Run checks.clashes in a read-only script.`);
+      } else {
+        yield* bothSides("The clash check", (model) => clashFindingsOn(model, landedIds, clashes, input.linked, limit && Math.min(limit.endsAt, performance.now() + limit.clashStepMs)));
+      }
+    }
+  }
   const introduced = [...has.values()].filter((f) => !had.has(f.id)).sort(byWorst);
   const alreadyPresent = [...has.keys()].filter((id) => had.has(id)).length;
   const resolved = [...had.keys()].filter((id) => !has.has(id)).length;

@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { defineExtensionPoint } from "../packs/contract";
 import { isMaterialLayerFunction, KNOWN_MATERIAL_LAYER_FUNCTIONS, type MaterialLayerSet } from "../types";
 
@@ -205,6 +206,12 @@ export interface MaterialDef {
   readonly shgc?: number;
   /** Diffuse visible Light Reflectance Value (LRV) in [0, 1] (CIE Y linear reflectance). */
   readonly reflectance?: number;
+  /**
+   * `true`: `color` and `opacity` are only how it looks on screen, not a measured surface (an IFC import's material
+   * made from its file's colour). Light and sightline reads then take no reflectance from the colour and judge glass
+   * by opacity alone, never by name. A stated `reflectance` or `visibleTransmittance` still counts. Absent: as before.
+   */
+  readonly displayColorOnly?: true;
   /** Visible light transmittance (T_vis) in [0, 1] for glazing or translucent materials (0 = opaque). */
   readonly visibleTransmittance?: number;
   /** Initial solar reflectance in [0, 1] (whole solar spectrum, as a roofing product is rated; 1 - solar absorptance). */
@@ -360,16 +367,20 @@ export const MATERIAL_LAYER_SET_POINT = defineExtensionPoint<MaterialLayerSet>({
 export function materialLayerSetRowProblems(items: readonly MaterialLayerSet[]): string[] {
   const out: string[] = [];
   for (const item of items) {
-    if (typeof item.id !== "string" || item.id.trim().length === 0) {
+    if (!item || typeof item.id !== "string" || item.id.trim().length === 0) {
       out.push("material layer set has no id");
       continue;
     }
-    if (!Array.isArray(item.layers) || item.layers.length === 0) {
+    if (!isReadonlyArray(item.layers) || item.layers.length === 0) {
       out.push(`material layer set ${item.id} has no layers`);
       continue;
     }
     for (let i = 0; i < item.layers.length; i++) {
-      const layer = item.layers[i]!;
+      const layer = item.layers[i];
+      if (!layer || typeof layer !== "object" || isReadonlyArray(layer)) {
+        out.push(`material layer set ${item.id} layer ${i + 1} must be a record`);
+        continue;
+      }
       if (typeof layer.materialId !== "string" || layer.materialId.trim().length === 0) {
         out.push(`material layer set ${item.id} layer ${i + 1} has no materialId`);
       }

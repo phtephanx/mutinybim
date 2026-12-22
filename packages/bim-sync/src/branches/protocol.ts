@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mergeResolutionInputSchema } from "@permitzip/bim-kernel";
 import type { BimElement, BranchBase, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, MergeResolutionOutcome, SavedVersion } from "@permitzip/bim-kernel";
 import { coverageCheckSchema, type CoverageResult } from "./coverage";
 import { STATE_AT_MAX_IDS, UNDO_HISTORY_MAX_CHANGESETS } from "./limits";
@@ -59,14 +60,7 @@ const revisionOrHead = z.union([revision, z.literal("head")]);
 /** A branch id, or "main". */
 const branchRef = z.string().min(1).max(64);
 
-export const branchRebaseResolutionSchema = z
-  .object({
-    elementId: z.string().min(1).max(200),
-    field: z.string().min(1).max(200).optional(),
-    choose: z.enum(["ours", "theirs", "custom"]),
-    value: z.unknown().optional(),
-  })
-  .strict();
+export const branchRebaseResolutionSchema = mergeResolutionInputSchema;
 
 export type BranchRebaseResolutionWire = z.infer<typeof branchRebaseResolutionSchema>;
 

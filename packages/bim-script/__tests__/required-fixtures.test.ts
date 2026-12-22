@@ -134,6 +134,7 @@ describe("plumbing.requiredFixtures (idea 52)", () => {
 
   it("rejects empty or ambiguous table rows", async () => {
     const base = { occupantLoad: 20, occupantLoadSource: "example" };
+    await expect(check(station(), { ...base, table: { source: "example", rows: [] } })).rejects.toThrow(/no rows/);
     await expect(check(station(), { ...base, table: { source: "example", rows: [{ fromOccupants: 0, required: {} }] } })).rejects.toThrow(/named fixture group/);
     await expect(check(station(), { ...base, table: { source: "example", rows: [...TABLE.rows, ...TABLE.rows] } })).rejects.toThrow(/one row per/);
   });

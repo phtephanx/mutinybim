@@ -4,7 +4,8 @@
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { commandSchema, executeCommand, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { currentStageIdOf } from "@permitzip/bim-kernel/lifecycle";
-import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { completeLintEdit } from "./helpers/lint-edit";
 import { OCCUPANT_LOAD_KEY, RULE_IDS } from "../src";
 import { TEST_EXIT_TABLE, saveExitTable } from "./fixtures/exit-table";
 import { TEST_RATING_TABLE, saveTable } from "./fixtures/rating-table";
@@ -62,7 +63,7 @@ describe("rating tables by stage", () => {
         const res = executeCommand(before, commandSchema.parse(stage("occupancy")));
         if (!res.ok) throw new Error(res.error.message);
         const after = { ...res.model, revision: (before.revision + 1) as Revision };
-        return lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
+        return completeLintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
       }),
     );
     expect(block.status).toBe("ok");
@@ -84,7 +85,7 @@ it("fixed upstream (#460): creating the first stage plan must resolve the door's
       const res = executeCommand(before, commandSchema.parse(stage("occupancy")));
       if (!res.ok) throw new Error(res.error.message);
       const after = { ...res.model, revision: (before.revision + 1) as Revision };
-      return lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
+      return completeLintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
     }),
   );
   expect(block.status).toBe("ok");

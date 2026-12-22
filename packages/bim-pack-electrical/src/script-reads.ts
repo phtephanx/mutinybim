@@ -560,7 +560,9 @@ function outageRead(model: ModelState, input: unknown, scope?: PackReadScope) {
   const parsed = OUTAGE_INPUT.safeParse(input ?? {});
   if (!parsed.success) return issuesIn(parsed.error);
   const { breaker, panel } = parsed.data;
-  if ((breaker === undefined) === (panel === undefined)) return { refused: "Say which breaker opens: give breaker (a link's id or drawn name, \"HP-1-1,3,5\") or panel (a panel whose circuits all open), not both." };
+  const invalidChoice = { refused: "Say which breaker opens: give breaker (a link's id or drawn name, \"HP-1-1,3,5\") or panel (a panel whose circuits all open), not both." };
+  const selector = panel ?? breaker;
+  if (selector === undefined || (breaker !== undefined && panel !== undefined)) return invalidChoice;
   const missing = scope ? OUTAGE_READ_KINDS.filter((k) => !scope.holdsAll(k)) : [];
   if (missing.length > 0) return { refused: `An outage follows every circuit to the rooms its loads stand in, and this script's reads don't bring every ${missing.join(", ")}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or read all).` };
   const els = model.elements;
@@ -571,10 +573,10 @@ function outageRead(model: ModelState, input: unknown, scope?: PackReadScope) {
     return outageFrom(els, { partId: target.id as ElementId }) ?? noPanel(els, panel);
   }
   const links = elementsOfKind(els, "service_link").filter((link) => linkAdapterId(link) === "electrical");
-  const link = traceTarget(links, breaker!, (item) => serviceLinkName(els, item));
+  const link = traceTarget(links, selector, (item) => serviceLinkName(els, item));
   if (link && "refused" in link) return link;
   const report = link ? outageFrom(els, { linkId: link.id }) : null;
-  return report ?? { refused: `No electrical circuit or feeder "${breaker}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
+  return report ?? { refused: `No electrical circuit or feeder "${selector}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
 }
 
 const STANDBY_INPUT = z

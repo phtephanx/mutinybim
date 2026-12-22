@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { UnitSystem } from "../display-units";
+import { readableAngleDeg } from "./text-layout";
 import type { DrawingItem } from "../documents";
 import type { Pen, Primitive, Tone } from "../drawing/sheet";
 import type { Vec2 } from "../types";
@@ -750,6 +752,7 @@ function battPath(a: Vec2, b: Vec2, t: number, unitsPerPaperMm = 1): Vec2[] {
 }
 
 export interface DetailDrawContext {
+  readonly unitSystem?: UnitSystem;
   readonly toPaper: (p: Vec2) => Vec2;
   /** Owner units per paper mm (view scale; 1 on a sheet). */
   readonly scale: number;
@@ -803,14 +806,30 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       const sym = item.component ? detailComponent(item.component.symbolId) : undefined;
       if (!at || !sym || !item.component) return true;
       const before = ctx.prims.length;
-      const shaped = shapedComponent(sym, item.component);
+      const shaped = shapedComponent(sym, item.component, ctx.unitSystem);
       const map = placeSymbol(shaped.sym, at, item.component);
       drawSymbol(ctx.prims, shaped.sym, map, ctx.toPaper, ctx.scale);
       for (const label of shaped.labels) {
         const p = ctx.toPaper(map(label.at));
-        // Paper runs y down: a hanging label drops by its cap height. A mirrored component reads its labels from the other side.
-        const anchor = item.component.mirror && label.anchor !== "middle" ? (label.anchor === "start" ? "end" : "start") : label.anchor;
-        ctx.prims.push({ kind: "text", at: label.below ? { x: p.x, y: p.y + label.sizeMm } : p, text: label.text, size: label.sizeMm, anchor });
+        // Keep legacy labels level. For aligned labels use the projected axes, including
+        // mirrors and rotated views. A half turn swaps the baseline side, never the glyphs.
+        let rotate = 0;
+        let reverse = item.component.mirror;
+        let below = label.below;
+        if (label.orientation === "along") {
+          const origin = ctx.toPaper(map([0, 0]));
+          const u = sub(ctx.toPaper(map([1, 0])), origin);
+          const v = sub(ctx.toPaper(map([0, 1])), origin);
+          rotate = readableAngleDeg((Math.atan2(u.y, u.x) * 180) / Math.PI);
+          const radians = (rotate * Math.PI) / 180;
+          reverse = u.x * Math.cos(radians) + u.y * Math.sin(radians) < 0;
+          if (v.y * Math.cos(radians) - v.x * Math.sin(radians) > 0) below = !below;
+        }
+        const anchor = reverse && label.anchor !== "middle" ? (label.anchor === "start" ? "end" : "start") : label.anchor;
+        const radians = (rotate * Math.PI) / 180;
+        const offset = (below ? label.sizeMm : 0) + (label.lineOffsetMm ?? 0);
+        const baseline = offset ? { x: p.x - Math.sin(radians) * offset, y: p.y + Math.cos(radians) * offset } : p;
+        ctx.prims.push({ kind: "text", at: baseline, text: label.text, size: label.sizeMm, anchor, ...(rotate ? { rotate } : {}), ...(label.mask ? { mask: true } : {}) });
       }
       if ((tone && tone !== "ink") || dash) {
         for (let i = before; i < ctx.prims.length; i++) {
@@ -826,12 +845,12 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       const sym = item.component ? detailComponent(item.component.symbolId) : undefined;
       if (!a || !b || !sym || !item.component) return true;
       const l = len(sub(b, a));
-      const base = shapedComponent(sym, { options: item.component.options, heightMm: item.component.heightMm }).sym;
+      const base = shapedComponent(sym, { options: item.component.options, heightMm: item.component.heightMm }, ctx.unitSystem).sym;
       const spacing = item.component.spacingMm ?? item.component.widthMm ?? base.widthMm;
       const u = mul(sub(b, a), 1 / (l || 1));
       const count = Math.min(500, Math.max(1, Math.floor(l / spacing + 1e-6)));
       const width = item.component.widthMm ?? Math.min(base.widthMm, spacing);
-      const shaped = shapedComponent(sym, { ...item.component, widthMm: width }).sym;
+      const shaped = shapedComponent(sym, { ...item.component, widthMm: width }, ctx.unitSystem).sym;
       for (let i = 0; i < count; i++) {
         const origin = add(a, mul(u, i * spacing));
         drawSymbol(ctx.prims, shaped, placeSymbol(shaped, origin, { ...item.component, widthMm: width }, add(origin, mul(u, width))), ctx.toPaper, ctx.scale);
@@ -850,24 +869,24 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
 }
 
 /** A repeating detail's default height: its component's, for its options. */
-function repeatHeightMm(component: ComponentPlacement | undefined): number {
+function repeatHeightMm(component: ComponentPlacement | undefined, units?: UnitSystem): number {
   const sym = component ? detailComponent(component.symbolId) : undefined;
-  return sym && component ? shapedComponent(sym, { options: component.options }).sym.heightMm : 0;
+  return sym && component ? shapedComponent(sym, { options: component.options }, units).sym.heightMm : 0;
 }
 
 /** The paper box of a detailing item (selection and collisions). */
-export function detailItemBounds(item: DrawingItem, toPaper: (p: Vec2) => Vec2): { min: Vec2; max: Vec2 } | null {
+export function detailItemBounds(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units?: UnitSystem): { min: Vec2; max: Vec2 } | null {
   let pts: Vec2[] = [];
   if (item.shape === "component" && item.points[0] && item.component) {
     const sym = detailComponent(item.component.symbolId);
     if (sym) {
-      const shaped = shapedComponent(sym, item.component).sym;
+      const shaped = shapedComponent(sym, item.component, units).sym;
       const map = placeSymbol(shaped, item.points[0], item.component);
       pts = ([[0, 0], [1, 0], [1, 1], [0, 1]] as const).map((p) => toPaper(map(p)));
     }
   } else if ((item.shape === "repeat" || item.shape === "batt") && item.points.length === 2) {
     const [a, b] = item.points;
-    const h = item.shape === "batt" ? (item.batt?.thicknessMm ?? 0) : (item.component?.heightMm ?? repeatHeightMm(item.component));
+    const h = item.shape === "batt" ? (item.batt?.thicknessMm ?? 0) : (item.component?.heightMm ?? repeatHeightMm(item.component, units));
     if (a && b) {
       const l = len(sub(b, a)) || 1;
       const n = { x: -(b.y - a.y) / l, y: (b.x - a.x) / l };

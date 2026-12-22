@@ -119,6 +119,7 @@ export const projectMaterialEntrySchema = z
     densityKgPerM3: z.number().finite().positive().max(30_000).optional(),
     specificHeatJPerKgK: z.number().finite().positive().max(10_000).optional(),
     reflectance: unit.optional(),
+    displayColorOnly: z.literal(true).optional(),
     solarReflectance: unit.optional(),
     thermalEmittance: unit.optional(),
     clearcoat: unit.optional(),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { branchModelId, forkState, ForkHistoryError, projectModelForAudience, summarizeChangeset } from "@permitzip/bim-kernel";
+import { branchModelId, forkState, ForkHistoryError, modelChange, projectModelForAudience, summarizeChangeset } from "@permitzip/bim-kernel";
 import type { InMemoryBranchHost, PullCommit, PullRequestAction, PullRequestView } from "@permitzip/bim-sync";
 import { MergeRefusal, stale, unavailable } from "./hosted-pull-access";
 
@@ -27,7 +27,9 @@ export async function readReview(host: InMemoryBranchHost, modelId: string, pull
     };
     const before = await snapshot(pull.targetId ? branchModelId(modelId, pull.targetId) : modelId, pull.mainHead);
     const after = await snapshot(branchModelId(modelId, pull.branchId), pull.branchHead);
-    return { comparison: { before, after }, pull };
+    // Nearly all of both is the same. An older page, or an element order the page could not give back, gets both whole.
+    const change = compare.changesOnly ? modelChange(before, after) : null;
+    return { comparison: change ? { before, change } : { before, after }, pull };
   }
 
   // Read only this copy's own log. A fork must never present inherited Main

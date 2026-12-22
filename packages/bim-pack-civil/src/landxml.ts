@@ -1,5 +1,6 @@
 import { qty, type UnitFor } from "@permitzip/bim-units";
 import type { GradingSurface, SurfaceRole, TinFace, TinVertex } from "./surfaces";
+import { duplicateTinFootprint } from "./tin-face-footprints";
 
 /**
  * LandXML 1.2 TIN import (Pnts + Faces only).
@@ -350,6 +351,7 @@ function readSurface(node: XmlNode, unit: FileUnit, roles: LandXmlOptions["roles
     points.push({ id, easting: qty("length", easting, u), northing: qty("length", northing, u), elevation: qty("length", elevation, u) });
   }
   const faces: TinFace[] = [];
+  const sourceFaceNumbers: number[] = [];
   let invisible = 0;
   for (const [index, f] of faceNodes.entries()) {
     // LandXML 1.2 marks hidden/trimmed TIN faces (boundary cutouts, voids) with i="1".
@@ -369,12 +371,18 @@ function readSurface(node: XmlNode, unit: FileUnit, roles: LandXmlOptions["roles
       return null;
     }
     faces.push({ a: ids[0]!, b: ids[1]!, c: ids[2]! });
+    sourceFaceNumbers.push(index + 1);
   }
   if (invisible > 0) {
     notes.push(`${name}: skipped ${invisible} invisible ${invisible === 1 ? "face" : "faces"} (i="1").`);
   }
   if (faces.length < 1) {
     problems.push(`${name} has no visible triangles.`);
+    return null;
+  }
+  const duplicate = duplicateTinFootprint(points, faces, sourceFaceNumbers);
+  if (duplicate) {
+    problems.push(`${name}: ${duplicate}`);
     return null;
   }
   if (planArea(points, faces) <= 0) {

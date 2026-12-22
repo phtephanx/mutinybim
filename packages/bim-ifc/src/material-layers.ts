@@ -42,10 +42,8 @@ export class MaterialLayerWriter {
 
   constructor(
     private readonly g: StepGraph,
-    /** The one `IfcMaterial` of a name. */
-    private readonly material: (name: string) => StepRef,
-    /** A layer's material's name. */
-    private readonly materialName: (id: string) => string,
+    /** The one `IfcMaterial` of a layer's material id. */
+    private readonly material: (id: string) => StepRef,
   ) {}
 
   /**
@@ -84,7 +82,7 @@ export class MaterialLayerWriter {
     if (known) return known;
     const layers = set.layers.map((l) => {
       const category = ifcLayerCategoryOf(l.function);
-      const attrs: StepValue[] = [this.material(this.materialName(l.materialId)), real(l.thicknessMm), bool(l.function === "air_gap"), $, $, category ? str(category) : $, $];
+      const attrs: StepValue[] = [this.material(l.materialId), real(l.thicknessMm), bool(l.function === "air_gap"), $, $, category ? str(category) : $, $];
       return this.g.add("IFCMATERIALLAYER", attrs);
     });
     const ref = this.g.add("IFCMATERIALLAYERSET", [list(layers), str((set.name ?? set.id).slice(0, 255)), $]);

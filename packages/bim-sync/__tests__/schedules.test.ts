@@ -229,6 +229,38 @@ describe("schedule subscriptions", () => {
     a.schedules.dispose();
   });
 
+  it("shares schedule footer edits and rejects stale or revoked writes", async () => {
+    const { sequencer, hub, net } = await setup();
+    const a = connect(net, hub, human("Priya"), "a");
+    const b = connect(net, hub, human("Avery"), "b");
+    await net.settle();
+    const viewId = "notes";
+    const read = (model: ModelState | null) => {
+      const view = model?.elements[viewId];
+      return view?.kind === "view" ? view.props?.scheduleV2?.footerNotes : undefined;
+    };
+    expect(a.client.submit({ type: "create_view", viewId, name: "Devices", viewType: "schedule",
+      props: { schedule: { category: "air_terminal", columns: [{ field: "mark" }] } } }).ok).toBe(true);
+    await net.settle();
+    const notes = ["Check pressure", "Check airflow"];
+    expect(a.client.submit({ type: "edit_schedule", viewId, steps: [{ op: "set_footer_notes", notes, expectedNotes: [] }] }).ok).toBe(true);
+    await net.settle();
+    expect(read(b.client.view())).toEqual(notes);
+    expect(b.client.submit({ type: "edit_schedule", viewId, steps: [{ op: "remove_footer_note", index: 0, expectedNotes: notes }] }).ok).toBe(true);
+    await net.settle();
+    expect(read(a.client.view())).toEqual(["Check airflow"]);
+    const before = await sequencer.head();
+    expect(a.client.submit({ type: "edit_schedule", viewId, steps: [{ op: "remove_footer_note", index: 0, expectedNotes: notes }] }).ok).toBe(false);
+    hub.revoke("a", "Your access to this model was removed.");
+    await net.settle();
+    a.client.submit({ type: "edit_schedule", viewId, steps: [{ op: "set_footer_notes", notes: [] }] });
+    await net.settle();
+    expect((await sequencer.head()).revision).toBe(before.revision);
+    expect(read(await sequencer.head())).toEqual(["Check airflow"]);
+    a.schedules.dispose();
+    b.schedules.dispose();
+  });
+
   it("losing read access closes the subscription with denied, and no patch follows", async () => {
     const { sequencer, hub, net } = await setup();
     const a = connect(net, hub, human("Priya"), "a");

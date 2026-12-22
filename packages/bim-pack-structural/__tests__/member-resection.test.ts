@@ -64,6 +64,16 @@ describe("struct.section redraws the member it is set on", () => {
     expect({ section: c.values?.["struct.section"], size: c.size }).toEqual({ section: "W8X31", size: { x: 203.2, y: 203.2 } });
   });
 
+  it("re-sections a steel column to a rectangular HSS, drawn as its B by Ht box, and refuses a round one", () => {
+    const m = frame();
+    m.ok({ type: "set_element_values", elementIds: ["sc1"], values: { "struct.section": "hss 10x6x3/8" } });
+    const c = element(m.head, "sc1") as Column;
+    expect({ section: c.values?.["struct.section"], size: c.size }).toEqual({ section: "HSS10X6X3/8", size: { x: 152.4, y: 254 } });
+    expect(refusal(m, { type: "set_element_values", elementIds: ["sc1"], values: { "struct.section": "HSS6.625X0.280" } })).toMatch(/round HSS; a column takes a rectangular or square HSS/);
+    expect(refusal(m, { type: "set_element_values", elementIds: ["pc1"], values: { "struct.section": "HSS8X8X1/2" } })).toMatch(/only a steel column takes an HSS section/);
+    expect(refusal(m, { type: "set_element_values", elementIds: ["it1"], values: { "struct.section": "HSS8X8X1/2" } })).toMatch(/only a steel column takes an HSS section/);
+  });
+
   it("re-sections a precast beam: its box and its section name follow", () => {
     const m = frame();
     m.ok({ type: "set_element_values", elementIds: ["it1"], values: { "struct.section": "IT42/24" } });

@@ -1,6 +1,7 @@
 import { requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
 export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
+  isReadonlyArray,
   add3,
   asElementId,
   builtinPartType,
@@ -570,6 +571,17 @@ export interface PlacePlumbingAccessoryResult {
   readonly partTypeId?: string;
 }
 
+export interface MarkOpenEndSpec {
+  /** The pipe segment (its id, or `route.segment(n)`). */
+  readonly segment: string;
+  /** Which end of the segment. */
+  readonly end: "start" | "end";
+  /** Why it stays open ("Air gap over FS-1"). Kept with the mark; 200 characters at most. */
+  readonly reason?: string;
+  /** Take the mark off again, so the end is listed as open once more. */
+  readonly clear?: boolean;
+}
+
 export interface IndirectWasteReviewSpec {
   readonly segment: string;
   readonly end: "start" | "end";
@@ -588,7 +600,9 @@ export type IndirectWasteReview = {
   /** Elevation difference only for a vertical downward outlet without a listed OD. No edge or limit check. */
   readonly gap?: Measure;
 } | {
-  readonly status: "measured" | "review"; readonly reasons: readonly string[];
+  readonly status: "measured" | "review";
+  /** Why a review is not measured: outside_opening, at_or_below_rim, below_minimum, above_maximum, or verify_direction (the end is not a plumb drop, so its projection does not show where it discharges). Empty when measured. */
+  readonly reasons: readonly string[];
   readonly outsideDiameter: Measure; readonly diameterSource: "catalog" | "supplied";
   readonly gap: Measure; readonly edgeMargin: Measure; readonly offsetX: Measure; readonly offsetY: Measure;
 });
@@ -1363,6 +1377,26 @@ function readFallBasis(basis: FallBasis | undefined, field: string) {
 }
 
 export const plumbing = {
+  /**
+   * Mark one end of an indirect waste or condensate pipe as open on purpose, so `open-run-end` and
+   * `checks.openEnds` stop listing it with the ends left open by accident. The mark says the end is
+   * meant to stay open. It does not say the discharge is right: review the air gap and receptor with
+   * `plumbing.reviewIndirectWaste` and the `indirect-waste-no-air-gap` check.
+   */
+  markOpenEnd(ctx: ScriptContext, spec: MarkOpenEndSpec): { readonly segment: string; readonly end: "start" | "end"; readonly marked: boolean } {
+    const status = `kernel.open_end_${spec.end}`;
+    const reason = `${status}_reason`;
+    const clear = spec.clear === true;
+    ctx.edit({
+      type: "set_element_values",
+      elementIds: [spec.segment],
+      values: clear
+        ? { [status]: null, [reason]: null }
+        : { [status]: "open_as_designed", ...(spec.reason !== undefined ? { [reason]: spec.reason } : {}) },
+    });
+    return { segment: spec.segment, end: spec.end, marked: !clear };
+  },
+
   /** Compare a bare indirect waste or condensate outlet with an explicit opening. Projection alone cannot prove capture. */
   reviewIndirectWaste(ctx: ScriptContext, spec: IndirectWasteReviewSpec): IndirectWasteReview {
     return ctx.read<IndirectWasteReview>("plumbing.review_indirect_waste", spec);
@@ -2057,8 +2091,8 @@ export const plumbing = {
       const direct = m.elements[stack];
       if (direct?.kind === "run_segment" || direct?.kind === "run_fitting") return stack;
       const named = (el: unknown): string | null => {
-        const pipe = Reflect.get(el as object, "pipeId");
-        return Reflect.get(el as object, "kind") === "vertical_run" && typeof pipe === "string" ? pipe : null;
+        const row = asRecord(el);
+        return row?.kind === "vertical_run" && typeof row.pipeId === "string" ? row.pipeId : null;
       };
       if (direct) return named(direct);
       const wanted = stack.trim().toLowerCase();
@@ -2134,13 +2168,13 @@ export const plumbing = {
    * the schedule to routed pipe systems via `set_pipe_insulation`.
    */
   setInsulationSchedule(ctx: ScriptContext, spec: SetInsulationScheduleSpec): SetInsulationScheduleResult {
-    if (!spec || !Array.isArray(spec.rows) || spec.rows.length === 0) {
+    if (!spec || !isReadonlyArray(spec.rows) || spec.rows.length === 0) {
       throw new ScriptRunError(
         'plumbing.setInsulationSchedule requires a non-empty `rows` array, e.g. { rows: [{ systemKinds: ["domestic_hot_water"], belowNominal: units.in(1.5), thickness: units.in(1), material: "fiberglass" }], source: "IECC 2021" }.',
       );
     }
     for (const [idx, row] of spec.rows.entries()) {
-      if (!row || !Array.isArray(row.systemKinds) || row.systemKinds.length === 0) {
+      if (!row || !isReadonlyArray(row.systemKinds) || row.systemKinds.length === 0) {
         throw new ScriptRunError(`plumbing.setInsulationSchedule: rows[${idx}].systemKinds must be a non-empty array of pipe system kinds.`);
       }
       if (row.belowNominal === undefined || row.belowNominal === null) {

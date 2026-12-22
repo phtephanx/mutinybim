@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
-import { builtinFormTemplate, type FormScheduleDefinition, type FormScheduleKind, type ModelState } from '@permitzip/bim-kernel'
+import { builtinFormTemplate, formScheduleRow, type FormScheduleDefinition, type FormScheduleKind, type ModelState } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
 import { Alert, AlertDescription, AlertTitle } from '../../../ui/alert'
 import { Field, FieldDescription, FieldLabel } from '../../../ui/field'
@@ -138,7 +138,8 @@ function FormScheduleFields({ model, kind, onReady, nec, templates, initialPanel
 /** What the Electrical workflow lends the New schedule window (shared `newScheduleForms`). */
 export function electricalFormSlot(kinds: readonly string[], lent: Lent): NewScheduleFormSlot {
   return {
-    kinds,
+    kinds: kinds.filter(kind => !formScheduleRow(kind)?.subjects),
+    templates: lent.templates.firm,
     renderFields: (props) => <FormScheduleFields key={props.kind} {...props} {...lent} />,
     newSheet: (model: ModelState) => ({ number: nextScheduleSheetNumber(model), name: 'Electrical schedules' }),
   }

@@ -1,6 +1,6 @@
 import { compileSource, isBuiltinFunction, toValueColumn, type CNode, type Col, type Compiled, type Plan } from "./compile";
 import { findCycles } from "./cycles";
-import { renderExplanation } from "./explain";
+import { emptyBecause, renderExplanation } from "./explain";
 import { parseFormula, type Node } from "./parse";
 import { columnsFromRows } from "./rows";
 import type { ColumnarInputs, CompiledFormula, FormulaDependencies, FormulaEngine, FormulaValue, RowValues, ValueColumn } from "./types";
@@ -57,6 +57,13 @@ function explain(formula: CompiledFormula, row: RowValues) {
   const col = run(c, columnsFromRows(c.plan, [row]), trace);
   const value = valueAt(toValueColumn(col, c.type), 0);
   return { text: renderExplanation(c, trace, value), value };
+}
+
+function whyEmpty(formula: CompiledFormula, row: RowValues): ReturnType<FormulaEngine["whyEmpty"]> {
+  const c = internalsOf(formula);
+  const trace = new Map<CNode, Col>();
+  run(c, columnsFromRows(c.plan, [row]), trace);
+  return emptyBecause(c, trace);
 }
 
 /** Columnar inputs for `formula` built from lazily-read rows (reads only what the formula uses). */
@@ -122,6 +129,7 @@ export const formulaEngine: FormulaEngine = {
   evaluateColumn,
   evaluateRow,
   explain,
+  whyEmpty,
   dependenciesOf,
   findCycles,
 };

@@ -6,6 +6,19 @@ export default defineScript({
   reads: { levels: true, kinds: ["part_type"] },
   parameters: {},
   run(ctx) {
+    // An outward end cap can be inside an angled body's bounding box.
+    // Check the end centre before saving a type, even without a mesh provider.
+    const m = units.mm;
+    const stub = parts.part("Turned stock", { type: "Diagonal", category: "generic" });
+    stub.revolve(parts.polygon([
+      [m(0), m(0)], [m(100), m(100)], [m(95), m(105)], [m(-5), m(5)],
+    ]), { on: "plan", at: m(40), axis: [[m(0), m(0)], [m(100), m(100)]] });
+    stub.connectorAt({
+      id: "tip", label: "Tip", domain: "pipe", systemKind: "other", shape: "round",
+      diameter: m(10 * Math.SQRT2), at: [m(0), m(0), m(40)], facing: [-1, -1, 0],
+    });
+    ctx.report("Diagonal end cap warnings", stub.check().warnings);
+
     const typeId = "example.angled-connectors";
     if (ctx.model.find(typeId)) throw new Error("Choose a fresh type ID before running this example again.");
     const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });

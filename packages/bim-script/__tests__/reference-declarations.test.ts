@@ -5,12 +5,20 @@
  * execute + pass `checkScriptOutput` with current protocol and record features.
  */
 import { runInNewContext } from "node:vm";
-import ts from "typescript";
+import { API, ModuleKind, ScriptTarget } from "@typescript/native/sync";
+import { kitExampleSource } from "../src/example-source";
 import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
+import { typeCheck } from "./support/type-check";
 
 const { KIT_ENTRIES, KIT_RECIPES, kitDeclarations, lintScript } = kit;
+
+it("requires a runnable source for each named reference example", () => {
+  const name = "aav-trap-arm";
+  expect(kitExampleSource(name)).toBe(kit.KIT_EXAMPLE_SOURCES[name]);
+  expect(() => kitExampleSource("missing-test-recipe")).toThrow("Missing BIMScript example: missing-test-recipe");
+});
 
 const NEEDS_MODEL_CONTENT = new Set([
   "routes.atConnector",
@@ -35,42 +43,14 @@ function head(): ModelState {
   };
 }
 
-function scriptAsPlainCode(source: string): string {
-  const js = ts.transpileModule(source, {
+function scriptAsPlainCode(api: API, source: string): string {
+  const js = api.transpileModule(source, {
     compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      esModuleInterop: true,
+      target: ScriptTarget.ES2022,
+      module: ModuleKind.CommonJS,
     },
   }).outputText;
   return `const require = (id) => { if (id === "@permitzip/bim-script") return __kit; throw new Error("unexpected import: " + id); };\nconst exports = __exports;\n${js}`;
-}
-
-function typeCheck(files: ReadonlyMap<string, string>): Map<string, string[]> {
-  const options: ts.CompilerOptions = {
-    strict: true,
-    noEmit: true,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    lib: ["lib.es2022.d.ts"],
-    types: [],
-    skipLibCheck: true,
-  };
-  const host = ts.createCompilerHost(options);
-  const read = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, version) =>
-    files.has(name) ? ts.createSourceFile(name, files.get(name) ?? "", version) : read(name, version);
-  host.fileExists = ((exists) => (name: string) => files.has(name) || exists(name))(host.fileExists.bind(host));
-  host.readFile = ((readFile) => (name: string) => files.get(name) ?? readFile(name))(host.readFile.bind(host));
-  const program = ts.createProgram([...files.keys()], options, host);
-  const out = new Map<string, string[]>();
-  for (const d of ts.getPreEmitDiagnostics(program)) {
-    const file = d.file?.fileName ?? "(global)";
-    const line = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start).line + 1 : 0;
-    out.set(file, [...(out.get(file) ?? []), `line ${line}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`]);
-  }
-  return out;
 }
 
 describe("kit reference declarations and examples", () => {
@@ -97,6 +77,14 @@ describe("kit reference declarations and examples", () => {
         const link: "service_link" = model.ofKind("service_link")[0].kind;
         const device: "vendor.device" = model.ofKind("vendor.device")[0].kind;
         const elevation: number = model.ofKind("level")[0].elevationMm;
+        const systems = new Set(["supply", "transfer"]);
+        model.ofKind("run_segment").filter(segment => systems.has(segment.systemId));
+        const fittingSystem: string = model.ofKind("run_fitting")[0].systemId;
+        const fittingLevel: string = model.ofKind("run_fitting")[0].levelId;
+        // @ts-expect-error a dynamic record need not belong to a routed system
+        systems.has(model.ofKind(dynamic)[0].systemId);
+        // @ts-expect-error a vendor record does not inherit the kernel's routing fields
+        systems.has(model.ofKind("vendor.device")[0].systemId);
         // @ts-expect-error a dynamic argument cannot promise any particular kind
         const fixed: "level" = model.ofKind(dynamic)[0].kind;
         // @ts-expect-error a literal kind does not establish an add-on field's type
@@ -105,7 +93,7 @@ describe("kit reference declarations and examples", () => {
         const wrong: "service_link" = model.ofKind("service_catalog")[0].kind;
       `],
     ]);
-    expect(Object.fromEntries(typeCheck(files))).toEqual({});
+    expect(typeCheck(files)).toEqual([]);
   }, 120_000);
 
   it("every example passes lintScript", () => {
@@ -126,6 +114,22 @@ describe("kit reference declarations and examples", () => {
     files.set("/ex/fire-rating-durations.ts", kit.KIT_EXAMPLE_SOURCES["fire-rating-durations"]!);
     // A trunk reads reducer ports and rectangular sizes from the editor's model declarations.
     files.set("/ex/flat-top-reducers.ts", kit.KIT_EXAMPLE_SOURCES["flat-top-reducers"]!);
+    files.set("/ex/unit-components-once.ts", kit.KIT_EXAMPLE_SOURCES["unit-components-once"]!);
+    files.set("/ex/unit-air-states.ts", `
+      import { thermal, parts, type ScriptContext } from "@permitzip/bim-script";
+      declare const ctx: ScriptContext;
+      const air = parts.unitAirPath({ fan: "blow_through", economizer: true, economizerHighLimitF: 70,
+        economizerHighLimitBtuLb: 28, coolingStages: 2, damperActuators: "linked",
+        connectors: { outdoor: "oa", relief: "relief" } });
+      const ids: string[] = air.sections.map(section => section.id);
+      const states = thermal.unitAirStates(ctx, "rtu-1");
+      const names: string[] = states.parts.map(part => part.objectName);
+      const readings: (number | null)[] = states.values.map(row => row.value);
+      // @ts-expect-error A missing simulation value cannot be treated as a number.
+      const assumed: number[] = states.values.map(row => row.value);
+      // @ts-expect-error Unknown motor arrangements are not authored choices.
+      parts.unitAirPath({ fan: "draw_through", economizer: true, damperActuators: "unspecified" });
+    `);
     // The stored script schema requires labeled options, unlike a part parameter.
     files.set("/ex/script-choice.ts", `
       import type { ParameterDecl } from "@permitzip/bim-script";
@@ -154,8 +158,7 @@ describe("kit reference declarations and examples", () => {
       declare const distance: Measure;
       const length: ParameterDecl = { type: "quantity", label: "Length", kind: "length", unit: "mm", min: distance, default: 0 };
     `);
-    const errors = typeCheck(files);
-    expect(Object.fromEntries(errors)).toEqual({});
+    expect(typeCheck(files)).toEqual([]);
   }, 120_000);
 
   it("every standalone example runs and passes checkScriptOutput with current protocol and record features", async () => {
@@ -163,11 +166,12 @@ describe("kit reference declarations and examples", () => {
     // Include registered record gates as well as the protocol flags used by older examples.
     const features = [...new Set([...Object.values(PROTOCOL_FEATURES), ...serverProtocol().features])];
     const failures: { name: string; error: string }[] = [];
+    const api = new API();
     for (const e of [...KIT_ENTRIES, ...KIT_RECIPES]) {
       if (NEEDS_MODEL_CONTENT.has(e.name) || ("needsModelContent" in e && e.needsModelContent)) continue;
       try {
         const slot: { default?: kit.ScriptDefinition } = {};
-        runInNewContext(scriptAsPlainCode(e.example), { __kit: kit, __exports: slot }, { filename: "script.ts" });
+        runInNewContext(scriptAsPlainCode(api, e.example), { __kit: kit, __exports: slot }, { filename: "script.ts" });
         const definition = slot.default;
         if (!definition) throw new Error("no default export");
         const output = await kit.runScript(definition, {
@@ -192,6 +196,7 @@ describe("kit reference declarations and examples", () => {
         failures.push({ name: e.name, error: err instanceof Error ? err.message : String(err) });
       }
     }
+    api.close();
     expect(failures).toEqual([]);
   }, 120_000);
 });

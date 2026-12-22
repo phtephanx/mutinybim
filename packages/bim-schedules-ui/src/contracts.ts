@@ -55,13 +55,20 @@ export type ScheduleSource =
       readonly rows: readonly Readonly<Record<string, string | number | boolean | LengthLabel | null>>[];
     };
 
-export type FilterOp = "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
-
-export interface ScheduleFilter {
+export interface ScheduleValueFilter {
   readonly path: string;
-  readonly op: FilterOp;
+  readonly op: "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
   readonly value?: string;
 }
+
+export interface ScheduleListFilter {
+  readonly path: string;
+  readonly op: "in" | "not_in";
+  readonly value: readonly string[];
+}
+
+export type ScheduleFilter = ScheduleValueFilter | ScheduleListFilter;
+export type FilterOp = ScheduleFilter["op"];
 
 export interface ScheduleSort {
   readonly path: string;
@@ -84,6 +91,8 @@ export interface ScheduleDefinitionV2 {
   readonly groups: readonly ScheduleGroup[];
   readonly grandTotals: boolean;
   readonly itemize: boolean;
+  /** False omits the automatic Count on combined rows. Explicit count fields are always kept. */
+  readonly showAutoCount?: boolean;
   readonly presentation: { readonly kind: "list" } | { readonly kind: "form"; readonly template: string };
   readonly display: { readonly profile?: string; readonly textSizeMm: number; readonly emptyText: string };
 }
@@ -100,6 +109,7 @@ export type ScheduleColumnStep =
   | { readonly op: "rename_column"; readonly columnId: ColumnId; readonly heading: string | null }
   | { readonly op: "filter"; readonly filters: readonly ScheduleFilter[] }
   | { readonly op: "sort"; readonly sort: readonly ScheduleSort[] }
+  | { readonly op: "auto_count"; readonly show: boolean }
   | { readonly op: "group"; readonly groups: readonly ScheduleGroup[] }
   | { readonly op: "totals"; readonly columnId?: ColumnId; readonly show: boolean }
   /** A column's paper width, mm (dragged where the schedule sits on a sheet); null sizes it to its text again. */

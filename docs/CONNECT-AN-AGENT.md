@@ -116,7 +116,7 @@ pack makes asks you first, like the core's.
 ### Start it
 
 ```bash
-npm install
+npm ci
 npm run mcp:http                     # http://127.0.0.1:3333/mcp
 # or
 npm run mcp                          # stdio (normally your assistant starts it; see below)

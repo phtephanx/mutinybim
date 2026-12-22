@@ -49,6 +49,23 @@ describe("c5p a pack's physical network is walked and totalled by the kernel", (
     expect(r.totals.get("b2")).toEqual({ "zz.dead": 500 });
   });
 
+  it("scales and adds declared quantity keys even when they name object properties", () => {
+    const quantities = ["constructor", "__proto__"];
+    const network: NetworkAdapter<string, NetworkQuantities> = {
+      roots: () => ["root"],
+      children: (n) => n === "root" ? ["left", "right"] : [],
+      ownQuantities: (n) => n === "root" ? undefined : { constructor: 2, ["__proto__"]: 4, ignored: 10 },
+      edgeFactor: (child) => child === "left" ? 0.5 : 1,
+    };
+    const pack = definePack({ id: "zz", name: "Test", version: "1.0.0", kernel: "^1.0.0" }, [
+      contribute(SERVICE_POINT, [{ ...gravityLoad, quantities }]),
+      contribute(NETWORK_ADAPTER_POINT, [{ id: "zz.load_path", aggregation: { quantities, direction: "downward", over: ["physical"], network: () => network } }]),
+    ]);
+    const r = withPackSet(PackSet.create([pack]), () => serviceNetworkTotals(empty, gravityLoad.id));
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.totals.get("root")).toEqual({ constructor: 3, ["__proto__"]: 6 });
+  });
+
   it("a network-only adapter has no link rules, and the built-in walks are untouched", () => {
     withPackSet(set, () => {
       expect(networkForService("zz.gravity_load")?.id).toBe("zz.load_path");

@@ -57,6 +57,9 @@ export const TAG_STYLE_KIND_LABEL: Record<TagStyleCategory, string> = {
   part: 'Other parts',
   room: 'Rooms',
   space: 'Spaces',
+  beam: 'Beams',
+  column: 'Columns',
+  footing: 'Footings',
 }
 
 const SHAPE_LABEL: Record<(typeof TAG_STYLE_BOXES)[number], string> = {

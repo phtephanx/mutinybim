@@ -3,6 +3,33 @@ import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { DevProposalQueue, seedShowcaseProposals } from "../src/showcase-proposals";
 
 describe("Showcase DevProposalQueue", () => {
+  test("a decision targets one reviewed version, even if a proposal is replaced on the same tick", async () => {
+    const modelId = "reviewed-version-test";
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel(modelId));
+    const queue = new DevProposalQueue(host, () => "2026-12-05T00:00:00.000Z");
+    const seeded = await seedShowcaseProposals(queue, modelId);
+    const original = seeded.find(p => p.id === "prop-coord-rfi101-clearance")!;
+    const other = seeded.find(p => p.id === "prop-mep-crah-standby")!;
+    const id = original.id;
+    const replacement = await queue.enqueue({ ...other, id });
+    expect(replacement.reviewVersion).not.toBe(original.reviewVersion);
+    const approval = { action: "approve", actor: "Reviewer" } as const;
+    for (const decision of [approval, { action: "rebase" }, { action: "return", note: "Fix the hanger" }, { action: "decline" }] as const) {
+      expect((await queue.decide(id, original.reviewVersion, decision)).ok).toBe(false);
+    }
+    expect((await queue.decide(id, "", approval)).ok).toBe(false);
+    expect((await host.main.sequencer.head()).elements["dc-crah-1b-proposed"]).toBeUndefined();
+    const previous = replacement.reviewVersion;
+    expect((await queue.decide(id, previous, { action: "rebase" })).ok).toBe(true);
+    expect((await queue.decide(id, previous, approval)).ok).toBe(false);
+    const latest = await queue.describeById(id);
+    expect(latest?.reviewVersion).not.toBe(previous);
+    const pending = queue.decide(id, latest!.reviewVersion, approval);
+    expect((await queue.decide(id, latest!.reviewVersion, { action: "decline" })).ok).toBe(false);
+    expect((await pending).ok).toBe(true);
+    expect((await host.main.sequencer.head()).elements["dc-crah-1b-proposed"]).toBeDefined();
+  });
+
   test("seeds pending agent proposals with real diffs, supports return-with-pin, and approves atomically onto the live model", async () => {
     const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-proposals-test"));
     const queue = new DevProposalQueue(host, () => "2026-12-05T00:00:00.000Z");
@@ -20,11 +47,12 @@ describe("Showcase DevProposalQueue", () => {
     const crahProp = listed.find((p) => p.id === "prop-mep-crah-standby")!;
     expect(crahProp.status).toBe("pending");
     expect(crahProp.diff.counts.added).toBeGreaterThanOrEqual(1);
-    expect(crahProp.diff.counts.modified).toBe(1);
+    // CRAH-1's note, and the two chilled-water mains the new unit taps.
+    expect(crahProp.diff.modified.map((e) => e.id).sort()).toEqual(["dc-crah-1", "show-hall-return-s3", "show-hall-supply-s2"]);
     expect(crahProp.diff.added.some((e) => e.id === "dc-crah-1b-proposed")).toBe(true);
-    expect(crahProp.diff.modified[0]).toMatchObject({
+    expect(crahProp.diff.modified.find((e) => e.id === "dc-crah-1")).toMatchObject({
       id: "dc-crah-1",
-      fields: [{ path: "values.serves", before: "Data Hall 01", after: "Data Hall 01 (Primary, paired w/ CRAH-1B)" }],
+      fields: [{ path: "values.serves", before: "Data Hall 01", after: "Data Hall 01 (duty, CRAH-1B standby)" }],
     });
     expect(crahProp.afterElements["dc-crah-1b-proposed"]).toBeTruthy();
 
@@ -41,7 +69,7 @@ describe("Showcase DevProposalQueue", () => {
     const afterHead = await host.main.sequencer.head();
     expect(Number(afterHead.revision)).toBe(Number(beforeHead.revision) + 1);
     expect(afterHead.elements["dc-crah-1b-proposed"]).toBeDefined();
-    expect((afterHead.elements["dc-crah-1"] as { values?: Record<string, unknown> }).values?.serves).toBe("Data Hall 01 (Primary, paired w/ CRAH-1B)");
+    expect((afterHead.elements["dc-crah-1"] as { values?: Record<string, unknown> }).values?.serves).toBe("Data Hall 01 (duty, CRAH-1B standby)");
   });
 
   test("rebasing RFI-101 with acknowledged overrideDeterminationIds after CRAH-1B lands allows Approve & apply to commit cleanly", async () => {

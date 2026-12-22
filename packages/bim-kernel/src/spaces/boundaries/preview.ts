@@ -32,8 +32,9 @@ export function noRoomWords(elements: Elements, found: Exclude<RoomAt, { ok: tru
   return "No closed room here: the walls on this level don't enclose that point. Click inside a room, or draw its outline instead";
 }
 
-export function previewRoomFromWalls(elements: Elements, levelId: ElementId, seed: Vec2): RoomFromWallsPreview {
-  const found = roomAt(elements, levelId, seed);
+/** Filter the indexed boundaries for this trace, e.g. to exclude demolished walls without copying the model. */
+export function previewRoomFromWalls(elements: Elements, levelId: ElementId, seed: Vec2, accept?: (id: ElementId) => boolean): RoomFromWallsPreview {
+  const found = roomAt(elements, levelId, seed, undefined, accept);
   if (!found.ok) return { ok: false, message: noRoomWords(elements, found), ...(found.gap ? { gap: found.gap } : {}) };
   const problem = outlineProblem(found.outline);
   if (problem) return { ok: false, message: `The walls around that point enclose a region that can't be a room: ${problem.charAt(0).toLowerCase()}${problem.slice(1)}` };

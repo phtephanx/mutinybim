@@ -8,6 +8,8 @@ import {
   AGENT_TOOL_POINT,
   BLOCK_TABLE_POINT,
   CALC_POINT,
+  CATALOG_ENTRY_POINT,
+  CLASS_POINT,
   COMMAND_POINT,
   contribute,
   definePack,
@@ -34,6 +36,12 @@ import { BUILTIN_LIBRARY_VERSION, guard, isDuctDesignCommand, ductDesignCommandS
 import { mechanicalStarterPartTypeRows } from "./library/mechanical";
 import { MECHANICAL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { CLEARANCE_PURPOSE_POINT, CONNECTOR_FACE_POINT, CONNECTOR_END_TYPE_POINT, DETAIL_ASSEMBLY_POINT, DISCIPLINE_POINT, ELEMENT_KIND_POINT, FITTING_FAMILY_POINT, LIBRARY_ROWS_POINT, LINKED_PLAN_DISPLAY_POINT, LINKED_REFERENCE_POINT, LOAD_SECTION_POINT, MATERIAL_POINT, SERVICE_LINE_CODE_POINT, SERVICE_POINT, SYMBOL_POINT, type ClearancePurposeDef } from "@permitzip/bim-kernel";
+import { FORM_SCHEDULE_POINT } from "@permitzip/bim-kernel";
+import { RTU_PROGRAM_FORMS, RTU_FORM, RTU_PROOF_FORM, RTU_SPACES_FORM } from "./automation/schedule";
+import { CONFIGURE_RTU, RTU_CONTROL_KIND } from "./automation/controls";
+import { RTU_GRAPHS, RTU_LAYOUTS } from "./automation/drawings";
+import { RTU_DRAWINGS } from "./automation/drawing-set";
+import { RTU_READ, RTU_SIMULATION } from "./automation/review";
 import { MECHANICAL_MATERIALS } from "./materials";
 import { MECHANICAL_DETAIL_SYMBOLS } from "./detail-symbols";
 import { MECHANICAL_DETAIL_ASSEMBLIES } from "./annotation/detail-assemblies";
@@ -43,7 +51,7 @@ import { MECHANICAL_SCHEDULE_TEMPLATES } from "./schedules/templates";
 import { MECHANICAL_KEYNOTE_TABLES } from "./keynotes";
 import { ROUTE_CONSTRAINT_POINT } from "@permitzip/bim-kernel/rated-routes";
 import { MECHANICAL_AIR_LOAD_SECTION } from "./facets/air";
-import { COMBUSTION_SERVICES, MECHANICAL_SERVICE_LINE_CODES, MECHANICAL_SERVICE_ROWS } from "./services/rows";
+import { COMBUSTION_SERVICES, TRANSFER_AIR_SERVICE, MECHANICAL_SERVICE_LINE_CODES, MECHANICAL_SERVICE_ROWS } from "./services/rows";
 import { DUCT_FITTING_FAMILY_ROWS } from "./routing/duct-families";
 import { MECHANICAL_END_TYPES } from "./connections/end-types";
 import { MECHANICAL_KINDS, TERMINAL_AIRFLOW_COMMAND } from "./kinds";
@@ -65,11 +73,18 @@ import { spaceUseCatalog, spaceUsePressureTarget } from "@permitzip/bim-library"
 import { MECHANICAL_AGENT_TOOLS, MECHANICAL_PACK_READS } from "./agent-tools";
 import { PRESSURIZATION_TABLE_TITLE, renderPressurizationTable } from "./blocks/pressurization-table";
 import { ENVELOPE_ASSUMPTIONS_BLOCK_TABLES } from "./blocks/envelope-assumptions-tables";
+import { loadReportTableDef } from "./blocks/load-report-table";
 import { THERMAL_BLOCK_TABLES } from "./blocks/thermal-loads-table";
 import { VENTILATION_TABLE_TITLE, renderVentilationTable } from "./blocks/ventilation-table";
+import { DUCT_ACOUSTIC_CALCS } from "./calc/acoustics";
 import { MECHANICAL_CALCS } from "./calc/mechanical/plugins";
 import { PRESSURIZATION_CALCS } from "./calc/mechanical/pressurization";
 import { PSYCHROMETRIC_CALCS } from "./calc/psychrometrics/plugin";
+import { PROVISION_SET_POINT } from "@permitzip/bim-calc";
+import { ENERGY_CODE_CALCS } from "./energy-code/plugin";
+import { ENERGY_CODE_CATALOG_ROW, ENERGY_CODE_SETS } from "./energy-code/catalog";
+import { UNIT_SELECTION_CALCS } from "./calc/psychrometrics/unit-selection-plugin";
+import { loadCalculationReportCalc } from "./calc/load-report";
 import { THERMAL_DESIGN_DAY_CALCS } from "./calc/thermal-loads-plugin";
 import { MECHANICAL_AIR_TERMINAL_PARAMETER_SET } from "./fields/air-terminal";
 import { MECHANICAL_AIR_PRESSURE_DROP_PARAMETER_SET } from "./fields/air-pressure-drop";
@@ -81,9 +96,18 @@ import { mechanicalConnect, mechanicalSourcesFor } from "./connect/terminals";
 import { AIR_TREE } from "./connections/tree";
 import { translateAir } from "./connections/translate";
 import { MECHANICAL_FIELD_PROVIDER } from "./fields/mechanical";
+import { CONTROL_POINT_CLASS, CONTROL_POINT_KIND_ROW, CONTROL_POINT_PARAMETER_SET, CREATE_CONTROL_POINTS_COMMAND } from "./controls/points";
+import { CONTROL_POINT_FIELD_PROVIDER } from "./controls/fields";
+import { controlPointRules } from "./controls/lint";
+import { SEQUENCE_FIELD_PROVIDER } from "./sequence/fields";
+import { sequenceRules } from "./sequence/lint";
+import { RECORD_SEQUENCE_TEST_COMMAND } from "./sequence/record-test";
+import { SEQUENCE_TEST_CLASS, SEQUENCE_TEST_KIND_ROW } from "./sequence/results";
+import { CREATE_SEQUENCE_STEPS_COMMAND, SEQUENCE_STEP_CLASS, SEQUENCE_STEP_KIND_ROW, SEQUENCE_STEP_PARAMETER_SET } from "./sequence/steps";
 import { VENTILATION_FIELD_PROVIDER } from "./fields/ventilation";
 import { balanceRules } from "./lint/balance";
 import { routeCrossingRules } from "./lint/route-crossings";
+import { energyCodeOptionRule } from "./lint/energy-code";
 import { tapRimRule } from "./lint/tap-rim";
 import { opposedTakeoffRules } from "./lint/opposed-takeoffs";
 import { withLintRank } from "@permitzip/bim-lint";
@@ -98,6 +122,8 @@ const ADAPTER: NetworkAdapterItem = { id: "mechanical", adapter: mechanicalAdapt
 const FIELDS: readonly FieldProviderRow[] = [
   { id: "mechanical", provider: MECHANICAL_FIELD_PROVIDER, rank: 40 },
   { id: "ventilation", provider: VENTILATION_FIELD_PROVIDER, rank: 80 },
+  { id: "mechanical.control_points", provider: CONTROL_POINT_FIELD_PROVIDER, rank: 90 },
+  { id: "mechanical.sequence", provider: SEQUENCE_FIELD_PROVIDER, rank: 91 },
 ];
 
 const TAG_PRESETS: readonly TagStylePresetRow[] = [
@@ -145,6 +171,7 @@ const TABLES: readonly BlockTableDef[] = [
   },
   ...THERMAL_BLOCK_TABLES,
   ...ENVELOPE_ASSUMPTIONS_BLOCK_TABLES,
+  loadReportTableDef,
 ];
 
 const catalog = spaceUseCatalog().catalog;
@@ -167,36 +194,40 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(CLEARANCE_PURPOSE_POINT, MECHANICAL_CLEARANCE_PURPOSES),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(FIELD_PROVIDER_POINT, FIELDS),
-  contribute(PARAMETER_SET_POINT, [MECHANICAL_THERMAL_PARAMETER_SET, MECHANICAL_AIR_TERMINAL_PARAMETER_SET, MECHANICAL_AIR_PRESSURE_DROP_PARAMETER_SET]),
+  contribute(PARAMETER_SET_POINT, [MECHANICAL_THERMAL_PARAMETER_SET, MECHANICAL_AIR_TERMINAL_PARAMETER_SET, MECHANICAL_AIR_PRESSURE_DROP_PARAMETER_SET, CONTROL_POINT_PARAMETER_SET, SEQUENCE_STEP_PARAMETER_SET]),
+  contribute(CLASS_POINT, [CONTROL_POINT_CLASS, SEQUENCE_STEP_CLASS, SEQUENCE_TEST_CLASS]),
   contribute(SPACE_USE_RATE_POINT, THERMAL_SPACE_USE_RATE_TARGETS),
   contribute(SPACE_USE_RATE_VALUE_POINT, THERMAL_SPACE_USE_RATE_VALUES),
   contribute(TAG_STYLE_PRESET_POINT, TAG_PRESETS),
   contribute(TAG_FIELD_ALIAS_POINT, TAG_FIELD_ALIASES),
-  contribute(ELEMENT_KIND_POINT, MECHANICAL_KINDS),
+  contribute(ELEMENT_KIND_POINT, [...MECHANICAL_KINDS, CONTROL_POINT_KIND_ROW, SEQUENCE_STEP_KIND_ROW, SEQUENCE_TEST_KIND_ROW, RTU_CONTROL_KIND]),
+  contribute(FORM_SCHEDULE_POINT, [RTU_FORM, RTU_PROOF_FORM, RTU_SPACES_FORM, ...RTU_PROGRAM_FORMS]),
   contribute(FITTING_FAMILY_POINT, DUCT_FITTING_FAMILY_ROWS),
   contribute(LINKED_PLAN_DISPLAY_POINT, MECHANICAL_LINKED_PLAN_DISPLAY),
   contribute(LINKED_REFERENCE_POINT, MECHANICAL_LINKED_REFERENCE),
   contribute(CONNECTOR_FACE_POINT, MECHANICAL_CONNECTOR_FACE_ROWS),
   contribute(ROUTE_CONSTRAINT_POINT, MECHANICAL_ROUTE_RULES),
   contribute(DESIGN_LIMIT_DEFAULT_POINT, MECHANICAL_DESIGN_LIMIT_DEFAULTS),
-  contribute(SERVICE_POINT, [...MECHANICAL_SERVICE_ROWS, ...COMBUSTION_SERVICES]),
+  contribute(SERVICE_POINT, [...MECHANICAL_SERVICE_ROWS, ...COMBUSTION_SERVICES, TRANSFER_AIR_SERVICE]),
   contribute(SERVICE_LINE_CODE_POINT, MECHANICAL_SERVICE_LINE_CODES),
   contribute(LOAD_SECTION_POINT, [MECHANICAL_AIR_LOAD_SECTION]),
   contribute(CONNECTOR_END_TYPE_POINT, MECHANICAL_END_TYPES),
   contribute(PART_TYPE_POINT, mechanicalStarterPartTypeRows(BUILTIN_LIBRARY_VERSION)),
-  contribute(COMMAND_POINT, [...INSULATION_COMMANDS, TERMINAL_AIRFLOW_COMMAND, ...MECHANICAL_LEGACY_COMMANDS]),
+  contribute(COMMAND_POINT, [...INSULATION_COMMANDS, CONFIGURE_RTU, TERMINAL_AIRFLOW_COMMAND, ...MECHANICAL_LEGACY_COMMANDS, CREATE_CONTROL_POINTS_COMMAND, CREATE_SEQUENCE_STEPS_COMMAND, RECORD_SEQUENCE_TEST_COMMAND]),
   contribute(BLOCK_TABLE_POINT, TABLES),
   ventilationReaderContribution(OUTDOOR_AIR_ENGINE),
   contribute(PRESSURE_TARGET_POINT, [SPACE_USE_TARGETS]),
-  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...THERMAL_DESIGN_DAY_CALCS]),
-  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule], BALANCE_LINT_RANK)),
+  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...UNIT_SELECTION_CALCS, ...ENERGY_CODE_CALCS, ...THERMAL_DESIGN_DAY_CALCS, loadCalculationReportCalc, ...DUCT_ACOUSTIC_CALCS]),
+  contribute(PROVISION_SET_POINT, ENERGY_CODE_SETS),
+  contribute(CATALOG_ENTRY_POINT, [ENERGY_CODE_CATALOG_ROW]),
+  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule, energyCodeOptionRule, ...controlPointRules, ...sequenceRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
-  contribute(PACK_READ_POINT, MECHANICAL_PACK_READS),
+  contribute(PACK_READ_POINT, [...MECHANICAL_PACK_READS, RTU_READ, RTU_SIMULATION, RTU_DRAWINGS]),
   contribute(MEASURE_RULE_POINT, [MECHANICAL_MEASURE_RULE]),
   contribute(SCHEMATIC_ROLE_GLYPH_POINT, MECHANICAL_SCHEMATIC_GLYPHS),
   contribute(NETWORK_COUPLING_POINT, MECHANICAL_NETWORK_COUPLINGS),
-  contribute(DIAGRAM_GRAPH_POINT, [AIR_SCHEMATIC_GRAPH_ROW, HYDRONIC_SCHEMATIC_GRAPH_ROW, HVAC_SYSTEM_SCHEMATIC_GRAPH_ROW]),
-  contribute(DIAGRAM_LAYOUT_POINT, [AIR_SCHEMATIC_LAYOUT_ROW, HYDRONIC_SCHEMATIC_LAYOUT_ROW, HVAC_SYSTEM_SCHEMATIC_LAYOUT_ROW]),
+  contribute(DIAGRAM_GRAPH_POINT, [AIR_SCHEMATIC_GRAPH_ROW, HYDRONIC_SCHEMATIC_GRAPH_ROW, HVAC_SYSTEM_SCHEMATIC_GRAPH_ROW, ...RTU_GRAPHS]),
+  contribute(DIAGRAM_LAYOUT_POINT, [AIR_SCHEMATIC_LAYOUT_ROW, HYDRONIC_SCHEMATIC_LAYOUT_ROW, HVAC_SYSTEM_SCHEMATIC_LAYOUT_ROW, ...RTU_LAYOUTS]),
   contribute(VIEW_GRAPHICS_POINT, [HVAC_PLAN_OVERLAY_ROW]),
   contribute(SYMBOL_POINT, MECHANICAL_DETAIL_SYMBOLS),
   contribute(DETAIL_ASSEMBLY_POINT, MECHANICAL_DETAIL_ASSEMBLIES),

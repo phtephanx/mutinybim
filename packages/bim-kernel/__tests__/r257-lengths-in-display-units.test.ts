@@ -15,15 +15,17 @@
  * a choice someone makes on purpose.
  *
  * Fails when a file's count rises, or when a file the baseline doesn't list
- * has one. Passes and prints the new numbers when a count falls: lower
- * `r257-lengths-in-display-units.baseline.json` to them
- * (R257_LENGTHS_WRITE=1 rewrites it; only ever commit a baseline that goes
- * down).
+ * has one. Also fails when a count falls and the baseline doesn't, because
+ * the gap would hide the next one: R257_LENGTHS_WRITE=1 rewrites
+ * `r257-lengths-in-display-units.baseline.json`. Only ever commit
+ * a baseline that goes down.
  */
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { hitsIn, tooHigh, whereNew, type Rise } from "./new-lines";
 
 const PACKAGES = path.join(__dirname, "..", "..");
+const REPO = path.join(PACKAGES, "..");
 /** The kernel, the kit, and every add-on's sources (keyed by package name). */
 const ROOTS: Readonly<Record<string, string>> = {
   kernel: path.join(PACKAGES, "bim-kernel", "src"),
@@ -63,6 +65,19 @@ function counts(): Record<string, number> {
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
+/** The source behind a baseline key such as `kernel/routing/rules.ts`, relative to the repository. */
+function repoFile(key: string): string {
+  const slash = key.indexOf("/");
+  return path.relative(REPO, path.join(ROOTS[key.slice(0, slash)] ?? "", key.slice(slash + 1))).split(path.sep).join("/");
+}
+
+function failure(rises: readonly Rise[]): string {
+  return [
+    'Print this length with `lengthText(mm, unitSystemOf(model))`, so people read it in the model\'s own units. Both come from "@permitzip/bim-kernel" (display-units.ts inside the kernel). For a sheet size, use `paperSizeText`.',
+    ...rises.flatMap((rise) => whereNew(rise)),
+  ].join("\n");
+}
+
 describe("r257 lengths in display units", () => {
   it("no kernel, kit or add-on file prints more raw-mm or private-imperial lengths than the baseline allows", () => {
     const now = counts();
@@ -71,9 +86,22 @@ describe("r257 lengths in display units", () => {
     }
     const baseline = (JSON.parse(readFileSync(BASELINE_FILE, "utf8")) as { files: Record<string, number> }).files;
     const rises = Object.entries(now).flatMap(([file, n]) => (n > (baseline[file] ?? 0) ? [`${file}: ${baseline[file] ?? 0} -> ${n}`] : []));
+    if (rises.length > 0) {
+      throw new Error(failure(Object.entries(now).filter(([key, n]) => n > (baseline[key] ?? 0)).map(([key]) => {
+        const file = repoFile(key);
+        return { file, was: baseline[key] ?? 0, hits: hitsIn(file, readFileSync(path.join(REPO, file), "utf8"), [MM, HELPER]) };
+      })));
+    }
     expect(rises).toEqual([]);
-    const total = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
-    if (total(now) < total(baseline)) console.log(`[r257-lengths] raw-mm and private-imperial lengths fell ${total(baseline)} -> ${total(now)}; lower the baseline`);
+    const high = tooHigh(baseline, now, "Run `R257_LENGTHS_WRITE=1 npx jest packages/bim-kernel/__tests__/r257-lengths-in-display-units.test.ts` and commit r257-lengths-in-display-units.baseline.json.");
+    if (high !== null) throw new Error(high);
+  });
+
+  it("a failure names the line and what to use instead", () => {
+    const file = "packages/bim-kernel/src/sample.ts";
+    const text = failure([{ file, was: 0, hits: hitsIn(file, "// widths\nthrow new Error(`is ${w} mm wide`);\n", [MM, HELPER]) }]);
+    expect(text).toContain("lengthText(mm, unitSystemOf(model))");
+    expect(text).toContain("\n  packages/bim-kernel/src/sample.ts:2: throw new Error(`is ${w} mm wide`);");
   });
 
   it("the pattern sees what it is meant to", () => {

@@ -186,6 +186,14 @@ export function questionThreadsWritable(): boolean {
   return peerReads(QUESTION_THREADS_FEATURE);
 }
 
+/** Peers that store drawing references (`anchor.documentRefs`: a sheet, a view or a detail on one) on a question they are asked or edited with. */
+export const QUESTION_DOCUMENT_REFS_FEATURE = "questions:document_refs";
+
+/** Whether the command being decided may store drawing references on a question: the peers read `questions:document_refs`. */
+export function questionDocumentRefsWritable(): boolean {
+  return peerReads(QUESTION_DOCUMENT_REFS_FEATURE);
+}
+
 /** Whether the command being decided may store owners, forwards and kept-closed questions: the peers read `questions:custody`. */
 export function questionCustodyWritable(): boolean {
   return peerReads(QUESTION_CUSTODY_FEATURE);

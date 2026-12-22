@@ -9,9 +9,10 @@
  * `surfacesAt` reads, and decides what holds a part up with the same rule
  * (`faceHoldsUp`: a roof from its underside up).
  */
-import { asElementId, surfacesAt, withUpgradePolicy, type BimElement } from "@permitzip/bim-kernel";
+import { asElementId, HOST_VOID_POINT, surfacesAt, withUpgradePolicy, type BimElement } from "@permitzip/bim-kernel";
+import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { lintEdit } from "../src";
-import { config, engineFor, FT, IN, Model, ROOF_ELEVATION, rulesFired } from "./fixtures";
+import { config, engineFor, FT, IN, Model, ROOF_ELEVATION, rulesFired, SUPPLY } from "./fixtures";
 
 const meta = { version: 0, authoredRev: {} };
 const rect = (x0: number, y0: number, x1: number, y1: number) => [
@@ -35,6 +36,164 @@ function roofWing(values: Record<string, string | number | boolean> = {}): Model
 }
 
 const fired = (m: Model, rule: string) => rulesFired(m.head, []).get(rule) ?? [];
+
+describe("routed services at a native roof", () => {
+  it("reports a duct through the roof but leaves equipment seated on it alone", () => {
+    const m = roofWing();
+    m.placeRtu("cu", { x: 50 * FT, y: 30 * FT });
+    const engine = engineFor(m.head);
+    const before = m.head;
+    const changedIds = m.duct("sa", SUPPLY, [[5, 20], [40, 20]], 0.4, undefined, "lvl-roof");
+    const options = { config: config({ ruleset: "issue" }), onlyRules: ["clash-hard", "clash-soft"] };
+    const result = lintEdit(engine, { before, after: m.head, changedIds, options, budgetMs: Infinity });
+    expect(result.new).toHaveLength(1);
+    expect(result.new[0]?.rule).toBe("clash-hard");
+    expect(result.new[0]?.ids).toEqual(expect.arrayContaining(["sa-s1", "roof-wing"]));
+    expect(engine.check(options)).toHaveLength(1);
+    expect(engine.check(options)).toEqual(engineFor(m.head).check(options));
+  });
+
+  it("allows a riser to end at a rooftop unit but still checks a gap or a penetration", () => {
+    const atUnit = (offsetMm: number, moved = false) => {
+      const m = roofWing();
+      m.placeRtu("rtu", { x: 20 * FT, y: 20 * FT }, offsetMm);
+      withUpgradePolicy(() => true, () => m.ok({
+        type: "route_run", idPrefix: "sa", levelId: "lvl-roof", domain: "duct", system: SUPPLY,
+        size: { shape: "rect", width: 24 * IN, height: 12 * IN }, elevationMm: -4 * FT,
+        from: { kind: "part", partId: "rtu", connectorId: "supply" },
+        points: [{ x: 20 * FT - 400, y: 20 * FT }, { x: 30 * FT, y: 20 * FT }],
+      }));
+      // A stale link after moving equipment does not make a hole in the roof.
+      const unit = m.head.elements.rtu;
+      if (unit?.kind !== "part") throw new Error("Missing rooftop unit");
+      if (moved) m.put({ ...unit, position: { ...unit.position, x: unit.position.x + 2 * FT } });
+      return engineFor(m.head).check({ config: config(), onlyRules: ["clash-hard", "clash-soft"] })
+        .filter(f => f.elementIds.includes("roof-wing")).map(f => f.rule);
+    };
+    expect(atUnit(0)).toEqual([]);
+    expect(atUnit(0, true)).toEqual(["clash-soft"]);
+    expect(atUnit(-IN)).toEqual(["clash-soft"]);
+    expect(atUnit(4 * IN)).toEqual(["clash-hard"]);
+  });
+
+  it("checks the sloping material, not the whole box under the ridge", () => {
+    const shed = () => roofWing({ "architecture.roof_form": "shed", "architecture.slope_rise": 1 / 12, "architecture.slope_direction_deg": 0 });
+    // The underside rises from 0 to 5 ft. Both runs are inside the roof's bounding box.
+    const crossing = shed();
+    crossing.duct("sa", SUPPLY, [[5, 20], [50, 20]], 2, undefined, "lvl-roof");
+    expect(fired(crossing, "clash-hard")).toHaveLength(1);
+    const below = shed();
+    below.duct("sa", SUPPLY, [[42, 20], [50, 20]], 2, undefined, "lvl-roof");
+    expect(fired(below, "clash-hard")).toEqual([]);
+    expect(fired(below, "clash-soft")).toEqual([]);
+  });
+
+  const hatch = definePack({ id: "zz", name: "Roof hatch", version: "1.0.0", kernel: "^" + PACK_CONTRACT_VERSION }, [
+    contribute(HOST_VOID_POINT, [{
+      kind: "zz.hatch", label: "Hatch", hostKinds: ["architecture.roof"],
+      voidOf: (el, host) => ({ elementId: el.id, hostId: host.id, role: "open", profile: rect(4, 18, 10, 22) }),
+    }]),
+  ]);
+
+  it("leaves the opening clear and catches a duct clipping its rim", () => {
+    withPackSet(PackSet.create([hatch]), () => {
+      const through = (end: number) => {
+        const m = roofWing();
+        m.put({ ...meta, id: "hatch", kind: "zz.hatch", hostId: "roof-wing" } as unknown as BimElement);
+        m.duct("sa", SUPPLY, [[5, 20], [end, 20]], 0.4, undefined, "lvl-roof");
+        return fired(m, "clash-hard");
+      };
+      expect(through(9)).toEqual([]);
+      expect(through(11)).toHaveLength(1);
+    });
+  });
+
+  it("updates cached clashes when only the hosted roof cut changes", () => {
+    withPackSet(PackSet.create([hatch]), () => {
+      const m = roofWing();
+      m.duct("sa", SUPPLY, [[5, 20], [9, 20]], 0.4, undefined, "lvl-roof");
+      const engine = engineFor(m.head);
+      const before = m.head;
+      const options = { config: config({ ruleset: "issue" }), onlyRules: ["clash-hard"] };
+      expect(engine.check(options)).toHaveLength(1);
+      m.put({ ...meta, id: "hatch", kind: "zz.hatch", hostId: "roof-wing" } as unknown as BimElement);
+      const opened = lintEdit(engine, { before, after: m.head, changedIds: ["hatch"], options, budgetMs: Infinity });
+      expect(engineFor(m.head).check(options)).toEqual([]);
+      expect(opened.resolved).toHaveLength(1);
+      expect(engine.check(options)).toEqual([]);
+      const closed = lintEdit(engine, { before: m.head, after: before, changedIds: ["hatch"], options, budgetMs: Infinity });
+      expect(closed.new).toHaveLength(1);
+      expect(engine.check(options)).toEqual(engineFor(before).check(options));
+    });
+  });
+
+  it("measures the bend around a roof corner even with both elbow ports at one point", () => {
+    // Both straight legs stay two inches away from the southeast roof corner.
+    // A 40" radius swings the 20" duct into that corner. A matching bend
+    // with each leg a foot farther out misses it entirely.
+    const around = (offsetFt: number, layer?: "wrap" | "liner") => {
+      const m = roofWing();
+      const east = 60 + offsetFt;
+      m.duct("sa", SUPPLY, [[40, -offsetFt], [east, -offsetFt], [east, 15]], 0.4, undefined, "lvl-roof");
+      const elbow = m.head.elements["sa-f1"];
+      if (elbow?.kind !== "run_fitting") throw new Error("Missing elbow");
+      expect(elbow.ports.every(port => port.position.x === elbow.position.x && port.position.y === elbow.position.y)).toBe(true);
+      m.put({
+        ...elbow, params: { ...elbow.params, r_over_w: 2 },
+        ...(layer ? { insulation: { kind: layer, thicknessMm: 2 * IN } } : {}),
+      });
+      return engineFor(m.head).check({ config: config(), onlyRules: ["clash-hard"] });
+    };
+    expect(around(1)).toMatchObject([{ elementIds: expect.arrayContaining(["sa-f1", "roof-wing"]) }]);
+    expect(around(2)).toEqual([]);
+    // The bare elbow clears this corner by about an inch. Only an outside wrap reaches it.
+    expect(around(19.5 / 12)).toEqual([]);
+    expect(around(19.5 / 12, "liner")).toEqual([]);
+    expect(around(19.5 / 12, "wrap")).toMatchObject([{ elementIds: expect.arrayContaining(["sa-f1", "roof-wing"]) }]);
+  });
+
+  it("checks plumb copper, electrical raceways and duct taps against the roof", () => {
+    const m = roofWing();
+    withUpgradePolicy(() => true, () => {
+      m.ok({
+        type: "route_run", idPrefix: "cw", levelId: "lvl-roof", domain: "pipe",
+        size: { shape: "pipe", material: "copper", nominalMm: IN },
+        system: { id: "cold", kind: "domestic_cold_water", name: "Cold" },
+        elevationMm: -3 * FT, points: [{ x: 5 * FT, y: 5 * FT, elevationMm: 3 * FT }],
+      });
+      m.ok({
+        type: "route_run", idPrefix: "emt", levelId: "lvl-roof", domain: "conduit",
+        size: { shape: "conduit", tradeSizeMm: 2.5 * IN, conduitType: "emt" },
+        system: { id: "power", kind: "power", name: "Power" },
+        elevationMm: 4 * IN, points: [{ x: 10 * FT, y: 10 * FT }, { x: 25 * FT, y: 10 * FT }],
+      });
+      m.duct("sa", SUPPLY, [[25, 10], [25, 35]], 1, undefined, "lvl-roof");
+      m.ok({
+        type: "route_run", idPrefix: "boot", levelId: "lvl-roof", domain: "duct", system: SUPPLY,
+        size: { shape: "rect", width: 12 * IN, height: 8 * IN }, elevationMm: -FT,
+        from: { kind: "run_branch", segmentId: "sa-s1", face: "bottom" },
+        points: [{ x: 25 * FT, y: 20 * FT }, { x: 25 * FT, y: 20 * FT, elevationMm: -4 * FT }],
+      });
+    });
+    const tap = Object.values(m.head.elements).find(el => el.kind === "run_fitting" && el.fittingType === "tap");
+    expect(tap).toBeDefined();
+    const checks = engineFor(m.head).check({ config: config(), onlyRules: ["clash-hard"] });
+    const ids = checks.filter(f => f.elementIds.includes("roof-wing")).flatMap(f => f.elementIds);
+    expect(ids).toEqual(expect.arrayContaining(["cw-s2", "emt-s1", tap?.id]));
+  });
+
+  it("checks the structural clearance under the roof and ignores a clear run above", () => {
+    const near = roofWing();
+    // A 12 inch deep duct with 1.5 inches clear to the underside.
+    near.duct("sa", SUPPLY, [[5, 20], [40, 20]], -7.5 / 12, undefined, "lvl-roof");
+    expect(fired(near, "clash-hard")).toEqual([]);
+    expect(fired(near, "clash-soft")).toHaveLength(1);
+    const above = roofWing();
+    above.duct("sa", SUPPLY, [[5, 20], [40, 20]], 3, undefined, "lvl-roof");
+    expect(fired(above, "clash-hard")).toEqual([]);
+    expect(fired(above, "clash-soft")).toEqual([]);
+  });
+});
 
 describe("outside-building reads our roofs (rooftop equipment over an add-on's roof)", () => {
   it("a condenser on the Roof level over the wing's roof is inside, and stands on it", () => {

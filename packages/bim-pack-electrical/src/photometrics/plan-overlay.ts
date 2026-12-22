@@ -258,8 +258,9 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
       });
     }
     overallPass = res.pass;
-    legendTitle = `EXTERIOR SITE PHOTOMETRICS — ${res.pass ? "PASS" : "CHECK"} (${gridSpacingFt}'×${gridSpacingFt}' GRID)`;
-    legendMetrics = `AVG ${res.overallAvgFc.toFixed(1)} | MIN ${res.overallMinFc.toFixed(1)} FC | MAX:MIN ${res.overallMaxMinRatio}:1 | PL MAX ${res.maxSpillFc.toFixed(2)} FC (<=${res.maxPropertyLineFc.toFixed(1)})`;
+    overallChecked = res.status !== "not_checked";
+    legendTitle = !overallChecked ? "EXTERIOR SITE PHOTOMETRICS - NOT CHECKED" : `EXTERIOR SITE PHOTOMETRICS — ${res.pass ? "PASS" : "CHECK"} (${gridSpacingFt}'×${gridSpacingFt}' GRID)`;
+    legendMetrics = !overallChecked ? "Check zone grids and the property line for missing samples." : `AVG ${res.overallAvgFc.toFixed(1)} | MIN ${res.overallMinFc.toFixed(1)} FC | MAX:MIN ${res.overallMaxMinRatio}:1 | PL MAX ${res.maxSpillFc.toFixed(2)} FC (<=${res.maxPropertyLineFc.toFixed(1)})`;
   } else if (mode === "egress") {
     const res = evaluateEgressPhotometrics(ctx.model, {
       ...(levelFilter ? { level: levelFilter } : {}),

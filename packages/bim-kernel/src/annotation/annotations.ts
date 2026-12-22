@@ -3,8 +3,8 @@ import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
-import { paperTextWidth } from "./text-layout";
-export { paperTextWidth } from "./text-layout";
+import { paperTextWidth, readableAngleDeg } from "./text-layout";
+export { paperTextWidth, readableAngleDeg } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
@@ -18,21 +18,21 @@ import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElemen
 import { DEFAULT_UNIT_SYSTEM, lengthText, quantityText, unitSystemOf, type UnitSystem } from "../display-units";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
-import { fieldPaths, fieldText, isRelationshipField } from "../fields/resolver";
-import { fillTemplate, parseFieldTemplate } from "../fields/template";
+import { fieldPaths, fieldText, isListedFieldPath, isRelationshipField, isResolvableFieldPath } from "../fields/resolver";
+import { fillTemplate, parseFieldTemplate, type TemplatePart } from "../fields/template";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
-import { openingSillMm } from "../hosting/rows";
+import { openingBottomOffsetMm } from "../hosting/voids";
 import { localBounds, paramNamed, partToWorld } from "../parts";
 import { placedGeometry } from "../part-placed";
 import { drawingHull, outlineRim } from "../view-mapping/outline";
 import { addOnAnnotationPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
-import { tagFieldAliases } from "./tag-types";
+import { keepFallbackLine, tagFieldAliases } from "./tag-types";
+import { memberCategoryOf } from "./members";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
 import { designOccupants } from "../spaces/space-use";
 import { ceilingHeightAtPoint, ceilingRole, isOpenToStructure } from "../ceilings/read";
 import { columnVerticalSpan } from "../placement/top-tie";
-import { wallBaseAtMm } from "../placement/surface-bind";
 import { partPlanOutline, type PlanOutline } from "../drawing/part-outline";
 import { verticalRunDirection } from "../routing/run-direction";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
@@ -54,7 +54,13 @@ import { AXES_3D, anchor3dInView, anchor3dPointSchema, anchor3dSchema, dimension
 
 // ── Specs (stored on drawing items) ──────────────────────────────────────────
 
-export const ANCHORS = ["start", "end", "mid", "center", "insertion", "edge_left", "edge_right"] as const;
+/**
+ * `edge_minx`, `edge_maxx`, `edge_miny`, `edge_maxy`: the middle of one side of a point-placed element's plan box
+ * (a footing, a pedestal, a column), in the element's own turned axes. A dimension to one follows the footing when it
+ * moves, resizes or turns. Elements with no plan box (and lines) have none and read as orphaned.
+ */
+export const BOX_EDGE_ANCHORS = ["edge_minx", "edge_maxx", "edge_miny", "edge_maxy"] as const;
+export const ANCHORS = ["start", "end", "mid", "center", "insertion", "edge_left", "edge_right", ...BOX_EDGE_ANCHORS] as const;
 export type AnchorName = (typeof ANCHORS)[number];
 
 /** A point on an element (or on another drawing item in the same view), resolved at draw time. */
@@ -444,9 +450,7 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
         host?.kind === "wall" && host.placement?.kind === "line"
           ? levelZ(model, host.placement.levelId)
           : (viewModelLevel(model, host?.partition?.level ?? el.partition?.level)?.elevationMm ?? 0);
-      const hostBase = host ? wallBaseAtMm(host, el.offset) : 0;
-      const sillMm = openingSillMm(el, model.elements);
-      return { ...el.position, z: hostZ + hostBase + sillMm + el.height / 2 };
+      return { ...el.position, z: hostZ + openingBottomOffsetMm(el, model.elements) + el.height / 2 };
     }
     case "run_fitting":
       return el.position;
@@ -477,10 +481,24 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
   }
 }
 
+/** The middle of one side of a point-placed element's plan box, or null when it has none. */
+function boxEdgeAnchor(model: Pick<ModelState, "elements">, el: BimElement, anchor: AnchorName): Point3 | null {
+  if (el.kind !== "component" && el.kind !== "column") return null;
+  const centre = pointOf(model, el);
+  if (!centre) return null;
+  const turn = ((el.kind === "component" ? el.rotationDeg : el.placement?.kind === "point" ? el.placement.rotationDeg : 0) * Math.PI) / 180;
+  const half = anchor === "edge_minx" || anchor === "edge_maxx" ? el.size.x / 2 : el.size.y / 2;
+  const local = anchor === "edge_minx" ? { x: -half, y: 0 } : anchor === "edge_maxx" ? { x: half, y: 0 } : anchor === "edge_miny" ? { x: 0, y: -half } : { x: 0, y: half };
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  return { x: centre.x + local.x * c - local.y * s, y: centre.y + local.x * s + local.y * c, z: centre.z };
+}
+
 /** A 3D anchor on a model element, or null when the element is gone or has no such point. */
 export function modelAnchor(model: Pick<ModelState, "elements">, ref: AnchorRef): Point3 | null {
   const el = model.elements[ref.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
+  if ((BOX_EDGE_ANCHORS as readonly string[]).includes(ref.anchor)) return boxEdgeAnchor(model, el, ref.anchor);
   const line = lineOf(model, el);
   if (line) {
     const [a, b] = line;
@@ -1083,7 +1101,8 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
   if (isRelationshipField(name)) {
     // A style's units are the model's system (a style from the other system reads as its pair), so shared fields follow the model.
     const resolved = fieldText(model.elements, el.id, name, { unitSystem: system });
-    if (resolved || el.kind === "part" || el.kind === "service_link") return resolved;
+    // A path a pack lists is that pack's to answer: when it has no value, print nothing rather than a raw stored value of the same name (a camber stored in millimetres).
+    if (resolved || el.kind === "part" || el.kind === "service_link" || isListedFieldPath(name)) return resolved;
   }
   const mark = elementMarkText(el);
   if (el.kind === "part") {
@@ -1203,10 +1222,11 @@ export function renderTagStyleLines(model: Pick<ModelState, "elements"> & { read
   const out: string[] = [];
   for (const line of lines) {
     // The shared template language: {field.path} and [optional groups] that drop when a field inside is empty.
-    const parsed = parseFieldTemplate(line);
+    const kept = keepFallbackLine(line);
+    const parsed = parseFieldTemplate(kept.template);
     if (parsed.ok) {
       const filled = fillTemplate(parsed.parts, (path) => tagFieldValue(model, el, path, opts));
-      if (filled.any && filled.text.trim()) out.push(filled.text.trim());
+      if ((filled.any || kept.keep) && filled.text.trim()) out.push(filled.text.trim());
       continue;
     }
     const fields = tagTemplateFields(line);
@@ -1235,7 +1255,49 @@ export function tagStyleCategoryOf(model: Pick<ModelState, "elements">, el: BimE
     if (cat === "mechanical_equipment" || cat === "electrical_equipment") return "equipment";
     return "part";
   }
+  // Beams, columns and footings: a style names them only when someone made one, so a model with none draws as before.
+  const member = memberCategoryOf(el);
+  if (member === "beam" || member === "column" || member === "footing") return member;
   return addOnTagCategory(el);
+}
+
+/**
+ * What a style's lines leave unsaid for one element. `omitted` fields have no value and print nothing
+ * (their group or line drops, with no gap); `flagged` fields have no value but print their `{path|text}`
+ * fallback, so a missing value that matters to review shows on the sheet; `unknown` fields name something
+ * no resolver, parameter or value on this model answers, so they can only ever be omitted or flagged.
+ */
+export interface TagStyleResolution {
+  readonly omitted: readonly string[];
+  readonly flagged: readonly string[];
+  readonly unknown: readonly string[];
+}
+
+export function tagStyleResolution(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, lines: readonly string[], opts: TagFieldOptions = {}): TagStyleResolution {
+  const omitted = new Set<string>();
+  const flagged = new Set<string>();
+  const unknown = new Set<string>();
+  let known: ReadonlySet<string> | null = null;
+  const values = "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined) : undefined;
+  const isKnown = (path: string): boolean => {
+    if (path.includes(".")) return isResolvableFieldPath(path);
+    known ??= new Set(tagFieldNames(model));
+    return known.has(path) || (values !== undefined && path in values);
+  };
+  const visit = (parts: readonly TemplatePart[]): void => {
+    for (const p of parts) {
+      if (p.kind === "group") visit(p.parts);
+      if (p.kind !== "field") continue;
+      if (!isKnown(p.path)) unknown.add(p.path);
+      if (tagFieldValue(model, el, p.path, opts)) continue;
+      (p.fallback !== undefined ? flagged : omitted).add(p.path);
+    }
+  };
+  for (const line of lines) {
+    const parsed = parseFieldTemplate(keepFallbackLine(line).template);
+    if (parsed.ok) visit(parsed.parts);
+  }
+  return { omitted: [...omitted], flagged: [...flagged], unknown: [...unknown] };
 }
 
 /** The style new tags on this element take (the default for its kind), if one is set. */
@@ -1451,14 +1513,6 @@ export function tagShape(model: Pick<ModelState, "elements">, spec: TagSpec): Ta
   if (el.kind === "ceiling") return "none";
   const t = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
   return t !== "duct_size" && t !== "duct_size_insulation" && t !== "pipe_size" && t !== "pipe_size_insulation" && t !== "gas_pipe" && t !== "name_number" ? "box" : "none";
-}
-
-/** An angle on paper (degrees, clockwise) turned so words never read upside down or downward: within [-90, 90). */
-export function readableAngleDeg(deg: number): number {
-  let a = ((deg % 360) + 360) % 360;
-  if (a >= 270) a -= 360;
-  if (a >= 90) a -= 180;
-  return Math.round(a * 100) / 100;
 }
 
 /** How far a tag's words turn on paper (degrees, clockwise): 0, or along its element's run when its style says so. */

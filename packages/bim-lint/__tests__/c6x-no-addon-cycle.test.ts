@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * c6x-no-addon-cycle: the shared packages the add-ons build on never import an
  * add-on (by name or by a relative path into one). Before round 6 lane X,

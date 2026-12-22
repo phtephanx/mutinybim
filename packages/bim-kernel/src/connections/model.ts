@@ -1,3 +1,4 @@
+import { quantityRecord } from "./quantity-record";
 import { isWalkedService, serviceById } from "../services/registry";
 import type { ServiceAdapterId } from "../services/types";
 import type { BimElement, ElementId, ModelState, PartInstance, Vec2 } from "../types";
@@ -13,7 +14,7 @@ import { networkTotals } from "./network";
 import { SERVICE_TRADES, linkAdapterId, type ServiceLink, type ServiceTrade } from "./types";
 import { partOf } from "./links";
 
-export { linksFedFrom, linkServing, occupiedPositions, serviceNeighbours, serviceFingerprint } from "./links";
+export { serviceHasMember, linksFedFrom, linkServing, occupiedPositions, serviceNeighbours, serviceFingerprint } from "./links";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -142,16 +143,16 @@ export function translateThroughNetworks(ctx: TranslateContext, id: ElementId, d
 
 /** Sums each quantity key; a key a node doesn't carry adds nothing. */
 export const quantityRecordMonoid: Monoid<NetworkQuantities> = {
-  empty: () => ({}),
+  empty: () => quantityRecord(),
   add(a, b) {
-    const out: Record<string, number> = { ...a };
+    const out = quantityRecord(a);
     for (const [k, v] of Object.entries(b)) out[k] = (out[k] ?? 0) + v;
     return out;
   },
 };
 
 function scaleQuantities(value: NetworkQuantities, times: number): NetworkQuantities {
-  const out: Record<string, number> = {};
+  const out = quantityRecord();
   for (const [k, v] of Object.entries(value)) out[k] = v * times;
   return out;
 }
@@ -185,7 +186,7 @@ export function serviceNetworkTotals(model: ModelState, serviceId: string): Serv
   const own = (n: string): NetworkQuantities | undefined => {
     const q = network.ownQuantities(n);
     if (!q) return undefined;
-    const kept: Record<string, number> = {};
+    const kept = quantityRecord();
     for (const [k, v] of Object.entries(q)) if (keys.has(k) && Number.isFinite(v)) kept[k] = v;
     return kept;
   };

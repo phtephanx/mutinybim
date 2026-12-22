@@ -12,6 +12,7 @@ const revision = z.number().int().nonnegative().safe();
 const branch = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const reviewerIds = z.array(id).max(50).refine(ids => new Set(ids).size === ids.length);
 const rule = z.object({
+  allowOwnerMerge: z.boolean().optional(), mergeAdminIds: reviewerIds.optional(),
   reviewerIds, minimumApprovals: z.number().int().min(0).max(50),
   requireChecks: z.boolean(), requireResolved: z.boolean(), blockDirectEdits: z.boolean(),
 }).strict();
@@ -27,7 +28,7 @@ const anchor = z.object({
 export const pullActions = [
   z.object({ action: z.literal("pullList") }).strict(),
   z.object({ action: z.literal("pullGet"), id, live: z.boolean().optional(),
-    compare: z.object({ branchHead: revision, mainHead: revision }).strict().optional(),
+    compare: z.object({ branchHead: revision, mainHead: revision, changesOnly: z.literal(true).optional() }).strict().optional(),
   }).strict(),
   z.object({ action: z.literal("pullReact"), ...versioned, commentId: id,
     kind: z.enum(["thumbs_up", "heart", "celebrate", "eyes"]), active: z.boolean() }).strict(),

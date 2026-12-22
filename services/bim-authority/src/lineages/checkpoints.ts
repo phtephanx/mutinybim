@@ -1,15 +1,9 @@
+import { toJson } from "../pg-json";
 import { readModelSettings, type BimElement, type Changeset, type Connection, type ModelSettings, type ModelState } from "@permitzip/bim-kernel";
 import { readLineageCheckpoint } from "@permitzip/bim-kernel/lineages";
 import { LINEAGE_CHECKPOINT_EVERY, lineageCheckpointBody, type LineageCheckpointBody, type LineageCheckpointStore } from "@permitzip/bim-sync/lineages";
 import type postgres from "postgres";
 import type { Sql } from "../pg-store";
-
-type JsonValue = Parameters<Sql["json"]>[0];
-
-/** A chunk as plain JSON (no class instances, no undefined), as the store writes every body. */
-function asJson(value: unknown): JsonValue {
-  return JSON.parse(JSON.stringify(value)) as JsonValue;
-}
 
 type Tx = postgres.TransactionSql;
 
@@ -126,7 +120,7 @@ export class PgLineageCheckpointStore implements LineageCheckpointStore {
         returning 1`;
       if (written.length !== 1) return;
       for (let i = 0; i < chunks.length; i++) {
-        await tx`insert into bim.lineage_checkpoint_chunks (model_id, revision, chunk, body) values (${modelId}, ${body.checkpoint.revision}, ${i}, ${tx.json(asJson(chunks[i]))})`;
+        await tx`insert into bim.lineage_checkpoint_chunks (model_id, revision, chunk, body) values (${modelId}, ${body.checkpoint.revision}, ${i}, ${tx.json(toJson(chunks[i]))})`;
       }
       await tx`
         delete from bim.lineage_checkpoints k where k.model_id = ${modelId} and k.revision < (
@@ -174,7 +168,7 @@ export function lineageCheckpointer(input: {
       last = head.revision;
       console.log("[bim-authority] copy checkpoint written", { modelId: input.modelId, revision: head.revision });
     })()
-      .catch((err) => console.error("[bim-authority] copy checkpoint failed; will try again at the next interval", { modelId: input.modelId, revision, err }))
+      .catch((err: unknown) => console.error("[bim-authority] copy checkpoint failed; will try again at the next interval", { modelId: input.modelId, revision, err }))
       .finally(() => {
         writing = null;
       });

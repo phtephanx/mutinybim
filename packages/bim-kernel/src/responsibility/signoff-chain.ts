@@ -20,6 +20,7 @@
  * record's hash preimage (`signoffPreimage`). The hash chain is unchanged;
  * `verifySignoffChainWithSignatures` checks both.
  */
+import { isReadonlyArray } from "../is-readonly-array";
 import { authorWords } from "../authorship/author";
 import { canonicalize, sha256HexOf, utf8Bytes } from "../authorship/canonical";
 import { readSignatureEnvelope } from "../authorship/envelope";
@@ -75,7 +76,7 @@ const HEX64 = /^[0-9a-f]{64}$/;
 function wholeNumbersOnly(value: SignoffJson, path: () => string): string | null {
   if (typeof value === "number") return Number.isSafeInteger(value) ? null : `${path()} is ${value}; sign-off payload numbers are whole numbers`;
   if (value === null || typeof value !== "object") return null;
-  if (Array.isArray(value)) {
+  if (isReadonlyArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const item: SignoffJson = value[i] ?? null;
       if (typeof item === "string" || typeof item === "boolean" || item === null) continue;

@@ -16,12 +16,40 @@ import { SHEET_IMAGE_MAX_URI_CHARS, readInlinePicture } from "../drawing/inline-
  * not colour.
  */
 
-export const SHEET_FIGURE_KINDS = ["chart", "image"] as const;
+export const SHEET_FIGURE_KINDS = ["chart", "image", "pdf"] as const;
 
 /** Picture formats a sheet prints (embedded as they are in the PDF). */
 export const SHEET_IMAGE_MIMES = ["image/png", "image/jpeg"] as const;
 
+export const SHEET_PDF_FEATURE = "documents:sheet_pdf";
+export const PDF_URI_LIMIT = 1_000_000;
+
+const trimFraction = z.number().finite().min(0).max(0.99);
+export const pdfCropSchema = z.object({
+  left: trimFraction, top: trimFraction, right: trimFraction, bottom: trimFraction,
+}).strict().refine(c => c.left + c.right < 1 && c.top + c.bottom < 1, "Keep part of the page visible.");
+export const FULL_PDF_PAGE = { left: 0, top: 0, right: 0, bottom: 0 } as const;
+
+/** Margins are fractions of the rotated, visible page, measured inward from each edge. */
+export const sheetPdfSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  page: z.number().int().positive(),
+  /** A portable single-page copy records its original page number separately. */
+  originalPage: z.number().int().positive().optional(),
+  fileId: z.string().trim().min(1).max(400).optional(),
+  uri: z.string().max(PDF_URI_LIMIT).regex(/^data:application\/pdf;base64,JVBERi0[A-Za-z0-9+/]+={0,2}$/, "Choose a valid PDF file."),
+  aspect: z.number().finite().positive(),
+  crop: pdfCropSchema,
+}).strict();
+export type SheetPdf = z.infer<typeof sheetPdfSchema>;
+
+export function pdfAspect(pdf: Pick<SheetPdf, "aspect" | "crop">): number {
+  const { left, top, right, bottom } = pdf.crop;
+  return pdf.aspect * (1 - left - right) / (1 - top - bottom);
+}
+
 export const sheetFigureSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("pdf"), pdf: sheetPdfSchema }).strict(),
   z
     .object({
       kind: z.literal("chart"),
@@ -77,7 +105,8 @@ export interface SheetImage {
   readonly itemId: string;
   readonly fileId: string;
   readonly name: string;
-  readonly mime: (typeof SHEET_IMAGE_MIMES)[number];
+  readonly mime: (typeof SHEET_IMAGE_MIMES)[number] | "application/pdf";
+  readonly pdf?: SheetPdf;
   /** Top-left of the picture's paper-axis bounding box. */
   readonly at: Vec2;
   readonly size: Vec2;

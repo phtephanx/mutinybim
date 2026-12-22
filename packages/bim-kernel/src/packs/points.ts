@@ -209,12 +209,14 @@ export interface PackReadDef {
 
 /** What the model handed to a pack read holds. */
 export interface PackReadScope {
+  /** Every element and connection is present, including kinds introduced by other add-ons. Omitted by older hosts. */
+  readonly complete?: boolean;
   /** True when every element of `kind` in the model is in the model the read was given, so a missing one is absent. */
   holdsAll(kind: string): boolean;
 }
 
 /** The scope of a whole model: nothing was left out. */
-export const WHOLE_MODEL_READ_SCOPE: PackReadScope = Object.freeze({ holdsAll: () => true });
+export const WHOLE_MODEL_READ_SCOPE: PackReadScope = Object.freeze({ complete: true, holdsAll: () => true });
 
 /** Pack reads (v1), by id. Ids are the strings agent-tool descriptors name. */
 export const PACK_READ_POINT = defineExtensionPoint<PackReadDef>({ id: "kernel.pack_read", version: 1, label: "Pack reads", idOf: (r) => r.id, namespaced: false });

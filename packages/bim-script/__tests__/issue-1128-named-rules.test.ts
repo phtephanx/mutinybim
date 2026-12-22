@@ -320,6 +320,19 @@ describe("the venting limits a script sets are the limits the rules read", () =>
     expect(report<number>(output, "count")).toBe(0);
   });
 
+  it.each(["vent-roof-terminal", "air-admittance-valve-check"])("requires roof geometry for %s even with a complete pipe network", async (rule) => {
+    const model = await longTrapArmModel();
+    const run = (kinds: string[]) => exec(model, defineScript({
+      kind: "check", parameters: {}, reads: { levels: true, kinds },
+      run(ctx) {
+        ctx.report("total", checks.clashReport(ctx, { onlyRules: [rule], scope: "all" }).total);
+      },
+    }));
+    await expect(run(READS.kinds)).rejects.toThrow(/architecture[.]roof.*reads.kinds/);
+    const { output } = await run([...READS.kinds, "architecture.roof"]);
+    expect(report<number>(output, "total")).toBe(0);
+  });
+
   it.each(["read", "edit"])("refuses to %s project limits omitted by a partial script", async (action) => {
     const codeRules = { codeBasis: "Sample County Plumbing Code", venting: { trapToVentMaxFtByTrapIn: { "2": 12 } } };
     const model = runCmds(await longTrapArmModel(), [

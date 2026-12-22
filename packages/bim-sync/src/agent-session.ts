@@ -232,6 +232,15 @@ export class AgentSession {
     return this.client.coverageAvailable();
   }
 
+  /**
+   * Refuses once the model server has closed this connection (it does when the
+   * caller's access ends). For work that takes a while after `model()` was
+   * read: call it before handing the result over.
+   */
+  requireOpen(): void {
+    if (this.closedReason) throw new AgentSessionError("closed", `The model server closed the connection: ${this.closedReason}`);
+  }
+
   /** A branch or history request on this session (see SyncClient.request). */
   request(msg: BranchRequest): Promise<BranchServerMessage> {
     if (this.closedReason) return Promise.reject(new AgentSessionError("closed", `The model server closed the connection: ${this.closedReason}`));

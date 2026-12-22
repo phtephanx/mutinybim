@@ -1,0 +1,344 @@
+{
+  "packages/bim-first-party/__tests__/showcase-anchorage-s521.test.ts": [
+    "struct.anchor_assembly_geometry",
+    "struct.anchor_assembly_review"
+  ],
+  "packages/bim-first-party/__tests__/showcase-building-code.test.ts": [
+    "architecture.guard_height"
+  ],
+  "packages/bim-first-party/__tests__/showcase-post-on-beam-s508.test.ts": [
+    "struct.column_on_beam"
+  ],
+  "packages/bim-lint/__tests__/annotation-lost-anchor.test.ts": [
+    "annotation-lost-anchor"
+  ],
+  "packages/bim-lint/__tests__/block.test.ts": [
+    "clash-hard",
+    "floating-equipment",
+    "open-run-end",
+    "outside-building"
+  ],
+  "packages/bim-lint/__tests__/duplicate-footprint.test.ts": [
+    "duplicate-footprint"
+  ],
+  "packages/bim-lint/__tests__/envelope-lint.test.ts": [
+    "envelope-missing-space-height",
+    "envelope-missing-thermal-data",
+    "envelope-missing-thermal-zone",
+    "envelope-non-convex-space",
+    "envelope-opening-geometry",
+    "envelope-unclosed-space"
+  ],
+  "packages/bim-lint/__tests__/f6-typicals-lint.test.ts": [
+    "typical-copy-intake-near-exhaust",
+    "typicals-over-contract"
+  ],
+  "packages/bim-lint/__tests__/j9-connector-rules.test.ts": [
+    "connector-end-type-mismatch",
+    "connector-service-mismatch",
+    "connector-shape-size-mismatch",
+    "connector-touching-not-joined"
+  ],
+  "packages/bim-lint/__tests__/lighting-control-plan-symbol.test.ts": [
+    "lighting-control-plan-symbol"
+  ],
+  "packages/bim-lint/__tests__/loads-requirements.test.ts": [
+    "load-status-mismatch",
+    "load-unserved",
+    "load-voltage-mismatch"
+  ],
+  "packages/bim-lint/__tests__/off-linked-drawing.test.ts": [
+    "off-linked-drawing"
+  ],
+  "packages/bim-lint/__tests__/open-run-ends.test.ts": [
+    "orphaned-fitting"
+  ],
+  "packages/bim-lint/__tests__/parallel-supply.test.ts": [
+    "parallel-supply-flow"
+  ],
+  "packages/bim-lint/__tests__/part-sweep-clearance.test.ts": [
+    "dedicated-space-intrusion"
+  ],
+  "packages/bim-lint/__tests__/penetrations-847.test.ts": [
+    "penetration"
+  ],
+  "packages/bim-lint/__tests__/planned-not-checked.test.ts": [
+    "planned-not-checked"
+  ],
+  "packages/bim-lint/__tests__/questions-rules.test.ts": [
+    "question-anchor-gone",
+    "question-open-on-issued-sheet"
+  ],
+  "packages/bim-lint/__tests__/r4e-electrical-checks.test.ts": [
+    "aic-below-available",
+    "ocpd-ignitable-material"
+  ],
+  "packages/bim-lint/__tests__/rules.test.ts": [
+    "buried-equipment",
+    "clash-self",
+    "clash-soft",
+    "edited-operator-view",
+    "empty-schedule-on-sheet",
+    "fed-from-text-mismatch",
+    "labels-collide-on-sheet",
+    "level-name-mismatch",
+    "no-host",
+    "not-fed",
+    "open-validation-issue",
+    "part-draws-nothing",
+    "struct.beam_section_unresolved",
+    "system-without-terminals",
+    "title-field-not-printing",
+    "unit-sanity",
+    "view-shows-nothing",
+    "viewport-off-sheet",
+    "zero-flow-terminal"
+  ],
+  "packages/bim-lint/__tests__/spatial-rules.test.ts": [
+    "clearance-intrusion"
+  ],
+  "packages/bim-lint/__tests__/wall-end-junction.test.ts": [
+    "wall-end-junction"
+  ],
+  "packages/bim-lint/__tests__/wall-floor-junctions.test.ts": [
+    "wall-floor-junction-clearance",
+    "wall-top-slab-clearance"
+  ],
+  "packages/bim-lint/__tests__/wall-junctions.test.ts": [
+    "wall-junction-base-target",
+    "wall-junction-clearance",
+    "wall-junction-coverage",
+    "wall-junction-target"
+  ],
+  "packages/bim-lint/__tests__/wall-top-structure-gap.test.ts": [
+    "wall-top-structure-gap"
+  ],
+  "packages/bim-lint/__tests__/wave2-clash-and-open-ends.test.ts": [
+    "open-part-connector"
+  ],
+  "packages/bim-lint/__tests__/ws6-governance-lint.test.ts": [
+    "equipment-requirements-drift",
+    "linked-detail-stale"
+  ],
+  "packages/bim-pack-architecture/__tests__/building-code.test.ts": [
+    "architecture.building_code_unverified",
+    "architecture.garage_clear_height",
+    "architecture.garage_openness",
+    "architecture.garage_vehicle_barrier",
+    "architecture.stair_flight_rise",
+    "architecture.stair_headroom",
+    "architecture.stair_riser_tread",
+    "architecture.stair_width"
+  ],
+  "packages/bim-pack-civil/__tests__/c5v-grading-authoring.test.ts": [
+    "civil.ada_slope_violation",
+    "civil.daylight_outside_parcel",
+    "civil.pad_drainage_toward_building",
+    "civil.paved_slope_too_flat",
+    "civil.slope_too_steep",
+    "civil.turf_slope_too_flat"
+  ],
+  "packages/bim-pack-civil/__tests__/c5v-pack.test.ts": [
+    "civil.hgl_surcharge",
+    "civil.inlet_overloaded",
+    "civil.pipe_insufficient_cover",
+    "civil.pipe_undersized",
+    "civil.rim_grade_mismatch",
+    "civil.slope_below_minimum"
+  ],
+  "packages/bim-pack-civil/__tests__/c5v-site-utilities.test.ts": [
+    "civil.sanitary_min_slope_velocity",
+    "civil.water_sewer_separation",
+    "civil.water_velocity_pressure"
+  ],
+  "packages/bim-pack-civil/__tests__/c5v-storm-hydraulics.test.ts": [
+    "civil.velocity_out_of_range"
+  ],
+  "packages/bim-pack-civil/__tests__/site-plan-deliverables.test.ts": [
+    "civil.easement_building_conflict",
+    "civil.esc_inlet_protection_missing",
+    "civil.esc_perimeter_control_missing",
+    "civil.landscape_compliance",
+    "civil.parking_ada_compliance",
+    "civil.setback_encroachment",
+    "civil.swept_path_conflict"
+  ],
+  "packages/bim-pack-civil/__tests__/wall-terrain-checks.test.ts": [
+    "civil.terrain_wall_grade"
+  ],
+  "packages/bim-pack-electrical/__tests__/demand-profiles.test.ts": [
+    "electrical.demand_area_review",
+    "electrical.load_evidence"
+  ],
+  "packages/bim-pack-electrical/__tests__/exterior-photometrics.test.ts": [
+    "electrical.site_spill_light"
+  ],
+  "packages/bim-pack-electrical/__tests__/feeder-raceways.test.ts": [
+    "feeder-raceway"
+  ],
+  "packages/bim-pack-electrical/__tests__/fire-alarm-connectivity.test.ts": [
+    "fire-alarm-connectivity"
+  ],
+  "packages/bim-pack-electrical/__tests__/huddle-nov24-electrical.test.ts": [
+    "equipment-missing-disconnect"
+  ],
+  "packages/bim-pack-electrical/__tests__/modeled-fill.test.ts": [
+    "conduit-fill"
+  ],
+  "packages/bim-pack-electrical/__tests__/photometrics.test.ts": [
+    "photometrics-egress-compliance",
+    "photometrics-normal-illuminance"
+  ],
+  "packages/bim-pack-electrical/__tests__/wave9-electrical-depth-837.test.ts": [
+    "conduit-bend-radius",
+    "conduit-size-unlisted"
+  ],
+  "packages/bim-pack-mechanical/__tests__/control-points.test.ts": [
+    "control-device-no-point",
+    "control-interlock-source-missing",
+    "control-object-used-twice",
+    "control-point-no-controller",
+    "control-point-no-device",
+    "control-terminal-used-twice"
+  ],
+  "packages/bim-pack-mechanical/__tests__/energy-code.test.ts": [
+    "energy-code-option-missing"
+  ],
+  "packages/bim-pack-mechanical/__tests__/m1-balance-rules.test.ts": [
+    "building-pressure-off-target",
+    "makeup-air-tempering-unknown",
+    "pressurization-airflow-missing",
+    "zone-pressure-off-target"
+  ],
+  "packages/bim-pack-mechanical/__tests__/m14-lint-rated-crossing.test.ts": [
+    "duct-ceiling-clearance",
+    "duct-rated-crossing"
+  ],
+  "packages/bim-pack-mechanical/__tests__/opposed-takeoffs-lint.test.ts": [
+    "duct-opposed-takeoffs"
+  ],
+  "packages/bim-pack-mechanical/__tests__/sequence-of-operation.test.ts": [
+    "sequence-alarm-no-value",
+    "sequence-energy-humidity",
+    "sequence-energy-economizer",
+    "sequence-exhaust-over-outdoor",
+    "sequence-step-no-value",
+    "sequence-step-reference-gone"
+  ],
+  "packages/bim-pack-mechanical/__tests__/tap-rim.test.ts": [
+    "duct-tap-overhang"
+  ],
+  "packages/bim-pack-plumbing/__tests__/aav-off-trap-arm-1112.test.ts": [
+    "air-admittance-valve-check",
+    "vent-takeoff-below-centerline"
+  ],
+  "packages/bim-pack-plumbing/__tests__/double-fitting-1176-venting.test.ts": [
+    "common-vent"
+  ],
+  "packages/bim-pack-plumbing/__tests__/drainage-rules.test.ts": [
+    "building-drain-over-capacity",
+    "sewage-pump-inflow-unknown",
+    "sewage-pump-undersized",
+    "sewer-elevation-unverified",
+    "sewer-floor-needs-backwater",
+    "sewer-floor-needs-pump",
+    "sewer-floor-through-backwater"
+  ],
+  "packages/bim-pack-plumbing/__tests__/issue-1128-vent-layout-rules.test.ts": [
+    "dry-vent-rise",
+    "fixture-drain-vertical-before-vent",
+    "vent-drain-back",
+    "vent-header-sizing",
+    "wet-vent-connections",
+    "wet-vent-order"
+  ],
+  "packages/bim-pack-plumbing/__tests__/issue-1128-venting-scans-once.test.ts": [
+    "unvented-fixture-trap"
+  ],
+  "packages/bim-pack-plumbing/__tests__/p12-394-dfu-over-180.test.ts": [
+    "drain-over-drainage-units"
+  ],
+  "packages/bim-pack-plumbing/__tests__/r4p-plumbing-rules.test.ts": [
+    "grease-authority-unknown",
+    "grease-fixture-bypasses-interceptor",
+    "grease-fixture-not-routed",
+    "stack-base-branch-too-close"
+  ],
+  "packages/bim-pack-plumbing/__tests__/r5s-indirect-waste-air-gap.test.ts": [
+    "indirect-waste-no-air-gap"
+  ],
+  "packages/bim-pack-plumbing/__tests__/sewer-walk-branches.test.ts": [
+    "sewer-walk"
+  ],
+  "packages/bim-pack-plumbing/__tests__/vent-roof-terminal.test.ts": [
+    "vent-roof-terminal"
+  ],
+  "packages/bim-pack-plumbing/__tests__/ws2-plumbing-lint-rules.test.ts": [
+    "backflow-protection-insufficient",
+    "backflow-protection-missing",
+    "clear-water-in-grease-waste",
+    "closed-water-expansion-tank",
+    "gas-appliance-venting-check",
+    "gas-system-sizing-lint",
+    "vtr-air-intake-clearance",
+    "water-heater-condensate-neutralizer",
+    "water-pressure-prv-required"
+  ],
+  "packages/bim-pack-plumbing/__tests__/ws2-venting-cleanout-configurable.test.ts": [
+    "circuit-vent-check",
+    "island-vent-check",
+    "stack-vent-check",
+    "wet-vent-sizing"
+  ],
+  "packages/bim-pack-structural/__tests__/c5x-two-bay-frame.test.ts": [
+    "struct.footing_unsupported"
+  ],
+  "packages/bim-pack-structural/__tests__/piles-and-pile-caps.test.ts": [
+    "struct.pile_length_required"
+  ],
+  "packages/bim-pack-structural/__tests__/structural-walls.test.ts": [
+    "struct.stem_wall_support"
+  ],
+  "packages/bim-script/__tests__/civil-landxml-script.test.ts": [
+    "civil.swept_path_terrain",
+    "civil.terrain_wall_contact"
+  ],
+  "packages/bim-script/__tests__/cleanout-proposer-system.test.ts": [
+    "cleanout-required-missing"
+  ],
+  "packages/bim-script/__tests__/column-head-contact.test.ts": [
+    "struct.column_head_contact"
+  ],
+  "packages/bim-script/__tests__/door-clearance.test.ts": [
+    "architecture.door_clearance",
+    "architecture.exterior_door_landing"
+  ],
+  "packages/bim-script/__tests__/double-tee-blockouts.test.ts": [
+    "struct.member_clash"
+  ],
+  "packages/bim-script/__tests__/double-tee-clash-section.test.ts": [
+    "struct.beam_end_unsupported"
+  ],
+  "packages/bim-script/__tests__/footings-butt.test.ts": [
+    "struct.footing_butt_inactive"
+  ],
+  "packages/bim-script/__tests__/issue-1128-named-rules.test.ts": [
+    "trap-arm-fall",
+    "trap-arm-length"
+  ],
+  "packages/bim-script/__tests__/polygon-footings-join.test.ts": [
+    "struct.footing_outline_invalid"
+  ],
+  "packages/bim-script/__tests__/stair-arrival-binding.test.ts": [
+    "architecture.stair_arrival"
+  ],
+  "packages/bim-script/__tests__/steel-connectivity.test.ts": [
+    "struct.steel_connectivity"
+  ],
+  "packages/bim-script/__tests__/structural-member-checks-1226.test.ts": [
+    "struct.bearing_length"
+  ],
+  "packages/bim-script/__tests__/wall-rating-metadata.test.ts": [
+    "architecture.wall_rating_metadata"
+  ]
+}

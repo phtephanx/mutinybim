@@ -116,3 +116,11 @@ test("personal buckets accept only fixed provider endpoint shapes", async () => 
     expect(() => personalSettings({ ...aws, region })).toThrow();
   }
 });
+
+test.each([{ public: true }, {}])("managed storage requires an explicitly private bucket, got %j", async reply => {
+  const { managedFiles } = await import("../src/managed-files");
+  const fetchImpl = jest.fn(async () => Response.json(reply));
+  const files = managedFiles({ url: "https://project.example", secretKey: "fixture", fetchImpl });
+  await expect(files.ensure()).rejects.toThrow("A private upload bucket is required.");
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});

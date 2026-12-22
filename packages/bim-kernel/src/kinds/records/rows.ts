@@ -61,7 +61,7 @@ export const QUESTION_REPLY_KIND_ROW: ElementKindItem = {
 /** One kept IFC property or quantity set shared by several imported elements (`import/kept-sets.ts`). */
 function readIfcSet(record: object): KindRecordRead {
   const set = storedField(record, "set");
-  const properties = typeof set === "object" && set !== null ? Reflect.get(set, "properties") : undefined;
+  const properties = typeof set === "object" && set !== null ? storedField(set, "properties") : undefined;
   return Array.isArray(properties) ? { ok: true } : { ok: false, reason: "a shared imported IFC set has no properties" };
 }
 

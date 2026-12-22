@@ -1,6 +1,6 @@
-import type { BimElement, ModelState } from "@permitzip/bim-kernel/types";
-import type { RuleContext } from "@permitzip/bim-pack/runtime";
-import { frameSupportsOf, type FrameSupportColumn } from "./frame";
+import { memberSectionOutline, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { elementPlacementOf, elementTypeValue, type RuleContext } from "@permitzip/bim-pack/runtime";
+import { frameSupportsOf, sectionNameOf, steelSectionOf, STRUCT_KEYS, type FrameSupportColumn } from "./frame";
 import { supportBearings } from "./load-path";
 import { beamsUnderPost, nameOf } from "./member-checks";
 
@@ -19,10 +19,12 @@ import { beamsUnderPost, nameOf } from "./member-checks";
  */
 
 export const FOOTING_UNSUPPORTED_RULE_ID = "struct.footing_unsupported";
-export const FOOTING_UNSUPPORTED_RULE_VERSION = 2;
+export const FOOTING_UNSUPPORTED_RULE_VERSION = 3;
 export const COLUMN_ON_BEAM_RULE_ID = "struct.column_on_beam";
 /** The rule's one severity: its declaration and its findings both read it, so changing it here changes both. */
 export const COLUMN_ON_BEAM_SEVERITY: StructFinding["severity"] = "warning";
+export const BEAM_SECTION_UNRESOLVED_RULE_ID = "struct.beam_section_unresolved";
+export const BEAM_SECTION_UNRESOLVED_RULE_VERSION = 1;
 
 export interface StructFinding {
   readonly id: string;
@@ -111,4 +113,33 @@ export function footingUnsupportedAll(model: ModelState): StructFinding[] {
     if (f) out.push(f);
   }
   return out;
+}
+
+/** A steel beam whose section dimensions are unavailable for clash geometry. */
+export function beamSectionUnresolved(model: ModelState, el: BimElement): StructFinding | null {
+  if (el.kind !== "beam" || el.classId !== "struct.beam_steel") return null;
+  // A valid imported section supplies its own clash geometry even without a catalogue match.
+  if (memberSectionOutline(el)) return null;
+  if (steelSectionOf(model.elements, el)) return null;
+  const sectionName = sectionNameOf(model.elements, el);
+  const placement = elementPlacementOf(model.elements, el)?.placement;
+  const levelId = placement?.levelId ?? "";
+  const level = model.elements[levelId];
+  const levelName = level?.kind === "level" ? level.name : levelId || "Unknown level";
+  // Keep the safety consequence visible even for long imported identifiers.
+  // elementIds retains the complete ID for selection and editing.
+  const short = (text: string) => text.length > 44 ? text.slice(0, 43) + "…" : text;
+  const label = `Beam ${short(el.id)}`;
+  const raw = sectionName ?? elementTypeValue(model.elements, el, STRUCT_KEYS.section);
+  const section = sectionName ?? (raw !== undefined && typeof raw !== "string" ? "(invalid non-text value)" : "(not set)");
+  const zMm = (level?.kind === "level" ? level.elevationMm : 0) + (placement?.kind === "line" ? placement.startOffsetMm : 0);
+  return {
+    id: `${BEAM_SECTION_UNRESOLVED_RULE_ID}:${el.id}`,
+    rule: BEAM_SECTION_UNRESOLVED_RULE_ID,
+    severity: "warning",
+    elementIds: [el.id],
+    at: { level: levelName, x_ft: el.start.x / FT, y_ft: el.start.y / FT, z_ft: zMm / FT },
+    message: `${label} section "${short(section)}" is unresolved. Its clash geometry is omitted.`,
+    fix: { tool: "bim_run_script", hint: "Verify the steel section, then preview building.setSection for this beam's struct.section." },
+  };
 }

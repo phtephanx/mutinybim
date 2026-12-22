@@ -44,6 +44,14 @@ export function pointInOutline(q: Vec2, outline: readonly Vec2[]): boolean {
   return inside;
 }
 
+/** Plan distance to the finite segment, including a segment collapsed to one point. */
+export function pointSegmentDistanceMm(q: Vec2, a: Vec2, b: Vec2): number {
+  const d = sub(b, a);
+  const len = length(d);
+  const t = len < 1e-6 ? 0 : Math.min(Math.max(dot(sub(q, a), d) / (len * len), 0), 1);
+  return distance(q, { x: a.x + d.x * t, y: a.y + d.y * t });
+}
+
 /** Shortest distance from a point to a polygon's edges (0 inside is not special: the edge distance). */
 export function distanceToOutline(q: Vec2, outline: readonly Vec2[]): number {
   let best = Number.POSITIVE_INFINITY;
@@ -51,12 +59,51 @@ export function distanceToOutline(q: Vec2, outline: readonly Vec2[]): number {
     const a = outline[i];
     const b = outline[(i + 1) % outline.length];
     if (!a || !b) continue;
-    const d = sub(b, a);
-    const len = length(d);
-    const t = len < 1e-6 ? 0 : Math.min(Math.max(dot(sub(q, a), d) / (len * len), 0), 1);
-    best = Math.min(best, distance(q, { x: a.x + d.x * t, y: a.y + d.y * t }));
+    best = Math.min(best, pointSegmentDistanceMm(q, a, b));
   }
   return best;
+}
+
+/** A rigid plan rotation. Preserve exact quarter turns so parallel faces
+ * remain parallel even when a closed contact is tested far along a rail. */
+export function rotatePlanVector(v: Vec2, degrees: number): Vec2 {
+  switch (degrees % 360) {
+    case 0: return { x: v.x, y: v.y };
+    case 90: case -270: return { x: -v.y, y: v.x };
+    case 180: case -180: return { x: -v.x, y: -v.y };
+    case 270: case -90: return { x: v.y, y: -v.x };
+  }
+  const angle = degrees * Math.PI / 180;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
+}
+
+/**
+ * Signed rigid turn between corresponding plan points, independent of translation.
+ * Positive is counter-clockwise. Reject scale, reflection and distortion by
+ * checking every point in distance units rather than tolerating angle drift.
+ * A collapsed set of points gives no evidence for a turn.
+ */
+export function rigidPlanTurnDeg(pairs: readonly { before: Vec2; after: Vec2 }[], toleranceMm: number): number | null {
+  const origin = pairs[0];
+  if (!origin || !(toleranceMm >= 0)) return null;
+  let span = toleranceMm;
+  let degrees: number | null = null;
+  for (const pair of pairs) {
+    const before = sub(pair.before, origin.before);
+    const radius = length(before);
+    if (radius <= span) continue;
+    const after = sub(pair.after, origin.after);
+    const angle = Math.atan2(cross(before, after), dot(before, after)) * 180 / Math.PI;
+    degrees = angle === -180 ? 180 : angle;
+    span = radius;
+  }
+  if (degrees === null) return null;
+  for (const pair of pairs) {
+    const turned = rotatePlanVector(sub(pair.before, origin.before), degrees);
+    if (!(distance(turned, sub(pair.after, origin.after)) <= toleranceMm)) return null;
+  }
+  return degrees;
 }
 
 export function unit(a: Vec2): Vec2 {

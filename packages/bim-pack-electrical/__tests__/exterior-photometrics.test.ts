@@ -10,7 +10,9 @@
  * - Registered `electrical.photometrics_site` calc & Exterior Luminaire Schedule form
  */
 import {
+  buildSheetSceneFor,
   builtinFormTemplate,
+  sceneToSvg,
   DEFAULT_SETTINGS,
   evaluateFormSchedule,
   executeCommand,
@@ -162,6 +164,72 @@ function exteriorLightingModel(poleXFt: number, poleYFt: number, profile = "site
 }
 
 describe("Phase 3 (#318) Exterior Site Photometrics (Electrical Pack)", () => {
+  test("no site samples means NOT CHECKED in the calculation, schedule and plan", () => {
+    const model = runCmds(exteriorLightingModel(80, 30), [
+      { type: "delete_elements", ids: ["parcel-ext", "park-ext"], policy: "disconnect" },
+      { type: "create_view", viewId: "v-site", name: "Site Lighting", viewType: "floor_plan",
+        crop: { min: pt(-10, -10), max: pt(170, 130) },
+        props: { level: "Level 1", scale: 120, discipline: "electrical", photometrics: { photometricsMode: "site" } } },
+      { type: "create_sheet", sheetId: "sheet-site", number: "E-101", name: "Site" },
+      { type: "place_viewport", viewportId: "vp-site", sheetId: "sheet-site", viewId: "v-site", center: { x: 400, y: 300 } },
+    ]);
+    const calc = runPackCalc(ELEC_SET, { calc: "electrical.photometrics_site", inputs: {}, model });
+    if (!calc.ok) throw new Error(calc.reason);
+    expect(calc.run.values.find((v) => v.key === "status")?.value).toBe("NOT CHECKED");
+    expect(calc.run.steps.some((step) => step.detail.includes("PASS"))).toBe(false);
+    expect(calc.run.issues.some((issue) => issue.severity === "error")).toBe(false);
+    expect(evaluateExteriorSitePhotometrics(model)).toMatchObject({
+      pass: false, passZones: false, passSpillLight: false, gridPoints: [], propertyLinePoints: [],
+    });
+    const kind = "exterior_photometrics_summary";
+    const schedule = evaluateFormSchedule(model, { kind, template: builtinFormTemplate(kind) });
+    expect(schedule.grid.rows.map((row) => row.at(-1))).toEqual(["NOT CHECKED", "NOT CHECKED"]);
+    const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-site", { projectName: "Site Test" }));
+    expect(svg).toContain("EXTERIOR SITE PHOTOMETRICS - NOT CHECKED");
+  });
+
+  test("a zone covered by a slab cannot pass, even with a sampled parcel and another passing zone", () => {
+    const model = exteriorLightingModel(80, 30);
+    const lit = { id: "lit", name: "Under pole", outline: [pt(75, 25), pt(85, 25), pt(85, 35), pt(75, 35)] };
+    const covered = { id: "covered", name: "Inside", outline: [pt(55, 55), pt(65, 55), pt(65, 65), pt(55, 65)] };
+    const options = { zonesOnly: true, maxPropertyLineFc: 10 };
+    const control = evaluateExteriorSitePhotometrics(model, { ...options, zones: [lit] });
+    expect(control.gridPoints).toHaveLength(1);
+    expect(control.pass).toBe(true);
+    const mixed = evaluateExteriorSitePhotometrics(model, { ...options, zones: [lit, covered] });
+    expect(mixed.zones[1]).toMatchObject({ gridPoints: [], pass: false });
+    expect(mixed.passSpillLight).toBe(true);
+    expect(mixed.pass).toBe(false);
+  });
+
+  test("a missing or crossed outline cannot borrow a pass from the other zone or the modeled parcel", () => {
+    const model = exteriorLightingModel(80, 30);
+    const lit = { id: "lit", name: "Under pole", outline: [pt(75, 25), pt(85, 25), pt(85, 35), pt(75, 35)] };
+    const options = { zonesOnly: true, maxPropertyLineFc: 10, zones: [lit] };
+    expect(evaluateExteriorSitePhotometrics(model, options).status).toBe("pass");
+    for (const outline of [[], [pt(75, 25), pt(85, 25)], [pt(75, 25), pt(85, 35), pt(75, 35), pt(85, 25)]]) {
+      const result = evaluateExteriorSitePhotometrics(model, { ...options, zones: [lit, { id: "missing", name: "Other", outline }] });
+      expect(result.status).toBe("not_checked");
+      expect(result.zones[1]).toMatchObject({ zoneId: "missing", pass: false, gridPoints: [] });
+      expect(evaluateExteriorSitePhotometrics(model, { ...options, propertyLine: outline })).toMatchObject({
+        status: "not_checked", passZones: true, passSpillLight: false, propertyLinePoints: [],
+      });
+    }
+    expect(evaluateExteriorSitePhotometrics(model, options).status).toBe("pass");
+  });
+
+  test("a perimeter check alone cannot certify a whole site or hide a measured violation", () => {
+    const model = exteriorLightingModel(80, 2);
+    // A cached full-site read must not supply zones that this request excludes.
+    expect(evaluateExteriorSitePhotometrics(model).zones).toHaveLength(1);
+    const failed = evaluateExteriorSitePhotometrics(model, { zonesOnly: true });
+    expect(failed.zones).toHaveLength(0);
+    expect(failed.spillViolations).toBeGreaterThan(0);
+    expect(failed.status).toBe("fail");
+    const partial = evaluateExteriorSitePhotometrics(model, { zonesOnly: true, maxPropertyLineFc: 10 });
+    expect(partial).toMatchObject({ passSpillLight: true, passZones: false, pass: false, status: "not_checked" });
+  });
+
   test("Built-in IES exterior distributions (Type III, Type V, Wall Pack) are full-cutoff (0 candela at 90°)", () => {
     for (const id of [
       "site_area_pole_type3_led",

@@ -3206,7 +3206,8 @@
     },
     "findings.ledgerMismatches": {
       "label": "Problem-list entries that differ between the incremental ledger and a fresh read after edits",
-      "max": 0
+      "max": 0,
+      "notMeasuredHere": "findings.ts isn't one of the gate's suites. Run it by itself: node --expose-gc --import tsx scripts/perf/mutinybim/findings.ts"
     },
     "electrical.recomputedAfterEdit": {
       "label": "Distribution nodes whose loads are recomputed after one load edit (its panel, transformer, board and the MDP)",
@@ -3355,19 +3356,23 @@
     },
     "ui.edit.rerendered_panels": {
       "label": "Building Model panels (canvas, inspector, rail, ribbon) that re-render when one element is edited with no side panel open",
-      "max": 2
+      "max": 2,
+      "notMeasuredHere": "Needs the editor in a browser. Nothing in this repository measures it yet."
     },
     "agent.tools.core_plus_two.tokens": {
       "label": "Tool text (estimated tokens) for the MutinyBIM core plus any two packs; each pack also stays under its own cap in packages/bim-plugin/src/catalogue.ts",
-      "max": 34000
+      "max": 34000,
+      "notMeasuredHere": "Counts tool text, not a model. Nothing in this repository measures it yet; packages/bim-plugin/src/catalogue.ts records the same target."
     },
     "e2e.building_model.shard_minutes": {
       "label": "Building Model E2E wall time per shard in CI, minutes, retries 0",
-      "max": 45
+      "max": 45,
+      "notMeasuredHere": "The time of a browser test job in CI. This repository has no such job."
     },
     "ui.first_chunk.kb": {
       "label": "kB in the Building Model surface's static first-load import graph: own source files plus each npm package's entry file, type-only and dynamic imports excluded",
-      "max": 9586
+      "max": 9586,
+      "notMeasuredHere": "Counts the editor's import graph, not a model. Nothing in this repository measures it yet."
     },
     "markup.baseSheetRebuildsOnStroke": {
       "label": "Base printable sheet scene rebuilds triggered by adding, updating, or erasing non-printing review markups on that sheet",
@@ -3375,11 +3380,13 @@
     },
     "markup.pdfRerendersOnStroke": {
       "label": "PrintedPdfLayer PDF regenerations triggered by adding, updating, or erasing non-printing review markups",
-      "max": 0
+      "max": 0,
+      "notMeasuredHere": "Needs the editor on screen. Nothing in this repository measures it yet."
     },
     "markup.canvasRerendersPerPointerMove": {
       "label": "Full DrawingCanvas React renders per pointermove during an active freehand markup stroke",
-      "max": 0
+      "max": 0,
+      "notMeasuredHere": "Needs the editor on screen. The unit tests check it: packages/bim-editor/__tests__/markup-performance.test.tsx"
     },
     "editAffected.add_sheet_markup": {
       "label": "Elements in an add_sheet_markup changeset (the single markup drawing_item only)",

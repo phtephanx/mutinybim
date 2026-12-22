@@ -7,7 +7,7 @@ import { proposalReview } from "@permitzip/bim-editor/contracts/bim/merge/model"
 import { AgentSession } from "@permitzip/bim-sync";
 import WebSocket from "ws";
 import { confirmAddress } from "../__fixtures__/invitation";
-import { hostedResponsibilities } from "../client/merges";
+import { hostedPullRequests, hostedResponsibilities } from "../client/merges";
 import { createApp, type App } from "../src/app";
 
 let app: App, dataDir: string, origin: string;
@@ -237,4 +237,27 @@ test("editing a sibling branch leaves the first proposal actionable and lands on
   expect(saved.model().elements.trees).toBeUndefined();
   expect(garden.model().elements.trees).toMatchObject({ entry: { type: "group", name: "Trees" } });
   expect((await fetchMergesFrom(review, projectId)).proposals).toMatchObject([{ id: other.id, status: "open", parts: [{ waiting: expect.any(String) }] }]);
+});
+
+test("a delegated landing keeps the legacy proposal author and records the actual merger after restart", async () => {
+  const { owner, author, projectId, review, proposalId, input } = await fixture(true);
+  const pulls = hostedPullRequests(projectId, owner.id, (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("origin", origin);
+    headers.set("cookie", owner.cookie);
+    return fetch(new URL(String(url), origin), { ...init, headers });
+  });
+  await decideMergePartFrom(review, projectId, proposalId, input);
+  const get = async () => (await pulls.request({ action: "pullGet", id: proposalId })).pull!;
+  expect((await get()).canMerge).toBe(false);
+  const rules = (await pulls.request({ action: "pullList" })).rules!;
+  await pulls.request({ action: "pullRules", rules: { ...rules, defaults: { ...rules.defaults, allowOwnerMerge: true } } });
+  const { id, version, branchHead, mainHead, branchId, targetId, canMerge } = await get();
+  expect(canMerge).toBe(true);
+  await pulls.land!({ id, version, proposalId, branchHead, mainHead, branchId, targetId });
+  await stop();
+  await start();
+  const merged = await get();
+  expect(merged).toMatchObject({ id, author: { id: author.id }, status: "merged" });
+  expect(merged.events.at(-1)).toMatchObject({ kind: "merged", author: { id: owner.id } });
 });

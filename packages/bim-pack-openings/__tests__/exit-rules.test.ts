@@ -1,7 +1,8 @@
 /** @jest-environment node */
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { commandSchema, executeCommand, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { completeLintEdit } from "./helpers/lint-edit";
 import { EGRESS_DIRECTION_KEY, EXIT_TABLE_SCHEMA, OCCUPANT_LOAD_KEY, RULE_IDS, exitRow } from "../src";
 import { TEST_EXIT_TABLE, saveExitTable } from "./fixtures/exit-table";
 import { apply, door, emptyModel, level, openingsSet, recordIdOf, saveSet, setValues, wall, withElement } from "./helpers/model";
@@ -209,7 +210,7 @@ describe("reads: editing the exit table re-checks doors per edit", () => {
         const res = executeCommand(before, commandSchema.parse({ type: "save_catalog_entry", entry: { ...TEST_EXIT_TABLE, rows: [[1, 777, 0], [35, 950, 1]] }, replaces: TEST_EXIT_TABLE.id }));
         if (!res.ok) throw new Error(res.error.message);
         const after = { ...res.model, revision: (before.revision + 1) as Revision };
-        const block = lintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
+        const block = completeLintEdit(engine, { before, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
         expect(block.status).toBe("ok");
         expect(block.new.map((f) => f.rule)).toContain(R.exitClearWidth);
       }),

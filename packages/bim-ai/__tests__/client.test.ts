@@ -217,6 +217,33 @@ describe("router", () => {
     expect(t.sent).toHaveLength(1);
   });
 
+  it.each([
+    { budget: { maxCostUsd: 1 }, usage: {} },
+    { budget: { maxCostUsd: 1 }, usage: { prompt_tokens: 3 } },
+    { budget: { maxTotalTokens: 10000 }, usage: { completion_tokens: 3 } },
+  ])("stops before another call when a successful reply leaves $budget unverifiable", async ({ budget, usage }) => {
+    const reply = () => ({ status: 200, body: chatSse(chatText("ok", usage)) });
+    const t = client([reply(), reply()], {
+      endpoints: [A], prices: { "a/gpt-test": { input: 1, output: 1, asOf: "test" } },
+      router: { routes: { default: [{ endpointId: "a", logicalId: "big" }] }, budget },
+    });
+    const request = { ...ASK, maxOutputTokens: 400 };
+    await expect(t.c.complete(request)).resolves.toMatchObject({ text: "ok" });
+    await expect(t.c.complete(request)).rejects.toMatchObject({ kind: "budget", message: expect.stringContaining("previous") });
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it("keeps zero usage distinct from missing usage and respects an explicit cost", async () => {
+    const t = client([{ cost: 0.01 }, { prompt_tokens: 0, completion_tokens: 0 }, {}].map((usage) =>
+      ({ status: 200, body: chatSse(chatText("ok", usage)) })),
+    { endpoints: [{ ...A, costSource: "endpoint" }], prices: { "a/gpt-test": { input: 1, output: 1, asOf: "test" } },
+      router: { routes: { default: [{ endpointId: "a", logicalId: "big" }] }, budget: { maxCostUsd: 1 } } });
+    await t.c.complete({ ...ASK, maxOutputTokens: 400 });
+    await t.c.complete({ ...ASK, maxOutputTokens: 400 });
+    await t.c.complete({ ...ASK, maxOutputTokens: 400 });
+    expect(t.sent).toHaveLength(3);
+  });
+
   it("refuses a call that could pass the money budget, or whose price is unknown", async () => {
     const prices = { "a/gpt-test": { input: 1, output: 100, asOf: "test" } };
     const t = client([{ status: 200, body: chatSse(chatText("ok", { prompt_tokens: 100, completion_tokens: 50 })) }], {
@@ -230,6 +257,20 @@ describe("router", () => {
 });
 
 describe("receipts", () => {
+  it("ignores non-object chat events and keeps counters across partial usage reports, including zero", async () => {
+    const t = client([{ status: 200, body: chatSse([
+      { usage: { prompt_tokens: 12, completion_tokens: 3, cost: 0 } },
+      null, [], "ping",
+      ...chatText("ok", { prompt_tokens: null, completion_tokens: 0 }),
+    ]) }]);
+    const r = await t.c.complete(ASK);
+    expect(r.text).toBe("ok");
+    expect(r.receipt.usage).toEqual({
+      inputTokens: 12, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, reportedCostUsd: 0,
+    });
+    expect(t.sent).toHaveLength(1);
+  });
+
   it("records usage, the endpoint's own cost, shaping notes and the request id, never the key", async () => {
     const or = endpoint({ id: "openrouter-me", stack: "openrouter", aiVendor: "gateway:openrouter", baseUrl: "https://openrouter.ai/api/v1",
       costSource: "endpoint", models: { sonnet: { upstreamId: "anthropic/claude-sonnet-5" } }, extensions: { provider: { require_parameters: true } } });

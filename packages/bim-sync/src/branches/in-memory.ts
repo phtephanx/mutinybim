@@ -2,16 +2,19 @@ import {
   asBranchState,
   branchAcceptsEdits,
   branchClosedMessage,
+  openRebaseChild,
   branchWriteRefusal,
   forkState,
   pullRuleFor,
   type BimElement,
   type BranchRef,
+  type BranchState,
   type Changeset,
   type ModelState,
   type PullRules,
 } from "@permitzip/bim-kernel";
 import {
+  assertLineageAncestry,
   lineageChain,
   lineageLookup,
   lineageModelId,
@@ -128,7 +131,7 @@ export interface InMemoryHostSnapshot {
  * copies open the same way at any depth.
  */
 export class InMemoryBranchHost {
-  private readonly branches = new Map<string, Promise<ServedModel>>();
+  private readonly branches = new Map<string, Promise<ServedModel | null>>();
   /** Own changesets of copies closed in this process (`reopen` reads them, as a restarted server reads its database). */
   private readonly ownLog = new Map<string, readonly Changeset[]>();
   private readonly changeListeners = new Set<(what: InMemoryHostChange) => void>();
@@ -201,10 +204,10 @@ export class InMemoryBranchHost {
 
   /** Every edit decided so far on Main and on each open copy is saved (rejects when one could not be). */
   async drain(): Promise<void> {
-    await this.main.sequencer.exportSnapshot();
+    await this.main.sequencer.settled();
     for (const opening of [...this.branches.values()]) {
       const served = await opening.catch(() => null);
-      if (served) await served.sequencer.exportSnapshot();
+      if (served) await served.sequencer.settled();
     }
   }
 
@@ -333,11 +336,19 @@ export class InMemoryBranchHost {
     if (modelId === mainId) return this.main;
     const pending = this.branches.get(modelId);
     if (pending) return pending;
-    const ref = await this.registry.get(modelId);
-    if (!ref || ref.baseModelId !== mainId) return null;
-    const opening = this.openBranch(modelId);
+    // Share the whole lookup and replay, not just the final sequencer. Only
+    // that sequencer's edits will be present in the next snapshot.
+    const opening = this.openBranch(modelId, mainId);
     this.branches.set(modelId, opening);
-    return opening;
+    let served: ServedModel | null = null;
+    try {
+      served = await opening;
+      return served;
+    } finally {
+      // Everyone awaiting a failed read gets the same error. Later attempts
+      // must be able to retry it, or find a branch that didn't exist yet.
+      if (!served && this.branches.get(modelId) === opening) this.branches.delete(modelId);
+    }
   }
 
   /**
@@ -384,14 +395,13 @@ export class InMemoryBranchHost {
     return { parentId, target, fork: target.merged.length > 0 ? { targetPin: target.pinnedAt } : null };
   }
 
-  private async openBranch(modelId: string): Promise<ServedModel> {
-    const ref = await this.registry.get(modelId);
-    if (!ref) throw new Error(`Branch ${modelId} vanished while opening`);
+  private async openBranch(modelId: string, base: string): Promise<ServedModel | null> {
+    const initial = await this.registry.get(modelId);
+    if (!initial || initial.baseModelId !== base) return null;
     const chain = (await this.chainOf(modelId)) ?? [];
     const here = chain[0];
     const parentRow = chain[1];
     if (!here || !parentRow || !here.lineage.parent) throw new Error(`Copy ${modelId} has no parent copy`);
-    const base = await this.baseModelId();
     // Every copy above this one is opened: the parent, and each line it may merge into once the parent merged there.
     const ancestors = new Map<string, ServedModel>();
     for (const link of chain.slice(1)) {
@@ -403,9 +413,6 @@ export class InMemoryBranchHost {
     if (!parent) throw new Error(`The parent of copy ${modelId} can't be opened`);
     // Read again only after the registry changed (a merge, a close, a rebase): edits and history reads stay O(1).
     let whereCache: ReturnType<InMemoryBranchHost["whereNow"]> | null = null;
-    this.registry.onChange(() => {
-      whereCache = null;
-    });
     const where = () => (whereCache ??= this.whereNow(base, modelId, here.lineage.id));
     const servedOf = (lineageId: string): ServedModel => {
       const opened = ancestors.get(lineageId);
@@ -421,6 +428,10 @@ export class InMemoryBranchHost {
     // The copy's own changesets stay in its log, so a later reopen, undo or save still has them.
     const store = InMemoryBranchHost.storeFor(opened.model, own, this.persistence);
     const sequencer = await Sequencer.start(store);
+    // The branch may have closed while we fetched the checkpoint. Use the
+    // current record for the first welcome and subscribe in the same turn.
+    const ref = this.registry.getNow(modelId);
+    if (!ref || ref.baseModelId !== base) return null;
     sequencer.onCommit(() => this.changed("edit"));
     const rule = () => pullRuleFor(this.lineageOptions.pullRules?.(), ref.branchId);
     sequencer.setWriteGate(write => {
@@ -456,11 +467,22 @@ export class InMemoryBranchHost {
         sequencer.serialize(async () => {
           const current = (await this.registry.get(modelId)) ?? ref;
           const allRows = await this.registry.rows(base);
-          // An open grandchild can still pin this history through a merged child.
-          const lookup = lineageLookup(allRows.map(row => row.lineage));
-          const hasOpenChild = allRows.some(({ lineage }) => lineage.state === "open" && lineage.parent &&
-            mergeTarget(lineageChain(lookup, lineage.id), ancestor => this.registry.stateOf(lineageModelId(base, ancestor)) === "merged")?.lineage.id === current.branchId);
-          if (hasOpenChild) {
+          // Validate full ancestry even when the preview could see only part of it.
+          const lineages = allRows.map(row => row.lineage);
+          const starts = lineages.filter(l => l.state === "open" && l.parent).map(l => l.id);
+          assertLineageAncestry(lineageLookup(lineages), starts);
+          const links = lineages.map(lineage => {
+            // The lineage reader folds both closed and merged branches into "closed".
+            const state: BranchState = lineage.state === "open" ? "open"
+              : this.registry.stateOf(lineageModelId(base, lineage)) === "merged" ? "merged" : "closed";
+            return {
+              baseModelId: base,
+              branchId: lineage.id,
+              parentBranchId: lineage.parent?.lineageId,
+              state,
+            };
+          });
+          if (openRebaseChild(current, links)) {
             throw new BranchRefusal("This branch has open child copies forked from it. Close or merge them before rebasing.");
           }
           // Onto the parent, or across it onto the line it merged into (re-parent on merge).
@@ -526,7 +548,6 @@ export class InMemoryBranchHost {
           };
         }),
     });
-    this.registry.onChange((changed) => service.setCurrent(changed));
     const source = this.mergeSource;
     // A merge compares with and lands on the line this copy merges into now: its parent, or the line the parent merged into.
     const sides = async (): Promise<MergeSides> => {
@@ -560,6 +581,11 @@ export class InMemoryBranchHost {
         this.checkpoint(modelId).catch((err) => console.error("[bim-sync] copy checkpoint failed; will try again at the next interval", { modelId, revision, err }));
       });
     }
+    // Only a successfully opened copy should retain a registry listener.
+    this.registry.onChange((changed) => {
+      whereCache = null;
+      service.setCurrent(changed);
+    });
     return { store, sequencer, hub, opened };
   }
 }

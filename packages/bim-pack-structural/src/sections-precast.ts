@@ -1,5 +1,5 @@
 import { counterClockwise, lengthText, sectionProperties, type SectionPoint, type UnitSystem } from "@permitzip/bim-kernel";
-import { qty, to, type Quantity } from "@permitzip/bim-units";
+import { qty, STANDARD_GRAVITY, to, type Quantity } from "@permitzip/bim-units";
 
 /**
  * Precast concrete sections as type data: double tees, inverted-tee and
@@ -79,7 +79,6 @@ const PCI_8TH = "PCI Design Handbook, 8th Ed., §3.2 (standard precast shapes; o
 const IN = 25.4;
 /** Normal-weight precast concrete, 150 pcf. */
 const NORMAL_WEIGHT = qty("density", 150, "lb/ft3");
-const STANDARD_GRAVITY = 9.80665;
 
 interface Props {
   readonly areaMm2: number;

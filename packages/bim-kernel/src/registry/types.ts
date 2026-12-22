@@ -1,5 +1,5 @@
 import type { PartCategory } from "../parts";
-import type { BimElement, ElementId, ElementKind } from "../types";
+import type { BimElement, ElementId, ElementKind, ParamValue } from "../types";
 import type { AggregationRule, Kind, UnitCode } from "./units";
 
 /**
@@ -142,7 +142,14 @@ export type FieldWriter =
       readonly sourceRef?: string;
     }
   | { readonly kind: "parameter"; readonly scope: "instance" | "type"; readonly name: string }
-  | { readonly kind: "command"; readonly command: string; readonly argument: string };
+  | {
+      readonly kind: "command";
+      readonly command: string;
+      readonly argument: string;
+      readonly valueUnit?: UnitCode;
+      /** The row is an element type. Write its values once and report all its instances before saving. */
+      readonly scope?: "type";
+    };
 
 /** A field's value as read from the model. Quantities are numbers in the field's unit. */
 export type FieldValue = number | string | boolean | null | readonly ElementId[];
@@ -155,6 +162,13 @@ export interface FieldReadContext {
    * older callers read.
    */
   readonly unitSystem?: "imperial" | "metric";
+  /**
+   * The model's connector tolerance in millimetres. Field readers that
+   * resolve model connections should use this configured value. Optional for
+   * compatibility with older direct readers; consumers may apply the model
+   * default when it is absent.
+   */
+  readonly connectorToleranceMm?: number;
 }
 
 export type FieldReader = (element: BimElement, ctx: FieldReadContext) => FieldValue;
@@ -185,6 +199,8 @@ export interface FieldDef {
   /** Maximum length for text values (default 400; up to 65536 for structured payloads). */
   readonly maxLength?: number;
   readonly writer: FieldWriter;
+  /** Normalize or refuse a type edit against all earlier cells in this paste, before generating the command. */
+  readonly prepareTypeEdit?: (ctx: FieldReadContext, typeIds: readonly string[], value: ParamValue | null) => { value: ParamValue | null } | { reason: string };
   readonly deps?: DependencySignature;
   /** How the field's values add across rows; `"none"`: they don't, so a schedule refuses a total on it. Absent: the kind's rule. */
   readonly aggregation?: AggregationRule;
@@ -237,7 +253,14 @@ export interface ParameterConstraint {
 
 /** IFC 4.3 home of a parameter: a property in a set, or a quantity in a quantity set. Never a reserved `Pset_` / `Qto_` name for our own sets. */
 export type ParameterIfc =
-  | { readonly pset: string; readonly property: string; /** Standard enum attribute to read before the property-set fallback, when the source provides it. */ readonly readAttribute?: string }
+  | {
+      readonly pset: string;
+      readonly property: string;
+      /** Standard enum attribute to read before the property-set fallback, when the source provides it. */
+      readonly readAttribute?: string;
+      /** A stored boolean can be true in IFC only for these controlling enum values. */
+      readonly trueWhen?: { readonly key: string; readonly oneOf: readonly string[] };
+    }
   | { readonly qto: string; readonly quantity: string };
 
 /**

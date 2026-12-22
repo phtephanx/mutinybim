@@ -153,15 +153,32 @@ const textOf = (el: object, name: string): string => {
 /** Which air a part's CFM is: what it supplies, else what it exhausts, returns or takes in. */
 const AIRFLOW_ORDER: readonly SystemKind[] = ["supply_air", "exhaust_air", "return_air", "outside_air"];
 
-/** A part's airflow from its duct connectors' design flow (the CFM column), null when it moves no air. */
+/** Prefer legacy services. For add-on ports use the first service with the same registered quantity. */
+function serviceOrder(preferred: readonly SystemKind[], ports: readonly { systemKind: SystemKind }[]): readonly SystemKind[] {
+  if (ports.every((p) => preferred.includes(p.systemKind))) return preferred;
+  const first = preferred[0];
+  if (first === undefined) return preferred;
+  const quantity = serviceById(first)?.quantities[0];
+  if (!quantity) return preferred;
+  const order = new Set(preferred);
+  for (const { systemKind } of ports) {
+    if (!order.has(systemKind) && serviceById(systemKind)?.quantities[0] === quantity) order.add(systemKind);
+  }
+  return [...order];
+}
+
+/** A part's flow from its duct connectors' design flow (the CFM column), null when it moves no air. */
 function partAirflowCfm(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): number | null {
   const air = def.connectors.filter((c) => c.domain === "duct");
   if (!air.length) return null;
-  if (!air.some((c) => c.flow !== undefined)) return packAirflow(def, air, values);
+  const order = serviceOrder(AIRFLOW_ORDER, air);
+  if (!air.some((c) => c.flow !== undefined)) return packAirflow(def, air, values, order);
+  // Extensions depend on the active pack registry. Only cache the fixed priority set by type.
+  if (order !== AIRFLOW_ORDER) return airflowOf(def, values, order);
   // Most flows read type values only: work those out once per type, not once per placed part.
   const known = typeAirflow.get(def);
   if (known !== undefined) return known;
-  const cfm = airflowOf(def, values);
+  const cfm = airflowOf(def, values, order);
   const inputs = paramsOfDims(def, air.flatMap((c) => c.flow !== undefined ? [c.flow] : []));
   if (!def.instanceParams.some((p) => inputs.has(p.name))) typeAirflow.set(def, cfm);
   return cfm;
@@ -169,9 +186,9 @@ function partAirflowCfm(def: PartTypeDefinition, values: Readonly<Record<string,
 
 const typeAirflow = new WeakMap<PartTypeDefinition, number | null>();
 
-function airflowOf(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): number | null {
+function airflowOf(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>, order: readonly SystemKind[]): number | null {
   const ducts = resolveConnectors(def, values).filter((c) => c.domain === "duct" && c.flow !== undefined && c.flow > 0);
-  for (const kind of AIRFLOW_ORDER) {
+  for (const kind of order) {
     const of = ducts.filter((c) => c.systemKind === kind);
     if (of.length > 0) return of.reduce((sum, c) => sum + (c.flow ?? 0), 0);
   }
@@ -179,8 +196,8 @@ function airflowOf(def: PartTypeDefinition, values: Readonly<Record<string, Para
 }
 
 /** Air connectors that declare no flow: the design value the part keeps in the pack parameter carrying its air's load (`packConnectorLoad`), the run's flow reads the same. */
-function packAirflow(def: PartTypeDefinition, air: PartTypeDefinition["connectors"], values: Readonly<Record<string, ParamValue>>): number | null {
-  for (const kind of AIRFLOW_ORDER) {
+function packAirflow(def: PartTypeDefinition, air: PartTypeDefinition["connectors"], values: Readonly<Record<string, ParamValue>>, order: readonly SystemKind[]): number | null {
+  for (const kind of order) {
     if (!air.some((c) => c.systemKind === kind)) continue;
     const v = packConnectorLoad(def, values, serviceById(kind)?.quantities[0]);
     if (v !== null) return v;

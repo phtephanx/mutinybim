@@ -52,6 +52,11 @@ export interface PipeFamilyInfo {
   readonly direction?: DirectionRule;
   /** No sweep, so it can't take gravity flow (the add-on's fit rule reads it). */
   readonly ventOnly?: boolean;
+  /**
+   * Transitions that change the pipe's material rather than its size: the pairs of materials one of
+   * these joins, in either order, at one nominal size. Absent: it joins pipe of one material only.
+   */
+  readonly joinsMaterials?: readonly (readonly [string, string])[];
   /** Made in these nominal sizes only (inches). */
   readonly sizesIn?: { readonly min?: number; readonly max?: number };
   readonly accessory?: AccessoryKind;
@@ -166,6 +171,12 @@ export function jointIssue(family: FittingFamily, params: Readonly<Record<string
   if (typeof byId === "string" && pipeJointLabel(byId) === undefined) {
     const dot = byId.indexOf(".");
     return `This fitting's joint (${byId}) comes from ${dot > 0 ? `the ${byId.slice(0, dot)} add-on` : "an add-on"}, which isn't on for this model. It is kept as stored, but nothing checks it until that add-on is turned on`;
+  }
+  // A transition coupling can join unlike plain ends. Its own declared end types still apply.
+  if (family.pipe.joinsMaterials) {
+    const joint = endType ? storedJointName(endType) : stored;
+    if (typeof joint === "string" && family.pipe.joints.includes(joint)) return null;
+    return `${family.name} does not support the selected joint`;
   }
   const product = table.ofSize(size);
   if (!product || (endType !== undefined && table.makes(product, endType))) return null;

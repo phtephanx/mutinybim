@@ -32,6 +32,13 @@ const label = (path: string, name: string, group: string, read: (el: BimElement)
   path, label: name, classes: CLASSES, valueType: "text", writer: locked(FROM_VALUES), group, read: (el) => read(el),
 });
 
+/**
+ * The geometry check's clean state. It says only that the plate, holes and rods
+ * fit together and that what they name exists: the plate and rods are not
+ * structurally checked (no bearing, plate bending or anchor capacity).
+ */
+export const GEOMETRY_OK = "Geometry OK";
+
 export const ANCHOR_FIELD_PROVIDER: FieldProvider = {
   id: "struct.anchorage",
   fields: [
@@ -53,14 +60,15 @@ export const ANCHOR_FIELD_PROVIDER: FieldProvider = {
     label("anchor.supported_column", "Supported column", "Anchor rods", (el) => text(el, "struct.supported_column_id")),
     label("anchor.supporting_element", "Pedestal or footing", "Anchor rods", (el) => text(el, "struct.supporting_element_id")),
     {
-      path: "anchor.check", label: "Geometry check", classes: CLASSES, valueType: "text", writer: locked("Computed from the assembly's geometry and the elements it names."), group: "Checks",
+      path: "anchor.check", label: "Geometry check", classes: CLASSES, valueType: "text", writer: locked("Computed from the assembly's geometry and the elements it names. Geometry only: the plate and rods are not structurally checked."), group: "Checks",
       // The named column and support can be of any kind; their size and place are what a check reads.
-      deps: { elementKinds: ["component", "column", "beam", "slab"] },
+      deps: { elementKinds: ["component", "column", "beam", "slab", "element_type"] },
       read: (el, ctx) => {
         const found = allAnchorFindings(el, ctx.elements);
         const errors = found.filter((f) => f.severity === "error").length;
         const warnings = found.length - errors;
-        return errors === 0 && warnings === 0 ? "OK" : [errors > 0 ? `${errors} error${errors === 1 ? "" : "s"}` : null, warnings > 0 ? `${warnings} warning${warnings === 1 ? "" : "s"}` : null].filter(Boolean).join(", ");
+        // Geometry only: never a structural pass for the plate or its rods.
+        return errors === 0 && warnings === 0 ? GEOMETRY_OK : "Geometry: " + [errors > 0 ? `${errors} error${errors === 1 ? "" : "s"}` : null, warnings > 0 ? `${warnings} warning${warnings === 1 ? "" : "s"}` : null].filter(Boolean).join(", ");
       },
     },
   ],
@@ -119,7 +127,7 @@ export const ANCHOR_ROD_SCHEDULE = list("ANCHOR ROD SCHEDULE", [
   field("anchor.rod_material", "MATERIAL"),
   field("anchor.supported_column", "COLUMN"),
   field("anchor.supporting_element", "PEDESTAL / FTG."),
-  field("anchor.check", "CHECK"),
+  field("anchor.check", "GEOMETRY CHECK"),
 ]);
 
 export const BASE_PLATE_SCHEDULE = list("BASE PLATE SCHEDULE", [

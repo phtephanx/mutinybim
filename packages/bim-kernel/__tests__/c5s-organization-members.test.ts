@@ -13,7 +13,7 @@
  * every element (`elementValues`).
  */
 import * as store from "../src/store";
-import { planCommit, type BimElement, type Command, type CommandRequest, type ElementId, type ModelState } from "../src";
+import { explicitGroupMemberIds, planCommit, type BimElement, type Command, type CommandRequest, type ElementId, type ModelState } from "../src";
 import { createFullBimModel, FULL_BIM_TIERS } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_PHASE_ID, isOrganized } from "../src/organization/model";
 import { organizationMembersOf } from "../src/organization/members";
@@ -69,6 +69,20 @@ const phaseUsers = (m: ModelState, p: string): number => store.elementValues(m.e
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 describe("c5s group and phase members carried", () => {
+  it("looks up explicit members after moves without another model pass or changing the previous revision", () => {
+    const head = start();
+    const [id] = organizedIds(head);
+    if (!id) throw new Error("Fixture needs one organized element");
+    const a = ok(head, { type: "assign_elements_to_group", ids: [id], groupId: "grp-a" });
+    expect([...explicitGroupMemberIds(a.elements, "grp-a")]).toEqual([id]);
+    const b = ok(a, { type: "assign_elements_to_group", ids: [id], groupId: "grp-b" });
+    elementValuesSpy.mockClear();
+    expect([...explicitGroupMemberIds(b.elements, "grp-a")]).toEqual([]);
+    expect([...explicitGroupMemberIds(b.elements, "grp-b")]).toEqual([id]);
+    expect([...explicitGroupMemberIds(a.elements, "grp-a")]).toEqual([id]);
+    expect(elementValuesSpy).not.toHaveBeenCalled();
+  });
+
   it("delete group, delete phase and reorder refuse with brute-force counts over random edits", () => {
     for (const seed of [6, 60]) {
       const r = rng(seed);
