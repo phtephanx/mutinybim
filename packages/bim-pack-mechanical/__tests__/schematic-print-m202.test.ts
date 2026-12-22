@@ -28,21 +28,36 @@ describe("Showcase system schematics on M-202", () => {
     if (view?.kind !== "view" || view.props?.diagram?.kind !== "hvac_system_schematic") throw new Error("Expected the M-202 HVAC schematic");
     expect(view.props.diagram.hints?.hidden).toContain(RISER_TAKEOFF_SYSTEM);
     const hvac = hvacSystemSchematicGraph(model.elements, view.props.diagram.hints);
-    const hydro = hydronicSchematicGraph(model.elements, {});
+    const water = model.elements["view-diag-chw-hydronic"];
+    if (water?.kind !== "view" || water.props?.diagram?.kind !== "hydronic_schematic") throw new Error("Expected the M-202 chilled water schematic");
+    const hydro = hydronicSchematicGraph(model.elements, water.props.diagram.hints);
     for (const graph of [hvac, hydro]) {
       const names = diagramNodes(graph).map((n) => n.name);
       expect(names).not.toContain("WH-2");
       expect(names).not.toContain("CN-1");
-      expect(names).toEqual(expect.arrayContaining(["CH-1", "CH-2", "CRAH-1", "CRAH-2", "CRAH-3", "CRAH-4"]));
       expect(graph.warnings).toEqual([]);
-      const edges = graph.edges ?? [];
-      expect(edges.some((e) => e.fromNodeId === "dc-ch-2" && e.toNodeId === "dc-crah-3")).toBe(true);
-      expect(edges.some((e) => e.kind === "return" && e.toNodeId === "dc-ch-1")).toBe(true);
     }
 
-    // Air branches report each terminal's own CFM rather than the central trunk CFM.
-    const airLoads = (hvac.edges ?? []).filter((e) => e.label === "SA" || e.label === "EA" || e.label === "RA").map((e) => e.load);
-    expect(airLoads).toEqual(expect.arrayContaining(["150 CFM", "450 CFM", "400 CFM", "700 CFM", "1,000 CFM"]));
+    const plant = ["CH-1", "CH-2", "CRAH-1", "CRAH-2", "CRAH-3", "CRAH-4"];
+    expect(diagramNodes(hydro).map((n) => n.name).sort()).toEqual(plant);
+    expect(hydro.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fromNodeId: "dc-ch-2", toNodeId: "dc-crah-3" }),
+      expect.objectContaining({ kind: "return", toNodeId: "dc-ch-1" }),
+    ]));
+    const names = diagramNodes(hvac).map((n) => n.name);
+    expect(names).toEqual(expect.arrayContaining(["RTU-1", "DDC-1", "ZTS-1", "FD-1"]));
+    for (const name of [...plant, "EF-1"]) expect(names).not.toContain(name);
+
+    // Count terminal flows once. The fire damper splits the fifth supply into two edges.
+    const air = hvac.edges ?? [];
+    expect(air.filter((e) => e.label === "EA")).toEqual([]);
+    const loads = (label: string, ids: string[]) => ids.map((id) => air.find((e) =>
+      e.label === label && (label === "SA" ? e.toNodeId : e.fromNodeId) === id,
+    )?.load);
+    expect(loads("SA", Array.from({ length: 9 }, (_, i) => `sd-${i + 1}`))).toEqual(
+      [320, 320, 170, 170, 120, 120, 260, 100, 420].map((cfm) => `${cfm} CFM`),
+    );
+    expect(loads("RA", ["rg-1", "rg-2", "rg-3", "rg-4"])).toEqual(["760 CFM", "310 CFM", "370 CFM", "260 CFM"]);
   });
 
   it("wraps edge labels without splitting a size phrase and routes verticals clear of equipment boxes", () => {

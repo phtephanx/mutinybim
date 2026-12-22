@@ -3,6 +3,7 @@
 import type { ElementId } from "@permitzip/bim-kernel";
 import type { CoolingCapacityTables, DehumidificationMode } from "./cooling-capacity-table";
 import type { CompiledReturnPlenum } from "./return-plenum";
+import type { UnitSimulationMap } from "./unit-parts";
 
 /**
  * What a design-day run with real HVAC reports about each packaged unit, so
@@ -10,7 +11,7 @@ import type { CompiledReturnPlenum } from "./return-plenum";
  * `solver/hvac-readback.ts` reads the same names back.
  */
 
-/** The nodes of a blow-through unit in airflow order. */
+/** A unit's air states. `coilEntering` is after a blow-through fan and before a draw-through one. */
 export type HvacStateName = "outdoorAir" | "returnAir" | "mixedAir" | "coilEntering" | "coilLeaving" | "supplyAir";
 
 export interface HvacReportSystem {
@@ -34,6 +35,10 @@ export interface HvacReportSystem {
   readonly simulatedStages?: readonly number[];
   /** The dehumidification modes in the simulation and the room humidity that calls for them. */
   readonly dehumidification?: { readonly setpointRhPct: number; readonly modes: readonly DehumidificationMode[] };
+  /** The room that controls the unit. */
+  readonly controlZoneName?: string;
+  /** Which object models each section of the part, and the node that holds the air leaving it. Absent for a part without sections. */
+  readonly sections?: UnitSimulationMap;
 }
 
 export const HVAC_COOLING_COIL_VARIABLES = {
@@ -75,6 +80,28 @@ export const HVAC_ZONE_VARIABLES = {
   relativeHumidityPct: "Zone Air Relative Humidity",
 } as const;
 
+/** The control room's thermostat setpoints: how a timestep is known to be occupied. */
+export const HVAC_SETPOINT_VARIABLES = {
+  heatingC: "Zone Thermostat Heating Setpoint Temperature",
+  coolingC: "Zone Thermostat Cooling Setpoint Temperature",
+} as const;
+/** Read once per air loop: 1 while the outdoor air damper is open past its minimum for free cooling. */
+export const HVAC_ECONOMIZER_VARIABLE = "Air System Outdoor Air Economizer Status";
+/** Read with `HVAC_NODE_VARIABLES` at each section's node. */
+export const HVAC_NODE_HUMIDITY_VARIABLE = "System Node Relative Humidity";
+
+/** What the state points read beyond the unit's own series. */
+function sectionSeries(system: HvacReportSystem): readonly (readonly [key: string, variable: string])[] {
+  if (!system.sections) return [];
+  const own = new Set(Object.values(system.nodes));
+  const nodes = [...new Set(system.sections.points.flatMap((p) => (p.node ? [p.node] : [])))];
+  return [
+    ...(system.sections.modes.includes("economizer") ? [[system.airLoopName, HVAC_ECONOMIZER_VARIABLE] as const] : []),
+    ...(system.controlZoneName ? Object.values(HVAC_SETPOINT_VARIABLES).map((v) => [system.controlZoneName ?? "", v] as const) : []),
+    ...nodes.flatMap((node) => [...(own.has(node) ? [] : Object.values(HVAC_NODE_VARIABLES)), HVAC_NODE_HUMIDITY_VARIABLE].map((v) => [node, v] as const)),
+  ];
+}
+
 /** Every (object, variable) pair a unit reports. */
 export function hvacReportSeries(system: HvacReportSystem): readonly (readonly [key: string, variable: string])[] {
   return [
@@ -91,6 +118,7 @@ export function hvacReportSeries(system: HvacReportSystem): readonly (readonly [
       ...p.rooms.map((z) => [z.returnNode, HVAC_RETURN_VARIABLES.massKgPerS] as const),
     ]),
     ...system.zoneNames.flatMap((z) => Object.values(HVAC_ZONE_VARIABLES).map((v) => [z, v] as const)),
+    ...sectionSeries(system),
   ];
 }
 

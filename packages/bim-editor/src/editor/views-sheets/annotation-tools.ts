@@ -49,7 +49,7 @@ const bodyOutlines = new WeakMap<ModelState, Map<string, readonly Vec2[] | null>
 
 function bodyOutline(model: ModelState, view: ViewElement, el: BimElement): readonly Vec2[] | null {
   let byElement = bodyOutlines.get(model)
-  if (!byElement) bodyOutlines.set(model, (byElement = new Map()))
+  if (!byElement) bodyOutlines.set(model, (byElement = new Map<string, readonly Vec2[] | null>()))
   const key = `${view.id}\0${el.id}`
   const cached = byElement.get(key)
   if (cached !== undefined) return cached

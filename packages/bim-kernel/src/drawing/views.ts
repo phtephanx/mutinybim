@@ -538,16 +538,20 @@ function graphicsForPlan(model: ModelState, view: ViewElement, scale: number, de
   });
 }
 
+function planProbePainter(model: ModelState, view: ViewElement): Painter {
+  const { crop, window } = viewCropAndWindow(model, view);
+  const frame = turnedFrame({ x: 0, y: 0 }, window, viewScale(view), viewRotationDeg(siteOf(model), view));
+  return painter([], [], [], frame, view, crop, []);
+}
+
 /** Registered physical linework can print without a solid. Probe the plan's own visibility,
  * graphics and clipping, stopping at the first stroke. Text and annotations alone don't count. */
 export function planHasModelLinework(model: ModelState, rawView: ViewElement, include: (el: BimElement) => boolean): boolean {
   if (rawView.viewType !== "floor_plan" && rawView.viewType !== "ceiling_plan") return false;
   const view = resolveViewElement(model.elements, rawView);
   const { elements, shows } = planVisibility(model, view);
-  const { crop, window } = viewCropAndWindow(model, view);
-  const frame = turnedFrame({ x: 0, y: 0 }, window, viewScale(view), viewRotationDeg(siteOf(model), view));
-  const p = painter([], [], [], frame, view, crop, []);
-  const ctx = graphicsForPlan(model, view, frame.scale, displayOf(model, view).detail, viewModelLevel(model, view.props?.level)?.id);
+  const p = planProbePainter(model, view);
+  const ctx = graphicsForPlan(model, view, p.scale, displayOf(model, view).detail, viewModelLevel(model, view.props?.level)?.id);
   for (const el of elements) {
     if (!include(el) || kindRowOf(el.kind)?.nature !== "physical" || !shows(el)) continue;
     const detail = elementLook(model, view, el).detailLevel;
@@ -3187,6 +3191,22 @@ function tagHostsDrawn(model: ModelState, view: ViewElement): ReadonlySet<string
   return new Set(visibleViewLevelElements(model, view).map((e) => e.id));
 }
 
+/** Apply the same tag-specific switches and annotation window on paper and in the plan report. */
+function tagVisibleInView(p: Painter, model: ModelState, view: ViewElement, item: DrawingItem): boolean {
+  const at = item.points[0];
+  if (!at || (view.props?.cropView !== false && view.props?.annotationCrop === true && !inside(p, at))) return false;
+  if (!item.tag || !explicitTagsHidden(view)) return true;
+  // Room and space name tags count as room labels. The explicit_tags switch controls every other placed tag.
+  const host = model.elements[item.tag.elementId];
+  return host?.kind === "space" || host?.kind === "room";
+}
+
+/** Explicit annotation uses its own margin at the plan's scale, independent of the host's footprint. */
+export function planTagAnnotationFilter(model: ModelState, view: ViewElement): (item: DrawingItem) => boolean {
+  const p = planProbePainter(model, view);
+  return item => categoryLook(view, draftingCategoryId(categoryOf(item))).visible && tagVisibleInView(p, model, view, item);
+}
+
 function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: ModelState, view: ViewElement, hostsDrawn: ReadonlySet<string> | null = null): void {
   const ctx: AnnotationDrawContext = { model, view, toPaper: p.toPaper, scale: p.scale, prims: p.prims };
   // Detailing linework clips to the view's window on paper, like the model's own.
@@ -3205,11 +3225,7 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
       const tagged = model.elements[item.tag.elementId];
       if (!planTagDrawn(tagged, hostsDrawn)) continue;
     }
-    if (item.shape === "tag" && item.tag && explicitTagsHidden(view)) {
-      const host = model.elements[item.tag.elementId];
-      // Room and space name tags count as room labels; `explicit_tags` hides every other placed tag.
-      if (!host || (host.kind !== "space" && host.kind !== "room")) continue;
-    }
+    if (item.shape === "tag" && !tagVisibleInView(p, model, view, item)) continue;
     const from = p.prims.length;
     drawItemInModel(p, item, a, b, ctx, window, model);
     let makeHalftone = look.halftone === true;
@@ -3355,7 +3371,6 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
       }
       break;
     case "tag": {
-      if (cropEnabled && annotCrop === true && !inside(p, a)) break;
       const startIdx = p.prims.length;
       drawTag(ctx, item);
       markAnnotationUnclipped(p, startIdx);

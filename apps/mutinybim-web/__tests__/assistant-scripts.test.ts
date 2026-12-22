@@ -131,7 +131,8 @@ async function call(client: Client, name: string, args: Body): Promise<Body> {
 
 async function waitingApproval(cookie: string): Promise<string> {
   for (let i = 0; i < 60; i += 1) {
-    const id = (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/\/approvals\/([0-9a-f-]{36})"/)?.[1];
+    // The history page can still link an earlier, already approved branch creation.
+    const id = (await (await fetch(`${base}/api/hosted/approvals/waiting`, { headers: { cookie } })).text()).match(/\/approvals\/([0-9a-f-]{36})"/)?.[1];
     if (id) return id;
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -2589,14 +2590,22 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
       export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {}, run(ctx) { ${action} } });`;
     return call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id, ...(branch ? { branch } : {}), script: { source, reads } });
   };
-  const save = async (preview: Body) => {
+  const save = async (preview: Body, review: "assistant" | "plan") => {
     expect(preview).toMatchObject({ status: "previewed" });
-    const saved = await call(client, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+    const applying = call(client, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+    // A routed duct now has visual evidence and waits for the owner's page decision.
+    if (review === "plan") {
+      const id = await waitingApproval(owner);
+      const page = await fetch(`${base}/approvals/${id}?view=after`, { headers: { cookie: owner } });
+      expect(await page.text()).toContain('data-layer="after"');
+      await approveOnPage(owner, id);
+    }
+    const saved = await applying;
     expect(saved).toMatchObject({ status: "saved" });
     return saved;
   };
   try {
-    const made = await save(await run('branches.create(ctx, { name: "Coordination", from: "main" });'));
+    const made = await save(await run('branches.create(ctx, { name: "Coordination", from: "main" });'), "assistant");
     const branch = (made.branch as { id: string }).id;
     const duct = `routes.along(ctx, {
       id: "sample-duct", level: ctx.model.levels()[0].id, domain: "duct", size: routes.round(units.mm(150)),
@@ -2606,7 +2615,7 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
     const sheet = `const plan = documents.planView(ctx, { name: "Branch plan", level: ctx.model.levels()[0].id });
       const sheet = documents.sheet(ctx, { number: "M-101", name: "Branch plan" });
       documents.place(ctx, sheet, plan, { x: units.mm(250), y: units.mm(250) });`;
-    await save(await run(duct + sheet, branch));
+    await save(await run(duct + sheet, branch), "plan");
     const report = 'ctx.report("hits", checks.clashes(ctx, { scope: "all", includeLinked: true }).flatMap(f => (f.linked ?? []).map(l => l.globalId)));';
     // The edit above read the proposal with reads.all: its preview, its apply and the approved save each rechecked Main's registration.
     expect(verify).toHaveBeenCalledTimes(3);
@@ -2625,7 +2634,7 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
     const pinnedEdit = await run(duct.replace("sample-duct", "second"), branch, [revision]);
     expect(pinnedEdit).toMatchObject({ status: "previewed", linked_revisions: [revision], apply_with: { args: { linked_revisions: [revision] } } });
     verify.mockClear();
-    await save(pinnedEdit);
+    await save(pinnedEdit, "plan");
     // After the apply's own run, and again once the person has approved.
     expect(verify).toHaveBeenCalledTimes(2);
     const proof = 'documents.renderSheet(ctx, "M-101", { maxPx: 512 });';

@@ -3,10 +3,16 @@
 import {
   SPACE_ROLE_KEY,
   spaceRoleOf,
+  analysisResultOf,
+  analysisResultStatus,
+  analysisResultWords,
   asElementId,
   elementsOfKind,
   organizationOf,
   siteOf,
+  type AnalysisPart,
+  type AnalysisResultStatus,
+  type AnalysisValue,
   type ElementId,
   type ModelState,
   type OperatingSchedule,
@@ -16,8 +22,11 @@ import {
 import {
   BUILT_IN_WEATHER_STATIONS,
   EPJSON_VERSION,
+  GAIN_SCHEDULE_PARAM,
+  GAINS_ALWAYS_ON,
   RETURN_AIR_PATH_PARAM,
   SPACE_THERMAL_PARAM,
+  UNIT_AIR_ANALYSIS,
   buildApplyScenarioCommands,
   compareScenarios,
   compileModelToEpJson,
@@ -61,7 +70,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { units } from "./define";
 import { building, type PlanPoint } from "./kit-building";
 import type { ScriptAnalysisRequest, ScriptExportRequest } from "./output";
-import { onWorking, onWorkingIfAny } from "./working";
+import { onCompleteWorking, onWorking, onWorkingIfAny } from "./working";
 
 export type {
   DesignOutdoorAirSource,
@@ -228,6 +237,13 @@ export interface CompileEpJsonResult {
   readonly buildingNorthAxisDeg: number;
 }
 
+/** The hours of rooms' people, lights and equipment (`thermal.roomGainSchedule`). */
+export interface RoomGainScheduleSpec {
+  readonly rooms: readonly string[];
+  /** An operating schedule's key, `"always_on"` for rooms that run all night, or null to follow the unit that serves them. */
+  readonly schedule: string | null;
+}
+
 /** A ceiling return plenum over rooms on one level (`thermal.returnPlenum`). */
 export interface ReturnPlenumSpec {
   /** The rooms under it, all on one level. Each takes `ceilingHeight` as its ceiling. */
@@ -309,6 +325,20 @@ export interface RunEnergyPlusSpec {
    * or partly solved space is left as it is and listed in the summary's `writebackSkipped`.
    */
   readonly writeback?: boolean;
+}
+
+/** The saved EnergyPlus result of one packaged unit. */
+export interface UnitAirStatesSummary {
+  /** `out_of_date`: the unit, a room or another input changed after the run. `not_simulated`: no result is saved. */
+  readonly status: AnalysisResultStatus | "not_simulated";
+  /** Engine, version, date and who ran it. */
+  readonly run: string | null;
+  /** The air leaving each section, and the coil and fan duty, by mode, in SI units. A `null` value gives its `reason`. */
+  readonly values: readonly AnalysisValue[];
+  /** The EnergyPlus object behind each section. A null `sectionId` is about the whole unit. */
+  readonly parts: readonly AnalysisPart[];
+  /** The timestep read for each mode, where the part and the simulation differ, and what is not simulated. */
+  readonly notes: readonly string[];
 }
 
 export interface WeatherStationDescriptor {
@@ -519,6 +549,25 @@ export const thermal = {
     if (spec.ductedRooms?.length) ctx.edit({ type: "set_element_values", elementIds: spec.ductedRooms.map(asElementId), values: { [RETURN_AIR_PATH_PARAM]: "ducted" } });
     if (pct !== undefined) ctx.edit({ type: "set_element_values", elementIds: spec.rooms.map(asElementId), values: { [SPACE_THERMAL_PARAM.lightingToReturnPct]: pct } });
     return { spaceId, levelId };
+  },
+  /**
+   * Sets when rooms' people, lights and equipment run on a cooling design day
+   * and in a weather-file run. Rooms without a setting follow the operating schedule of the unit their
+   * zone names. Use `"always_on"` for a server room. Make a schedule with
+   * `thermal.upsertSchedule`.
+   */
+  roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void {
+    const what = "thermal.roomGainSchedule";
+    if (spec.rooms.length === 0) throw new ScriptRunError(`${what}: name at least one room.`);
+    const key = spec.schedule?.trim();
+    if (key === "") throw new ScriptRunError(`${what}: name an operating schedule, "${GAINS_ALWAYS_ON}", or null.`);
+    onWorking(ctx, what, (model) => {
+      for (const id of spec.rooms) if (model.elements[asElementId(id)]?.kind !== "space") throw new ScriptRunError(`${what}: "${id}" isn't a room this script read or made.`);
+      if (!key || key === GAINS_ALWAYS_ON) return;
+      const type = organizationOf(model).operatingScheduleByKey.get(key)?.entry.schedule.valueType;
+      if (type !== "fraction" && type !== "on_off") throw new ScriptRunError(`${what}: "${key}" isn't an operating schedule of shares from 0 to 1 in this model. Make one with thermal.upsertSchedule, and read it.`);
+    });
+    ctx.edit({ type: "set_element_values", elementIds: spec.rooms.map(asElementId), values: { [GAIN_SCHEDULE_PARAM]: key ?? null } });
   },
   /**
    * Pure synchronous in-script EnergyPlus 26.1 epJSON compilation on the script's
@@ -744,6 +793,21 @@ export const thermal = {
     };
     ctx.analyze(req);
     return req;
+  },
+
+  /**
+   * The saved EnergyPlus result of one packaged unit: the air leaving each of
+   * its sections in each mode, and the EnergyPlus object behind each section.
+   * `runEnergyPlus({ hvacMode: "auto", writeback: true })` saves it.
+   */
+  unitAirStates(ctx: ScriptContext, unit: string | { readonly id: string }): UnitAirStatesSummary {
+    return onCompleteWorking(ctx, "thermal.unitAirStates", (model): UnitAirStatesSummary => {
+      const id = asElementId((typeof unit === "string" ? unit : unit.id).trim());
+      if (model.elements[id]?.kind !== "part") throw new ScriptRunError(`thermal.unitAirStates: there is no placed unit ${id} in the model.`);
+      const saved = analysisResultOf(model.elements, id, UNIT_AIR_ANALYSIS);
+      if (!saved) return { status: "not_simulated", run: null, values: [], parts: [], notes: [] };
+      return { status: analysisResultStatus(model, saved), run: analysisResultWords(saved), values: saved.values, parts: saved.parts, notes: saved.notes };
+    });
   },
 
   /**

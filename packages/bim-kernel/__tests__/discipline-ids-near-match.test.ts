@@ -35,7 +35,8 @@ describe("discipline ids: near matches in refusals", () => {
     expect(nearDisciplineIds("architectural")).toEqual(["architecture"]);
     expect(nearDisciplineIds("Structure")).toEqual(["structure"]);
     expect(nearDisciplineIds("Fire Protection")).toEqual(["fire_protection"]);
-    expect(nearDisciplineIds("mech")).toEqual(["mechanical"]);
+    expect(nearDisciplineIds("mech")).toEqual(["mechanical", "mechanical.automation"]);
+    expect(nearDisciplineIds("Building Automation")).toEqual(["mechanical.automation"]);
     expect(nearDisciplineIds("electircal")).toEqual(["electrical"]);
     expect(nearDisciplineIds("plumb")).toEqual(["plumbing"]);
     // Unrelated words get no guess.

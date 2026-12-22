@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { hollowRectangleSection } from "@permitzip/bim-kernel";
+
 /**
  * An HSS designation read for its outside size and nominal wall, in inches:
  * "HSS8X8X1/2" or "HSS10X6X.375" (rectangular), "HSS6.625X0.280" (round, which
@@ -36,15 +38,11 @@ export function rectangularTube(name: string | null) {
   const widthMm = section.bf * 25.4;
   const depthMm = section.d * 25.4;
   const wallMm = section.tNominal * 25.4;
-  const hx = widthMm / 2;
-  const hy = depthMm / 2;
-  const ix = hx - wallMm;
-  const iy = hy - wallMm;
-  const rect = (x: number, y: number) => [{ x: -x, y: -y }, { x, y: -y }, { x, y }, { x: -x, y }];
-  return {
+  const profile = hollowRectangleSection({ widthMm, depthMm, wallMm });
+  return profile ? {
     widthMm, depthMm, wallMm,
-    areaMm2: widthMm * depthMm - 4 * ix * iy,
-    outline: rect(hx, hy),
-    holes: [rect(ix, iy).reverse()],
-  };
+    areaMm2: profile.areaMm2,
+    outline: profile.outline,
+    holes: [profile.sectionHole],
+  } : null;
 }

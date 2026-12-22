@@ -12,8 +12,10 @@ name: Perf gate
 #   pull requests from branches of this repository run there with absolute
 #   budgets: every timing at ci.budgetFactor x its budget blocks.
 # - Otherwise, and always for pull requests from forks, the job runs on
-#   ubuntu-latest with MUTINYBIM_PERF_BUDGETS=relative: invariants, sizes,
-#   counts and same-run ratios block; timings are measured and reported.
+#   GitHub's own machines with MUTINYBIM_PERF_BUDGETS=relative: invariants,
+#   sizes, counts and same-run ratios block; timings are measured and reported.
+#   Pull requests and merge groups take a quick run on ubuntu-26.04-arm (see
+#   that step), and pushes to main the full run on ubuntu-latest.
 #   Fork pull requests never reach PERF_RUNNER, whoever pays for it.
 #
 # Required on pull requests and in the merge queue: the job always reports a
@@ -21,7 +23,7 @@ name: Perf gate
 # none of the paths in "Decide scope" it passes without measuring (the in-job
 # skip), so a branch rule can require "Perf gate".
 #
-# Merge queue runs (merge_group) always go to ubuntu-latest with relative
+# Merge queue runs (merge_group) always go to GitHub's machines with relative
 # budgets: a queue branch can hold a fork's code, and the event does not say
 # whose, so it never reaches PERF_RUNNER. The push to main that follows runs
 # the absolute budgets as before.
@@ -54,7 +56,9 @@ jobs:
   perf-gate:
     name: Perf gate
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PERF_RUNNER || 'ubuntu-latest' }}
+    # Without PERF_RUNNER, pull requests and merge groups use ARM: its four CPUs are four full cores (two on x64), so
+    # two suites at once slow each other less. Pushes to main stay on x64.
+    runs-on: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PERF_RUNNER || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-26.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 90
     env:
       CI_JOB_KEY: perf-gate
@@ -116,7 +120,14 @@ jobs:
 
       - name: Perf gate (250k synthetic and the suites it runs)
         if: steps.scope.outputs.run == 'true'
-        run: $REPORT --kind lines --name "Perf gate" -- npm run perf:bim:ci -- --out=.perf-results/mutinybim/ci
+        # The full run takes each suite three times, in fresh processes, to steady its timings. With relative
+        # budgets no timing in this step blocks, so a pull request or merge group takes the quick run: each suite
+        # once, two at a time. The suites that measure sizes still run three times, because sizes block and vary
+        # a little. Pushes to main and absolute budgets take the full run, and run.ts refuses the quick one with
+        # absolute budgets. The next step compares timings, so it never shares the machine.
+        env:
+          QUICK: ${{ env.MUTINYBIM_PERF_BUDGETS == 'relative' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '--quick' || '' }}
+        run: $REPORT --kind lines --name "Perf gate" -- npm run perf:bim:ci -- $QUICK --out=.perf-results/mutinybim/ci
 
       - name: Perf suites (full-size models, one per process)
         if: steps.scope.outputs.run == 'true'

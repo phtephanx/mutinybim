@@ -1,6 +1,7 @@
+import { faultCurrentKA, interruptingRatingA } from "../calc/fault-current";
 import { hasIncompleteLoad } from "../connections/engine";
 import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
-import { linkServing, serviceLinkName, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
+import { linkServing, serviceLinkName, paperLengthText, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
 import { circuitLoadClassOverride, electricalLoadOf } from "../connections/loads";
 import { loadClassLabel } from "../catalog/load-classes";
 import { connectorLoadVa, memberName } from "../connections/panel";
@@ -10,6 +11,7 @@ import {
   electricalConnectorOf,
   electricalName,
   hotConductors,
+  isWireway,
   phaseOfSlot,
   PHASE_NAMES,
   ratedVoltageText,
@@ -57,6 +59,7 @@ export const ELECTRICAL_FIELD_PATHS: readonly FieldPathInfo[] = [
   { path: "name", label: "Name (panel name, else mark, else type)", on: "any", example: "H1" },
   { path: "mark", label: "Mark", on: "any", example: "RTU-1" },
   { path: "type_name", label: "Type name", on: "any", example: "225A panelboard" },
+  { path: "wireway_size", label: "Wire trough width × height × depth", on: "panel", example: '48" x 8" x 8"' },
   { path: "enclosure", label: "Enclosure", on: "any", example: "NEMA 1" },
   { path: "service", label: "Service it belongs to (normal, fire pump, house)", on: "any", example: "normal" },
   { path: "circuit", label: "Circuit (panel and number)", on: "device", example: "HP1-43,45" },
@@ -307,10 +310,10 @@ function ownDistributionField(elements: Elements, part: PartInstance, info: Dist
     case "spaces":
       return info?.spaces ?? null;
     case "kaic": {
-      const aic = rawParam(elements, part, "aic", "sccr", "kaic", "aic_rating");
-      if (typeof aic !== "number") return typeof aic === "string" ? aic : null;
-      // Ratings are entered in amps (22000) or, by some, in kA (22).
-      return aic >= 1000 ? aic / 1000 : aic;
+      const rating = interruptingRatingA(elements, part);
+      if (rating !== null) return rating / 1000;
+      const text = rawParam(elements, part, "aic", "sccr", "kaic", "aic_rating");
+      return typeof text === "string" ? text : null;
     }
     default:
       return undefined;
@@ -318,7 +321,7 @@ function ownDistributionField(elements: Elements, part: PartInstance, info: Dist
 }
 
 /** A part's own field, or undefined when the path isn't one (the caller then tries computed and parameter fields). A null value is a known field with no value. */
-function ownField(elements: Elements, part: PartInstance, path: string): ResolvedField | undefined {
+function ownField(elements: Elements, part: PartInstance, path: string, opts: FieldOptions): ResolvedField | undefined {
   const out = (value: FieldScalar, text?: string): ResolvedField => ({ path, value, text: text ?? (value === null ? "" : typeof value === "number" ? num(value) : String(value)) });
   switch (path) {
     case "name":
@@ -327,6 +330,13 @@ function ownField(elements: Elements, part: PartInstance, path: string): Resolve
       return out(part.mark || null);
     case "type_name":
       return out(typeOf(elements, part)?.definition.typeName ?? null);
+    case "wireway_size": {
+      const type = typeOf(elements, part);
+      if (!type || !isWireway(type)) return out(null);
+      const size = ["width", "height", "depth"].map((name) => rawParam(elements, part, name));
+      if (!size.every((v): v is number => typeof v === "number" && v > 0)) return out(null);
+      return out(size.map((mm) => paperLengthText(mm, opts.unitSystem)).join(" x "));
+    }
     case "enclosure":
     case "nema": {
       const t = enclosureText(rawParam(elements, part, "enclosure", "nema", "nema_enclosure"));
@@ -339,7 +349,7 @@ function ownField(elements: Elements, part: PartInstance, path: string): Resolve
     case "kaic":
     case "aic": {
       const v = ownDistributionField(elements, part, distributionOf(elements, part), "kaic") ?? null;
-      return out(v, typeof v === "number" ? `${num(v)} kAIC` : v === null ? "" : String(v));
+      return out(v, typeof v === "number" ? `${faultCurrentKA(v * 1000)} kAIC` : v === null ? "" : String(v));
     }
   }
   const info = distributionOf(elements, part);
@@ -703,7 +713,7 @@ function terminal(elements: Elements, node: Node, path: string, field: string, o
   if (node.k === "link") return fromScalar(path, linkField(elements, node.link, field, opts));
   if (node.k === "ftype") return fromScalar(path, ftypeField(elements, node.row, field));
   const part = node.part;
-  const own = ownField(elements, part, field);
+  const own = ownField(elements, part, field, opts);
   if (own) return { ...own, path };
   const info = distributionOf(elements, part);
   if (info) {
@@ -789,7 +799,7 @@ function resolvableHere(path: string): boolean {
 const COMPUTED_BARE = new Set([
   "circuit", "panel", "feeder", "source", "supply_from", "fed_from", "load", "load_va", "load_kva", "load_class", "voltage_phase",
   "bus", "bus_rating", "main_rating", "mains", "mains_text", "volts", "voltage_system", "primary_system", "secondary_system",
-  "kaic", "phases_wires", "connected_kva", "demand_kva", "connected_a", "demand_a", "capacity_a",
+  "wireway_size", "kaic", "phases_wires", "connected_kva", "demand_kva", "connected_a", "demand_a", "capacity_a",
 ]);
 
 // ------------------------------------------------------------------ the row

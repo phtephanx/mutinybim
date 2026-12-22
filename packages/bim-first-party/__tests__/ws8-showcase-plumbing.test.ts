@@ -98,6 +98,17 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     expect(pipeToStructHardClashes).toEqual([]);
   });
 
+  it("coordinates the RTU supply, return and gas runs with plumbing, structure, wall openings and lighting access", () => {
+    const branch = /^(?:sa-|ra-|rg-[1-4]$|sd-[1-9]$|rtu-1$|gas-7in-hdr-)/;
+    const issues = findings.filter(f => f.elementIds.some(id => branch.test(id)) && /clash|clearance|floating-equipment|buried-equipment|open-part-connector/.test(f.rule));
+    expect(issues).toEqual([]);
+    // Both insulated trunks cross the partition through coordinated openings above the door.
+    for (const id of ["sa-main-s5", "ra-main-s5", "gas-7in-hdr-s4"]) {
+      const crossings = findings.filter(f => f.elementIds.includes(id) && f.elementIds.includes("w-l1-studio-div"));
+      expect(crossings.map(f => f.rule)).toEqual(["penetration"]);
+    }
+  });
+
   it("clears all WS-2 plumbing code-lint rules and all P-001..P-501 sheet viewport layout checks", () => {
     const plumbingRuleIds = new Set([
       "closed-water-expansion-tank",
@@ -138,10 +149,16 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     const etSegs = allSegs.filter((el) => el.systemId === "sys-dcw" && el.id.startsWith("dcw-et1"));
     expect(etSegs.length).toBeGreaterThan(0);
 
-    // WS-1 generic WH CW+HW coupling: sys-dcw carries full building CW+HW demand (>= 50 WSFU) & passes pressure check
+    // Four 10-unit WCs plus five mixed fixtures at 2 combined units each.
+    // The project LAV catalogue (1.5 cold, 1.5 hot) overrides the family's
+    // 1-unit defaults. Subtracting only 1 per cold lavatory counted 52 here.
     const waterReport = waterReportOf(model.elements, "sys-dcw");
     expect(waterReport).not.toBeNull();
-    expect(waterReport?.totalFixtureUnits).toBeGreaterThanOrEqual(50);
+    expect(waterReport?.totalFixtureUnits).toBe(50);
+    expect(model.elements["dcw-street-s1"]).toMatchObject({ flow: 50 });
+    expect(model.elements["dcw-lav1-s1"]).toMatchObject({ flow: 1.5 });
+    expect(model.elements["dcw-wh-s1"]).toMatchObject({ flow: 7.5 });
+    expect(waterReportOf(model.elements, "sys-dhw")?.totalFixtureUnits).toBe(7.5);
     expect(waterReport?.pass).toBe(true);
     expect(waterReport?.deviceLosses.map((d) => d.label)).toEqual(
       expect.arrayContaining([expect.stringMatching(/MTR-1/), expect.stringMatching(/RPZ-1/)]),
@@ -176,10 +193,10 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
 
     const gn = gasNetwork(model, "sys-gas");
     expect(gn).not.toBeNull();
-    // The 48FCDA06 low-gas unit draws 67 MBH to deliver 54 MBH. Size the line on input.
-    expect(gn?.appliances.find(a => a.elementId === "rtu-1")?.mbh).toBe(67);
+    // The design RTU draws 120 MBH to deliver 97.2 MBH. Size the line on input.
+    expect(gn?.appliances.find(a => a.elementId === "rtu-1")?.mbh).toBe(120);
     expect(gn?.appliances.find(a => a.elementId === "wh-2")?.mbh).toBe(199);
-    expect(gn?.totalMbh).toBe(67 + 199);
+    expect(gn?.totalMbh).toBe(120 + 199);
     expect(gn?.zones).toHaveLength(2);
     expect(gn?.zones[0]?.inletInWc).toBeCloseTo(55.4, 1);
     expect(gn?.zones[1]?.inletInWc).toBeCloseTo(7, 1);

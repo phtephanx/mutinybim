@@ -9,7 +9,7 @@
  *
  * Fails on round 12's code: no roof kind, no host voids, no create face.
  */
-import { asElementId, ELEMENT_KIND_POINT, type BimElement, type ElementId, type Vec2 } from "../src";
+import { asElementId, ELEMENT_KIND_POINT, kindRowOf, signedPolygonArea, type BimElement, type ElementId, type Vec2 } from "../src";
 import { contribute, definePack, PackSet, withPackSet } from "../src/packs";
 import { elementSolid } from "../src/drawing/solids";
 import { planGraphicsContext, planGraphicsOf } from "../src/drawing/plan-graphics";
@@ -86,6 +86,21 @@ describe("a13a outside pack skylight", () => {
       // Left strip, below and above the skylight, right strip.
       expect(elementSolid(m.head, element(m.head, "r"), 0)?.pieces).toHaveLength(4);
       expect(m.refused({ type: "create_element", elementId: "sk2", kind: "zz.skylight", levelId: "L2", placement: { kind: "point", position: { x: 1, y: 1 } } })).toBe("A skylight sits in a roof; name the roof");
+    });
+  });
+
+  it("combines a triangular native cut with a hosted skylight without boxing or deducting twice", () => {
+    withPackSet(PackSet.create([PACK]), () => {
+      const m = twoLevels();
+      const hole = [{ x: 500, y: 500 }, { x: 2500, y: 500 }, { x: 500, y: 2500 }];
+      m.ok({ type: "create_element", elementId: "r", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: RECT, holes: [hole] } });
+      for (const id of ["one", "two"]) m.ok({ type: "create_element", elementId: id, kind: "zz.skylight", levelId: "L2", values: { "zz.roof": "r" }, placement: { kind: "point", position: { x: 5000, y: 4000 } } });
+      const roof = element(m.head, "r");
+      const plan = planGraphicsOf(roof, planGraphicsContext(m.head, { scale: 100, levelId: "L2", detail: "medium", drawing: "view" }));
+      expect(plan).toContainEqual(expect.objectContaining({ form: "polyline", points: hole, closed: true }));
+      const shape = kindRowOf(roof.kind)?.solid?.(roof, { elements: m.head.elements, floorMm: 0 });
+      if (shape?.form !== "prisms") throw new Error("Missing roof body");
+      expect(shape.blocks.reduce((sum, b) => sum + Math.abs(signedPolygonArea(b.outline)), 0)).toBeCloseTo(80_000_000 - 2_000_000 - 1_440_000, 3);
     });
   });
 

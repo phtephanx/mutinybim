@@ -57,7 +57,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.moveViewport`](#documentsmoveviewport): Moves a placed viewport on its sheet: `{ x, y }` is its new centre, `{ by: { x, y } }` moves it by that much.
 - [`documents.removeViewport`](#documentsremoveviewport): Takes a placed view off its sheet (the viewport id `documents.place` returned).
 - [`documents.pointIn3dView`](#documentspointin3dview): Where a place in the model is in a saved 3D view's picture: the frame a note's or tag's `at` is given in on that view (lengths right of and above the point the camera looks at). `target` is a model point (`{ x, y, z }`) or a point on an element (`{ element, at?: "center" | "top" | "bottom" | { x, y, z } }`). `offset` moves the result on paper at the view's scale (`right`, `up`; negative for left and down), so text sits a set paper distance from what it describes.
-- [`documents.editSchedule`](#documentseditschedule): Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, filter (the whole list; `op: "in"` / `"not_in"` take a list of values), sort, group, totals.
+- [`documents.editSchedule`](#documentseditschedule): Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, `set_footer_notes`/`patch_footer_note`/`remove_footer_note` (pass `expectedNotes` to refuse changes to a stale list), filter (the whole list; `op: "in"` / `"not_in"` take a list of values), sort, group, totals.
 - [`documents.scheduleTemplates`](#documentsscheduletemplates): Lists schedule templates from enabled add-ons.
 - [`documents.schedule`](#documentsschedule): Creates a schedule view and returns its id.
 - [`documents.takeoffSchedule`](#documentstakeoffschedule): Creates the standard takeoff schedule and returns its view id.
@@ -124,7 +124,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.extractProjectTemplate`](#documentsextractprojecttemplate): Read a workspace's retained template only, rechecking its receipt.
 - [`documents.reviewAudienceIssue`](#documentsreviewaudienceissue): Preview stated issue-audience checks on supplied observations.
 - [`documents.reviewExternalPlot`](#documentsreviewexternalplot): Check supplied paper dimensions, title-block observations and the measured interval between labelled scale controls.
-- [`documents.planVisibility`](#documentsplanvisibility): Why a plan draws what it draws, read-only: each element the script reads on the plan's level (and those reaching in from other levels) with `drawn`, `tone` (`ink`, or `halftone` for another discipline's reference) and, when not drawn, the reason (outside the view range, hidden category, another discipline's run, group or phase); each placed tag with whether its element is drawn (tags on beams, columns and components follow their hosts); and `findings` that say whether a setting is the cause (`view_range_unset`, `discipline_unset`, `other_discipline_drawn`, `other_level_reaches_in`) with the view property that changes it.
+- [`documents.planVisibility`](#documentsplanvisibility): Why a plan draws what it draws, read-only: each element the script reads on the plan's level (and those reaching in from other levels) with `drawn`, `tone` (`ink`, or `halftone` for another discipline's reference) and, when not drawn, the reason (outside the view crop or view range, hidden category, another discipline's run, group or phase); each placed tag with whether its element is drawn (tags on beams, columns and components follow host range filters, but annotation can extend beyond the model crop); and `findings` that say whether a setting is the cause (`view_range_unset`, `discipline_unset`, `other_discipline_drawn`, `other_level_reaches_in`) with the view property that changes it.
 - [`documents.scheduleRows`](#documentsschedulerows): A schedule's rows as numbers and formatted display strings, on the model as the script has it so far: `rows[i].cells` (quantities in canonical SI by default, or converted into each column's resolved display unit when `{ units: "display" }` is passed), `rows[i].display` (formatted display-unit strings), `columns[i].unit` (resolved display unit), grand `totals` and formatted `displayTotals`, and `totalRows`.
 - [`documents.editScheduleCells`](#documentseditschedulecells): Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows.
 - [`documents.mapConstructionActivities`](#documentsmapconstructionactivities): Review many-to-many links from pinned activity records to native construction stages.
@@ -2012,13 +2012,13 @@ export default defineScript({
 
 ## documents.editSchedule
 
-Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, filter (the whole list; `op: "in"` / `"not_in"` take a list of values), sort, group, totals. Use `{ op: "auto_count", show: false }` to hide the automatic Count on combined rows, or true to restore it. On form/panel schedules: `rename_title`, `patch_title`, `upsert_form_note`, `remove_form_note`, `patch_form_note`, `patch_form_header`, `patch_form_column_heading`.
+Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, `set_footer_notes`/`patch_footer_note`/`remove_footer_note` (pass `expectedNotes` to refuse changes to a stale list), filter (the whole list; `op: "in"` / `"not_in"` take a list of values), sort, group, totals. Use `{ op: "auto_count", show: false }` to hide the automatic Count on combined rows, or true to restore it. On form/panel schedules: `rename_title`, `patch_title`, `upsert_form_note`, `remove_form_note`, `patch_form_note`, `patch_form_header`, `patch_form_column_heading`.
 
 ```ts
 editSchedule(ctx: ScriptContext, viewId: string, steps: ScheduleEditStep[]): void
 ```
 
-Topics: schedule, columns, rename column, patch schedule, auto_count, hide count, form schedule, panel schedule notes, sort, filter, group, totals
+Topics: schedule, columns, rename column, patch schedule, footer notes, schedule footer, schedule footnote, set_footer_notes, patch_footer_note, remove_footer_note, auto_count, hide count, form schedule, panel schedule notes, sort, filter, group, totals
 
 <details><summary>Example script</summary>
 
@@ -2029,7 +2029,7 @@ export default defineScript({
   reads: { ids: ["sched-equipment"] },
   parameters: {},
   run(ctx) {
-    documents.editSchedule(ctx, "sched-equipment", [{ op: "patch_title", replace: [{ old: "Equipment", new: "HVAC Equipment" }] }, { op: "patch_column_heading", columnId: "mark", replace: [{ old: "mark", new: "TAG" }] }, { op: "sort", sort: [{ path: "mark", direction: "asc" }] }, { op: "totals", show: true }]);
+    documents.editSchedule(ctx, "sched-equipment", [{ op: "patch_title", replace: [{ old: "Equipment", new: "HVAC Equipment" }] }, { op: "patch_column_heading", columnId: "mark", replace: [{ old: "mark", new: "TAG" }] }, { op: "set_footer_notes", notes: ["Verify clearances in field.", "Preliminary sizes."] }, { op: "patch_footer_note", index: 1, replace: [{ old: "Preliminary", new: "Confirmed" }] }, { op: "sort", sort: [{ path: "mark", direction: "asc" }] }, { op: "totals", show: true }]);
   },
 });
 ```
@@ -4254,13 +4254,13 @@ export default defineScript({
 
 ## documents.planVisibility
 
-Why a plan draws what it draws, read-only: each element the script reads on the plan's level (and those reaching in from other levels) with `drawn`, `tone` (`ink`, or `halftone` for another discipline's reference) and, when not drawn, the reason (outside the view range, hidden category, another discipline's run, group or phase); each placed tag with whether its element is drawn (tags on beams, columns and components follow their hosts); and `findings` that say whether a setting is the cause (`view_range_unset`, `discipline_unset`, `other_discipline_drawn`, `other_level_reaches_in`) with the view property that changes it. Use a complete read to diagnose roof bracing or MEP tags on a foundation plan.
+Why a plan draws what it draws, read-only: each element the script reads on the plan's level (and those reaching in from other levels) with `drawn`, `tone` (`ink`, or `halftone` for another discipline's reference) and, when not drawn, the reason (outside the view crop or view range, hidden category, another discipline's run, group or phase); each placed tag with whether its element is drawn (tags on beams, columns and components follow host range filters, but annotation can extend beyond the model crop); and `findings` that say whether a setting is the cause (`view_range_unset`, `discipline_unset`, `other_discipline_drawn`, `other_level_reaches_in`) with the view property that changes it. Use a complete read to diagnose roof bracing or MEP tags on a foundation plan.
 
 ```ts
 planVisibility(ctx: ScriptContext, plan: string): PlanVisibilityReport
 ```
 
-Topics: view range, plan view range, foundation plan shows roof, roof bracing in foundation plan, mep tags in structural plan, why is this element on my plan, plan visibility, discipline filter, cut plane, view top, view bottom, tags on hidden elements, hidden tags, why is a beam visible, reference halftone
+Topics: view range, plan view range, foundation plan shows roof, roof bracing in foundation plan, mep tags in structural plan, why is this element on my plan, plan visibility, plan crop visibility, outside the view crop, discipline filter, cut plane, view top, view bottom, tags on hidden elements, hidden tags, why is a beam visible, reference halftone
 
 <details><summary>Example script</summary>
 
@@ -5636,13 +5636,13 @@ export default defineScript({
 
 ## documents.diagram
 
-Creates a live diagram view derived from the model by any active pack (`"one_line"`, `"electrical_riser"`, `"controls_diagram"`, `"air_schematic"`, `"plumbing_riser"`, `"plumbing_isometric"`, …; `documents.diagramKinds(ctx)` lists all available kinds). Supports `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` (top-level or inside `hints`), plus `faultCurrent`, `lengthMode`, `showLoads`, `minLoadRatingA`, `phaseScope`, `systemKinds`, and `pipeLabels`. `maxWidthMm` is the widest the drawing may be; `documents.printedSize` reports the fitted frame, 8 mm wider on each side. An `"air_schematic"` fits by tightening its stations (size over airflow, as `compact: true`), then wraps onto rows joined by lettered marks; `sheetIndex` / `sheetCount` draw one sheet of it with CONT. ON SHEET / CONT. FROM SHEET marks; `hints.title` prints over it and `hints.notes` under it as a numbered block; `hints.roots` (unit or duct system ids) draws only those trees, so a system added later stays off it (the `air-schematic-fit` example). Returns the view id.
+Creates a live diagram view derived from the model by any active pack (`"one_line"`, `"electrical_riser"`, `"controls_diagram"`, `"air_schematic"`, `"plumbing_riser"`, `"plumbing_isometric"`, …; `documents.diagramKinds(ctx)` lists all available kinds). Supports `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` (top-level or inside `hints`), plus `faultCurrent`, `lengthMode`, `showLoads`, `minLoadRatingA`, `phaseScope`, `systemKinds`, and `pipeLabels`. On a domestic water riser, `hints: { detail: "schematic", pipeLabels: [] }` keeps fixture marks while hiding fixture units and pipe labels. Set `showLoads` in the hints to show or hide fixture loads independently. Full detail shows them by default. `maxWidthMm` is the widest the drawing may be; `documents.printedSize` reports the fitted frame, 8 mm wider on each side. An `"air_schematic"` fits by tightening its stations (size over airflow, as `compact: true`), then wraps onto rows joined by lettered marks; `sheetIndex` / `sheetCount` draw one sheet of it with CONT. ON SHEET / CONT. FROM SHEET marks; `hints.title` prints over it and `hints.notes` under it as a numbered block; `hints.roots` (unit or duct system ids) draws only those trees, so a system added later stays off it (the `air-schematic-fit` example). Routed air schematics print airflow in L/s on metric models and CFM on imperial models. Returns the view id.
 
 ```ts
 diagram(ctx: ScriptContext, spec: { name: string; kind: string; hints?: DiagramHints; id?: string } & DiagramPaginationHints): string
 ```
 
-Topics: diagram, live diagram, controls diagram, lighting controls diagram, one-line, fault current, afc, feeder length, riser, isometric, air schematic, multi-sheet, fit to sheet, maxWidthMm, compact, sheetIndex, sheetCount, diagram title, diagram notes
+Topics: diagram, live diagram, controls diagram, lighting controls diagram, one-line, fault current, afc, feeder length, riser, water riser, schematic water riser, fixture marks, fixture loads, pipe labels, isometric, air schematic, multi-sheet, fit to sheet, maxWidthMm, compact, sheetIndex, sheetCount, diagram title, diagram notes
 
 <details><summary>Example script</summary>
 
@@ -5719,13 +5719,13 @@ export default defineScript({
 
 ## documents.oneLine
 
-Creates a static (`diagram`) or live (`live`) one-line/riser diagram view. On a one-line, a fused disconnect ends at the fuse unless a downstream branch is drawn. Live mode forwards `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` hints. Returns the view id.
+Creates a static (`diagram`) or live (`live`) one-line/riser diagram view. A wireway or tap box (`tap_box`) shows separate conductors leaving an enclosure. Place `builtin:wire-trough-208@1` or `builtin:wire-trough-480@1` for a live wireway. Set instance `panel_name` and type `width`, `height`, `depth` in mm. Custom equipment labels can include `{wireway_size}` for those three lengths. On a one-line, a fused disconnect ends at the fuse unless a downstream branch is drawn. Live one-lines dot demolished equipment and feeds automatically. Use `hints.phaseScope: "demolition"` to show retained and demolished equipment only. For a static removal drawing set `diagram.demolition: true`. Live mode forwards `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` hints. Returns the view id.
 
 ```ts
-oneLine(ctx: ScriptContext, spec: { name: string; diagram: { title?: string; roots: readonly OneLineNode[]; notes?: readonly string[] }; id?: string } | ({ name: string; live: string; hints?: DiagramHints; id?: string } & DiagramPaginationHints)): string
+oneLine(ctx: ScriptContext, spec: { name: string; diagram: { demolition?: boolean; title?: string; roots: readonly OneLineNode[]; notes?: readonly string[] }; id?: string } | ({ name: string; live: string; hints?: DiagramHints; id?: string } & DiagramPaginationHints)): string
 ```
 
-Topics: one-line, single line, fused disconnect, riser diagram, electrical diagram, distribution diagram, controls diagram, multi-sheet
+Topics: one-line, single line, wireway, wire trough, tap box, demolition one-line, dotted feeders, fused disconnect, riser diagram, electrical diagram, distribution diagram, controls diagram, multi-sheet
 
 <details><summary>Example script</summary>
 
@@ -5736,7 +5736,7 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    const diagram = documents.oneLine(ctx, { name: "E-601 One-line", diagram: { roots: [{ id: "utility", kind: "utility", name: "Utility", children: [{ id: "msb", kind: "switchboard", name: "MSB", ratings: ["800A", "208Y/120V"], children: [{ id: "ds1", kind: "fused_disconnect", name: "DS-1", children: [{ id: "lp1", kind: "panelboard", name: "LP-1" }] }, { id: "ds2", kind: "fused_disconnect", name: "DS-2" }] }] }] } });
+    const diagram = documents.oneLine(ctx, { name: "E-601 One-line", diagram: { roots: [{ id: "utility", kind: "utility", name: "Utility", children: [{ id: "tap", kind: "tap_box", name: "WIREWAY", children: [{ id: "ds1", kind: "fused_disconnect", name: "DS-1", children: [{ id: "lp1", kind: "panelboard", name: "LP-1" }] }, { id: "ds2", kind: "fused_disconnect", name: "DS-2" }] }] }] } });
     const sheet = documents.sheet(ctx, { number: "E-601", name: "One-line diagram" });
     documents.place(ctx, sheet, diagram, { x: units.mm(300), y: units.mm(300) }, 1);
   },

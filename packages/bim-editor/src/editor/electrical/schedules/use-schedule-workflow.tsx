@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState, type ReactNode } from 'react'
-import { documentIndex, formScheduleKinds, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { documentIndex, formScheduleKinds, formScheduleRow, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import { feederCellEdit, feederTypeRows } from '@permitzip/bim-pack-electrical'
 import type { FormScheduleEditors } from '../../schedules/FormScheduleViewer'
 import type { SubmitCommand } from '../../views-sheets/types'
@@ -63,7 +63,7 @@ export function useScheduleWorkflow(input: ScheduleWorkflowInput): ScheduleWorkf
   const blockedFor = (kind: ScheduleChoice): string | null => {
     if (!model) return 'The model is still opening.'
     if (editBlocked) return editBlocked
-    if (isBoundKind(kind) && !hasPanels) return PLACE_PANEL_FIRST
+    if (isBoundKind(kind) && !formScheduleRow(kind)?.subjects && !hasPanels) return PLACE_PANEL_FIRST
     return null
   }
 

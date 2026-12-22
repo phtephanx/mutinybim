@@ -100,6 +100,36 @@ describe("the structural-frame-parts example", () => {
 });
 
 describe("equipment.setClass", () => {
+  it.each([false, true])("keeps steel gaps as errors near a nominated part (explicit support: %s)", async (explicit) => {
+    const { output } = await exec(empty(), defineScript({
+      kind: "layout", parameters: {}, reads: READS,
+      run(ctx) {
+        const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+        const l2 = building.level(ctx, { name: "Level 2", elevation: ft(17) });
+        // Wall face 8 in. short of the steel end. The part reaches the underside exactly.
+        const wall = building.wall(ctx, { level: l1, from: { x: ft(-1), y: ft(-3) }, to: { x: ft(-1), y: ft(3) }, height: ft(17), thickness: inch(8) });
+        const beam = building.beam(ctx, { level: l2, from: { x: ft(0), y: ft(0) }, to: { x: ft(20), y: ft(0) }, width: inch(8), depth: inch(12), mark: "B",
+          values: { "material.id": "steel", ...(explicit ? { "struct.start_support": wall } : {}) } });
+        savePost(ctx);
+        const post = equipment.place(ctx, { level: l1, type: "test.post", at: { x: ft(0), y: ft(0) }, mark: "P1" });
+        const run = (ids: string[]) => checks.clashes(ctx, { onlyRules: ["struct.steel_connectivity"],
+          ruleParams: { "struct.beam_end_unsupported": { candidate_part_ids: ids } } });
+        ctx.report("ids", [beam, wall].sort());
+        ctx.report("ordinary", run([]));
+        ctx.report("review", run([post.id]));
+      },
+    }));
+    const before = report<Finding[]>(output, "ordinary");
+    const after = report<Finding[]>(output, "review");
+    expect(before).toHaveLength(1);
+    expect(before[0]?.message).toContain("centerline connects to nothing");
+    expect(before[0]?.message).not.toContain("Candidate part");
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ rule: "struct.steel_connectivity", severity: "error", subject: "start", elementIds: report(output, "ids") });
+    if (explicit) expect(after).toEqual(before);
+    else expect(after[0]?.message).toContain("Candidate part P1");
+  });
+
   it("flags a frame part near a free end for review without crediting it with bearing", async () => {
     const script = defineScript({
       kind: "layout", parameters: {}, reads: READS,

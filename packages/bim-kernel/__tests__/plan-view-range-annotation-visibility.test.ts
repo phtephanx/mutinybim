@@ -116,6 +116,30 @@ describe("structural foundation plan: view range and placed tags", () => {
 describe("explainPlanVisibility: which setting is the reason", () => {
   beforeAll(() => installFirstPartyAddOns());
 
+  it("distinguishes the plan crop from view range and counts intersecting bodies, not just origins", () => {
+    const crop = { min: { x: 80, y: 3800 }, max: { x: 500, y: 6100 } };
+    const m = run(warehouse(), { type: "create_view", viewId: "detail", name: "Detail", viewType: "floor_plan", crop, props: { level: "L1", scale: 96, ...FOUNDATION } });
+    const report = explainPlanVisibility(m, "detail")!;
+    const row = (id: string) => report.elements.find(e => e.id === id);
+    expect(row("sd-1")).toMatchObject({ drawn: false, tone: null, reason: "outside the view crop" });
+    expect(row("brace-raised")?.reason).toBe("outside the view range");
+    expect(row("col")?.drawn).toBe(true);
+    expect(row("wall-a")?.drawn).toBe(true);
+    // The crossing wall remains as reference, but the two off-crop diffusers do not.
+    expect(report.findings.find(f => f.code === "other_discipline_drawn")?.message).toMatch(/^1 element /);
+    const uncropped = run(m, { type: "create_view", viewId: "all", name: "All", viewType: "floor_plan", crop, props: { level: "L1", scale: 96, ...FOUNDATION, cropView: false } });
+    expect(explainPlanVisibility(uncropped, "all")!.elements.find(e => e.id === "sd-1")?.drawn).toBe(true);
+  });
+
+  it("tests the ceiling plan crop polygon inside its bounding box", () => {
+    const crop = { min: { x: 0, y: 0 }, max: { x: 12000, y: 5000 } };
+    const cropPolygon = [crop.min, { x: 12000, y: 0 }, { x: 0, y: 5000 }];
+    const m = run(warehouse(), { type: "create_view", viewId: "rcp", name: "Ceiling", viewType: "ceiling_plan", crop, props: { level: "L1", scale: 96, cropPolygon } });
+    const rows = explainPlanVisibility(m, "rcp")!.elements;
+    expect(rows.find(e => e.id === "sd-2")).toMatchObject({ drawn: false, reason: "outside the view crop" });
+    expect(rows.find(e => e.id === "tap-1")?.drawn).toBe(true);
+  });
+
   it("says a plan with no range draws everything on its level, with the setting that changes it", () => {
     const m = withPlan(warehouse(), "v-legacy", { discipline: "structure" });
     const r = explainPlanVisibility(m, "v-legacy")!;

@@ -4135,7 +4135,11 @@ function ViewportFrame({
           data-viewport-id={viewport.id}
           data-testid={`viewport-hit-${view.name}`}
         >
-          <title>{doubleClickOpensView(view) ? `${view.name}. Double-click a cell to edit inline on the sheet; click to drag column edges.` : `${view.name}. Double-click to edit it on the sheet.`}</title>
+          <title>{view.props?.formSchedule
+            ? `${view.name}. Double-click to open the schedule.`
+            : doubleClickOpensView(view)
+              ? `${view.name}. Double-click a cell to edit it. Drag a column edge to resize it.`
+              : `${view.name}. Double-click to edit it on the sheet.`}</title>
         </rect>
       )}
       {isActive && <rect x={rect.min.x} y={rect.min.y} width={w} height={h} fill="none" stroke={PRIMARY} strokeWidth={0.6} pointerEvents="none" />}

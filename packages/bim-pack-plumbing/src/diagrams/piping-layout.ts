@@ -55,6 +55,8 @@ export interface PipingLayout extends OneLineLayout {
 
 export interface PipingLayoutOptions {
   readonly labels?: readonly PipeLabel[];
+  /** Show each water fixture's load below its mark, independently of pipe labels. Defaults to true. */
+  readonly showFixtureLoads?: boolean;
   /** The units the drawing's lengths and default sizes print in (the model's); absent, imperial. */
   readonly units?: UnitSystem;
   /** Per-node drag offsets (`hints.pins`) handled natively by specialized riser layouts so every incident pipe re-routes cleanly. */
@@ -219,8 +221,13 @@ export function fitRiserLayoutWidth(layout: PipingLayout, maxWidthMm: number): P
   return fitted;
 }
 
+/** The editor must offer fixture labels only when this is the layout the riser actually uses. */
+export function hasWaterRiserRoots(roots: readonly DiagramNode[]): boolean {
+  return roots.length > 0 && roots.every((r) => isDomesticWaterKind(r.service));
+}
+
 export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonly RiserLevel[], opts: PipingLayoutOptions = {}): PipingLayout {
-  if (roots.length > 0 && roots.every((r) => isDomesticWaterKind(r.service))) {
+  if (hasWaterRiserRoots(roots)) {
     return maybeFit(layoutWaterRiser(roots, levels, opts), opts.maxWidthMm);
   }
   if (roots.length > 0 && roots.every((r) => isFuelGasKind(r.service))) {

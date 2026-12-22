@@ -4,6 +4,7 @@ import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeftRight, Box, ChevronsDownUp, ChevronsUpDown, Eye, FileText, Pencil, Scan, Undo2 } from 'lucide-react'
 import {
+  isReadonlyArray,
   elementsOfKind,
   DEFAULT_PLAN_SCALE,
   DEFAULT_UNIT_SYSTEM,
@@ -105,7 +106,7 @@ type QuickKey = keyof QuickProps
 type QuickSet = (patch: QuickProps, send: () => string | null) => void
 
 function sameValue(a: unknown, b: unknown): boolean {
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && [...a].map(String).sort().join('\u0000') === [...b].map(String).sort().join('\u0000')
+  if (isReadonlyArray(a) && isReadonlyArray(b)) return a.length === b.length && [...a].map(String).sort().join('\u0000') === [...b].map(String).sort().join('\u0000')
   return (a ?? null) === (b ?? null)
 }
 

@@ -355,6 +355,9 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(envBlock.text).toContain("REVIEW");
     expect(asmBlock.text).toContain("HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
     expect(asmBlock.text).toContain("DESIGN STUDIO");
+    expect(asmBlock.text).toMatch(/^104 .*\| 06:00–21:00 \(20–100%\) \[Unit\] \|/m);
+    expect(asmBlock.text).toMatch(/^218 .*\| All day \[Room\] \|/m);
+    expect(asmBlock.text).toMatch(/^101 .*\| All day \[None\] \|/m);
     expect(asmBlock.text).toContain(report.simulationBasis.epJsonShortDigest);
 
     const calcRes = builtinCalcRegistry().run({ calc: "mech.building_envelope_summary", inputs: {}, model });

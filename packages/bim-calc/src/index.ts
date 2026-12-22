@@ -17,6 +17,7 @@ export * from "./packs/design-criteria";
 export * from "./demand/profile";
 export * from "./demand/registry";
 export * from "./demand/peaking";
+export * from "./provisions";
 export * from "./packs/nec/demand-profiles";
 export * from "./packs/nec/receptacle-placement";
 export * from "./packs/nec/receptacle-rules";

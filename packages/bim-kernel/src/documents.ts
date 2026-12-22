@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "./is-readonly-array";
 import type { DetailSource } from "./annotation/detail-source";
 import type { LengthLabel } from "./length-label";
 import type { DimSpec, TagSpec } from "./annotation/annotations";
@@ -427,11 +428,11 @@ function isPlainTemplateRecord(value: unknown): value is Record<string, unknown>
 }
 
 function cloneTemplateValue<T>(value: T): T {
-  if (Array.isArray(value)) return value.map((item) => cloneTemplateValue(item)) as unknown as T;
+  if (isReadonlyArray(value)) return value.map(cloneTemplateValue) as T;
   if (isPlainTemplateRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) out[k] = cloneTemplateValue(v);
-    return out as unknown as T;
+    return out as T;
   }
   return value;
 }

@@ -47,6 +47,7 @@
  */
 import path from "node:path";
 import { z } from "zod";
+import { storageAddress } from "./upload-target";
 import { err, ok } from "@permitzip/bim-object-store/result";
 
 export interface SupabaseConfig {
@@ -206,8 +207,10 @@ function text(value: unknown): string | undefined {
 function linkedAddress(id: string, what: string, value: unknown): string {
   const raw = text(value);
   if (!raw) throw new Error(`[mutinybim-web] provider ${id}: models.${what} is required`);
-  const parsed = new URL(raw);
-  if (parsed.protocol !== "https:" && parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost" && !parsed.hostname.endsWith(".localhost")) {
+  const parsed = URL.parse(raw);
+  if (!parsed || parsed.username || parsed.password || parsed.hash) throw new Error(`[mutinybim-web] provider ${id}: models.${what} needs a valid address without credentials or a fragment`);
+  const local = LOOPBACK.has(parsed.hostname) || parsed.hostname.endsWith(".localhost");
+  if (parsed.protocol !== "https:" && !(local && parsed.protocol === "http:")) {
     throw new Error(`[mutinybim-web] provider ${id}: models.${what} must be https (or this computer)`);
   }
   return parsed.toString();
@@ -328,9 +331,7 @@ export function parseMail(env: NodeJS.ProcessEnv): MailConfig | null {
 
 const bucketSettings = z.object({
   bucket: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
-  endpoint: z.url().transform((s) => new URL(s)).refine((url) =>
-    !url.username && !url.password && !url.search && !url.hash &&
-    (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname)))),
+  endpoint: z.url().transform((s) => new URL(s)).refine((url) => !url.search && storageAddress(url)),
   region: z.string().default("us-east-1"),
   pathStyle: z.stringbool().default(false),
   accessKeyId: z.string().min(1),

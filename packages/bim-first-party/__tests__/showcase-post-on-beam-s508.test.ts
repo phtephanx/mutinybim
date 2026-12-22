@@ -14,6 +14,7 @@ import { createShowcaseDemoModel } from "../src/seed";
 import { COLUMN_RESECTION_IDS } from "../src/seed/showcase-column-resection";
 import { OWN_SECTION_IDS } from "../src/seed/showcase-own-sections";
 import { SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
+import { HSS_TUBE_IDS } from "../src/seed/showcase-hss-tubes";
 import { POST_ON_BEAM_FOOTING_MARKS, POST_ON_BEAM_IDS, POST_ON_BEAM_SHEET } from "../src/seed/showcase-post-on-beam";
 
 const model: ModelState = createShowcaseDemoModel("showcase-s508");
@@ -21,13 +22,13 @@ const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.footing_unsup
 const [, , , , onBeam] = POST_ON_BEAM_IDS.upperPosts;
 const [beam] = POST_ON_BEAM_IDS.beams;
 
-it("reports the one post on a beam and preserves the six unsupported columns on S-506, S-507 and S-533", () => {
+it("reports the one post on a beam and preserves the eight unsupported columns on S-506, S-507, S-510 and S-533", () => {
   withModelStatePacks(model, () => {
     const engine = new LintEngine();
     engine.build(model, []);
     const findings = engine.check(options);
     expect(findings.filter((f) => f.rule === "struct.footing_unsupported").flatMap((f) => f.elementIds).sort()).toEqual([
-      SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h, COLUMN_RESECTION_IDS["RS-C1"], COLUMN_RESECTION_IDS["RS-C2"], OWN_SECTION_IDS["OS-C1"], OWN_SECTION_IDS["OS-C2"],
+      SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h, HSS_TUBE_IDS.squareColumn, HSS_TUBE_IDS.rectColumn, COLUMN_RESECTION_IDS["RS-C1"], COLUMN_RESECTION_IDS["RS-C2"], OWN_SECTION_IDS["OS-C1"], OWN_SECTION_IDS["OS-C2"],
     ].sort());
     expect(findings.filter((f) => f.rule === "struct.column_on_beam").map((f) => [f.rule, f.severity, f.message])).toEqual([
       ["struct.column_on_beam", "warning", "TP-9 stands on TB-1, but the load path does not yet carry its load into that beam"],

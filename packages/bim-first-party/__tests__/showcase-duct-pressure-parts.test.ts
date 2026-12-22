@@ -17,6 +17,7 @@ import {
   DUCT_PRESSURE_DIFFUSER,
   DUCT_PRESSURE_DIFFUSER_OPEN,
   DUCT_PRESSURE_ENTRIES,
+  DUCT_PRESSURE_FAN,
   DUCT_PRESSURE_NOTE,
   DUCT_PRESSURE_SCHEMATIC,
   DUCT_PRESSURE_SHEET,
@@ -26,7 +27,8 @@ import {
 describe("Showcase M-404 duct pressure with parts and terminals counted", () => {
   const model = createShowcaseDemoModel("showcase-duct-pressure-parts");
   const report = systemPressure(model, DUCT_PRESSURE_SYSTEM);
-  if (!report) throw new Error("no M-404 pressure report");
+  if (!report || report.requiredEspInWc === null) throw new Error("no M-404 pressure report");
+  const requiredEspInWc = report.requiredEspInWc;
   const loss = (id: string) => report.elements[id]?.lossPa ?? NaN;
 
   it("counts each part from its entry: the type's on SA-1, the placed part's on VD-1 and S-101", () => {
@@ -55,12 +57,30 @@ describe("Showcase M-404 duct pressure with parts and terminals counted", () => 
     expect(report.warnings.filter((w) => w.includes("no pressure drop"))).toEqual([expect.stringMatching(/^1 part on Supply Air \(M-404 demo\) carries no pressure drop: S-102, so the total leaves it out\./)]);
   });
 
-  it("draws only SF-1 on the sheet's air schematic, with the required ESP against the fan's rating", () => {
+  it("shows the known pressure but withholds OK when S-102 has no entry", () => {
     const view = model.elements[DUCT_PRESSURE_SCHEMATIC];
     if (view?.kind !== "view" || view.props?.diagram?.kind !== "air_schematic") throw new Error("no M-404 air schematic");
     const graph = airSchematicGraph(model.elements, view.props.diagram.hints);
     expect(graph.roots.map((r) => r.name)).toEqual(["SF-1"]);
-    expect(graph.roots[0]?.lines.map((l) => l.text).join(" ")).toContain(`ESP ${report.requiredEspInWc.toFixed(2)} / 0.50 in.w.g. OK`);
+    expect(graph.roots[0]?.lines.map((l) => l.text).join(" ")).toContain(`ESP ${requiredEspInWc.toFixed(2)} / 0.50 in.w.g. VERIFY`);
+  });
+
+  it("compares the complete pressure before rounding it for the printed label", () => {
+    const view = model.elements[DUCT_PRESSURE_SCHEMATIC];
+    const fan = model.elements[DUCT_PRESSURE_FAN];
+    const device = model.elements[DUCT_PRESSURE_DIFFUSER_OPEN];
+    if (view?.kind !== "view" || view.props?.diagram?.kind !== "air_schematic" || fan?.kind !== "part" || device?.kind !== "part") throw new Error("missing M-404 equipment");
+    const hints = view.props.diagram.hints;
+    const label = (rating: number) => {
+      const elements = {
+        ...model.elements,
+        [device.id]: { ...device, values: { ...device.values, "mechanical.pressure_drop": 0.01 } },
+        [fan.id]: { ...fan, values: { ...fan.values, static_pressure: rating } },
+      };
+      return airSchematicGraph(elements, hints).roots[0]?.lines.map((l) => l.text).join(" ");
+    };
+    expect(label(0.5)).toContain("in.w.g. OK");
+    expect(label(0.25)).toContain("in.w.g. OVER");
   });
 
   it("keeps the demo out of both building schematics", () => {
@@ -73,11 +93,11 @@ describe("Showcase M-404 duct pressure with parts and terminals counted", () => 
   it("prints the note's numbers from the live report, inside the sheet", () => {
     const note = model.elements[DUCT_PRESSURE_NOTE];
     const text = JSON.stringify(note);
-    expect(text).toContain(`SF-1 needs ${report.requiredEspInWc.toFixed(2)} in. w.g.`);
+    expect(text).toContain(`SF-1 needs ${requiredEspInWc.toFixed(2)} in. w.g.`);
     for (const label of ["SA-1 sound attenuator: 0.077 in. w.g.", "VD-1 volume damper: 0.032 in. w.g.", "S-101 ceiling diffuser: 0.080 in. w.g."]) expect(text).toContain(label);
     expect(text).toContain("carries no pressure drop: S-102");
     const svg = sceneToSvg(buildSheetSceneFor(model, DUCT_PRESSURE_SHEET, { projectName: "Showcase" }));
-    for (const mark of ["SF-1", "S-101"]) expect(svg).toContain(mark);
+    for (const mark of ["SF-1", "S-101", "VERIFY"]) expect(svg).toContain(mark);
     expect(sheetProof(model, DUCT_PRESSURE_SHEET, { projectName: "Showcase" }).counts.viewport_overhang).toBe(0);
   });
 });

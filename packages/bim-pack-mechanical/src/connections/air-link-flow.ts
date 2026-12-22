@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BimElement, ElementId, PartConnector, ServiceLink, UnitSystem } from "@permitzip/bim-kernel";
-import { formatQuantity, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, qty } from "@permitzip/bim-units";
+import { convert, formatQuantity, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, qty } from "@permitzip/bim-units";
 
 /** Routed duct, equipment and logical link labels share the model's airflow profile. */
 export function airflowText(cfm: number, units: UnitSystem): string {
   return formatQuantity(qty("flow_air", cfm, "cfm"), "flow_air", units === "metric" ? PROFILE_METRIC_MM : PROFILE_US_FEET_INCHES, { label: "suffix" });
+}
+
+/** Fan pressure and duct losses share one label. Compare unrounded values before formatting. */
+export function airPressureText(inWc: number, units: UnitSystem, ratingInWc?: number): string {
+  const metric = units === "metric";
+  const value = (pressure: number) => metric ? convert(pressure, "in_wc", "Pa").toFixed(1) : pressure.toFixed(2);
+  const label = ratingInWc === undefined ? value(inWc) : `${value(inWc)} / ${value(ratingInWc)}`;
+  return `${label} ${metric ? "Pa" : "in.w.g."}`;
 }
 
 type Elements = Readonly<Record<string, BimElement>>;

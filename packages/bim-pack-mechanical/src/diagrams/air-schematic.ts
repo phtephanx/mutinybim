@@ -25,7 +25,8 @@ import {
 } from "@permitzip/bim-kernel";
 import type { BimElement, DiagramBuildContext, DiagramEdge, DiagramGraph, DiagramGraphDef, DiagramGraphLayoutInput, DiagramGraphLayoutResult, DiagramHints, DiagramLayoutNode, DiagramLayoutRow, DiagramNode, DiagramPieceRef, DiagramPipeRole, ElementId, MepSystem, ModelState, OneLineItem, OneLineTextLine, RunGraphNode, RunSegment, UnitSystem, Vec2 } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
-import { systemPressure, type SystemPressureReport } from "../routing/pressure";
+import { airflowText, airPressureText } from "../connections/air-link-flow";
+import { PA_PER_IN_WC, systemPressure, type SystemPressureReport } from "../routing/pressure";
 import { AIR_SCHEMATIC_KIND } from "../ui";
 import { EDGE_LABEL_CHAR_MM, EDGE_LABEL_LINE_MM, edgeLabelTopY } from "./edge-labels";
 
@@ -46,7 +47,6 @@ type Elements = Readonly<Record<string, BimElement>>;
 const LABEL = "Air schematic";
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const elementOf = (elements: Elements, n: RunGraphNode): BimElement | undefined => elements[n.includes("#") ? n.slice(0, n.indexOf("#")) : n];
-const cfmText = (cfm: number) => `${Math.round(cfm).toLocaleString("en-US")} CFM`;
 /** A straight piece whose ends are within this of the same height runs level, mm. */
 const LEVEL_MM = 1;
 
@@ -205,7 +205,7 @@ function stationNode(
       : role === "device"
         ? marked
         : isPart || n === w.root
-          ? [...marked, { text: dischargeBranch && cfm === 0 ? "ROOF DISCHARGE" : cfmText(cfm) }]
+          ? [...marked, { text: dischargeBranch && cfm === 0 ? "ROOF DISCHARGE" : airflowText(cfm, w.units) }]
           : [];
   // A discharge leg left open ends at the roof hood symbol, as before; only a cap closes it.
   const kind =
@@ -258,7 +258,7 @@ function edgeFor(elements: Elements, w: Walk, ids: readonly ElementId[], segment
   // The run into a cap or an open end carries no air: it prints its size alone, never "0 CFM".
   const endKind = (w.children.get(end)?.length ?? 0) === 0 ? deadEndKind(elements, end) : null;
   const dead = endKind === "cap" || (carried <= 0 && endKind === "open_end");
-  return { linkId: null, device: "duct", label: size, elementIds: ids, ...(selects ? { selects } : {}), ...(dead ? {} : { load: cfmText(carried) }) };
+  return { linkId: null, device: "duct", label: size, elementIds: ids, ...(selects ? { selects } : {}), ...(dead ? {} : { load: airflowText(carried, w.units) }) };
 }
 
 /**
@@ -308,7 +308,6 @@ function airServiceTag(kind: string): string {
   return AIR_SYSTEM_TAG[kind] ?? kind.replace(/_air$/i, "").toUpperCase();
 }
 
-const PA_PER_IN_WC = 249.0889;
 const COMBUSTION_CONNECTOR_RE = /(?:^|[_-])(flue|combustion|combustion_air|air_intake|intake|vent_in|vent_out|exhaust_vent)(?:$|[_-])/i;
 
 /**
@@ -349,6 +348,7 @@ interface AirPressureSummary {
   readonly criticalElementIds: ReadonlySet<string>;
   readonly criticalEndIds: ReadonlySet<string>;
   readonly endLossInWcByElementId: ReadonlyMap<string, number>;
+  readonly unitsToVerify: ReadonlySet<string>;
   readonly unitEspInWcByUnitId: ReadonlyMap<string, number>;
   readonly partLossInWcByElementId: ReadonlyMap<string, number>;
 }
@@ -358,6 +358,7 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
   const criticalElementIds = new Set<string>();
   const criticalEndIds = new Set<string>();
   const endLossInWcByElementId = new Map<string, number>();
+  const unitsToVerify = new Set<string>();
   const unitEspInWcByUnitId = new Map<string, number>();
   const partLossInWcByElementId = new Map<string, number>();
 
@@ -368,7 +369,10 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
     } catch {
       report = null;
     }
-    if (!report || !report.calculable || report.requiredEspPa <= 0) continue;
+    // Missing data on either side of one fan can change its governing path.
+    // Keep the known losses, but don't give the unit a pass on a partial sum.
+    if (report?.hasFan && report.rootId && (!report.calculable || report.warnings.length)) unitsToVerify.add(report.rootId);
+    if (!report || !report.calculable || report.totalPa <= 0) continue;
 
     for (const step of report.criticalPath) {
       criticalElementIds.add(step.elementId);
@@ -377,19 +381,19 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
       if (e.kind === "part") partLossInWcByElementId.set(id, e.lossPa / PA_PER_IN_WC);
     }
     for (const end of report.ends) {
-      const lossInWc = Math.round((end.pathPa / PA_PER_IN_WC) * 100) / 100;
+      const lossInWc = end.pathPa / PA_PER_IN_WC;
       const prev = endLossInWcByElementId.get(end.elementId) ?? 0;
       if (lossInWc > prev) endLossInWcByElementId.set(end.elementId, lossInWc);
     }
     // The engine names the end its critical path runs to (a terminal, never a cap): the drawing rings that one.
     if (report.criticalEndId && report.totalPa > 0) criticalEndIds.add(report.criticalEndId);
-    if (report.rootId) {
+    if (report.requiredEspInWc !== null && report.rootId) {
       const prev = unitEspInWcByUnitId.get(report.rootId) ?? 0;
-      unitEspInWcByUnitId.set(report.rootId, Math.round((prev + report.requiredEspInWc) * 100) / 100);
+      unitEspInWcByUnitId.set(report.rootId, prev + report.totalPa / PA_PER_IN_WC);
     }
   }
 
-  return { criticalElementIds, criticalEndIds, endLossInWcByElementId, unitEspInWcByUnitId, partLossInWcByElementId };
+  return { criticalElementIds, criticalEndIds, endLossInWcByElementId, unitEspInWcByUnitId, unitsToVerify, partLossInWcByElementId };
 }
 
 /** The air schematic's graph: one tree per unit (combining Supply + Return trunks or Exhaust Intake + Roof Discharge off the same unit), or per duct system when no unit is attached yet. */
@@ -423,7 +427,7 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, 
       const root = treeOf(elements, system, w, w.root, undefined, hidden, isDischargeLeg, fallbackCfm);
       const tag = isDischargeLeg ? "DISCH" : airServiceTag(system.systemKind);
       const rootLoad = w.load.get(w.root) ?? 0;
-      const cfm = cfmText(rootLoad > 0 ? rootLoad : fallbackCfm);
+      const flow = airflowText(rootLoad > 0 ? rootLoad : fallbackCfm, w.units);
       const taggedChildren = root.children.map((c) =>
         c.feed
           ? {
@@ -435,7 +439,7 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, 
 
       if (unitId && existing) {
         if (!isDischargeLeg) {
-          existing.summaries.push(`${tag} ${cfm}`);
+          existing.summaries.push(`${tag} ${flow}`);
           existing.primaryCfm = Math.max(existing.primaryCfm, rootLoad);
         }
         const prev = roots[existing.idx]!;
@@ -445,7 +449,7 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, 
           children: [...prev.children, ...taggedChildren],
         };
       } else {
-        const summary = `${tag} ${cfm}`;
+        const summary = `${tag} ${flow}`;
         const mergedRoot: DiagramNode = {
           ...root,
           lines: [{ text: root.name, bold: true }, { text: summary }],
@@ -459,17 +463,20 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, 
       }
     }
   }
-  // Append Total Required ESP (in. w.g.) summary to each served HVAC unit box when duct pressure is calculable.
+  // Append Total Required ESP summary to each served HVAC unit box when duct pressure is calculable.
   for (let i = 0; i < roots.length; i++) {
     const r = roots[i]!;
     if (!r.elementId) continue;
     const reqEsp = pressureSummary.unitEspInWcByUnitId.get(r.elementId);
     if (reqEsp === undefined || reqEsp <= 0) continue;
     const rated = unitRatedEspInWc(elements, r.elementId);
+    const verify = pressureSummary.unitsToVerify.has(r.elementId);
+    // Compare before rounding for display, including both supply and return.
+    const status = rated !== null && reqEsp > rated ? "OVER" : verify ? "VERIFY" : "OK";
     const espText =
       rated !== null
-        ? `ESP ${reqEsp.toFixed(2)} / ${rated.toFixed(2)} in.w.g.${reqEsp <= rated ? " OK" : " OVER"}`
-        : `REQ ESP ${reqEsp.toFixed(2)} in.w.g.`;
+        ? `ESP ${airPressureText(reqEsp, context.units, rated)} ${status}`
+        : `${verify ? "EST" : "REQ"} ESP ${airPressureText(reqEsp, context.units)}`;
     roots[i] = {
       ...r,
       lines: [...r.lines, { text: espText, bold: true }],
@@ -794,6 +801,7 @@ function balancedCuts(columns: Columns, count: number): number[] {
 }
 
 export interface AirSchematicLayoutOptions {
+  readonly units?: UnitSystem;
   readonly elements?: Elements;
   readonly highlightCriticalPath?: boolean;
   readonly systemKinds?: readonly string[];
@@ -816,23 +824,24 @@ export interface AirSchematicLayoutOptions {
  * Publication-grade ASHRAE HVAC air schematic layout:
  * - Source units (RTU, AHU, EF) on the left with crisp unwrapped SA / RA / EA / DISCH port stubs aligned horizontally to each trunk.
  * - Single clean vertical branch header bus with solid junction dots (zero floating mystery squares, zero overlapping vertical lines).
- * - Crisp ASHRAE terminal symbols (X = supply diffuser, / = return grille, \+box = exhaust grille, sloped hood = roof discharge) with mark + CFM cleanly to the right.
+ * - Crisp ASHRAE terminal symbols (X = supply diffuser, / = return grille, \+box = exhaust grille, sloped hood = roof discharge) with mark + airflow cleanly to the right.
  * - A part on the line (a damper, a fitting that splits the air) drawn once, on the line, with its mark under it; a cap or an open end as a bar across the line.
- * - Duct size & CFM labels floating cleanly ABOVE each horizontal line with directional airflow arrowheads (zero white masks erasing lines).
+ * - Duct size & airflow labels floating cleanly ABOVE each horizontal line with directional airflow arrowheads (zero white masks erasing lines).
  * - Every run is at least as long as its label, so no label reaches the station at its end; `compact`, `maxWidthMm`
  *   and `sheetIndex` / `sheetCount` tighten, wrap and split the drawing (the shared diagram pagination rules).
  */
 export function layoutAirSchematic(inputRoots: readonly DiagramNode[], opts: AirSchematicLayoutOptions = {}): DiagramGraphLayoutResult {
+  const units = opts.units ?? "imperial";
   const highlightCritical = opts.highlightCriticalPath === true && opts.elements !== undefined;
   const pressure = highlightCritical && opts.elements ? computeAirPressureSummary(opts.elements, airSystems(opts.elements, opts.systemKinds)) : null;
   // Include inline pressure labels before measuring columns so the fitted and paginated drawings reserve space for them.
   const withPartLoss = (n: DiagramNode): DiagramNode => {
     const loss = isInlinePart(n) && n.elementId ? pressure?.partLossInWcByElementId.get(n.elementId) : undefined;
-    const lines = loss === undefined ? n.lines : [...n.lines, { text: `ΔP ${loss.toFixed(2)} in.w.g.` }];
+    const lines = loss === undefined ? n.lines : [...n.lines, { text: `ΔP ${airPressureText(loss, units)}` }];
     return { ...n, lines, children: n.children.map(withPartLoss) };
   };
   const roots = pressure?.partLossInWcByElementId.size ? inputRoots.map(withPartLoss) : inputRoots;
-  const draw = (bands: readonly Band[], spacing: Spacing) => drawBands(bands, spacing, pressure);
+  const draw = (bands: readonly Band[], spacing: Spacing) => drawBands(bands, spacing, pressure, units);
   const widthOf = (r: DiagramGraphLayoutResult) => r.extent.max.x - r.extent.min.x;
   const maxWidth = opts.maxWidthMm !== undefined && Number.isFinite(opts.maxWidthMm) && opts.maxWidthMm > 0 ? opts.maxWidthMm : undefined;
   const fits = (r: DiagramGraphLayoutResult) => maxWidth === undefined || widthOf(r) <= maxWidth + 0.01;
@@ -883,7 +892,7 @@ export function layoutAirSchematic(inputRoots: readonly DiagramNode[], opts: Air
 }
 
 /** Draw the bands one under another (one band: the whole drawing, or one sheet of it). */
-function drawBands(bands: readonly Band[], spacing: Spacing, pressure: AirPressureSummary | null): DiagramGraphLayoutResult {
+function drawBands(bands: readonly Band[], spacing: Spacing, pressure: AirPressureSummary | null, units: UnitSystem): DiagramGraphLayoutResult {
   const items: OneLineItem[] = [];
   const nodes: DiagramLayoutNode[] = [];
   const pieces: Record<string, DiagramPieceRef> = {};
@@ -1126,9 +1135,9 @@ function drawBands(bands: readonly Band[], spacing: Spacing, pressure: AirPressu
             const lossInWc = pressure && n.elementId ? pressure.endLossInWcByElementId.get(n.elementId) : undefined;
             const termLines =
               isCritTerminal && lossInWc !== undefined
-                ? [...n.lines, { text: `CRIT · ΔP ${lossInWc.toFixed(2)} in.w.g.`, bold: true }]
+                ? [...n.lines, { text: `CRIT · ΔP ${airPressureText(lossInWc, units)}`, bold: true }]
                 : n.lines;
-            // Place terminal mark + CFM (+ CRIT ΔP when governing) cleanly to the RIGHT of the symbol
+            // Place terminal mark + airflow (+ CRIT ΔP when governing) cleanly to the RIGHT of the symbol
             items.push({
               shape: "text",
               at: pt(center.x + sym.w / 2 + 2.8, y + 2.6),
@@ -1179,10 +1188,11 @@ export const AIR_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
 };
 
 /** The engineer's hints the air schematic's layout reads: the critical path, and everything that fits, splits and titles the drawing. */
-export function airSchematicLayoutOptions(input: Pick<DiagramGraphLayoutInput, "elements" | "hints">): AirSchematicLayoutOptions {
+export function airSchematicLayoutOptions(input: Pick<DiagramGraphLayoutInput, "elements" | "hints" | "units">): AirSchematicLayoutOptions {
   const h = input.hints;
   return {
     elements: input.elements,
+    units: input.units ?? "imperial",
     highlightCriticalPath: h.highlightCriticalPath === true,
     ...(h.systemKinds ? { systemKinds: h.systemKinds } : {}),
     ...(h.compact !== undefined ? { compact: h.compact } : {}),

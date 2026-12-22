@@ -141,6 +141,32 @@ describe("building.thermalShellFromLink", () => {
     expect(JSON.stringify(shell.summary).length).toBeLessThan(2000);
   });
 
+  it("leaves the named open-air court out of both the roof and floor", async () => {
+    const wall = (id: string, x: number, y: number, x2: number, y2: number) =>
+      el(id, "wall", "Wall", [x - (x === x2 ? 100 : 0), y - (y === y2 ? 100 : 0), 0, x2 + (x === x2 ? 100 : 0), y2 + (y === y2 ? 100 : 0), 3300]);
+    const square = (id: string, a: number, b: number) => [
+      wall(id + "-S", a, a, b, a), wall(id + "-E", b, a, b, b), wall(id + "-N", a, b, b, b), wall(id + "-W", a, a, a, b),
+    ];
+    const source = { ...WING, elements: [
+      ...square("outside", 0, 12000), ...square("court", 4000, 8000),
+      wall("west", 0, 6000, 4000, 6000), wall("east", 8000, 6000, 12000, 6000),
+    ] };
+    const script = defineScript({
+      kind: "layout", reads: READS, parameters: {},
+      run(ctx) {
+        const shell = building.thermalShellFromLink(ctx, { level: "L1", spaces: false, outdoors: [{ x: units.m(6), y: units.m(6) }] });
+        for (const id of [...shell.floors, ...shell.roofs]) {
+          const area = building.planArea(ctx, id);
+          ctx.report(area.kind, { openings: area.holes.length, net: units.in_(area.netArea, "m2") });
+        }
+      },
+    });
+    const { report } = await run(script, baseModel(), [source]);
+    const plan = { openings: 1, net: 12 * 12 - 4 * 4 };
+    expect(report("slab")).toEqual(plan);
+    expect(report("architecture.roof")).toEqual(plan);
+  });
+
   it("keeps a mesh room's number and net area while flagging the wall-based approximation", async () => {
     const link = { ...WING, elements: WING.elements.map((e) => e.globalId === "sp-101" ? {
       ...e, name: "Physics", number: "A2.05", footprintSource: "mesh",

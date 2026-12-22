@@ -82,6 +82,30 @@ people and area rates. `thermal.compileEpJson` reports the flow and its source
 per zone in `summary.designOutdoorAir`; the design-day calculation reads the
 same figure. Run `npm run example -- energyplus-coil-loads` to see both.
 
+On a cooling design day and in a weather-file run, a room's people, lights and
+equipment follow the schedule the room states, else the operating schedule of
+the unit its thermal or ventilation zone names. The load calculation, the
+built-in calculation and the export with real units read the same rule
+(`roomGainSchedules`). A room stays at full all day when it says `always_on`,
+its unit has no schedule, no zone names a unit, or its units keep different
+hours. Heating design days take no credit for these gains.
+
+In a weather-file run, weekdays, Saturdays, Sundays and holidays each follow
+the schedule's own rule for that day. Earlier exports kept these gains at full
+for all 8,760 hours, so yearly results for rooms with off hours had too much
+people, lighting and equipment heat. Run those years again.
+
+A room that runs all night, such as a server room on an office unit, must say
+so: set `Hours of people, lights and equipment` to `always_on` on the room, or
+call `thermal.roomGainSchedule`. Run `npm run example -- room-gain-hours`.
+
+The load assumptions table (Showcase sheet M-303) shows each room's hours on a
+cooling design day. The room can set its own hours, inherit them from a suite or
+follow its serving unit. An unassigned or unusable schedule and a missing
+cooling day rule each mean full gains all day. The table distinguishes these
+defaults from an explicit all-day schedule. Scripts read
+the same from `mechanical.envelopeSchedule` (`npm run example -- load-assumptions --showcase`).
+
 The native coil result gives the local timestep ends in `peakCoolingAt` and
 `peakHeatingAt`. Cooling and heating can peak on different design days.
 Totals add the individual space peaks, which may occur at different times.

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isLineSegments } from "./scene-objects";
 import {
   allUnderlays,
   underlayWorldGeometry,
@@ -113,7 +114,7 @@ export function buildVectorUnderlayBatches(
 export function mountVectorUnderlays(root: THREE.Group, batches: readonly VectorUnderlayBatch[], foregroundRenderOrder: number, adapt: (material: THREE.LineBasicMaterial) => THREE.LineBasicMaterial = (m) => m): number {
   for (const child of [...root.children]) {
     root.remove(child);
-    if (child instanceof THREE.LineSegments) {
+    if (isLineSegments(child)) {
       child.geometry.dispose();
       const mat = child.material;
       if (Array.isArray(mat)) mat.forEach((m) => m.dispose());

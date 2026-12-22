@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { roundVec } from "../geometry";
 import type { BimElement, ElementId, Vec2 } from "../types";
@@ -200,7 +201,7 @@ export function anchorOfElement(el: BimElement | undefined): PlacementAnchor | u
 export function supportsOfElement(el: BimElement | undefined): readonly ElementId[] {
   if (el?.kind !== "component") return [];
   const s = (el as { readonly supports?: readonly ElementId[] }).supports;
-  return Array.isArray(s) ? s : [];
+  return isReadonlyArray(s) ? s : [];
 }
 
 /**

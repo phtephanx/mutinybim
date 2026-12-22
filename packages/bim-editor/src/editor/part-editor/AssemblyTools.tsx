@@ -31,7 +31,7 @@ export function AssemblyTools({ def, change, canEdit }: Props & { canEdit: boole
     {(page === 'Performance' || page === 'Diagram') && !!sections.length &&
       <PickField label="Apply to" value={component?.id ?? ''} change={v => setScope(v)}
         options={['', ...sections.map(s => s.id)]}
-        names={Object.fromEntries([['', 'Whole part'], ...sections.map(s => [s.id, s.name])])} />}
+        names={Object.fromEntries([['', 'Whole part'], ...sections.map(s => [s.id, s.name] as const)])} />}
     {(page === 'Components' || page === 'Diagram' || page === 'Internal links') && <AssemblyPreview def={def}
       selected={page === 'Components' ? (sections.find(s => s.id === selected) ?? sections[0])?.id : component?.id}
       choose={page === 'Components' ? select : page === 'Diagram' ? setScope : undefined} />}

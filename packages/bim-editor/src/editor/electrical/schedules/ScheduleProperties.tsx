@@ -1,7 +1,7 @@
 'use client'
 
-import { useState } from 'react'
-import { formScheduleKindLabel, type FormScheduleDefinition, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { useMemo, useState } from 'react'
+import { formScheduleKindLabel, formScheduleRow, type FormScheduleDefinition, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
 import { Button } from '../../../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../../../ui/field'
@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Separator } from '../../../ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/tooltip'
 import type { SubmitCommand } from '../../views-sheets/types'
+import { FormSubjectPicker } from '../../schedules/FormSubjectPicker'
 import { SheetTableGraphicsSection } from '../../views-sheets/SheetTableGraphicsSection'
 import { boundKindFor, isBoundKind, ruleChoiceOf, ruleChoices, withRules } from './schedule-plan'
 import type { ScheduleTemplates } from './use-schedule-templates'
@@ -52,7 +53,9 @@ export function ScheduleProperties({
   const [saving, setSaving] = useState(false)
   const editBlocked = canEdit ? null : blockedReason
   const kindLabel = formScheduleKindLabel(def.kind)
-  const equipment = distributionEquipment(model.elements).filter((e) => boundKindFor(e) === def.kind)
+  const row = formScheduleRow(def.kind)
+  const subjects = useMemo(() => row?.subjects?.(model), [row, model])
+  const equipment = subjects ? [] : distributionEquipment(model.elements).filter((e) => boundKindFor(e) === def.kind)
   const bound = def.elementId ? (equipment.find((e) => e.id === def.elementId) ?? null) : null
   const firmDefault = templates.firmDefault(def.kind)
   const send = (next: FormScheduleDefinition, label: string) => {
@@ -75,7 +78,10 @@ export function ScheduleProperties({
       <Separator />
       <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{kindLabel}</span>
       <FieldGroup className="gap-3">
-        {isBoundKind(def.kind) && (
+        {subjects ? (
+          <FormSubjectPicker label={row?.boundTo ?? 'equipment'} choices={subjects} value={def.elementId} disabled={!canEdit}
+            onChange={id => send({ ...def, elementId: id }, `show ${subjects.find(item => item.id === id)?.name ?? id} in ${view.name}`)} />
+        ) : isBoundKind(def.kind) && (
           <Field>
             <FieldLabel htmlFor="sp-panel">{def.kind === 'panel' ? 'Panel' : 'Switchboard or transformer'}</FieldLabel>
             <Select value={bound?.id ?? ''} disabled={!canEdit || equipment.length === 0} onValueChange={(id) => send({ ...def, elementId: id }, `show ${equipment.find((e) => e.id === id)?.name ?? 'another panel'} in ${view.name}`)}>
@@ -95,24 +101,26 @@ export function ScheduleProperties({
             {editBlocked && <FieldDescription>{editBlocked}</FieldDescription>}
           </Field>
         )}
-        <Field>
-          <FieldLabel htmlFor="sp-rules">Demand figures</FieldLabel>
-          <Select value={ruleChoiceOf(def.rules, model)} disabled={!canEdit} onValueChange={(v) => send(withRules(def, ruleChoices(model).find((r) => r.value === v)?.value ?? 'none'), `${view.name}: ${ruleChoices(model).find((r) => r.value === v)?.label ?? 'connected loads only'}`)}>
-            <SelectTrigger id="sp-rules" size="sm" data-testid="schedule-props-rules">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {ruleChoices(model).map((r) => (
-                  <SelectItem key={r.value} value={r.value}>
-                    {r.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          <FieldDescription className="text-xs">The printed schedule names the code it used.</FieldDescription>
-        </Field>
+        {!subjects && (
+          <Field>
+            <FieldLabel htmlFor="sp-rules">Demand figures</FieldLabel>
+            <Select value={ruleChoiceOf(def.rules, model)} disabled={!canEdit} onValueChange={(v) => send(withRules(def, ruleChoices(model).find((r) => r.value === v)?.value ?? 'none'), `${view.name}: ${ruleChoices(model).find((r) => r.value === v)?.label ?? 'connected loads only'}`)}>
+              <SelectTrigger id="sp-rules" size="sm" data-testid="schedule-props-rules">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {ruleChoices(model).map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <FieldDescription className="text-xs">The printed schedule names the code it used.</FieldDescription>
+          </Field>
+        )}
         <Field>
           <FieldLabel htmlFor="sp-text">Text size on paper</FieldLabel>
           <Select value={String(def.textSizeMm ?? 2)} disabled={!canEdit} onValueChange={(v) => send({ ...def, textSizeMm: Number(v) }, `resize ${view.name} text`)}>
@@ -121,7 +129,7 @@ export function ScheduleProperties({
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                {TEXT_SIZES_MM.map((mm) => (
+                {[...new Set<number>([...TEXT_SIZES_MM, def.textSizeMm ?? 2])].sort((a, b) => a - b).map((mm) => (
                   <SelectItem key={mm} value={String(mm)}>
                     {mm} mm
                   </SelectItem>

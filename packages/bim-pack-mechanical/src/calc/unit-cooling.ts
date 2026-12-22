@@ -96,7 +96,7 @@ function reliefFlow(steps: FlowSteps, sections: ReadonlyMap<string, PartSection>
   const id = target.connectorId;
   const port = ports.find(c => c.id === id);
   if (!port || port.flowDirection !== "out" || (port.systemKind !== "exhaust_air" && port.systemKind !== "relief_air") ||
-      !atmosphere(port) || unit.links?.[id] || closed(unit, id) || !port.flow || !Number.isFinite(port.flow) || port.flow < 0) return null;
+      !atmosphere(port) || unit.links?.[id] || closed(unit, id) || port.flow === undefined || !Number.isFinite(port.flow) || port.flow < 0) return null;
   return port.flow;
 }
 
@@ -106,20 +106,20 @@ function airPath(steps: FlowSteps, sections: ReadonlyMap<string, PartSection>, i
   outlet: ResolvedConnector, unit: PartInstance, ports: readonly ResolvedConnector[]) {
   const path: PartSection[] = [];
   const seen = new Set<string>();
-  let reliefCfm = 0;
+  let reliefCfm: number | null = null;
   let step = steps({ kind: "connector", connectorId: inlet.id });
   const stream = step[0]?.stream;
   while (step.length === 1) {
     const link = step[0];
     if (!link || link.kind === "bypass") return null;
     const to = link.to;
-    if (to.kind === "connector") return to.connectorId === outlet.id ? { stream, path, reliefCfm } : null;
+    if (to.kind === "connector") return to.connectorId === outlet.id ? { stream, path, reliefCfm: reliefCfm ?? 0 } : null;
     const section = sections.get(to.sectionId);
     if (!section || seen.has(section.id)) return null;
     seen.add(section.id);
     path.push(section);
     step = steps(to, stream);
-    if (step.length === 2 && inlet.systemKind === "return_air" && !reliefCfm && link.kind === "return" &&
+    if (step.length === 2 && inlet.systemKind === "return_air" && reliefCfm === null && link.kind === "return" &&
         path.every(s => s.role === "return")) {
       const branch = step.find(l => l.to.kind === "connector" ? l.to.connectorId !== outlet.id : sections.get(l.to.sectionId)?.role === "relief");
       if (!branch) return null;

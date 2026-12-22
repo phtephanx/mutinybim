@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   appendDiagramTitleAndNotes,
+  asElementId,
   composePartSchematic,
   elementsOfKind,
   oneLineItemsExtent,
@@ -12,6 +13,7 @@ import {
   runLabel,
   runNeighbours,
   sizeLabel,
+  SITE_ID,
   type BimElement,
   type ComposedPartSchematic,
   type DiagramGraph,
@@ -34,9 +36,10 @@ import {
   type PartTypeDefinition,
   type RunGraphNode,
   type RunSegment,
+  type UnitSystem,
   type Vec2,
 } from "@permitzip/bim-kernel";
-import type { DiagramBuildContext, UnitSystem } from "@permitzip/bim-kernel";
+import type { DiagramBuildContext } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import {
   coilConnectorGpm,
@@ -46,12 +49,12 @@ import {
   isHydronicSupplyKind,
   isSchematicLoopKind,
   isSchematicCategory,
-  mechanicalLogicalLinks,
 } from "../connections/couplings";
 import { controlsIndexOf } from "../controls/resolve";
-import { airflowText, isReturnAirStream } from "../connections/air-link-flow";
+import { airflowText, airPressureText, isReturnAirStream } from "../connections/air-link-flow";
 import { drawnRunSelects } from "./air-schematic";
 import { drawControlTags, laneSpace, linksDrawnByTags, railNotesHeight, taggedPoints, tagRailsOf, type TagRail } from "./control-tags";
+import { appendSchematicLinks, visibleSchematicLinks } from "./schematic-links";
 import {
   EDGE_LABEL_CHAR_MM,
   edgeLabelTopY,
@@ -59,6 +62,7 @@ import {
   fitEdgeLabel,
   type ObstacleBox,
 } from "./edge-labels";
+import { AIR_STATE_TABLE_MM, airStateMarkItems, airStateTableHeight, airStateTableItems, unitAirStates, type UnitAirStates } from "./unit-air-states";
 
 /**
  * Composable live HVAC system schematic (`hvac_system_schematic`):
@@ -94,6 +98,7 @@ const STREAM_CODE: Readonly<Record<string, string>> = {
   outside_air: "OA",
   relief_air: "RLA",
   transfer_air: "TA",
+  "mechanical.transfer_air": "TA",
   chilled_water_supply: "CWS",
   chilled_water_return: "CWR",
   heating_water_supply: "HWS",
@@ -275,7 +280,7 @@ function buildHvacEquipmentLines(elements: Elements, part: PartInstance, liveCfm
   }
   const esp = paramValue(def, part.values, "static_pressure");
   if (typeof esp === "number" && Number.isFinite(esp) && esp > 0) {
-    metrics.push(`${esp.toFixed(2)} in.w.g.`);
+    metrics.push(airPressureText(esp, units));
   }
 
   if (metrics.length > 0) lines.push({ text: metrics.join(" · ") });
@@ -537,15 +542,6 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
     if (val > 0) map.set(id, Math.max(map.get(id) ?? 0, val));
   };
 
-  // Read logical links up front so a routed system whose service is already logically linked
-  // on the schematic does not emit a redundant "! NO UNIT" elbow placeholder alongside the live loop.
-  const logical = mechanicalLogicalLinks(elements, context.units);
-  const logicalServices = new Set<string>();
-  for (const entry of logical) {
-    if (hidden.has(entry.sourceId) || hidden.has(entry.targetId)) continue;
-    if (isHvacSystemKind(entry.service)) logicalServices.add(entry.service);
-  }
-
   // 1. Walk routed air + hydronic MEP systems
   const systems = elementsOfKind(elements, "mep_system")
     .filter((s) => {
@@ -571,19 +567,29 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
     }
     list.push(el.id);
   }
-  // Parts on a hidden system's runs leave with it: step 2 would otherwise bring them back as
-  // unrouted equipment. A part also on a shown system is already added by that system in step 1.
-  const partsOfHiddenSystems = new Set<ElementId>();
-  for (const sys of elementsOfKind(elements, "mep_system")) {
-    if (!hidden.has(sys.id)) continue;
-    for (const pId of discoverRoutedSystemEdges(elements, sys, new Set(), runIdsBySystem.get(sys.id) ?? []).partIds) partsOfHiddenSystems.add(pId);
+  const routed = systems.map((sys) => ({
+    sys,
+    disc: discoverRoutedSystemEdges(elements, sys, reads, runIdsBySystem.get(sys.id) ?? []),
+  }));
+  // A shared controller or logical link must not bring back equipment on a hidden
+  // system. Equipment also connected to a visible run stays on the drawing.
+  if (hidden.size > 0) {
+    const shown = new Set(routed.flatMap(({ disc }) => [...disc.partIds]));
+    for (const sys of elementsOfKind(elements, "mep_system")) {
+      if (!hidden.has(sys.id)) continue;
+      for (const id of discoverRoutedSystemEdges(elements, sys, new Set(), runIdsBySystem.get(sys.id) ?? []).partIds) {
+        if (!shown.has(id)) hidden.add(id);
+      }
+    }
   }
+  // Only a visible flow path can supply a run that would otherwise have no source.
+  const logical = visibleSchematicLinks(elements, hidden, showControls, context.units);
+  const logicalServices = new Set(logical.filter((link) => !link.control).map((link) => link.entry.service));
   const routedKeySet = new Set<string>();
   const orphanPlaceholders: DiagramNode[] = [];
 
-  for (const sys of systems) {
+  for (const { sys, disc } of routed) {
     reads.add(sys.id);
-    const disc = discoverRoutedSystemEdges(elements, sys, reads, runIdsBySystem.get(sys.id) ?? []);
     for (const pId of disc.partIds) {
       if (hidden.has(pId)) continue;
       const routedPart = elements[pId];
@@ -659,7 +665,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
 
   // 2. Include unrouted modular HVAC / hydronic equipment parts
   for (const part of elementsOfKind(elements, "part")) {
-    if (hidden.has(part.id) || partsOfHiddenSystems.has(part.id)) continue;
+    if (hidden.has(part.id)) continue;
     if (!isPartHvacRelevant(elements, part)) continue;
     const band = classifyHvacKind(elements, part);
     if (scope.mode === "air" && (band === "hydronic_plant" || band === "hydronic_dist")) continue;
@@ -672,49 +678,14 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
     partIds.add(part.id);
   }
 
-  // 3. Apply logical & control ServiceLinks (`adapter: "mechanical"` / `trade: "mechanical"`)
-  logical.forEach((entry, idx) => {
-    const isCtrl = entry.kind === "control" || entry.kind === "signal";
-    if (isCtrl && !showControls) return;
-    if (hidden.has(entry.sourceId) || hidden.has(entry.targetId)) return;
-
-    const srcEl = elements[entry.sourceId];
-    const tgtEl = elements[entry.targetId];
-    if (srcEl?.kind !== "part" || tgtEl?.kind !== "part") return;
-
-    if (!isCtrl) {
-      if (wantKinds && !wantKinds.has(entry.service)) return;
-      if (scope.mode === "air" && isSchematicLoopKind(entry.service)) return;
-      if (scope.mode === "hydronic" && isAirSystemKind(entry.service)) return;
-      if (!isHvacSystemKind(entry.service)) return;
-    } else if (!partIds.has(entry.sourceId) && !partIds.has(entry.targetId)) {
-      return;
-    }
-
-    reads.add(entry.link.id);
-    partIds.add(entry.sourceId);
-    partIds.add(entry.targetId);
-
-    const { from, to } = entry.flow;
-    const dupKey = `${from.id}#${from.port ?? ""}->${to.id}#${to.port ?? ""}:${entry.service}`;
-    if (!isCtrl && routedKeySet.has(dupKey)) return;
-
-    const code = isCtrl ? "CTL" : streamCode(entry.service);
-    const label = entry.label ? (isCtrl ? entry.label : `${code} ${entry.label}`) : code;
-    rawEdges.push({
-      id: `edge:link:${entry.link.id}:${idx}`,
-      fromNodeId: from.id,
-      ...(from.port !== undefined ? { fromPortId: from.port } : {}),
-      toNodeId: to.id,
-      ...(to.port !== undefined ? { toPortId: to.port } : {}),
-      service: entry.service,
-      kind: entry.kind,
-      label,
-      ...(entry.load ? { load: entry.load } : {}),
-      elementIds: [entry.link.id],
-      selects: entry.link.id,
-      ...(entry.dashed ? { dashed: true } : {}),
-    });
+  // 3. Follow equipment links and their connected control networks.
+  appendSchematicLinks(logical, {
+    elements, partIds, reads, edges: rawEdges, routedKeySet, serviceCode: streamCode,
+    includesService: (entry) =>
+      isHvacSystemKind(entry.service) &&
+      (!wantKinds || wantKinds.has(entry.service)) &&
+      (scope.mode !== "air" || !isSchematicLoopKind(entry.service)) &&
+      (scope.mode !== "hydronic" || !isAirSystemKind(entry.service)),
   });
 
   // 3b. Control points bring in the device they are on and the controller they land on, whatever trade either is.
@@ -779,7 +750,9 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
   // What the shown units' points are missing. A point whose device is gone belongs to no unit, so a focused schematic
   // says it only for the system it is still listed under.
   if (showControls) {
-    for (const r of controlsIndexOf(elements).points) {
+    const controls = controlsIndexOf(elements);
+    for (const r of controls.older) if (r.olderRecordId && r.host && includedPartIds.has(r.host.id)) reads.add(r.olderRecordId);
+    for (const r of controls.points) {
       if (r.host ? !includedPartIds.has(r.host.id) : scope.mode === "focus" && !includedPartIds.has(r.systemId as ElementId)) continue;
       reads.add(r.point.id);
       if (r.link) reads.add(r.link.id);
@@ -810,6 +783,8 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
     reads.add(part.id);
     reads.add(part.typeId);
     const def = partDefOf(elements, part);
+    // Air states depend on the site's elevation.
+    if (def?.sections?.length) reads.add(asElementId(SITE_ID));
     const sections: DiagramSectionRef[] = def
       ? orderedPartSections(def.sections).map((s) => ({ sectionId: s.id, name: s.name, role: s.role }))
       : [];
@@ -866,6 +841,8 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
 const COL_GAP_X = 96;
 const ROW_GAP_Y = 28;
 const BAND_GAP_Y = 40;
+/** Room for a control device's port label beside its box. */
+const CONTROL_LABEL_REACH = 26;
 const STUB_LEN = 3.2;
 const TERM_SIZE = 7;
 /** The last signal line already stands this far above the end of its rail. */
@@ -963,9 +940,15 @@ interface MeasuredHvacNode {
   readonly heightMm: number;
   /** The cutaway drawn about (0, 0): where its sections and ports are. */
   readonly probe?: ComposedPartSchematic;
+  /** The unit's air states, printed under its cutaway, and the room they take there. */
+  readonly airStates?: UnitAirStates;
+  readonly belowMm?: number;
 }
 
-function measureHvacNode(elements: Elements, node: DiagramNode, showInternalSections: boolean): MeasuredHvacNode {
+/** Room from a unit's cutaway to its air state table: its summary line, below any port tags on the cutaway's bottom. */
+const airStatesGap = (composed: ComposedPartSchematic): number => ([...composed.ports.values()].some((p) => p.side === "bottom") ? 15.5 : 9);
+
+function measureHvacNode(elements: Elements, node: DiagramNode, showInternalSections: boolean, units: UnitSystem): MeasuredHvacNode {
   const el = node.elementId ? elements[node.elementId] : undefined;
   if (el?.kind === "part") {
     const def = partDefOf(elements, el);
@@ -985,7 +968,16 @@ function measureHvacNode(elements: Elements, node: DiagramNode, showInternalSect
         values: mergedValues,
         showInternalSections,
       });
-      return { def, values: mergedValues, useTerminalSymbol: false, widthMm: probe.widthMm, heightMm: probe.heightMm, probe };
+      const airStates = probe.sectionBoxes.length > 0 ? unitAirStates(elements, el, def, units) : null;
+      return {
+        def,
+        values: mergedValues,
+        useTerminalSymbol: false,
+        widthMm: airStates ? Math.max(probe.widthMm, AIR_STATE_TABLE_MM) : probe.widthMm,
+        heightMm: probe.heightMm,
+        probe,
+        ...(airStates ? { airStates, belowMm: airStatesGap(probe) + airStateTableHeight(airStates) } : {}),
+      };
     }
   }
   const titleLine = node.lines[0] ?? { text: node.name, bold: true };
@@ -1037,7 +1029,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
   }
 
   const measured = new Map<string, MeasuredHvacNode>();
-  for (const r of roots) measured.set(r.id, measureHvacNode(elements, r, showInternalSections));
+  for (const r of roots) measured.set(r.id, measureHvacNode(elements, r, showInternalSections, input.units ?? "imperial"));
 
   // Control point tags hang under a node: they widen its column and push what stands below it down.
   const shownIds = new Set(Object.values(byBand).flatMap((list) => list.map((n) => n.id)));
@@ -1050,6 +1042,8 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
     const rail = rails.get(n.id);
     return rail ? r2(rail.heightMm + railNotesHeight(rail)) : 0;
   };
+  /** What hangs under a node: its control point tags, then its air state table. */
+  const roomBelow = (n: DiagramNode): number => railBelow(n) + (measured.get(n.id)?.belowMm ?? 0);
 
   const centerById = new Map<string, Vec2>();
   const composedById = new Map<string, ComposedPartSchematic>();
@@ -1068,32 +1062,53 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
     const cx = r2(airCursorX + colW / 2);
     colBoundsX.set(col, { minX: r2(airCursorX), maxX: r2(airCursorX + colW) });
     airCursorX += colW + COL_GAP_X;
-    // If air_zone has a single unit fed by an air_handler, align it horizontally with its source
-    // so the connecting run is straight and does not cross unrelated risers.
-    if (col === "air_zone" && list.length === 1) {
-      const zNode = list[0]!;
-      const zM = measured.get(zNode.id)!;
-      const connectedSrc = (graph.edges ?? []).find(
-        (e) => (e.toNodeId === zNode.id && centerById.has(e.fromNodeId)) || (e.fromNodeId === zNode.id && centerById.has(e.toNodeId)),
-      );
-      const anchorId = connectedSrc ? (connectedSrc.fromNodeId === zNode.id ? connectedSrc.toNodeId : connectedSrc.fromNodeId) : null;
-      const anchorY = anchorId ? centerById.get(anchorId)?.y : undefined;
-      if (anchorY !== undefined) {
-        centerById.set(zNode.id, pt(cx, r2(anchorY)));
-        airTopY = Math.max(airTopY, anchorY + zM.heightMm / 2);
-        airBotY = Math.min(airBotY, anchorY - zM.heightMm / 2 - railBelow(zNode));
-        continue;
-      }
-    }
-    const totalH = list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14) + railBelow(n), 0) + ROW_GAP_Y * Math.max(0, list.length - 1);
+    const totalH = list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14) + roomBelow(n), 0) + ROW_GAP_Y * Math.max(0, list.length - 1);
     let topY = totalH / 2;
     for (const node of list) {
       const m = measured.get(node.id)!;
       const cy = r2(topY - m.heightMm / 2);
-      topY -= m.heightMm + railBelow(node) + ROW_GAP_Y;
+      topY -= m.heightMm + roomBelow(node) + ROW_GAP_Y;
       centerById.set(node.id, pt(cx, cy));
       airTopY = Math.max(airTopY, cy + m.heightMm / 2);
-      airBotY = Math.min(airBotY, cy - m.heightMm / 2 - railBelow(node));
+      airBotY = Math.min(airBotY, cy - m.heightMm / 2 - roomBelow(node));
+    }
+  }
+
+  // A branch damper must not lie on the common supply line to the other
+  // outlets. Align it with its own terminal. Keep an exhaust hood on its fan's
+  // row when the same column also contains a supply branch.
+  const zoneNodes = byBand.air_zone;
+  const terminals = new Set(byBand.air_terminal.map(t => t.id));
+  const handlers = new Set(byBand.air_handler.map(h => h.id));
+  const downstream = new Map<string, string[]>();
+  const upstream = new Map<string, string>();
+  for (const e of graph.edges ?? []) {
+    if (terminals.has(e.toNodeId)) {
+      const list = downstream.get(e.fromNodeId) ?? [];
+      list.push(e.toNodeId);
+      downstream.set(e.fromNodeId, list);
+    }
+    if (handlers.has(e.fromNodeId)) upstream.set(e.toNodeId, e.fromNodeId);
+  }
+  const aligned = zoneNodes.map(n => {
+    const source = upstream.get(n.id);
+    const targets = downstream.get(n.id) ?? [];
+    const destination = source && downstream.has(source) && targets.length === 1 ? targets[0] : source;
+    const y = destination ? centerById.get(destination)?.y : undefined;
+    return { id: n.id, y, half: (measured.get(n.id)?.heightMm ?? 14) / 2, below: roomBelow(n) };
+  }).sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+  // Control point tags hang under a damper, so the one below it starts under them.
+  const separated = aligned.every((n, i) => {
+    const prior = aligned[i - 1];
+    return n.y !== undefined && (!prior || (prior.y !== undefined && n.y - n.half - n.below >= prior.y + prior.half + ROW_GAP_Y));
+  });
+  if (separated) {
+    for (const n of aligned) {
+      const old = centerById.get(n.id);
+      if (!old || n.y === undefined) continue;
+      centerById.set(n.id, pt(old.x, n.y));
+      airTopY = Math.max(airTopY, n.y + n.half);
+      airBotY = Math.min(airBotY, n.y - n.half - n.below);
     }
   }
 
@@ -1105,7 +1120,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
   if (hydroCols.length > 0) {
     const hydroColHeights = hydroCols.map((col) => {
       const list = byBand[col];
-      return list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14) + railBelow(n), 0) + ROW_GAP_Y * Math.max(0, list.length - 1);
+      return list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14) + roomBelow(n), 0) + ROW_GAP_Y * Math.max(0, list.length - 1);
     });
     const maxHydroH = Math.max(...hydroColHeights, 16);
     const hydroBandTopY = airCols.length > 0 ? r2(airBotY - BAND_GAP_Y) : r2(maxHydroH / 2);
@@ -1119,9 +1134,9 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
       for (const node of list) {
         const m = measured.get(node.id)!;
         const cy = r2(topY - m.heightMm / 2);
-        topY -= m.heightMm + railBelow(node) + ROW_GAP_Y;
+        topY -= m.heightMm + roomBelow(node) + ROW_GAP_Y;
         centerById.set(node.id, pt(cx, cy));
-        lowestY = Math.min(lowestY, cy - m.heightMm / 2 - railBelow(node));
+        lowestY = Math.min(lowestY, cy - m.heightMm / 2 - roomBelow(node));
       }
     }
   }
@@ -1131,10 +1146,15 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
   // Signal lines run in lanes over the units, above the ducts that turn over a unit's top.
   const overTop = new Map<string, number>();
   for (const e of graph.edges ?? []) if (e.kind !== "control" && e.kind !== "signal") overTop.set(e.toNodeId, (overTop.get(e.toNodeId) ?? 0) + 1);
-  const laneBaseY = r2(airTopY + 12 + 3 * Math.max(0, ...overTop.values()));
+  // Tagged devices that fit over the units stand close above them, beside the taller column of terminals: the ducts between turn to its right.
+  const handlerRight = colBoundsX.get("air_handler")?.maxX ?? 0;
+  const railed = byBand.controls.some((n) => rails.has(n.id));
+  const bandWidth = byBand.controls.reduce((w, n) => w + nodeWidth(n) + CONTROL_LABEL_REACH, 0);
+  const overUnits = railed && bandWidth <= handlerRight && [...rails.keys()].every((id) => handlers.has(id) || byBand.controls.some((n) => n.id === id));
+  const bandFloorY = overUnits ? Math.max(...byBand.air_handler.map((n) => (centerById.get(n.id)?.y ?? 0) + (measured.get(n.id)?.heightMm ?? 0) / 2)) : airTopY;
+  const laneBaseY = r2(bandFloorY + 12 + 3 * Math.max(0, ...overTop.values()));
   if (byBand.controls.length > 0) {
     // Devices with tags hang them under the box, so the band's boxes share a bottom edge; without tags they share a centre, as before.
-    const tagged = byBand.controls.some((n) => rails.has(n.id));
     const bandRail = Math.max(0, ...byBand.controls.map((n) => rails.get(n.id)?.tagBottomMm ?? 0));
     const ctrlBotY = r2(laneBaseY + laneSpace(rails) + bandRail + 3);
     let ctrlX = 0;
@@ -1142,9 +1162,9 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
       const m = measured.get(node.id)!;
       const w = nodeWidth(node);
       const cx = r2(ctrlX + w / 2);
-      const ctrlY = tagged ? r2(ctrlBotY + m.heightMm / 2) : r2(airTopY + BAND_GAP_Y);
+      const ctrlY = railed ? r2(ctrlBotY + m.heightMm / 2) : r2(airTopY + BAND_GAP_Y);
       centerById.set(node.id, pt(cx, ctrlY));
-      ctrlX += w + (tagged ? 14 : 28);
+      ctrlX += w + (railed ? CONTROL_LABEL_REACH : 28);
       highestY = Math.max(highestY, ctrlY + m.heightMm / 2);
     }
   }
@@ -1218,6 +1238,12 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
         }
       }
       items.push(...composed.items);
+      if (m.airStates) {
+        const routed = new Set((graph.edges ?? []).flatMap((e) => [...(e.fromNodeId === node.id ? [e.fromPortId] : []), ...(e.toNodeId === node.id ? [e.toPortId] : [])]));
+        const open = (side: "left" | "right"): boolean => ![...composed.ports.values()].some((p) => p.side === side && routed.has(p.connectorId));
+        items.push(...airStateMarkItems(m.airStates, composed, node.id, { labelReturn: open("left"), labelSupply: open("right") }));
+        items.push(...airStateTableItems(m.airStates, pt(composed.bounds.min.x, composed.bounds.min.y - railBelow(node) - airStatesGap(composed)), node.id));
+      }
 
       nodes.push({ id: node.id, name: node.name, center, depth: BAND_ORDER[band], kind: String(node.kind) });
       ranges[node.id] = [startIdx, items.length];
@@ -1300,7 +1326,8 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
       const laneY = r2(highestY + 10 + controlLane * 7.0);
       controlLane += 1;
       polyPoints = [startPt, pt(startPt.x, laneY), pt(endPt.x, laneY), endPt];
-      labelX = (startPt.x + endPt.x) / 2 - 14;
+      // Keep short labels near the left elbow, clear of a controller's other vertical drops.
+      labelX = Math.min(startPt.x, endPt.x) + 2;
       labelLineY = laneY;
       items.push(
         { shape: "circle", center: startPt, radiusMm: 0.7, weight: "thin", nodeId: pieceId },
@@ -1379,6 +1406,10 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
         labelX = r2(clearMaxX > clearMinX + 14 ? clearMinX + 2 : (segMinX + segMaxX) / 2 - 10);
         labelLineY = startPt.y;
         labelRoomMm = Math.max(24, clearMaxX - clearMinX);
+        if (terminals.has(edge.toNodeId) && endPt.x > startPt.x && clearMaxX - clearMinX >= 40) {
+          labelX = r2(endPt.x - 40);
+          labelRoomMm = 36;
+        }
         arrowAt = pt(r2(clearMaxX > clearMinX + 14 ? (clearMinX + clearMaxX) / 2 : (segMinX + segMaxX) / 2), startPt.y);
       } else {
         const dir: 1 | -1 = endPt.x >= startPt.x ? 1 : -1;
@@ -1386,18 +1417,21 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
         // turn vertically in the open corridor to the right of air_zone so no line passes through it.
         const skipsAirZone =
           dir > 0 && airZoneBounds !== undefined && startPt.x < airZoneBounds.minX && endPt.x > airZoneBounds.maxX;
+        // Leave space for the discharge label before the first takeoff.
+        const source = edge.fromPortId ? fromComp.ports.get(edge.fromPortId) : undefined;
+        const lead = dir > 0 && source?.side === "right" ? Math.max(16, Math.min(18, source.label.length) * EDGE_LABEL_CHAR_MM + 4) : 16;
         const prefX = skipsAirZone
           ? r2(airZoneBounds.maxX + 12 + (supplyLane % 6) * 4.5)
-          : r2(startPt.x + dir * (16 + (supplyLane % 6) * 4.5));
+          : r2(startPt.x + dir * (lead + (supplyLane % 6) * 4.5));
         const midX = findClearVerticalX(prefX, startPt.y, endPt.y, obstacles, ignore, dir, 4);
         supplyLane += 1;
         polyPoints = [startPt, pt(midX, startPt.y), pt(midX, endPt.y), endPt];
         // Label each branch on its own unique destination horizontal leg entering the terminal.
         const segMinX = Math.min(midX, endPt.x);
-        const segLen = Math.abs(endPt.x - midX);
-        labelX = r2(segMinX + 4);
+        // Align supply labels at the terminal end, beyond the parallel drops.
+        labelX = r2(dir > 0 ? Math.max(segMinX + 4, endPt.x - 40) : segMinX + 4);
         labelLineY = endPt.y;
-        labelRoomMm = Math.max(24, segLen - 8);
+        labelRoomMm = Math.max(24, Math.max(endPt.x, midX) - labelX - 4);
         arrowAt = pt(r2((midX + endPt.x) / 2), endPt.y);
         arrowDir = endPt.x >= midX ? 1 : -1;
       }

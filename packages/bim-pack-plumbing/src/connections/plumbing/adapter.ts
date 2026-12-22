@@ -84,7 +84,7 @@ export const plumbingAdapter: TradeAdapter = {
     if (!role) return null;
     const connectors = pipeConnectors(elements, part);
     const out = connectors.find((c) => c.systemKind !== null && roleServes(role).includes(c.systemKind)) ?? connectors[0];
-    return { name: part.mark || part.id, port: out?.id ?? "out", spaces: "none", input: null };
+    return { name: part.mark || part.id, sourceRole: role, port: out?.id ?? "out", spaces: "none", input: null };
   },
 
   connectors(elements, part) {

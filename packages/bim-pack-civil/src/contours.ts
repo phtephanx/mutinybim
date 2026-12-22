@@ -96,13 +96,27 @@ export function uprightRotationDeg(dx: number, dy: number): number {
 
 function contourLevelSegments(pts: readonly PointMm[], faces: readonly TinFace[], zLevel: number): [Vec2, Vec2][] {
   const out: [Vec2, Vec2][] = [];
-  const interp = (p: PointMm, q: PointMm): Vec2 | null => {
-    const dp = p.z - zLevel;
-    const dq = q.z - zLevel;
+  // Snap unit-conversion noise in elevation without changing XY chaining.
+  const levelOffset = (p: PointMm): number => {
+    const dz = p.z - zLevel;
+    return Math.abs(dz) < 1e-6 ? 0 : dz;
+  };
+  const edgesOnLevel = new Set<string>();
+  const xy = (p: PointMm): Vec2 => ({ x: p.x, y: p.y });
+  const emitLevelEdge = (i: number, j: number, p: PointMm, q: PointMm): void => {
+    if (Math.hypot(p.x - q.x, p.y - q.y) < 1e-2) return;
+    // An index pair is the TIN edge, not an approximate geometric match.
+    const [lo, hi] = i < j ? [i, j] : [j, i];
+    const key = `${lo}:${hi}`;
+    if (edgesOnLevel.has(key)) return;
+    edgesOnLevel.add(key);
+    out.push(i < j ? [xy(p), xy(q)] : [xy(q), xy(p)]);
+  };
+  const interp = (p: PointMm, q: PointMm, dp: number, dq: number): Vec2 | null => {
+    if (dp === 0) return xy(p);
+    if (dq === 0) return xy(q);
     if ((dp > 0 && dq > 0) || (dp < 0 && dq < 0)) return null;
-    const denom = q.z - p.z;
-    if (Math.abs(denom) < 1e-6) return null;
-    const t = (zLevel - p.z) / denom;
+    const t = -dp / (q.z - p.z);
     if (t < 0 || t > 1) return null;
     return { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) };
   };
@@ -111,13 +125,27 @@ function contourLevelSegments(pts: readonly PointMm[], faces: readonly TinFace[]
     const b = pts[f.b];
     const c = pts[f.c];
     if (!a || !b || !c) continue;
+    const da = levelOffset(a), db = levelOffset(b), dc = levelOffset(c);
+    if (da === 0 && db === 0) {
+      // Flat triangle interiors do not define a contour.
+      if (dc !== 0) emitLevelEdge(f.a, f.b, a, b);
+      continue;
+    }
+    if (db === 0 && dc === 0) {
+      emitLevelEdge(f.b, f.c, b, c);
+      continue;
+    }
+    if (dc === 0 && da === 0) {
+      emitLevelEdge(f.c, f.a, c, a);
+      continue;
+    }
     const hits: Vec2[] = [];
-    for (const [p, q] of [
-      [a, b],
-      [b, c],
-      [c, a],
+    for (const [p, q, dp, dq] of [
+      [a, b, da, db],
+      [b, c, db, dc],
+      [c, a, dc, da],
     ] as const) {
-      const h = interp(p, q);
+      const h = interp(p, q, dp, dq);
       if (h && !hits.some((prev) => Math.hypot(prev.x - h.x, prev.y - h.y) < 1e-2)) hits.push(h);
     }
     if (hits.length === 2 && hits[0] && hits[1]) {

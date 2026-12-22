@@ -1,5 +1,5 @@
 import { catalogueSectionOf, incompatibleSection } from "../elements/member-catalogue";
-import { counterClockwise, SECTION_OUTLINE_MAX_POINTS, sectionOutlineBox, sectionOutlineProblem } from "../elements/member-section";
+import { counterClockwise, SECTION_OUTLINE_MAX_POINTS, sectionHoleProblem, sectionOutlineBox, sectionOutlineProblem } from "../elements/member-section";
 import { type Beam, type Column, type SectionPoint, type Vec2 } from "../types";
 import { roundPlan } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportPoint, type ImportProduct } from "./types";
@@ -22,6 +22,7 @@ export type OutlineReason = { readonly reason: string };
 
 /** A beam's own section, as the importer stores it. `start` / `end`: its line in plan; `topZ`: the line's height (the section's top). */
 export interface BeamOutline {
+  readonly hole?: readonly SectionPoint[];
   readonly outline: readonly SectionPoint[];
   readonly widthMm: number;
   readonly depthMm: number;
@@ -59,7 +60,8 @@ function corners(base: readonly ImportPoint[]): readonly ImportPoint[] {
 function onlyOutline(p: ImportProduct, catalogueColumn = false): ImportExtrusion | OutlineReason | null {
   const [only, ...rest] = p.geometry.extrusions;
   if (!only || rest.length > 0) return null;
-  const withHoles = catalogueColumn && p.catalogueProfile && only.holes?.length && p.geometry.unread === OUTLINE_WITH_HOLES;
+  const withHoles = p.geometry.unread === OUTLINE_WITH_HOLES && only.holes?.length &&
+    (p.catalogueProfile ? catalogueColumn : only.polygonalVoid && only.holes.length === 1 && !only.negativeDepth);
   if (!withHoles && (p.geometry.unread || only.holes?.length)) return null;
   if (only.outerBound || only.topCuts?.length || only.footCuts?.length || only.rectangle || only.circle || !only.origin) return null;
   const base = corners(only.base);
@@ -113,6 +115,17 @@ export function beamOutline(p: ImportProduct): BeamOutline | OutlineReason | nul
   const file = [...only.base, ...only.base.map((q) => add(q, along))];
   const drawn = [...outline.map((q) => at(q, start)), ...outline.map((q) => at(q, end))];
   if (!sameCorners(file, drawn)) return { reason: NOT_KEPT };
+  const ring = only.holes?.[0];
+  if (ring) {
+    const inner = corners(ring);
+    if (inner.length > SECTION_OUTLINE_MAX_POINTS || inner.some(q => Math.abs((q.x - origin.x) * u.x + (q.y - origin.y) * u.y) > 0.01)) return { reason: NOT_KEPT };
+    const hole = checked(inner.map(q => ({ x: (q.x - origin.x) * left.x + (q.y - origin.y) * left.y, y: q.z - topZ })));
+    if ("reason" in hole) return hole;
+    const problem = sectionHoleProblem(outline, hole);
+    if (problem) return { reason: problem };
+    if (!sameCorners(inner, hole.map(q => at(q, start))) || !sameCorners(inner.map(q => add(q, along)), hole.map(q => at(q, end)))) return { reason: NOT_KEPT };
+    return { outline, hole, widthMm: r2(own.width), depthMm: r2(own.depth), start, end, topZ };
+  }
   return { outline, widthMm: r2(own.width), depthMm: r2(own.depth), start, end, topZ };
 }
 
@@ -154,6 +167,12 @@ export function columnOutline(p: ImportProduct, rotationDeg: number): ColumnOutl
   const base = only.base[0]!.z;
   const drawn = [...outline.map((q) => world(q, base)), ...outline.map((q) => world(q, base + along.z))];
   if (!sameCorners(file, drawn)) return { reason: NOT_KEPT };
+  if (!p.catalogueProfile && holes[0] && only.holes?.[0]) {
+    const problem = sectionHoleProblem(outline, holes[0]);
+    if (problem) return { reason: problem };
+    const inner = corners(only.holes[0]);
+    if (!sameCorners(inner, holes[0].map(q => world(q, base))) || !sameCorners(inner.map(q => add(q, along)), holes[0].map(q => world(q, base + along.z)))) return { reason: NOT_KEPT };
+  }
   return { outline, ...(holes.length ? { holes } : {}), size: { x: r2(own.width), y: r2(own.depth) }, position, rotationDeg };
 }
 

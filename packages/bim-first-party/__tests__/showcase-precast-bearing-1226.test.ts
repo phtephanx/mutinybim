@@ -27,18 +27,19 @@ const free = (mark: string) => [`${mark} has no verified support at its end. Che
  * ramp's two tees lie flange edge to flange edge: neither frames into the other.)
  */
 // S-506 (#923) shows two beams with their own section, resting on nothing: a section demonstration, not a frame.
+// S-510 shows a tube beam and a solid bar the same way.
 // On S-522 both joist ends meet the girder geometrically. The starts and the two
 // girder ends are free. This check can see the crossing, unlike the gravity load path.
 const S522_IDS = new Set<string>(Object.values(BEAM_END_STRETCH_IDS));
 const S522_WARNINGS = [...free("EN-G1"), ...["EN-J1", "EN-J2"].map((mark) => `${mark} has no verified support at its start. Check for a missing seat, connection or cantilever.`)];
-const FREE_END_WARNINGS = [...S522_WARNINGS, ...free("SP-1"), ...free("SP-2"), ...free("SP-N"), ...free("SP-S"), ...free("DT-R1"), ...free("DT-R2"), ...free("SO-L1"), ...free("SO-B1")].sort();
+const FREE_END_WARNINGS = [...S522_WARNINGS, ...free("SP-1"), ...free("SP-2"), ...free("SP-N"), ...free("SP-S"), ...free("DT-R1"), ...free("DT-R2"), ...free("SO-L1"), ...free("SO-B1"), ...free("HT-B1"), ...free("HT-B2")].sort();
 /**
  * S-501 (#1223) starts its three 62 ft 12DT30s at LB-1's web face, so each sits the whole 6 in. ledge. The check
  * reads LB-1 by its L42/24 section (web on its line, ledge to one side). It used to read a box of the overall 30 in.
  * centred on the line, which put the ledge's edge 3 in. short and reported a 3 in. seat where 4 in. is needed.
  */
 const S501_SEATS = ["DT-1", "DT-2", "DT-3"].flatMap((m) => [`${m} bears 6" on IT-1 at its end; it needs 7" (clear span/180, at least 7")`, `${m} bears 6" on LB-1 at its start; it needs 7" (clear span/180, at least 7")`]);
-const elsewhere = (f: Finding) => f.elementIds.some((id) => id.startsWith("ramp-") || id.startsWith("s501-") || id.startsWith("s506-") || S522_IDS.has(id));
+const elsewhere = (f: Finding) => f.elementIds.some((id) => id.startsWith("ramp-") || id.startsWith("s501-") || id.startsWith("s506-") || id.startsWith("s510-") || S522_IDS.has(id));
 const inBay = (f: Finding) => f.elementIds.some((id) => id.startsWith("pc-"));
 const STRUCTURE_RULES = new Set(["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"]);
 

@@ -58,8 +58,9 @@ export async function readPinnedComparison(channel: BranchChannel, pin: PinnedBr
   }
 
   const target = pin.targetId === null ? 'main' : { branchId: pin.targetId }
-  const beforeElements: Record<string, BimElement | null> = Object.create(null)
-  const afterElements: Record<string, BimElement | null> = Object.create(null)
+  // Null prototypes keep every element ID, including "__proto__", an ordinary key.
+  const beforeElements: Record<string, BimElement | null> = { __proto__: null }
+  const afterElements: Record<string, BimElement | null> = { __proto__: null }
   // Read one pair at a time. Verify both sides before requesting the next batch,
   // and only compute the diff once every changed ID is accounted for.
   for (let start = 0; start < ids.length; start += STATE_AT_MAX_IDS) {

@@ -230,6 +230,51 @@ describe("Wave 3 M1 script kit (#839 pumped routing + #871 damper flow pass-thro
   });
 });
 
+describe("horizontal dampers across air systems", () => {
+  function mixedRuns(round: boolean, forceFirstType = false) {
+    return defineScript({
+      kind: "route", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const size = round ? routes.round(units.in(6)) : routes.rect(units.in(12), units.in(8));
+        let first: string | undefined;
+        for (const [i, kind] of (["outside_air", "supply_air", "outside_air", "supply_air"] as const).entries()) {
+          const y = units.mm(1000 * i);
+          const duct = routes.along(ctx, {
+            id: "duct-" + i, level: "L1", domain: "duct", size, height: units.mm(3000),
+            system: { id: kind, kind, name: kind },
+            points: [{ x: units.mm(0), y }, { x: units.mm(2000), y }],
+          });
+          const placed = mechanical.placeDamper(ctx, {
+            segment: duct.segment(1), id: "vd-" + i, ...(forceFirstType && first ? { typeId: first } : {}),
+          });
+          first ??= placed.typeId;
+        }
+      },
+    });
+  }
+
+  test.each(["round", "rect"])("%s dampers share a type only within the same service", async (shape) => {
+    const { model } = await runAndApply(baseModel(), mixedRuns(shape === "round"));
+    const types = [0, 1, 2, 3].map((i) => {
+      const part = model.elements["vd-" + i + "-part"];
+      if (part?.kind !== "part") throw new Error("Missing damper");
+      const type = model.elements[part.typeId];
+      if (type?.kind !== "part_type") throw new Error("Missing damper type");
+      const kind = i % 2 ? "supply_air" : "outside_air";
+      expect(type.definition.connectors.map((c) => c.systemKind)).toEqual([kind, kind]);
+      return part.typeId;
+    });
+    expect(types[0]).toBe("mutiny.damper.volume." + (shape === "round" ? "r152" : "305x203"));
+    expect(types[1]).not.toBe(types[0]);
+    expect(types.slice(2)).toEqual(types.slice(0, 2));
+    expect(validateModel(model)).toEqual([]);
+  });
+
+  test("an explicit incompatible type is still refused", async () => {
+    await expect(runAndApply(baseModel(), mixedRuns(true, true))).rejects.toThrow(/outside air/i);
+  });
+});
+
 describe("round duct dampers on vertical runs", () => {
   function damperRun(custom = false, short = false) {
     return defineScript({

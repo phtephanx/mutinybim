@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  isReadonlyArray,
   convexHull2D,
   doorwayObstructions,
   findPathsOfTravel,
@@ -208,15 +209,15 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
     const bottom = spec.floorClearance !== undefined ? lengthMm(spec.floorClearance, "floorClearance") : 50;
     const top = spec.height !== undefined ? lengthMm(spec.height, "height") : 2000;
     if (!(bottom >= 0 && top > bottom)) throw new ScriptRunError("height must be above floorClearance, and floorClearance at least 0.");
-    if (!Array.isArray(spec.from) || spec.from.length === 0) throw new ScriptRunError("from needs at least one { at, label? }.");
-    if (!Array.isArray(spec.to) || spec.to.length === 0) throw new ScriptRunError("to needs at least one door (id or mark) or { at, label? }.");
+    if (!isReadonlyArray(spec.from) || spec.from.length === 0) throw new ScriptRunError("from needs at least one { at, label? }.");
+    if (!isReadonlyArray(spec.to) || spec.to.length === 0) throw new ScriptRunError("to needs at least one door (id or mark) or { at, label? }.");
     if (spec.from.length > 500) throw new ScriptRunError("from takes at most 500 points.");
 
     const read = planObstaclesInBand(model, levelId, { bottomMm: bottom, topMm: top });
     const labels = new Map<string, string>();
     const keepOut: PlanObstacle[] = (spec.keepOut ?? []).map((k, i) => {
       if (!k || typeof k.label !== "string" || k.label.trim() === "") throw new ScriptRunError(`keepOut ${i + 1} needs a label.`);
-      if (!Array.isArray(k.outline) || k.outline.length < 3) throw new ScriptRunError(`keepOut "${k.label}" needs an outline of at least 3 points.`);
+      if (!isReadonlyArray(k.outline) || k.outline.length < 3) throw new ScriptRunError(`keepOut "${k.label}" needs an outline of at least 3 points.`);
       const id = `keep-out:${i + 1}`;
       labels.set(id, k.label);
       return { id, grade: "exact" as const, outline: convexHull2D(k.outline.map((p, j) => planOf(p, `keepOut "${k.label}" point ${j + 1}`))) };

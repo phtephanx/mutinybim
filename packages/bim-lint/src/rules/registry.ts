@@ -111,6 +111,8 @@ export interface RuleDef {
   readonly coordinationGroup?: "junctions" | "structure" | "door_clearance";
   /** The rule reports solids that overlap, so a check for hard clashes (`types: ["hard"]`) runs it too. */
   readonly hardClash?: boolean;
+  /** A cheap element rule to run on touched parts during script preview, even without a requested clash report. */
+  readonly previewOnPlacement?: boolean;
   readonly severity: Severity;
   /** Plain words: what it flags. */
   readonly title: string;

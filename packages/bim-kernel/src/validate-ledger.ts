@@ -1194,7 +1194,7 @@ function updateRecorded<I extends LedgerIssue>(
     }
   } else {
     // Walk both lists together: what survives keeps its relative order; the rest of the new list is re-checked.
-    connectionAt = new CopyOnWrite(new Map());
+    connectionAt = new CopyOnWrite(new Map<Connection, number>());
     const old = prev.connections;
     const now = after.connections;
     let i = 0;

@@ -73,14 +73,17 @@ function adjacentSegment(
 export function resolveSegmentFlowDirection(elements: Elements, seg: RunSegment): RunPoint {
   const axis = segmentAxis(seg);
 
+  // A balanced pressure run can flow uphill or from the far end of the walk.
+  const tree = flowForestOf(elements)?.treeOf.get(seg.id);
+  const peak = tree?.peaks?.get(seg.id);
+  if (peak) return peak > 0 ? axis : neg3(axis);
+
   // 1. Physical slope: downhill direction wins directly.
   const dz = seg.end.z - seg.start.z;
   if (dz < -0.5) return axis;
   if (dz > 0.5) return neg3(axis);
 
   // 2. Cached flow-tree direction from `flowForestOf(elements)`.
-  const forest = flowForestOf(elements);
-  const tree = forest?.treeOf.get(seg.id);
   if (tree) {
     const towardRoot = flowsTowardRoot(elements, seg);
     const parentId = tree.parent.get(seg.id);

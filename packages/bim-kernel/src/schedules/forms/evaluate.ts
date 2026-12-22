@@ -33,6 +33,10 @@ export interface FormScheduleDef {
   readonly template?: FormTemplate;
   /** Set when it is the schedule of one element: what that element is, in words (the refusal names it). */
   readonly boundTo?: string;
+  /** Eligible subjects for bound schedules whose pack owns equipment selection. */
+  readonly subjects?: (model: Pick<ModelState, "elements">) => readonly { id: string; name: string }[];
+  /** When populated, the grid shows where its pack edits the underlying records. */
+  readonly readOnlyHint?: string;
   /** What it lists, for the grid and agents. Absent: nothing listed outside the form. */
   readonly source?: ScheduleSource;
   /** Where it sorts among the kinds in force, lowest first. Absent: after the ordered ones, in contribution order. */

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import {
-  memberSectionAreaMm2, memberSectionHoleOutline, netSectionProperties, sectionHoleProblem, sectionProperties,
+  hollowRectangleSection, memberSectionAreaMm2, memberSectionHoleOutline, netSectionProperties, sectionHoleProblem, sectionProperties,
   type BimElement, type SectionPoint,
 } from "../src";
 
@@ -140,4 +140,20 @@ describe("a member's void", () => {
     // A void that isn't inside the outline is ignored, so the member is the solid it was.
     expect(memberSectionAreaMm2(beam({ sectionHole: [{ x: 500, y: 0 }, { x: 600, y: 0 }, { x: 600, y: 50 }] }))).toBeCloseTo(20000, 6);
   });
+});
+
+it("builds the same rectangular ring about its centre or below its top edge", () => {
+  const size = { widthMm: 100, depthMm: 200, wallMm: 5 };
+  for (const verticalDatum of ["center", "top"] as const) {
+    const section = hollowRectangleSection({ ...size, verticalDatum });
+    if (!section) throw new Error("Expected a hollow section");
+    const { outline, sectionHole, areaMm2 } = section;
+    const top = verticalDatum === "top" ? 0 : 100;
+    expect(Math.max(...outline.map(p => p.y))).toBe(top);
+    expect(Math.max(...sectionHole.map(p => p.y))).toBe(top - 5);
+    expect(areaMm2).toBe(2900);
+    expect(netSectionProperties(outline, sectionHole).areaMm2).toBe(areaMm2);
+  }
+  for (const wallMm of [0, -1, 50, 60, Infinity, NaN]) expect(hollowRectangleSection({ ...size, wallMm })).toBeNull();
+  expect(hollowRectangleSection({ ...size, depthMm: 10 })).toBeNull();
 });

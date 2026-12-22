@@ -34,7 +34,7 @@ async function readJson<T>(url: string, request: () => Promise<EditorDataAnswer>
 export function underlayReplyMessage(status: number, body: unknown, what: string): string {
   if (status === 401) return 'You’re signed out. Sign in again, then reopen the drawings.'
   if (status === 403) return 'You can’t see this project’s drawings. Ask the project lead to add you to the project.'
-  const said = typeof body === 'object' && body !== null ? Reflect.get(body, 'error') : undefined
+  const said = typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined
   return typeof said === 'string' && said.trim() !== '' ? said : `${what} didn’t load (error ${status}). Try again in a moment.`
 }
 

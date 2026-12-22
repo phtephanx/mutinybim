@@ -261,6 +261,11 @@ function partNumber(elements: ModelElements, part: PartInstance, ...names: strin
   return null;
 }
 
+/** One-line, panel and warning text all use the report's whole-amp precision. */
+export function faultCurrentKA(amps: number): number {
+  return Math.round(amps) / 1000;
+}
+
 const amps = (a: number) => `${Math.round(a).toLocaleString("en-US")} A`;
 
 /** The rating a panel prints (`aic`, amps; a value under 1,000 is read as kA, as schedules write "22"). */
@@ -421,7 +426,7 @@ function nodeAt(elements: ModelElements, partId: string, memo: Map<string, Model
 /** One line for a panel header: "14,312 A available, 65 kAIC: OK" / "… over its 10 kAIC rating" / why it's unknown. */
 export function faultCurrentSummary(node: ModelFaultNode): string {
   if (node.availableA === null) return node.reason ?? "Available fault current not known";
-  const rating = node.ratingA === null ? "no interrupting rating stated" : `${round(node.ratingA / 1000, 1)} kAIC`;
+  const rating = node.ratingA === null ? "no interrupting rating stated" : `${faultCurrentKA(node.ratingA)} kAIC`;
   const verdict = node.passes === null ? "" : node.passes ? ": OK" : ": rating below the available fault current";
   return `${amps(node.availableA)} available${node.entered ? " (entered)" : ""}, ${rating}${verdict}`;
 }

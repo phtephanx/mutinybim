@@ -72,6 +72,27 @@ function renderBare(c: CNode, trace: Map<CNode, Col>): string {
   }
 }
 
+const emptyAt0 = (col: Col | undefined): boolean => {
+  const v = col?.[0];
+  return v === undefined || v === null || v === "" || (col instanceof Float64Array ? v !== v : col instanceof Int8Array && (v as number) < 0);
+};
+
+/** The fields and tables that leave a formula empty at this row. A branch `if` didn't take, and a side `and`/`or` didn't need, are not among them. */
+export function emptyBecause(compiled: Compiled, trace: Map<CNode, Col>): { readonly fields: readonly string[]; readonly tables: readonly string[] } {
+  const fields = new Set<string>();
+  const tables = new Set<string>();
+  const walk = (c: CNode): void => {
+    if (!emptyAt0(trace.get(c))) return;
+    if (c.node.k === "field") return void fields.add(c.node.path);
+    const [first, yes, no] = c.children;
+    if (c.display.as === "lookup" && first && !emptyAt0(trace.get(first))) return void tables.add(c.display.table);
+    if (c.display.as === "call" && c.display.name === "if" && first && yes && no) return walk(emptyAt0(trace.get(first)) ? first : trace.get(first)?.[0] === 1 ? yes : no);
+    c.children.forEach(walk);
+  };
+  walk(compiled.root);
+  return { fields: [...fields], tables: [...tables] };
+}
+
 export function valueText(v: FormulaValue, type: FormulaType): string {
   switch (v.type) {
     case "empty":

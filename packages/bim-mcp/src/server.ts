@@ -1,3 +1,4 @@
+import { serverMember } from "./server-member";
 import { programmableDiscovery } from "./scripts/discovery";
 import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -135,6 +136,10 @@ const coreInstructions = () =>
 const OMITTED_SCHEMA_KEYS = new Set(["$schema", "maxLength", "minItems", "maxItems", "pattern"]);
 const SCHEMA_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
 
+function isSchemaObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function isPlainStringSchema(value: unknown): boolean {
   return typeof value === "object" && value !== null && "type" in value && value.type === "string" && Object.keys(value).length === 1;
 }
@@ -142,11 +147,11 @@ function isPlainStringSchema(value: unknown): boolean {
 /** Only schema keywords are removable. A field such as category_overrides.pattern is a real argument. */
 function listedSchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(listedSchema);
-  if (!schema || typeof schema !== "object") return schema;
+  if (!isSchemaObject(schema)) return schema;
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (OMITTED_SCHEMA_KEYS.has(key) || (key === "maximum" && value === Number.MAX_SAFE_INTEGER)) continue;
-    if (SCHEMA_MAPS.has(key)) {
+    if (SCHEMA_MAPS.has(key) && isSchemaObject(value)) {
       result[key] = Object.fromEntries(Object.entries(value).map(([name, field]) => [name, listedSchema(field)]));
     } else if (key === "default" || key === "const" || key === "enum" || key === "examples") {
       result[key] = value;
@@ -201,8 +206,7 @@ function wrappingTools(server: McpServer, wrap: ToolCallWrapper): McpServer {
           return register(name, ...rest);
         };
       }
-      const value: unknown = Reflect.get(target, prop, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
+      return serverMember(target, prop, receiver);
     },
   });
 }
@@ -219,8 +223,7 @@ function recordingTools(server: McpServer, handles: Map<string, RegisteredTool>)
           return handle;
         };
       }
-      const value: unknown = Reflect.get(target, prop, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
+      return serverMember(target, prop, receiver);
     },
   });
 }

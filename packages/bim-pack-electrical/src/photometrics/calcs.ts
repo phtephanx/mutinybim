@@ -380,11 +380,11 @@ export const photometricsSiteInput = z
 
 export const photometricsSiteCalc = defineCalc({
   id: "electrical.photometrics_site",
-  version: "1.0.0",
+  version: "1.1.0",
   domain: "electrical",
   title: "Exterior site lighting photometrics, uniformity & property-line spill light (IES LM-63 / RP-8)",
   summary:
-    "Evaluates point-by-point IES LM-63 exterior footcandle grids draped over parking/drive/sidewalk zones (with 3D building shadow occlusion and optional TIN grade), computes IES RP-8/RP-20 uniformity (min/max/avg, max:min, avg:min), checks property-line spill light (≤ 0.5 fc default), and compiles the Exterior Luminaire Schedule.",
+    "Evaluates point-by-point IES LM-63 exterior footcandle grids draped over parking/drive/sidewalk zones (with 3D building shadow occlusion and optional TIN grade), computes IES RP-8/RP-20 uniformity (min/max/avg, max:min, avg:min), checks property-line spill light (≤ 0.5 fc default), and compiles the Exterior Luminaire Schedule. PASS requires a sampled property line and grid points in every calculation zone, with at least one zone.",
   codeFamily: null,
   needsModel: true,
   input: photometricsSiteInput,
@@ -407,10 +407,10 @@ export const photometricsSiteCalc = defineCalc({
     });
 
     const issues: CalcIssue[] = [];
-    if (detail.zones.length === 0 && detail.propertyLinePoints.length === 0) {
+    if (detail.zones.length === 0) {
       issues.push({
         severity: "warning",
-        message: "No exterior calculation zones (civil.parking_bay/pavement_area/sidewalk) or parcel property line found.",
+        message: "No exterior calculation zones. Add a parking bay, pavement area, sidewalk or custom zone.",
         cite: [CITE_IES_RP8_RP20],
       });
     }
@@ -418,12 +418,20 @@ export const photometricsSiteCalc = defineCalc({
       if (!z.pass) {
         issues.push({
           severity: "warning",
-          message: `Exterior zone "${z.name}": ${z.failReasons.join("; ")}`,
+          message: z.gridPoints.length === 0
+            ? `Exterior zone "${z.name}" has no sample points. Check the outline, building footprint and grid spacing.`
+            : `Exterior zone "${z.name}": ${z.failReasons.join("; ")}`,
           cite: [CITE_IES_RP8_RP20],
         });
       }
     }
-    if (!detail.passSpillLight) {
+    if (detail.propertyLinePoints.length === 0) {
+      issues.push({
+        severity: "warning",
+        message: "Spill light was not checked. Add a parcel or provide a property line.",
+        cite: [CITE_IES_RP8_RP20],
+      });
+    } else if (!detail.passSpillLight) {
       issues.push({
         severity: "error",
         message: `Property-line spill light exceeds ${detail.maxPropertyLineFc} fc limit at ${detail.spillViolations} point(s) (max ${detail.maxSpillFc} fc).`,
@@ -444,12 +452,12 @@ export const photometricsSiteCalc = defineCalc({
       },
       ...detail.zones.map((z) => ({
         label: z.name,
-        detail: `Avg ${z.avgFc} fc (≥ ${z.targetAvgFc}), Min ${z.minFc} fc (≥ ${z.targetMinFc}), Max ${z.maxFc} fc, Max:Min ${z.maxMinRatio}:1, Avg:Min ${z.avgMinRatio}:1 — ${z.pass ? "PASS" : "CHECK"}.`,
+        detail: z.gridPoints.length === 0 ? "NOT CHECKED. No grid points." : `Avg ${z.avgFc} fc (≥ ${z.targetAvgFc}), Min ${z.minFc} fc (≥ ${z.targetMinFc}), Max ${z.maxFc} fc, Max:Min ${z.maxMinRatio}:1, Avg:Min ${z.avgMinRatio}:1 — ${z.pass ? "PASS" : "CHECK"}.`,
         cite: [CITE_IES_RP8_RP20],
       })),
       {
         label: "Property-line spill light check",
-        detail: `${detail.propertyLinePoints.length} perimeter points (@ ${detail.propertyLineSpacingFt} ft): max ${detail.maxSpillFc} fc, avg ${detail.avgSpillFc} fc (limit ≤ ${detail.maxPropertyLineFc} fc) — ${detail.passSpillLight ? "PASS" : `FAIL (${detail.spillViolations} violations)`}.`,
+        detail: detail.propertyLinePoints.length === 0 ? "NOT CHECKED. No perimeter points." : `${detail.propertyLinePoints.length} perimeter points (@ ${detail.propertyLineSpacingFt} ft): max ${detail.maxSpillFc} fc, avg ${detail.avgSpillFc} fc (limit ≤ ${detail.maxPropertyLineFc} fc) — ${detail.passSpillLight ? "PASS" : `FAIL (${detail.spillViolations} violations)`}.`,
         cite: [CITE_IES_RP8_RP20],
       },
     ];
@@ -464,7 +472,7 @@ export const photometricsSiteCalc = defineCalc({
       { key: "spill_violations", label: "Property-line spill violations", value: detail.spillViolations, unit: "ea", cite: [CITE_IES_RP8_RP20] },
       { key: "exterior_luminaires", label: "Exterior luminaires", value: detail.totalExteriorLuminaires, unit: "ea", cite: [CITE_IES_LM63] },
       { key: "exterior_watts", label: "Total exterior lighting load", value: round(detail.totalExteriorWatts, 1), unit: "W", cite: [CITE_IES_LM63] },
-      { key: "status", label: "Exterior site photometrics status", value: detail.pass ? "PASS" : "FAIL", unit: null, cite: [CITE_IES_RP8_RP20] },
+      { key: "status", label: "Exterior site photometrics status", value: detail.status === "not_checked" ? "NOT CHECKED" : detail.pass ? "PASS" : "FAIL", unit: null, cite: [CITE_IES_RP8_RP20] },
     ];
 
     return { values, steps, issues, detail };

@@ -1,4 +1,5 @@
 import {
+  isReadonlyArray,
   MATERIAL_BOTTOM_ID_KEY,
   MATERIAL_EXTERIOR_ID_KEY,
   MATERIAL_ID_KEY,
@@ -1708,7 +1709,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     if (spec === null || typeof spec !== "object") throw new ScriptRunError(`${helper} takes a spec object: { id, name, layers }.`);
     assertKnownOptions(spec, PROJECT_LAYER_SET_SPEC_OPTIONS, helper);
     const id = projectIdOf(spec.id, "layer set", helper);
-    if (!Array.isArray(spec.layers) || spec.layers.length === 0) {
+    if (!isReadonlyArray(spec.layers) || spec.layers.length === 0) {
       throw new ScriptRunError(`${helper} ${id}: give layers, exterior (or top) first: [{ material, thickness, function }].`);
     }
     const layers = spec.layers.map((layer, i) => {

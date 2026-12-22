@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import type { AuthoredWrite } from "../command-core";
 import type { TrackedReader } from "../model";
 import { networkOf } from "../network";
@@ -245,8 +246,8 @@ function areaKindsIn(set: PackSet): readonly string[] {
 
 function outlineOfArea(el: BimElement): readonly Vec2[] | undefined {
   const rec = el as BimElement & { readonly outline?: readonly Vec2[]; readonly placement?: { readonly kind: string; readonly outline?: readonly Vec2[] } };
-  if (Array.isArray(rec.outline) && rec.outline.length >= 3) return rec.outline;
-  if (rec.placement?.kind === "area" && Array.isArray(rec.placement.outline) && rec.placement.outline.length >= 3) return rec.placement.outline;
+  if (isReadonlyArray(rec.outline) && rec.outline.length >= 3) return rec.outline;
+  if (rec.placement?.kind === "area" && isReadonlyArray(rec.placement.outline) && rec.placement.outline.length >= 3) return rec.placement.outline;
   return undefined;
 }
 

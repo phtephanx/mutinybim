@@ -50,7 +50,7 @@ import { shortestStraightMm } from "./pipe/geometry";
 import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunDomain, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
-import { heightIfLeftOut, withRouteHeight } from "./route-height";
+import { allowsTurnAtStart, heightIfLeftOut, withRouteHeight } from "./route-height";
 import { systemKindLabel } from "./system-label";
 import { refitTouched } from "./fitting-follow";
 import { lastResortFittingWords } from "./last-resort";
@@ -477,6 +477,7 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
       return [P];
     }
     if (isVertical(a.outward)) {
+      if (a === start && Math.abs(P.z - elev) <= tol && allowsTurnAtStart(b.model, cmd)) return [P];
       if (Math.abs(P.z - elev) <= tol || Math.sign(elev - P.z) !== Math.sign(a.outward.z)) {
         const down = a.outward.z < 0;
         const depth = turnDepth(a);
@@ -801,7 +802,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   if (!firstLeg || !lastLeg) refuse("invalid_value", "A route needs at least one straight piece");
   // An elbow right on the straight piece's open end the route starts on: the turn is between that piece and the first leg.
   const straightDot = straightJoinDot(cmd.domain);
-  const turnOn = cmd.turnAtStart && start?.kind === "run_end" && start.ref && b.working[start.ref.elementId]?.kind === "run_segment" && dot3(firstLeg, start.outward) < straightDot ? start.ref : null;
+  const turnOn = allowsTurnAtStart(b.model, cmd) && start?.ref && dot3(firstLeg, start.outward) < straightDot ? start.ref : null;
   let turnAtStartDeg: number | null = null;
   if (turnOn && start) {
     if (start.size) refuse("profile_incompatible", `An elbow right at ${start.label} has to be its size; route straight out first to change size`, [turnOn.elementId]);

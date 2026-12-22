@@ -556,7 +556,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
     head = await store.head();
   } catch (err) {
     keeper.stop();
-    await store.releaseLease().catch((releaseErr) => console.error("[bim-authority] release after failed load failed", { modelId, releaseErr }));
+    await store.releaseLease().catch((releaseErr: unknown) => console.error("[bim-authority] release after failed load failed", { modelId, releaseErr }));
     throw err;
   }
   const t2 = performance.now();
@@ -567,7 +567,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
     sequencer
       .head()
       .then((next) => bindServedModelState(next))
-      .catch((err) => console.error("[bim-authority] rebind after a model setup change failed", { modelId, revision: changeset.revision, err }));
+      .catch((err: unknown) => console.error("[bim-authority] rebind after a model setup change failed", { modelId, revision: changeset.revision, err }));
   });
   // Index and check the building now, while nobody waits on the first edit.
   const warm = config.prewarm ? withModelPacks(modelId, () => warmModel(head)) : null;
@@ -585,7 +585,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
       .then((next) => {
         headNow = next;
       })
-      .catch((err) => console.error("[bim-authority] reading the head after a commit failed", { modelId, err }));
+      .catch((err: unknown) => console.error("[bim-authority] reading the head after a commit failed", { modelId, err }));
   });
   const parentLineageId = chain?.[1]?.lineage.id ?? null;
   const merge = mergeApprovals && branchRef && mainHistory && parentModelId && parentLineageId ? mergeHandler({ modelId, branchRef, parentModelId, parentLineageId, service, sequencer, store, mainHistory, conns, source: mergeApprovals }) : null;
@@ -706,13 +706,13 @@ function retire(modelId: string, reason: LeaseLossReason | "stale_lease_on_write
   }
   runtime.conns.clear();
   // The kept validation state: on shutdown the lease still holds, so a pending write lands first; a lost lease can't write, so it only stops.
-  const validationSettled = (reason === "shutdown" ? runtime.store.flushValidationState() : runtime.store.settleValidationState()).catch((stateErr) =>
+  const validationSettled = (reason === "shutdown" ? runtime.store.flushValidationState() : runtime.store.settleValidationState()).catch((stateErr: unknown) =>
     console.error("[bim-authority] settling the kept validation state failed; the next open checks the model from scratch", { modelId, stateErr }),
   );
   validationSettled
     .then(() => runtime.store.releaseLease())
     .then((released) => console.log(`[bim-authority] lease on ${modelId} ${released ? "released" : "was already gone"}`))
-    .catch((releaseErr) => console.error("[bim-authority] lease release failed; it expires on its own", { modelId, releaseErr }));
+    .catch((releaseErr: unknown) => console.error("[bim-authority] lease release failed; it expires on its own", { modelId, releaseErr }));
 }
 
 // ----------------------------------------------------------------- sign-in
@@ -924,7 +924,7 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
         got.runtime.hub.join(hubConn, admission.principal);
         await got.runtime.hub.handle(hubConn, raw);
       })
-      .catch((err) => console.error("[bim-authority] message failed", { id, err }));
+      .catch((err: unknown) => console.error("[bim-authority] message failed", { id, err }));
   });
   socket.on("close", leave);
   socket.on("error", (err) => console.error("[bim-authority] socket error", { id, err }));
@@ -1148,7 +1148,7 @@ function metrics(): Record<string, unknown> {
 }
 
 const server = createServer((req, res) => {
-  handleHttp(req, res).catch((err) => {
+  handleHttp(req, res).catch((err: unknown) => {
     console.error("[bim-authority] request failed", { url: req.url, err });
     if (!res.headersSent) json(res, 500, { error: "Something went wrong on the model server; see its log" });
   });
@@ -1269,7 +1269,7 @@ server.on("upgrade", (req, socket, head) => {
       socket.off("error", onPreUpgradeError);
       wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, req, requested, url.searchParams.get("project")));
     })
-    .catch((err) => {
+    .catch((err: unknown) => {
       console.error("[bim-authority] routing lookup failed", { requested, err });
       rejectUpgrade(socket, 503, "Service Unavailable", { "retry-after": "1" });
     });

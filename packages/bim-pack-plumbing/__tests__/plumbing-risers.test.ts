@@ -80,6 +80,32 @@ describe("Sample Market (7492) risers from the model", () => {
     golden("riser-sample-market-dcw.svg", svgOf(b, "v-dcw"));
   });
 
+  it("keeps fixture marks on a schematic water riser without printing fixture loads", () => {
+    const b = sampleMarketModel();
+    const words = () => texts(evaluateDiagram(b.head.elements, view(b, "v-dhw"), "imperial"));
+    const full = words();
+    expect(full[full.indexOf("K01-1") + 1]).toBe("1.5 WFU");
+
+    b.ok({ type: "set_view_properties", viewId: "v-dhw", props: { diagramHints: { detail: "schematic", pipeLabels: [] } } });
+    const schematic = words();
+    expect(count(schematic, "K01-1")).toBe(1);
+    expect(schematic.join(" ")).not.toContain("WFU");
+
+    // Pipe labels and fixture loads can be enabled independently on the same view.
+    b.ok({ type: "set_view_properties", viewId: "v-dhw", props: { diagramHints: { pipeLabels: ["load"] } } });
+    const pipes = words();
+    expect(pipes.join(" ")).toContain("37 WFU");
+    expect(pipes).not.toContain("1.5 WFU");
+
+    b.ok({ type: "set_view_properties", viewId: "v-dhw", props: { diagramHints: { showLoads: true, pipeLabels: [] } } });
+    const fixtures = words();
+    expect(fixtures).toContain("1.5 WFU");
+    expect(fixtures.join(" ")).not.toContain("37 WFU");
+
+    b.ok({ type: "set_view_properties", viewId: "v-dhw", props: { diagramHints: { detail: "full", showLoads: false } } });
+    expect(words()).toEqual(schematic);
+  });
+
   it("P3 domestic water riser: hot water leaves the water heater on the cold line, 15.75 WFU, to every hot fixture (shared fixtures drawn once with CW solid + HW dashed)", () => {
     const b = sampleMarketModel();
     const ev = evaluateDiagram(b.head.elements, view(b, "v-dhw"), "imperial");

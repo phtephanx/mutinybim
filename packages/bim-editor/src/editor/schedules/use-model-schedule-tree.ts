@@ -106,7 +106,7 @@ export function useModelScheduleTreeStateFrom(port: ModelSchedulesPort, projectI
         toast.error(text, { id: scheduleTreeToastId(projectId), action: { label: 'Retry', onClick: retry } })
       })
     const onAnnounce = (e: Event) => {
-      const detail = e instanceof CustomEvent ? e.detail : null
+      const detail: unknown = e instanceof CustomEvent ? e.detail : null
       if (isEventDetail(detail) && detail.projectId === projectId) {
         setFailure(null)
         toast.dismiss(scheduleTreeToastId(projectId))

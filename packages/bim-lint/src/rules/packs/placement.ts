@@ -11,7 +11,7 @@ import type { RuleContext, RuleDef } from "../registry";
 /**
  * Where equipment sits against the building: inside it, on something, not
  * sunk into it (bug log #27). Surfaces are linked slabs, roofs and spaces
- * plus our own slabs, rooms and the roofs and decks add-ons draw (read through
+ * plus our own slabs, rooms, spaces and the roofs and decks add-ons draw (read through
  * their `kernel.surface_face` rows, as `surfacesAt` reads them). With no
  * surfaces near a part's height there is nothing to compare with, and these
  * rules stay quiet rather than guess.
@@ -107,7 +107,7 @@ function surfaceLabel(s: Surface): string {
 }
 
 function bandSurfacesNear(ctx: RuleContext, p: Placed): Surface[] {
-  return surfacesInBand(ctx, p.cx, p.cy, p.bottom);
+  return surfacesInBand(ctx, p.part.id, p.cx, p.cy, p.bottom);
 }
 
 /** Floor elevations of our levels and the linked models' storeys. */
@@ -151,7 +151,7 @@ function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
   let lower = false;
   for (const s of ctx.surfacesAt(p.cx, p.cy)) {
     const top = standsOn(s);
-    if (!surfaceHoldsUp(s, p.bottom, tol)) continue;
+    if (!surfaceHoldsUp(s, p.bottom, tol) || (s.elementId !== null && !ctx.coexists(p.part.id, s.elementId))) continue;
     if (onLowerLevel(s, own, levels, tol)) {
       lower = true;
       continue;
@@ -164,7 +164,7 @@ function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
 export const placementRules: readonly RuleDef[] = [
   {
     id: "outside-building",
-    version: 5,
+    version: 6,
     pack: "placement",
     severity: "error",
     title: "Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building",
@@ -178,7 +178,7 @@ export const placementRules: readonly RuleDef[] = [
       if (band.length === 0) return;
       // Inside the footprint: over (or under) any slab, roof, space or room of the building at this point, on any level.
       // A rooftop unit over our own roof, or over the floors below it with no roof drawn, is inside; the site's slabs are not the building.
-      if (!outsideFootprint(ctx, p.cx, p.cy)) return;
+      if (!outsideFootprint(ctx, p.part.id, p.cx, p.cy)) return;
       // Bolted to the outside face of a wall (an eave bracket row, a pergola's ledger, a sunshade): the wall holds it up.
       if (bearsOnWall(ctx, p.part)) return;
       // Slabs and traced rooms can both be partial. Their nearest edge measures
@@ -220,12 +220,13 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "floating-equipment",
-    version: 3,
+    version: 4,
     pack: "placement",
     severity: "warning",
     title: "Standing equipment above the surface under it (or its stated host and curb), or with nothing under it",
     scope: "element",
     kinds: ["part"],
+    reads: ["space"],
     run: (ctx, el) => {
       const hosted = hostFinding(ctx, el);
       if (hosted !== undefined) {
@@ -237,7 +238,7 @@ export const placementRules: readonly RuleDef[] = [
       if (bandSurfacesNear(ctx, p).length === 0) return;
       const tol = ctx.config.tolerance_in * MM_PER_IN;
       // Outside the footprint and bearing on a wall's outside face: the wall holds it up, as outside-building reads it.
-      if (outsideFootprint(ctx, p.cx, p.cy) && bearsOnWall(ctx, p.part)) return;
+      if (outsideFootprint(ctx, p.part.id, p.cx, p.cy) && bearsOnWall(ctx, p.part)) return;
       const host = hostUnder(ctx, p);
       if (host === "lower") return;
       const name = ctx.name(el.id);

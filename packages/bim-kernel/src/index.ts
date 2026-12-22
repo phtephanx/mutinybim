@@ -19,6 +19,7 @@ export * from "./part-model/travel-contact";
 export * from "./services";
 export * from "./ids";
 export * from "./derived-id";
+export { isReadonlyArray } from "./is-readonly-array";
 export { editDistance } from "./edit-distance";
 export * from "./part-commands";
 export { planWallFacePartCopy, wallFacePartCopyInputSchema, type WallFacePartCopyBasis, type WallFacePartCopyInput, type WallFacePartCopyOptions, type WallFacePartCopyPlan } from "./part-model/storey-wall-face-copy";
@@ -70,6 +71,7 @@ export * from "./layout/one-line";
 export * from "./drawing/views";
 export * from "./drawing/linked-3d";
 export * from "./drawing/plan-visibility";
+export { hasPartPlanSymbol } from "./drawing/part-outline";
 export { liftTextOverColour, overlayLabelWriter } from "./drawing/text-over-colour";
 export * from "./drawing/sheet-proof";
 export * from "./drawing/print-hash";
@@ -252,7 +254,7 @@ export type { Perimeter } from "./propose/perimeter";
 export * from "./catalog/entry-point";
 export * from "./layout/diagram-layout-point";
 export * from "./layout/view-graphics-point";
-export { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, partPlanOutline, type BatchedClearanceZone, type DrawPartSymbolOptions, type FillFn, type PartLabelBox, type PartLabelStore, type PlanOutline } from "./drawing/runs";
+export { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRunFitting, drawRunSegment, partPlanOutline, type BatchedClearanceZone, type DrawPartSymbolOptions, type FillFn, type PartLabelBox, type PartLabelStore, type PlanOutline } from "./drawing/runs";
 export type * from "./connections/faces";
 export type * from "./registry/kind-row-faces";
 export { kindRowFaceProblems } from "./registry/kind-row-faces";
@@ -290,10 +292,10 @@ export { createCommandSchemas, CREATE_COMMAND_TYPES, isCreateCommand, type Creat
 export { wallEndAttachmentContact, lineJoinsOf, joinsChangeNothing, joinLinesNear, JOIN_TOLERANCE_MM, type LineJoins, type WallEndAttachmentContact } from "./joins/solve";
 export { WALL_JOIN_ROW, JOIN_PRIORITY_KEY } from "./joins/rows";
 export { lineJoinPlanGraphics } from "./joins/plan";
-export { openingBottomOffsetMm, hostVoidsOf, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
+export { openingBottomOffsetMm, hostVoidsOf, planHostHoles, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
 export { OPENING_CUT_KEYS, OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingSillProblem, type OpeningCut, type OpeningCutSide } from "./hosting/rows";
 export { type KindCreateFace, type KindCreateInput, type KindCreateValueDef, KIND_CREATE_PLACEMENTS, kindCreateValueMax } from "./registry/kind-row-faces";
-export { hostedIds } from "./qto/hosted";
+export { hostedIds, hostIdOf } from "./qto/hosted";
 export { describedRecordWords, recordsDescribing } from "./kinds/describes";
 export { OPENING_KEEP_OUT_RULE, openingKeepOutZones } from "./opening-keep-out";
 // Contract 1.13.0 (round 15, A15): bodies by class (`kernel.class_solids`), with a see-through `glazing` look.
@@ -361,6 +363,7 @@ export * from "./coordination/technical-room-fit";
 export * from "./coordination/element-removals";
 export * from "./coordination/register-crosswalk";
 // Field-level 3-way merge, conflict resolution & command/proposal rebase primitives.
+export { hasMergeResolutionValue, mergeResolutionInputSchema } from "./branches/merge-types";
 export { threeWayMerge, resolveThreeWayMerge, landMergePart, mergeParts, partDeltaDigest } from "./branches/merge";
 export type {
   ConnectionChanges,

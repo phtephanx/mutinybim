@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalize, sha256HexOf } from "./canonical";
 
 /**
@@ -45,7 +46,7 @@ export function keyLogFields(e: Pick<KeyLogEvent, "seq" | "subject" | "eventKind
 
 function wholeNumbersOnly(value: KeyLogJson): boolean {
   if (typeof value === "number") return Number.isSafeInteger(value);
-  if (Array.isArray(value)) return value.every((v) => wholeNumbersOnly(v ?? null));
+  if (isReadonlyArray(value)) return value.every((v) => wholeNumbersOnly(v ?? null));
   if (value !== null && typeof value === "object") return Object.values(value).every((v) => wholeNumbersOnly(v));
   return true;
 }

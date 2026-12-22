@@ -383,7 +383,7 @@ type EndSupport =
   | { readonly kind: "connected"; readonly supportId: string; readonly overlapMm?: number }
   | { readonly kind: "ambiguous"; readonly supportIds: readonly string[] }
   /** A steel end that misses a support it was evidently meant for; `why` finishes "B-1's start ...". */
-  | { readonly kind: "disconnected"; readonly supportId: string | null; readonly why: string }
+  | { readonly kind: "disconnected"; readonly supportId: string | null; readonly why: string; readonly nearbyPartId?: string }
   /** Said to be free: a cantilever or an end left open on purpose. */
   | { readonly kind: "free" };
 
@@ -517,7 +517,7 @@ function missText(ctx: RuleContext, r: Reach, toleranceMm: number, units: UnitSy
 }
 
 /** What a steel beam end's analytical line reaches: its explicit link, else what the geometry says. */
-function analyticalEnd(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>, end: "start" | "end", depthMm: number, supports: readonly Member[], s: SeatSettings): EndSupport {
+function analyticalEnd(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>, end: "start" | "end", depthMm: number, supports: readonly Member[], frameParts: readonly BodyRecord[], s: SeatSettings): EndSupport {
   const line = beamLine(ctx, el.id);
   if (!line) return { kind: "none" };
   const point = line[end];
@@ -561,7 +561,12 @@ function analyticalEnd(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" 
   }
   if (found.kind !== "none") return found;
   const miss = near.filter((r) => !reaches(r, s.connectionMm)).sort((a, b) => Math.max(a.faceGapMm, a.besideMm, a.riseMm) - Math.max(b.faceGapMm, b.besideMm, b.riseMm) || a.id.localeCompare(b.id))[0];
-  if (miss) return { kind: "disconnected", supportId: miss.id, why: missText(ctx, miss, s.connectionMm, units) };
+  // An inferred miss may be beside an unrelated wall. Keep the error and its
+  // pair, but retain underside evidence for review. Explicit links return above.
+  if (miss) return {
+    kind: "disconnected", supportId: miss.id, why: missText(ctx, miss, s.connectionMm, units),
+    nearbyPartId: mine ? nearbyFramePart(mine, end, frameParts, s) : undefined,
+  };
   // The load path ties a column to this end by its top level however far short
   // it stops: that was an error for steel before this rule, and stays one.
   const column = beamEndColumn(ctx.model, el.id, end);
@@ -608,7 +613,7 @@ function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam
     const made = (support: EndSupport): BeamEnd => ({ end, at, seated, support });
     if (condition === "free") return made({ kind: "free" });
     if (material === "steel" && !seated) {
-      const reach = analyticalEnd(ctx, el, end, f.ranges[2][1] - f.ranges[2][0], supports, s);
+      const reach = analyticalEnd(ctx, el, end, f.ranges[2][1] - f.ranges[2][0], supports, frameParts, s);
       const nearbyPartId = reach.kind === "none" ? nearbyFramePart(f, end, frameParts, s) : undefined;
       return made(nearbyPartId ? { kind: "none", nearbyPartId } : reach);
     }
@@ -749,9 +754,13 @@ function runSteelConnectivity(ctx: RuleContext, el: BimElement): void {
         fix: { tool: "bim_run_script", hint: "Verify the steel connection and load path against its detail. This overlap establishes no capacity." },
       });
     } else if (support.kind === "disconnected") {
+      const candidate = support.nearbyPartId
+        ? `. Candidate part ${clip(nameOf(ctx, support.nearbyPartId), 20)} below. Verify load path.`
+        : "";
+      const gap = `${name}'s ${end} ${support.why}: its centerline connects to nothing`;
       ctx.emit({
         rule: STEEL_CONNECTIVITY_RULE_ID, severity: "error", elementIds: support.supportId ? [el.id, support.supportId] : [el.id], at, subject: end,
-        message: clip(`${name}'s ${end} ${support.why}: its centerline connects to nothing`),
+        message: clip(gap, 160 - candidate.length) + candidate,
         fix: { tool: "bim_run_script", hint: clip(`Verify the ${end} connection, offset and support in ${END_LINK_KEYS[end]}. Naming it cannot close a gap.`, 120) },
       });
     } else if (support.kind === "ambiguous") {

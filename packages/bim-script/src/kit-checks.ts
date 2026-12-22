@@ -65,7 +65,7 @@ import {
   type SettingsMergeResult,
   type ThreeWayMerge,
 } from "@permitzip/bim-kernel";
-import { previewDuplicateFindings } from "./duplicate-preview";
+import { previewPlacementFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
@@ -518,6 +518,7 @@ function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<stri
   }
   for (const rule of activeLintRules()) {
     if (rule.coordinationGroup && types.includes(rule.coordinationGroup)) out.add(rule.id);
+    if (rule.previewOnPlacement && types.includes("placement")) out.add(rule.id);
     if (rule.hardClash && types.includes("hard")) out.add(rule.id);
   }
   return out;
@@ -821,9 +822,31 @@ export function evaluateClashReport(
 
 /** The automatic review uses a warm index and the same report shape as a requested check. */
 export function previewDuplicateReport(before: ModelState, after: ModelState, touched: readonly string[]): ClashReport | undefined {
-  const review = previewDuplicateFindings(before, after, touched);
+  return previewPlacementReport(before, after, touched)?.duplicates;
+}
+
+/** Reuse the touched-instance index. Keep placement advice out of the duplicate counts. */
+export function previewPlacementReport(before: ModelState, after: ModelState, touched: readonly string[]) {
+  const review = previewPlacementFindings(before, after, touched);
   if (!review) return;
-  return clashSummary(after, { types: ["duplicates"], scope: "touched", maxFindings: 10 }, review.findings, review.reach.ids, review.reach);
+  const duplicates: Finding[] = [];
+  const groups = new Map<string, { count: number; message: string }>();
+  for (const finding of review.findings) {
+    if (RULES_FOR_TYPE.duplicates.includes(finding.rule)) {
+      duplicates.push(finding);
+      continue;
+    }
+    const group = groups.get(finding.rule);
+    if (group) group.count++;
+    else groups.set(finding.rule, { count: 1, message: finding.message });
+  }
+  return {
+    duplicates: clashSummary(after, { types: ["duplicates"], scope: "touched", maxFindings: 10 }, duplicates, review.reach.ids, review.reach),
+    warnings: Array.from(groups, ([code, { count, message }]) => ({
+      line: 0, rule: "placement", code, count,
+      message: count === 1 ? message : count + " findings. First example: " + message,
+    })),
+  };
 }
 
 function clashSummary(
@@ -1260,7 +1283,7 @@ export const checks = {
     }));
     return finish();
   },
-  /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
+  /** Every matching finding (worst first): rule, elements, location and fix hint. Routed services are checked against native roof solids, including slopes. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);
     return onWorkingWithTouched(ctx, "checks.clashes", (model, touchedIds) => {

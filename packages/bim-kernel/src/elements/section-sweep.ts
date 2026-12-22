@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import type { Vec2 } from "../types";
 import type { RunPoint } from "../routing/types";
 import type { ConvexLoft } from "../registry/kind-row-faces";
@@ -113,7 +114,7 @@ function mitresOf(legs: readonly Leg[], stations: number, closed: boolean): { re
 
 /** Why `section` can't be swept along `path`, in words (lengths in `units`), or null when it can. */
 export function sectionSweepProblem(section: readonly Vec2[], path: readonly RunPoint[], closed?: boolean, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string | null {
-  if (!Array.isArray(section) || !Array.isArray(path)) return "Give a section outline and a path";
+  if (!isReadonlyArray(section) || !isReadonlyArray(path)) return "Give a section outline and a path";
   if (section.length > SWEEP_SECTION_MAX_CORNERS + 1) return `The section has ${section.length} corners; give at most ${SWEEP_SECTION_MAX_CORNERS}`;
   const ring = areaRingsProblem(section);
   if (ring) return `The section ${ring.replace(/^outline /, "")}`;

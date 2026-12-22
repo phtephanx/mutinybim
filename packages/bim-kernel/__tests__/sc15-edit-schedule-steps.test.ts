@@ -153,4 +153,48 @@ describe("sc15 edit_schedule: one command for column-by-column edits", () => {
     // A new source is a new definition, not column steps.
     expect(scheduleStepsBetween(V2, { ...V2, source: { kind: "classes", classes: ["mep.pump"], includeSubclasses: true } })).toBeNull();
   });
+
+  it("checks a footer snapshot on the server without blocking unrelated schedule changes", () => {
+    const s = session();
+    const edit = (...steps: unknown[]) => s.submit({ type: "edit_schedule", viewId: "v-notes", steps });
+    const expectedNotes = ["Inspect", "Inspect again"];
+    expect(s.submit({ type: "create_view", viewId: "v-notes", name: V2.name, viewType: "schedule", props: { scheduleV2: { ...V2, footerNotes: expectedNotes } } })).toBeNull();
+    expect(edit({ op: "rename_column", columnId: "mark", heading: "ID" })).toBeNull();
+    expect(edit({ op: "remove_footer_note", expectedNotes, index: 0 })).toBeNull();
+    const current = s.head();
+    for (const stale of [
+      { op: "patch_footer_note", expectedNotes, index: 0, replace: [{ old: "Inspect", new: "Check" }] },
+      { op: "remove_footer_note", expectedNotes, index: 0 },
+      { op: "set_footer_notes", expectedNotes, notes: [...expectedNotes, "Draft"] },
+    ]) {
+      expect(edit({ op: "rename_column", columnId: "mark", heading: "Tag" }, stale)).toMatch(/footer notes changed/);
+      expect(s.head()).toBe(current);
+    }
+    expect(schedule(s.head(), "v-notes").v2?.columns[0]?.heading).toBe("ID");
+    expect(schedule(s.head(), "v-notes").v2?.footerNotes).toEqual(["Inspect again"]);
+  });
+
+  it("sets, patches, and removes footer notes in one undo step, and converts v1 list schedules cleanly on first edit (#1334)", () => {
+    const s = session();
+    const v1 = { category: "air_terminal", title: "Air devices", columns: [{ field: "mark" }, { field: "cfm", heading: "CFM" }] };
+    expect(s.submit({ type: "create_view", viewId: "v-old", name: "Air devices", viewType: "schedule", props: { schedule: v1 } })).toBeNull();
+    const stored = canonicalJson(schedule(s.head(), "v-old").v1);
+
+    expect(
+      s.submit({
+        type: "edit_schedule",
+        viewId: "v-old",
+        steps: [
+          { op: "set_footer_notes", notes: ["Draft note.", "Remove me.", "Keep me."] },
+          { op: "patch_footer_note", index: 0, replace: [{ old: "Draft", new: "Final" }] },
+          { op: "remove_footer_note", index: 1 },
+        ],
+      }),
+    ).toBeNull();
+    expect(schedule(s.head(), "v-old").v2?.footerNotes).toEqual(["Final note.", "Keep me."]);
+
+    expect(s.undo()).toBeNull();
+    expect(schedule(s.head(), "v-old").v2).toBeUndefined();
+    expect(canonicalJson(schedule(s.head(), "v-old").v1)).toBe(stored);
+  });
 });

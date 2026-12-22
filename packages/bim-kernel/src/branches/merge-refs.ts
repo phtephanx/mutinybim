@@ -15,12 +15,25 @@
  * three-way merge). Reads only the records either side changed and what
  * they reference; never a model scan.
  */
+import { linksOf } from "../routing/geometry";
+import type { PortRef } from "../routing/types";
 import type { BimElement, ElementId } from "../types";
 import { mergeReferencedIds } from "./merge-deps";
 import type { ElementAt, MergeConflict, MergeSideNames, MergeWrite } from "./merge-types";
 
 /** Ids a conflict names in its words before "and N more". */
 const NAMED_IN_WORDS = 8;
+
+/** Every linked peer must survive a merge, even when the joint itself
+ * is unchanged and the two records can be approved independently. */
+export function requiredMergeIds(el: BimElement): ElementId[] {
+  const refs = mergeReferencedIds(el);
+  const links = linksOf(el);
+  if (links.length === 0) return refs;
+  const ids = new Set(refs);
+  for (const [, peer] of links) if (peer?.elementId) ids.add(peer.elementId);
+  return [...ids];
+}
 
 function live(el: BimElement | null | undefined): el is BimElement {
   return el !== null && el !== undefined && !("deleted" in el && el.deleted === true);
@@ -64,6 +77,48 @@ export interface ReferenceCheck {
   readonly blocked: ReadonlySet<ElementId>;
 }
 
+/** Keeping one existing endpoint can leave both records present but only one
+ * pointing at the other. Check the resolved projection before promising a
+ * clean preview. Check old links too, for one-sided cuts and socket moves. */
+export function resolvedJointConflicts(ours: ElementAt, writes: readonly MergeWrite[]): ReferenceCheck {
+  const proposed = new Map(writes.map(w => [w.elementId, w.record]));
+  const links = (el: BimElement | null) => new Map(live(el) ? linksOf(el) : []);
+  const cache = new Map<ElementId, Map<string, PortRef>>();
+  const after = (id: ElementId) => {
+    let ports = cache.get(id);
+    if (!ports) {
+      ports = links(proposed.has(id) ? proposed.get(id) ?? null : ours(id));
+      cache.set(id, ports);
+    }
+    return ports;
+  };
+  const pointsBack = (peer: PortRef, id: ElementId, port: string) => {
+    const back = after(peer.elementId).get(peer.port);
+    return back?.elementId === id && back.port === port;
+  };
+  const conflicts: MergeConflict[] = [];
+  const blocked = new Set<ElementId>();
+  for (const { elementId: id } of writes) {
+    const now = after(id);
+    const mismatched = new Set<ElementId>();
+    for (const [port, peer] of now) {
+      if (!pointsBack(peer, id, port)) mismatched.add(peer.elementId);
+    }
+    for (const [port, peer] of links(ours(id))) {
+      const next = now.get(port);
+      if (next?.elementId === peer.elementId && next.port === peer.port) continue;
+      if (pointsBack(peer, id, port)) mismatched.add(peer.elementId);
+    }
+    if (!mismatched.size) continue;
+    blocked.add(id);
+    conflicts.push({
+      elementId: id, kind: "connection", dependentIds: [...mismatched],
+      words: `The choices leave a one-sided connection between ${id} and ${listed([...mismatched])}. Keep both ends together or bring both changes along, then preview again.`,
+    });
+  }
+  return { conflicts, blocked };
+}
+
 /** The dangling references a merge would leave, as conflicts, and the writes they block. */
 export function danglingReferenceConflicts(input: ReferenceCheckInput): ReferenceCheck {
   const written = new Map<ElementId, BimElement | null>();
@@ -86,14 +141,15 @@ export function danglingReferenceConflicts(input: ReferenceCheckInput): Referenc
   };
   const strandedWrites = new Map<ElementId, ElementId[]>();
   // Records ours keeps after the merge: its own changes the merge doesn't overwrite, and live writes.
-  const kept = new Set<ElementId>();
-  for (const id of oursChanged) if (!written.has(id) && live(input.ours(id))) kept.add(id);
-  for (const id of kept) {
-    for (const ref of mergeReferencedIds(input.ours(id)!)) if (removing.has(ref)) use(ref, id);
+  for (const id of new Set(oursChanged)) {
+    if (written.has(id)) continue;
+    const kept = input.ours(id);
+    if (!live(kept)) continue;
+    for (const ref of requiredMergeIds(kept)) if (removing.has(ref)) use(ref, id);
   }
   for (const [id, record] of written) {
     if (!live(record)) continue;
-    for (const ref of mergeReferencedIds(record)) {
+    for (const ref of requiredMergeIds(record)) {
       if (removing.has(ref)) use(ref, id);
       else if (goneOnOurs.has(ref) && !live(written.get(ref) ?? null)) {
         const list = strandedWrites.get(id) ?? [];

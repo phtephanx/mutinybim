@@ -27,7 +27,13 @@ function hasExtrusionBounds(model: ModelState, body: BodyRecord): boolean {
 export function measureBodyPair(model: ModelState, body: BodyRecord, other: BodyRecord, far: number): PairMeasure {
   const a = body.pieces();
   const b = other.pieces();
-  const result = measurePair(a, b, far);
+  // A thin face on a placed part can project deeply into a wall. Judge
+  // the wall tolerance by the move needed to clear it. Preserve material
+  // intersection thickness for other pairs, including pipes through plugs.
+  const first = body.elementId && model.elements[body.elementId]?.kind;
+  const second = other.elementId && model.elements[other.elementId]?.kind;
+  const partWall = (first === "part" && second === "wall") || (first === "wall" && second === "part");
+  const result = measurePair(a, b, far, partWall ? "separation" : "intersection");
   // Hull vertices are Float32. Rounding out past a flat bearing face can
   // turn contact into a hard clash. A separating plane in the original
   // double-precision bounds proves there's no penetration. Keep the gap

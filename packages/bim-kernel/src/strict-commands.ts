@@ -18,7 +18,7 @@ export function strictCommands<const T extends readonly z.ZodObject[]>(schemas: 
 /** For a refused key on `command`: the keys that command does take, from the schema it would have matched. */
 export function acceptedKeys(options: readonly z.ZodObject[], type: unknown): readonly string[] | null {
   const match = options.find((s) => {
-    const literal = s.shape.type;
+    const literal: unknown = s.shape.type;
     return literal instanceof z.ZodLiteral && literal.value === type;
   });
   return match ? Object.keys(match.shape).filter((k) => k !== "type") : null;

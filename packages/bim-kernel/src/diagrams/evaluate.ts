@@ -2,6 +2,7 @@ import type { NoteParagraph } from "../annotation/rich-text";
 import type { DrawingItem } from "../documents";
 import { asElementId, type BimElement, type ElementId, type Vec2, type ViewElement } from "../types";
 import {
+  diagramStroke,
   oneLineArcPoints,
   oneLineCirclePoints,
   layoutOneLine,
@@ -727,8 +728,8 @@ export function applyTextOffsets(
 function drawBoxes(items: OneLineItem[]): void {
   const labels = items.filter((i): i is Extract<OneLineItem, { shape: "text" }> => i.shape === "text" && i.role === "equipment");
   for (const t of labels) {
-    const w = oneLineTextWidth(t.lines, t.widthMm) + 3;
-    const h = oneLineTextHeight(t.lines, t.widthMm) + 1;
+    const w = oneLineTextWidth(t.lines, t.widthMm, t.textSizeMm) + 3;
+    const h = oneLineTextHeight(t.lines, t.widthMm, t.textSizeMm) + 1;
     const min = round({ x: t.at.x - 1.5, y: t.at.y - h });
     const max = round({ x: t.at.x - 1.5 + w, y: t.at.y + 1 });
     const d = { x: DEPTH, y: DEPTH };
@@ -748,7 +749,7 @@ function drawWarnings(items: OneLineItem[], warnings: readonly DiagramWarning[])
     if (!t) continue;
     const k = count.get(w.elementId) ?? 0;
     count.set(w.elementId, k + 1);
-    const top = t.at.y - oneLineTextHeight(t.lines, t.widthMm) - 2 - k * 5;
+    const top = t.at.y - oneLineTextHeight(t.lines, t.widthMm, t.textSizeMm) - 2 - k * 5;
     const a = round({ x: t.at.x, y: top - 3.2 });
     items.push({ shape: "polyline", points: [a, { x: a.x + 3.6, y: a.y }, { x: a.x + 1.8, y: a.y + 3.2 }, a].map(round), weight: "medium", nodeId: `warning:${w.elementId}` });
     // Inside the width the layout gave the text block, so it wraps instead of running over the next line.
@@ -760,7 +761,7 @@ function itemId(viewId: string, i: number): ElementId {
   return asElementId(`${viewId}~dg~${i}`);
 }
 
-type NodeVisual = { readonly tone?: "ink" | "halftone"; readonly dashed?: boolean };
+type NodeVisual = Pick<DiagramNode, "tone" | "pattern" | "dashed">;
 const HALFTONE_TEXT_COLOR = "#7f7f7f";
 
 function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisuals?: ReadonlyMap<string, NodeVisual>): DrawingItem[] {
@@ -777,7 +778,8 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
   for (const item of items) {
     const vis = nodeVisuals?.get(item.nodeId);
     const tone = vis?.tone === "halftone" ? ("halftone" as const) : undefined;
-    const isDashed = (item.shape === "line" || item.shape === "polyline" || item.shape === "circle" || item.shape === "arc" ? item.dashed : false) || vis?.dashed === true;
+    const stroke = diagramStroke(item, vis?.pattern ?? (vis?.dashed ? "dashed" : undefined));
+    const style = tone ? { ...stroke, tone } : stroke;
     switch (item.shape) {
       case "component":
         out.push({
@@ -785,7 +787,7 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
           shape: "component",
           points: [item.at],
           component: { symbolId: item.symbolId, widthMm: item.widthMm, heightMm: item.heightMm, ...(item.rotationDeg ? { rotationDeg: item.rotationDeg } : {}) },
-          ...(tone || isDashed ? { lineStyle: { ...(tone ? { tone } : {}), ...(isDashed ? { pattern: "dashed" as const } : {}) } } : {}),
+          ...(tone || stroke.pattern ? { lineStyle: style } : {}),
         });
         break;
       case "line":
@@ -793,7 +795,7 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
           ...base(n++),
           shape: "line",
           points: [...item.points],
-          lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}) },
+          lineStyle: { weight: item.weight, ...style },
         });
         break;
       case "polyline":
@@ -809,7 +811,7 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
           ...base(n++),
           shape: "polyline",
           points: [...item.points],
-          lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}), ...(item.endDot ? { endDot: true } : {}) },
+          lineStyle: { weight: item.weight, ...style, ...(item.endDot ? { endDot: true } : {}) },
           ...(item.closed ? { closed: true } : {}),
         });
         break;
@@ -828,7 +830,7 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
           shape: "polyline",
           points: pts,
           closed: true,
-          lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}) },
+          lineStyle: { weight: item.weight, ...style },
         });
         break;
       }
@@ -837,21 +839,21 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
           ...base(n++),
           shape: "polyline",
           points: oneLineArcPoints(item.center, item.radiusMm, item.startDeg, item.sweepDeg),
-          lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}) },
+          lineStyle: { weight: item.weight, ...style },
         });
         break;
       case "oval": {
         const pts = ovalOutline(item.center, item.widthMm, item.heightMm);
         if (item.mask) out.push({ ...base(n++), shape: "region", points: pts, fill: { pattern: "solid", masking: true } });
-        out.push({ ...base(n++), shape: "polyline", points: pts, closed: true, lineStyle: { weight: "thin", ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}) } });
+        out.push({ ...base(n++), shape: "polyline", points: pts, closed: true, lineStyle: { weight: "thin", ...style } });
         out.push(note(n++, round({ x: item.center.x - item.widthMm / 2, y: item.center.y + ONE_LINE_TEXT_MM * 0.75 }), item.widthMm, ONE_LINE_TEXT_MM * 0.85, [{ runs: [{ text: item.text, ...(tone ? { color: HALFTONE_TEXT_COLOR } : {}) }], align: "center" }]));
         break;
       }
       case "text": {
         if (item.mask) {
-          const h = oneLineTextHeight(item.lines, item.widthMm);
+          const h = oneLineTextHeight(item.lines, item.widthMm, item.textSizeMm);
           const maxChars = item.lines.reduce((m, l) => Math.max(m, l.text.length), 0);
-          const tightW = Math.min(item.widthMm, Math.max(4, maxChars * ONE_LINE_TEXT_MM * 0.62));
+          const tightW = Math.min(item.widthMm, Math.max(4, maxChars * (item.textSizeMm ?? ONE_LINE_TEXT_MM) * 0.62));
           const pad = 0.6;
           const x0 = item.align === "center" ? item.at.x + (item.widthMm - tightW) / 2 - pad : item.at.x - pad;
           const x1 = x0 + tightW + pad * 2;
@@ -864,7 +866,7 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
             fill: { pattern: "solid", masking: true },
           });
         }
-        out.push(note(n++, item.at, item.widthMm, ONE_LINE_TEXT_MM, item.lines.map((l) => ({ runs: [{ text: l.text, ...(l.bold ? { bold: true } : {}), ...(tone ? { color: HALFTONE_TEXT_COLOR } : {}) }], ...(item.align === "center" ? { align: "center" as const } : {}) }))));
+        out.push(note(n++, item.at, item.widthMm, item.textSizeMm ?? ONE_LINE_TEXT_MM, item.lines.map((l) => ({ runs: [{ text: l.text, ...(l.bold ? { bold: true } : {}), ...(tone ? { color: HALFTONE_TEXT_COLOR } : {}) }], ...(item.align === "center" ? { align: "center" as const } : {}) }))));
         break;
       }
     }
@@ -995,10 +997,9 @@ function evaluateUncached(elements: Elements, viewId: string, def: DiagramDefini
   const boxes: DiagramNodeBox[] = [];
   const nodeVisuals = new Map<string, NodeVisual>();
   for (const n of all) {
-    if (n.tone || n.dashed) {
-      const vis: NodeVisual = { ...(n.tone ? { tone: n.tone } : {}), ...(n.dashed ? { dashed: true } : {}) };
-      nodeVisuals.set(n.id, vis);
-      if (n.feed?.linkId) nodeVisuals.set(n.feed.linkId, vis);
+    if (n.tone || n.dashed || n.pattern) {
+      nodeVisuals.set(n.id, n);
+      if (n.feed?.linkId) nodeVisuals.set(n.feed.linkId, n);
     }
     if (!n.elementId) continue;
     const b = boundsOf(items, 0, items.length, new Set([n.id]), moved);

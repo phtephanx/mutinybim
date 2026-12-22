@@ -4,7 +4,7 @@ import {
   scale, signedPolygonArea, statedBeamDimensions, sub, tiltedZ, unit, type BimElement, type ElementKindItem, type Vec2,
 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, elementShape, loftConvex, penetration } from "@permitzip/bim-lint";
-import { asRoof, roofFacets } from "./kinds";
+import { asRoof, roofBlocks, roofFacets } from "./kinds";
 
 export const RAFTER_INSULATION_KIND = "architecture.rafter_insulation";
 export const INSULATION_THICKNESS = "architecture.insulation_thickness_mm";
@@ -117,7 +117,9 @@ function fit(elements: Elements, levelId: string, outline: readonly Vec2[], valu
     }
   }
   if (dot(sub(q, p), sub(r, s)) <= 0) return "The start and end edges cross. Match their endpoint order.";
-  if (!covered(outline, face.outline) || !covered(outline, roof.outline) || hostVoidsOf(elements, roof.id).length)
+  const crossesOpening = roof.holes?.length &&
+    Math.abs(signedPolygonArea(outline)) - roofBlocks(outline, roof.holes).reduce((sum, b) => sum + Math.abs(signedPolygonArea(b)), 0) > 0.01;
+  if (!covered(outline, face.outline) || !covered(outline, roof.outline) || crossesOpening || hostVoidsOf(elements, roof.id).length)
     return "Keep both edges inside one roof facet without openings.";
 
   const baseOffsetMm = tiltedZ(a.block.z0, a.block.tilt0, p) - level.elevationMm;

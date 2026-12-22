@@ -2,8 +2,8 @@ import type { Command } from "@permitzip/bim-kernel";
 
 /**
  * Showcase sheet G-705: what an assistant's edit really does, read on the
- * approval. The apply-consequences example stages a rework of the print room
- * (room 105 on A-101) under a label that says less than it does; the preview
+ * approval. The apply-consequences example stages a rework of Level 1
+ * (A-101) under a label that says less than it does; the preview
  * and the approval list the move and the delete anyway. Guidance only: the
  * sheet changes nothing in the model.
  */
@@ -34,11 +34,11 @@ export function approvalConsequencesShowcaseCommands(): readonly Command[] {
         paragraph("WHAT AN ASSISTANT'S EDIT REALLY DOES  /  SYNTHETIC AND NOT ISSUED", true),
         paragraph(""),
         paragraph("READ THE CONSEQUENCES, NOT THE LABEL", true),
-        paragraph("1. Run the apply-consequences example on this Showcase with showcase on. It is labelled \"Tidy the print room\"."),
-        paragraph("2. The preview's consequences list DELETES first: wall w-l1-print-s and its door D106 (room 105, A-101)."),
+        paragraph("1. Run the apply-consequences example on this Showcase with showcase on. It is labelled \"Tidy Level 1\"."),
+        paragraph("2. The preview's consequences list DELETES first: wall w-l1-n-main and its door D105 (A-101)."),
         paragraph("3. The move of wall w-l1-print-w shows under Moves, reshapes or resizes, along x in the model’s units."),
         paragraph("4. The approval shows the label as the agent's description and these consequences under it, flagged Deletes."),
-        paragraph("5. Decline it. Nothing changes: the print room keeps both walls and door D106."),
+        paragraph("5. Decline it. Nothing changes: Level 1 keeps both walls and door D105."),
         paragraph(""),
         paragraph("The consequences come from the staged steps and the model diff. A script reads the same with ctx.consequences()."),
       ],

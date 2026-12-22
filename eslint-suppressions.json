@@ -1065,11 +1065,6 @@
       "count": 1
     }
   },
-  "packages/bim-kernel/src/branches/merge-refs.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
   "packages/bim-kernel/src/branches/merge.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 12
@@ -1217,11 +1212,6 @@
     },
     "no-restricted-syntax": {
       "count": 9
-    }
-  },
-  "packages/bim-kernel/src/documents.ts": {
-    "no-restricted-syntax": {
-      "count": 2
     }
   },
   "packages/bim-kernel/src/documents/component-catalog.ts": {
@@ -1555,11 +1545,6 @@
     }
   },
   "packages/bim-kernel/src/lineages/chain.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "packages/bim-kernel/src/materials/contract.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
     }
@@ -2167,7 +2152,7 @@
   },
   "packages/bim-mcp/src/scripts/previews.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/bim-mcp/src/scripts/source-inspect.ts": {
@@ -2277,7 +2262,7 @@
   },
   "packages/bim-pack-civil/src/earthwork.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 31
+      "count": 27
     }
   },
   "packages/bim-pack-civil/src/esc.ts": {
@@ -2626,7 +2611,7 @@
   },
   "packages/bim-pack-mechanical/src/diagrams/hvac-system-schematic.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 14
+      "count": 12
     }
   },
   "packages/bim-pack-mechanical/src/diagrams/hydronic-schematic.ts": {
@@ -2943,7 +2928,7 @@
   },
   "packages/bim-script/src/cli.ts": {
     "no-restricted-syntax": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/bim-script/src/context.ts": {
@@ -3296,21 +3281,6 @@
   "packages/bim-viewer-3d/src/viewer.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 7
-    }
-  },
-  "packages/bim-viewer-3d/src/visual-assets.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "services/bim-authority/src/import/pg-runs.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "services/bim-authority/src/lineages/checkpoints.ts": {
-    "no-restricted-syntax": {
-      "count": 1
     }
   },
   "services/bim-authority/src/server.ts": {

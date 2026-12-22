@@ -82,7 +82,7 @@ const bySource = new WeakMap<object, Map<ElementId, SourceFigures>>();
  */
 export function sourceFiguresOf(elements: Elements, sourceId: ElementId): SourceFigures {
   let memo = bySource.get(elements);
-  if (!memo) bySource.set(elements, (memo = new Map()));
+  if (!memo) bySource.set(elements, (memo = new Map<ElementId, SourceFigures>()));
   const hit = memo.get(sourceId);
   if (hit) return hit;
   const a = allocateServedBy(elements, sourceId, modelSpaceLocator(elements), allocationPolicyOf(elements));

@@ -7,6 +7,7 @@
  *
  * Reads only the rows supplied by the caller.
  */
+import { isReadonlyArray } from "../is-readonly-array";
 
 /** One cell of a register row. Absent, null and blank text all mean "nothing written". */
 export type RegisterCell = string | number | boolean | null | undefined;
@@ -113,7 +114,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export function compareRegisters(spec: CompareRegistersSpec): RegisterComparison {
   for (const label of ["a", "b"] as const) {
     const side = spec?.[label];
-    if (!side || !Array.isArray(side.rows)) throw new TypeError("Each register needs an array of rows.");
+    if (!side || !isReadonlyArray(side.rows)) throw new TypeError("Each register needs an array of rows.");
     if (side.name !== undefined && typeof side.name !== "string") throw new TypeError("A register name must be text.");
     for (const [i, row] of side.rows.entries()) {
       if (!row || typeof row !== "object" || Array.isArray(row)) throw new TypeError(`Register ${label} row ${i + 1} must be a record.`);
@@ -123,13 +124,13 @@ export function compareRegisters(spec: CompareRegistersSpec): RegisterComparison
       }
     }
   }
-  const keys = typeof spec.key === "string" ? [spec.key] : Array.isArray(spec.key) ? [...spec.key] : [];
+  const keys = typeof spec.key === "string" ? [spec.key] : isReadonlyArray(spec.key) ? [...spec.key] : [];
   if (keys.length === 0 || keys.some((k) => typeof k !== "string" || k.trim() === "")) throw new TypeError("A comparison needs key columns that name a row in both registers.");
   const a = index(spec.a.rows, keys);
   const b = index(spec.b.rows, keys);
   let fields: string[];
   if (spec.fields !== undefined) {
-    if (!Array.isArray(spec.fields) || [...spec.fields].some((f) => typeof f !== "string" || !f.trim() || keys.includes(f))) {
+    if (!isReadonlyArray(spec.fields) || [...spec.fields].some((f) => typeof f !== "string" || !f.trim() || keys.includes(f))) {
       throw new TypeError("Compare non-key columns in fields.");
     }
     fields = [...new Set(spec.fields)];

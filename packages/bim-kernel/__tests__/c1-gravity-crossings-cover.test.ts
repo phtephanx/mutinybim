@@ -7,8 +7,9 @@
  * - Surface cover-depth & trench-depth evaluation along sloped / vertically-offset segments
  * - Cross-service boundary handoffs & quantity propagation
  */
+import { runInNewContext } from "node:vm";
 import { performance } from "node:perf_hooks";
-import { asElementId, type BimElement, type Level, type MepSystem, type PartInstance, type RunSegment, type ServiceLink } from "../src";
+import { asElementId, surfaceProfileAlong, type BimElement, type Level, type MepSystem, type PartInstance, type RunSegment, type ServiceLink } from "../src";
 import {
   crossingProfileProjections,
   END_INVERT_KEY,
@@ -445,7 +446,11 @@ describe("surface cover-depth and trench-depth evaluator", () => {
     expect(res.minCoverMm).toBeCloseTo(1300, 6);
     expect(res.maxCoverMm).toBeCloseTo(1400, 6);
     expect(res.minCoverStationMm).toBeCloseTo(5_000, 6);
-    expect(res.meetsMinCover).toBe(true);
+    // Half the run has no ground above it: what was read is deep enough, the rest is not known.
+    expect(res.meetsMinCover).toBeNull();
+    expect(res.uncoveredLengthMm).toBeCloseTo(5_000, 6);
+    // A shortfall where there is ground is still a shortfall.
+    expect(evaluateRunCoverDepth(seg, (x) => (x >= 5000 ? 5000 : null), { sampleStepMm: 2_500, minCoverMm: 1_350, invertAt: (t) => 3500 - 200 * t }).meetsMinCover).toBe(false);
 
     // Completely outside surface coverage returns null aggregates.
     const outside = evaluateRunCoverDepth(seg, () => null, { minCoverMm: 1_000 });
@@ -456,7 +461,130 @@ describe("surface cover-depth and trench-depth evaluator", () => {
   });
 });
 
+describe("cover read along a surface's own faces", () => {
+  // Level pipe, 200 mm across, crown at 9,100. Ground at 10,000: 900 mm of cover on the flat.
+  const pipe = (lengthMm: number): RunSegment => makeSegment("p", "sys", { x: 0, y: 0, z: 9_000 }, { x: lengthMm, y: 0, z: 9_000 }, { diameterMm: 200 });
+  const piece = (fromMm: number, toMm: number, fromElevationMm = 10_000, toElevationMm = fromElevationMm) => ({ fromMm, toMm, fromElevationMm, toElevationMm });
+  const never = (): number => { throw new Error("an exact profile was given, so nothing is sampled"); };
+  const cover = (lengthMm: number, surfaceProfile: readonly ReturnType<typeof piece>[], minCoverMm = 600) =>
+    evaluateRunCoverDepth(pipe(lengthMm), never, { surfaceProfile, minCoverMm });
+
+  it("finds a ditch that metre stations step over", () => {
+    const ditch = [piece(0, 3_200), piece(3_200, 3_500, 10_000, 9_200), piece(3_500, 3_800, 9_200, 10_000), piece(3_800, 10_000)];
+    const at = (x: number): number => { const p = ditch.find((q) => x <= q.toMm)!; return p.fromElevationMm + ((x - p.fromMm) / (p.toMm - p.fromMm)) * (p.toElevationMm - p.fromElevationMm); };
+    expect(evaluateRunCoverDepth(pipe(10_000), at, { minCoverMm: 600 })).toMatchObject({ minCoverMm: 900, meetsMinCover: true });
+
+    const res = cover(10_000, ditch);
+    expect(res).toMatchObject({ minCoverMm: 100, maxCoverMm: 900, minCoverStationMm: 3_500, minCoverPointMm: { x: 3_500, y: 0 }, uncoveredLengthMm: 0, meetsMinCover: false });
+    expect(res.minTrenchDepthMm).toBe(300);
+    expect(res.maxTrenchDepthMm).toBe(1_100);
+  });
+
+  it("reads both sides of a step in the ground", () => {
+    expect(cover(4_000, [piece(0, 1_500), piece(1_500, 1_600, 9_300), piece(1_600, 4_000)])).toMatchObject({ minCoverMm: 200, minCoverStationMm: 1_500, meetsMinCover: false });
+  });
+
+  it("does not call missing ground a pass, wherever it is, and ignores a rounding sliver", () => {
+    expect(cover(4_000, [piece(0, 1_200), piece(1_700, 4_000)])).toMatchObject({ minCoverMm: 900, uncoveredLengthMm: 500, meetsMinCover: null });
+    expect(cover(4_000, [piece(300, 4_000)])).toMatchObject({ uncoveredLengthMm: 300, meetsMinCover: null });
+    expect(cover(4_000, [piece(0, 3_900)])).toMatchObject({ uncoveredLengthMm: 100, meetsMinCover: null });
+    expect(cover(4_000, [])).toMatchObject({ minCoverMm: null, uncoveredLengthMm: 4_000, meetsMinCover: null });
+    expect(cover(4_000, [piece(0, 1_200), piece(1_700, 4_000)], 901).meetsMinCover).toBe(false);
+    expect(cover(4_000, [piece(0.4, 2_000), piece(2_000.5, 3_999.8)])).toMatchObject({ uncoveredLengthMm: 0, meetsMinCover: true });
+  });
+
+  it("does not call a depth that is not a number a pass", () => {
+    const flat = [piece(0, 4_000)];
+    expect(evaluateRunCoverDepth(pipe(4_000), never, { surfaceProfile: flat, endInvertsMm: { startMm: NaN, endMm: 9_000 }, minCoverMm: 600 }).meetsMinCover).not.toBe(true);
+    expect(evaluateRunCoverDepth(pipe(4_000), () => 10_000, { invertAt: () => NaN, minCoverMm: 600 }).meetsMinCover).not.toBe(true);
+  });
+
+  it("withholds a pass for conflicting ground on one surface, regardless of face order", () => {
+    const ground = piece(0, 4_000), depression = piece(1_000, 2_000, 9_200);
+    const face = (rows: typeof ground[]) => ({
+      boundsMm: () => ({ minX: 0, maxX: 4_000, minY: -50, maxY: 50 }),
+      elevationAt: () => null,
+      profileAlong: () => rows,
+    });
+    const run = pipe(4_000);
+    for (const rows of [[ground, depression], [depression, ground]]) {
+      expect(cover(4_000, rows)).toMatchObject({ meetsMinCover: null, uncoveredLengthMm: 1_000 });
+      const profile = surfaceProfileAlong([face(rows)], run.start, run.end)!;
+      expect(cover(4_000, profile)).toMatchObject({ minCoverMm: 900, meetsMinCover: null, uncoveredLengthMm: 1_000 });
+      expect(cover(4_000, profile, 950).meetsMinCover).toBe(false);
+    }
+    const invalid = piece(1_000, 2_000, NaN);
+    const conflicting = { ...piece(1_000, 2_000), conflicting: true as const };
+    for (const suspect of [invalid, conflicting]) {
+      for (const rows of [[ground, suspect], [suspect, ground]]) {
+        const profile = surfaceProfileAlong([face(rows)], run.start, run.end)!;
+        expect(profile[1]).toMatchObject({ ...piece(1_000, 2_000), conflicting: true });
+        expect(cover(4_000, profile)).toMatchObject({ meetsMinCover: null, uncoveredLengthMm: 1_000 });
+      }
+    }
+    expect(surfaceProfileAlong([face([invalid])], run.start, run.end)).toEqual([]);
+    const reused = surfaceProfileAlong([face([ground]), face([conflicting])], run.start, run.end)!;
+    expect(cover(4_000, reused)).toMatchObject({ meetsMinCover: null, uncoveredLengthMm: 1_000 });
+    expect(cover(4_000, [piece(2_000, 4_000), piece(0, 2_000)])).toMatchObject({ meetsMinCover: true, uncoveredLengthMm: 0 });
+    const same = surfaceProfileAlong([face([ground, piece(1_000, 2_000)])], run.start, run.end)!;
+    expect(cover(4_000, same).meetsMinCover).toBe(true);
+    // Different surfaces are allowed to disagree. The caller chooses which one governs.
+    const separate = [face([ground]), face([depression])];
+    expect(cover(4_000, surfaceProfileAlong(separate, run.start, run.end, "highest")!).meetsMinCover).toBe(true);
+    expect(cover(4_000, surfaceProfileAlong(separate, run.start, run.end, "lowest")!).meetsMinCover).toBe(false);
+  });
+
+  it("keeps the surface seam and vertical depth tolerances separate", () => {
+    expect(cover(4_000, [piece(0, 1_000), piece(1_001.99, 4_000)]).meetsMinCover).toBe(true);
+    expect(cover(4_000, [piece(0, 1_000), piece(1_002, 4_000)])).toMatchObject({ uncoveredLengthMm: 2, meetsMinCover: null });
+    expect(cover(4_000, [piece(0, 4_000, 9_699.91)]).meetsMinCover).toBe(true);
+    expect(cover(4_000, [piece(0, 4_000, 9_699.89)]).meetsMinCover).toBe(false);
+  });
+
+  it("never lets a good station hide an invalid height or an unknown invert", () => {
+    expect(cover(4_000, [piece(0, 4_000, 10_000, NaN)]).meetsMinCover).toBeNull();
+    const invalid = (t: number): number => t === 0.5 ? NaN : 8_900;
+    const check = (minCoverMm: number) => evaluateRunCoverDepth(pipe(4_000), () => 10_000, { invertAt: invalid, minCoverMm });
+    expect(check(600).meetsMinCover).toBeNull();
+    expect(check(950).meetsMinCover).toBe(false);
+  });
+
+  it("uses straight end inverts with a profile, and stations when the invert may bend", () => {
+    const flat = [piece(0, 10_000)];
+    expect(evaluateRunCoverDepth(pipe(10_000), never, { surfaceProfile: flat, endInvertsMm: { startMm: 9_000, endMm: 9_500 }, minCoverMm: 600 }))
+      .toMatchObject({ minCoverMm: 300, minCoverStationMm: 10_000, maxCoverMm: 800, meetsMinCover: false });
+    const bent = evaluateRunCoverDepth(pipe(10_000), () => 10_000, { surfaceProfile: flat, invertAt: (t) => 9_000 + 700 * (1 - Math.abs(2 * t - 1)), minCoverMm: 600 });
+    expect(bent).toMatchObject({ minCoverMm: 100, minCoverStationMm: 5_000 });
+  });
+});
+
 describe("cross-service boundary handoffs and quantity transfer", () => {
+  it("keeps quantity names as data through extraction, remapping and aggregation", () => {
+    const source = (key: string) => makePart(key, 0, 0, {
+      [HANDOFF_SYSTEM_KEY]: "upstream",
+      [HANDOFF_TARGET_ID_KEY]: "sink",
+      [`${HANDOFF_QUANTITY_PREFIX}__proto__`]: 5,
+      [`${HANDOFF_QUANTITY_PREFIX}flow`]: 7,
+    });
+    const sink = makePart("sink", 100, 0, { [HANDOFF_SYSTEM_KEY]: "downstream" });
+    const handoffs = resolveServiceHandoffs({ get: source("get"), b: source("b"), sink });
+    const record = {
+      get: { flow: 11, constructor: 2, toString: 4, ["__proto__"]: 6 },
+      b: { flow: NaN, constructor: 3, toString: 2 },
+    };
+    const entries = Object.entries(record);
+    const foreign: ReadonlyMap<string, Readonly<Record<string, number>>> = runInNewContext("new Map(entries)", { entries });
+    for (const input of [record, new Map(entries), foreign]) {
+      const result = transferQuantitiesAcrossHandoffs(handoffs, input).get("sink");
+      expect(result).toEqual({ flow: 18, constructor: 5, toString: 6, ["__proto__"]: 11 });
+      const mapped = transferQuantitiesAcrossHandoffs(handoffs, input, {
+        mapQuantities: (_h, q) => ({ ["__proto__"]: q["flow"] ?? 0, get: q["__proto__"] ?? 0 }),
+      });
+      expect(mapped.get("sink")).toEqual({ ["__proto__"]: 18, get: 11 });
+    }
+    expect(record.get.flow).toBe(11);
+  });
+
   it("resolves service_link and values['handoff.target_id'] handoffs across distinct systems and transfers totals", () => {
     const sysBldg = makeSystem("sys-bldg", "test.building_drain", "Building Drain");
     const sysSite = makeSystem("sys-site", "test.site_collector", "Site Collector");
@@ -551,6 +679,11 @@ describe("cross-service boundary handoffs and quantity transfer", () => {
       peak_gpm: 60,
       flow_gpm: 120,
     });
+
+    // A readonly map supplied by another realm has a different Map constructor.
+    const otherRealm: typeof upstreamTotals = runInNewContext("new Map(entries)", { entries: [...upstreamTotals] });
+    expect(transferQuantitiesAcrossHandoffs(handoffs, otherRealm)).toEqual(transferred);
+    expect(transferQuantitiesAcrossHandoffs(handoffs, { ...Object.fromEntries(upstreamTotals), get: {} })).toEqual(transferred);
 
     // Optional mapQuantities converts gpm -> cfs cleanly across the boundary.
     const GPM_PER_CFS = 448.831;

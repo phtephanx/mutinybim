@@ -216,33 +216,35 @@ export function evaluateExteriorPhotometricsSummarySchedule(
 ): EvaluatedForm {
   const result = evaluateExteriorSitePhotometrics(model, { gridSpacingFt: 6 });
   const rows = result.zones.map((z) => {
+    const sampled = z.gridPoints.length > 0;
     const map: Readonly<Record<string, string>> = {
       zone: z.name,
       area_sf: Math.round(z.areaSqFt).toLocaleString(),
-      calc_avg: z.avgFc.toFixed(2),
-      calc_min: z.minFc.toFixed(2),
-      calc_max: z.maxFc.toFixed(2),
-      max_min: Number.isFinite(z.maxMinRatio) ? `${z.maxMinRatio.toFixed(1)}:1` : "—",
+      calc_avg: !sampled ? "—" : z.avgFc.toFixed(2),
+      calc_min: !sampled ? "—" : z.minFc.toFixed(2),
+      calc_max: !sampled ? "—" : z.maxFc.toFixed(2),
+      max_min: sampled && Number.isFinite(z.maxMinRatio) ? `${z.maxMinRatio.toFixed(1)}:1` : "—",
       target: `>=${z.targetAvgFc.toFixed(1)} / >=${z.targetMinFc.toFixed(1)} fc`,
-      status: z.pass ? "PASS" : "FAIL",
+      status: !sampled ? "NOT CHECKED" : z.pass ? "PASS" : "FAIL",
     };
     return {
       ids: [z.zoneId],
       value: (path: string) => map[path] ?? "",
     };
   });
+  const hasPerimeter = result.propertyLinePoints.length > 0;
   rows.push({
     ids: [],
     value: (path: string) => {
       const spillMap: Readonly<Record<string, string>> = {
         zone: `Property-Line Spill (${result.propertyLinePoints.length} pts)`,
         area_sf: "Perimeter",
-        calc_avg: result.avgSpillFc.toFixed(2),
-        calc_min: "0.00",
-        calc_max: result.maxSpillFc.toFixed(2),
-        max_min: `${result.spillViolations} viol.`,
+        calc_avg: !hasPerimeter ? "—" : result.avgSpillFc.toFixed(2),
+        calc_min: hasPerimeter ? "0.00" : "—",
+        calc_max: !hasPerimeter ? "—" : result.maxSpillFc.toFixed(2),
+        max_min: !hasPerimeter ? "—" : `${result.spillViolations} viol.`,
         target: `<= ${result.maxPropertyLineFc.toFixed(2)} fc`,
-        status: result.passSpillLight ? "PASS" : "FAIL",
+        status: !hasPerimeter ? "NOT CHECKED" : result.passSpillLight ? "PASS" : "FAIL",
       };
       return spillMap[path] ?? "";
     },
@@ -253,12 +255,12 @@ export function evaluateExteriorPhotometricsSummarySchedule(
       const totMap: Readonly<Record<string, string>> = {
         zone: `Total Exterior Connected Load (${result.totalExteriorLuminaires} fixt.)`,
         area_sf: Math.round(result.totalAreaSqFt).toLocaleString(),
-        calc_avg: result.overallAvgFc.toFixed(2),
+        calc_avg: result.gridPoints.length === 0 ? "—" : result.overallAvgFc.toFixed(2),
         calc_min: "—",
         calc_max: `${result.totalExteriorWatts.toFixed(0)} W`,
         max_min: result.totalAreaSqFt > 0 ? `${(result.totalExteriorWatts / result.totalAreaSqFt).toFixed(3)} W/SF` : "—",
         target: "Full-Cutoff",
-        status: result.pass ? "PASS" : "CHECK",
+        status: result.status === "not_checked" ? "NOT CHECKED" : result.pass ? "PASS" : "CHECK",
       };
       return totMap[path] ?? "";
     },

@@ -9,6 +9,7 @@ import {
   columnVerticalSpan,
   elementViewCategory,
   fittingBody,
+  insulationEnvelope,
   kindRowOf,
   slabTop,
   surfaceFaceRow,
@@ -16,7 +17,9 @@ import {
   flexPoints,
   flexRings,
   hostVoidsOf,
+  planHostHoles,
   ringPoint,
+  ringBoxRadius,
   runOuterSize,
   segmentWidthAxis,
   tradeSizeEnvelope,
@@ -45,6 +48,7 @@ import {
   type PartInstance,
   type PartTypeElement,
   type ResolvedPrimitive,
+  type Ring,
   type RunFitting,
   type RunPoint,
   type RunSize,
@@ -139,6 +143,24 @@ function ring(center: RunPoint, along: RunPoint, size: RunSize, across: RunPoint
     out.push(add3(center, add3(scale3(w, Math.cos(a) * hw), scale3(h, Math.sin(a) * hh))));
   }
   return out;
+}
+
+/** Loft the same consecutive sections used in the kernel's flex and fitting
+ * surfaces. Four corners represent a rectangle exactly. Curves use the
+ * clash engine's usual sampling count. */
+function tubePieces(rings: readonly Ring[], z: number): Convex[] {
+  const pieces: Convex[] = [];
+  let previous: P3[] | undefined;
+  for (const section of rings) {
+    const corners = section.shape === "rect";
+    const current = Array.from({ length: corners ? 4 : ROUND_SIDES }, (_, i) => {
+      const p = ringPoint(section, corners ? (2 * i + 1) * Math.PI / 4 : 2 * Math.PI * i / ROUND_SIDES);
+      return p3(p.x, p.y, p.z + z);
+    });
+    if (previous) pieces.push(loftConvex(previous, current));
+    previous = current;
+  }
+  return pieces;
 }
 
 /** A section with flat sides: turning it about its travel changes what it hits. A round one reads the same either way. */
@@ -637,7 +659,7 @@ function roofShape(elements: Elements, el: BimElement): ElementShape | null {
   const outer = row.footprint(el, elements);
   const facets = row.planarFacets?.(el, elements);
   if (!outer || !facets?.length) return null;
-  const holes = hostVoidsOf(elements, el.id).map(v => v.profile);
+  const holes = planHostHoles(elements, el);
   const footprint = areaConvexPieces(outer, holes);
   // Split only at changes of roof plane. A gable ridge can be higher than
   // every perimeter corner. Clipping also preserves cutouts and concavities.
@@ -660,6 +682,11 @@ function roofShape(elements: Elements, el: BimElement): ElementShape | null {
   return pieces.length ? { role: "roof", box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces } : null;
 }
 
+/** A modelled bend whose port legs have no length. Its body comes from the swept rings. */
+export function isSweptElbow(el: RunFitting): boolean {
+  return el.fittingType === "elbow" && !!el.family && el.ports.every(port => len3(sub3(el.position, port.position)) < 1);
+}
+
 /** The element as a body, or null when it has no body the lint tests (annotations, documents, systems). */
 export function elementShape(elements: Elements, el: BimElement, levelElevationByName: (name: string) => number | null): ElementShape | null {
   switch (el.kind) {
@@ -673,19 +700,7 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         return {
           role: "mep",
           box: growAabb(pathBox, halfExtent(outer)),
-          pieces: () => {
-            const pieces: Convex[] = [];
-            let previous: P3[] | undefined;
-            for (const section of flexRings({ ...el, size: outer })) {
-              const current = Array.from({ length: ROUND_SIDES }, (_, i) => {
-                const p = ringPoint(section, (2 * Math.PI * i) / ROUND_SIDES);
-                return p3(p.x, p.y, p.z + z);
-              });
-              if (previous) pieces.push(loftConvex(previous, current));
-              previous = current;
-            }
-            return pieces;
-          },
+          pieces: () => tubePieces(flexRings({ ...el, size: outer }), z),
         };
       }
       const a = { x: el.start.x, y: el.start.y, z: el.start.z + z };
@@ -707,6 +722,27 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const center = { x: el.position.x, y: el.position.y, z: el.position.z + z };
       const ports = el.ports.map((port) => ({ at: { x: port.position.x, y: port.position.y, z: port.position.z + z }, own: port.position, size: clashSize(port.size, el.insulation) }));
       if (ports.length === 0) return null;
+      // A modelled bend often has both ports at the centreline intersection.
+      // Its port legs have zero length. The actual fitting follows the kernel's
+      // section rings, including the outer wrap but excluding internal lining.
+      if (isSweptElbow(el)) {
+        const tubes = el.insulation?.kind === "wrap" ? insulationEnvelope({ elements }, el) : fittingBody(elements, el).tubes;
+        if (tubes.some(t => t.rings.length > 1)) {
+          const bounds: P3[] = [];
+          for (const tube of tubes) {
+            for (const r of tube.rings) {
+              const span = ringBoxRadius(r);
+              const at = p3(r.center.x, r.center.y, r.center.z + z);
+              bounds.push(sub3(at, span), add3(at, span));
+            }
+          }
+          return {
+            role: "mep",
+            box: aabbOfPoints(bounds),
+            pieces: () => tubes.flatMap(tube => tubePieces(tube.rings, z)),
+          };
+        }
+      }
       let box: Aabb | null = null;
       for (const port of ports) {
         const leg = sub3(center, port.at);

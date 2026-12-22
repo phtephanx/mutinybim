@@ -440,6 +440,8 @@ export function checkedKindPlacement(p: DrawPlacement, id: ElementId): KindCreat
   }
   const outline = p.outline.map(roundVec);
   const holes = (p.holes ?? []).map((h) => h.map(roundVec));
+  const holeProblem = areaHolesProblem(outline, holes);
+  if (holeProblem) refuse("invalid_value", holeProblem, [id]);
   if (areaOf({ outline, holes }).planAreaMm2 <= 0) refuse("invalid_value", "The outline has no area. Give corners that enclose an area", [id]);
   return { kind: "area", outline, holes };
 }
@@ -635,6 +637,17 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
   return el;
 }
 
+// Preserve Math.round's tie toward +infinity on the section's 0.01 mm grid. At a half step
+// inch conversion can place +66.675 just below the tie, shrinking a 133.35 mm bore on both sides.
+function sectionCoordinate(mm: number): number {
+  const scaled = mm * 100;
+  return Math.round(scaled + 2 * Number.EPSILON * Math.abs(scaled)) / 100;
+}
+
+function sectionPoint(q: SectionPoint): SectionPoint {
+  return { x: sectionCoordinate(q.x), y: sectionCoordinate(q.y) };
+}
+
 /**
  * A beam's or column's own section outline as it will be stored (counterclockwise, rounded to 0.01 mm) with its box,
  * or null when none is given. Refused on any other kind, when it isn't one simple outline, or when a stated width or
@@ -642,17 +655,17 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
  */
 function checkedSectionOutline(d: Draft, input: Common, size: { readonly widthMm?: number; readonly depthMm?: number }, eid: ElementId): { readonly points: readonly SectionPoint[]; readonly hole?: readonly SectionPoint[]; readonly widthMm: number; readonly depthMm: number } | null {
   if (input.sectionOutline === undefined) return null;
-  const points = counterClockwise(input.sectionOutline.map((q) => ({ x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 })));
+  const points = counterClockwise(input.sectionOutline.map(sectionPoint));
   const problem = sectionOutlineProblem(points);
   if (problem) refuse("invalid_value", `${article(words(input.kind))}'s ${problem.replace(/^a /, "")}`, [eid]);
   const box = sectionOutlineBox(points);
-  const widthMm = Math.round(box.width * 100) / 100;
-  const depthMm = Math.round(box.depth * 100) / 100;
+  const widthMm = sectionCoordinate(box.width);
+  const depthMm = sectionCoordinate(box.depth);
   for (const [stated, own, what] of [[size.widthMm, widthMm, "width"], [size.depthMm, depthMm, "depth"]] as const) {
     if (stated !== undefined && Math.abs(stated - own) > SECTION_BOX_MATCH_MM) refuse("invalid_value", `The section outline is ${lengthText(own, unitSystemOf(d.reader.model))} in ${what}, not the ${lengthText(stated, unitSystemOf(d.reader.model))} given; leave size out and the outline sets it`, [eid]);
   }
   if (input.sectionHole === undefined) return { points, widthMm, depthMm };
-  const hole = counterClockwise(input.sectionHole.map((q) => ({ x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 })));
+  const hole = counterClockwise(input.sectionHole.map(sectionPoint));
   const holeProblem = sectionHoleProblem(points, hole);
   if (holeProblem) refuse("invalid_value", `${article(words(input.kind))}'s section void is not valid: ${holeProblem}`, [eid]);
   return { points, hole, widthMm, depthMm };

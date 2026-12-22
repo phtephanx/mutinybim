@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isMesh } from "./scene-objects";
 import { VIEW_LIGHT_ENVIRONMENTS, type PhotometricDistribution } from "@permitzip/bim-kernel";
 import { MM, kernelToScene } from "./coords";
 import { buildMoodEnvironment, disposeEnvironmentTexture } from "./procedural-textures";
@@ -268,7 +269,7 @@ export function clearEmitterGroup(group: THREE.Group): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
+    if (isMesh(obj)) {
       geometries.add(obj.geometry);
       if (Array.isArray(obj.material)) obj.material.forEach((m) => materials.add(m));
       else materials.add(obj.material);

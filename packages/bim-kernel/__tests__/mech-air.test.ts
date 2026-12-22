@@ -237,7 +237,7 @@ describe("air terminal mount (bug log #14, orientation)", () => {
 });
 
 describe("outdoor air on built-in equipment (bug log #19)", () => {
-  it.each(["builtin:rtu-5-ton@2", "builtin:makeup-air-unit-480@2", "builtin:inline-fan-oa-10@1"])("%s has an outdoor-air opening carrying its outdoor airflow", (id) => {
+  it.each(["builtin:rtu-5-ton@3", "builtin:makeup-air-unit-480@2", "builtin:inline-fan-oa-10@1"])("%s has an outdoor-air opening carrying its outdoor airflow", (id) => {
     const t = lib(id);
     const oa = placedConnectors({ id: t.id, kind: "part_type", version: 0, authoredRev: {}, definition: t.definition } as PartTypeElement, { values: {} }).filter((c) => c.systemKind === "outside_air");
     expect(oa.length).toBeGreaterThan(0);
@@ -255,7 +255,7 @@ describe("outdoor air on built-in equipment (bug log #19)", () => {
     expect(builtinPartType("builtin:makeup-air-unit-480@1")).toBeDefined();
     const offered = new Set(builtinPartTypes().map((t) => t.id));
     expect(offered.has("builtin:rtu-5-ton@1")).toBe(false);
-    expect(offered.has("builtin:rtu-5-ton@2")).toBe(true);
+    expect(offered.has("builtin:rtu-5-ton@3")).toBe(true);
   });
 });
 

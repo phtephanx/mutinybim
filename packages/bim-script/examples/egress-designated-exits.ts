@@ -16,6 +16,9 @@ export default defineScript({
     const perimeter = [at(0, 0), at(40, 0), at(40, 8), at(12, 8), at(12, 10.5), at(4, 10.5), at(4, 8), at(0, 8)];
     const walls = building.walls(ctx, { level, points: perimeter, closed: true, thickness: units.in(6), height: units.ft(10), values: { "architecture.is_external": true } });
     building.room(ctx, { level, number: "EX-68", name: "Main Corridor", outline });
+    // A buried slab clips the corner of D3's discharge in plan. Its highest face is below the room floor's underside.
+    building.floor(ctx, { level, points: outline, thickness: units.in(6) });
+    building.floor(ctx, { level, points: [at(10, 7), at(14, 7), at(14, 13), at(10, 13)], thickness: units.in(12), baseOffset: units.ft(-2) });
     // Two exterior doors in the south wall: D1 is the designated exit, D2 is an ordinary door.
     const exit = building.door(ctx, { wall: walls.element(1), along: units.ft(8), width: units.in(36), mark: "D1" });
     building.door(ctx, { wall: walls.element(1), along: units.ft(30), width: units.in(36), mark: "D2" });

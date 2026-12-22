@@ -18,7 +18,7 @@ import type { Terminal } from "./types";
 type Elements = Readonly<Record<string, BimElement>>;
 
 /** Air terminal system roles understood by the mechanical room compiler (#888). */
-export const AIR_TERMINAL_SYSTEM_ROLES = ["supply_air", "return_air", "exhaust_air", "outside_air"] as const;
+export const AIR_TERMINAL_SYSTEM_ROLES = ["supply_air", "return_air", "exhaust_air", "outside_air", "mechanical.transfer_air"] as const;
 export type AirTerminalSystemRole = (typeof AIR_TERMINAL_SYSTEM_ROLES)[number];
 
 const FLOW_CONFLICT_EPSILON_CFM = 1e-6;

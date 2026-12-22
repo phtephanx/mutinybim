@@ -448,7 +448,7 @@ const storeOfPlain = new WeakMap<object, ElementStore>();
 const IMMUTABLE = "Committed element records are immutable; build changes with draftElements()";
 
 const storeHandler: ProxyHandler<Elements> = {
-  get(target, key) {
+  get(target, key): unknown {
     if (typeof key === "string") {
       const v = storeOfTarget.get(target)?.get(key);
       if (v !== undefined) return v;
@@ -479,7 +479,7 @@ const storeHandler: ProxyHandler<Elements> = {
 };
 
 const draftHandler: ProxyHandler<Elements> = {
-  get(target, key) {
+  get(target, key): unknown {
     if (typeof key === "string") {
       const v = draftOfTarget.get(target)?.get(key);
       if (v !== undefined) return v;

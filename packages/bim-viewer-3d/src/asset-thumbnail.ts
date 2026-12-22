@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isMesh, isTexture } from "./scene-objects";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
@@ -59,14 +60,14 @@ function disposeObjectResources(root: THREE.Object3D): void {
   const textures = new Set<THREE.Texture>();
 
   root.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
+    if (!isMesh(obj)) return;
     if (obj.geometry) geometries.add(obj.geometry);
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const mat of mats) {
       if (!mat) continue;
       materials.add(mat);
       for (const value of Object.values(mat)) {
-        if (value instanceof THREE.Texture) textures.add(value);
+        if (isTexture(value)) textures.add(value);
       }
     }
   });

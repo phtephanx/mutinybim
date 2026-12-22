@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { managedUploadTarget } from "./upload-target";
 import type { ObjectRange, ObjectStore } from "@permitzip/bim-object-store";
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import type { PersonalBuckets } from "./personal-buckets";
@@ -101,10 +102,7 @@ export function createUploads(db: WebRest, current: UploadBackend, previous: rea
       const selected = bucket ? await backend("personal-" + bucket.id) : current;
       const { id, result } = await reserve(user, model, input.name, input.size, input.category, undefined, selected.id);
       if (result !== "reserved") return result === "full" ? "full" : null;
-      if (selected.managed) return {
-        id, url: "/api/models/" + model + "/uploads/" + id + "/content",
-        headers: { "content-type": "application/octet-stream", "if-none-match": "*" },
-      };
+      if (selected.managed) return managedUploadTarget(model, id);
       const target = valueOrThrow(await selected.store.signPutUrl!(id, input.size, 900));
       return { id, ...target };
     },

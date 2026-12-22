@@ -25,18 +25,18 @@ describe('GroupedPartsList starter search fallback', () => {
 
   test('normal browsing and general searches keep sourced products over replaced starters', () => {
     const browsed = new Set(idsIn(groupPreferredParts(entries, '')))
-    expect(browsed.has('builtin:rtu-5-ton@2')).toBe(false)
+    expect(browsed.has('builtin:rtu-5-ton@3')).toBe(false)
     expect(browsed.has('builtin:supply-diffuser-24@1')).toBe(false)
     expect(browsed.has('builtin:water-closet-floor@1')).toBe(false)
     expect(browsed.has('builtin:panelboard-225@1')).toBe(false)
 
     const general = new Set(idsIn(groupPreferredParts(entries, 'rooftop')))
     expect(general.size).toBeGreaterThan(0)
-    expect(general.has('builtin:rtu-5-ton@2')).toBe(false)
+    expect(general.has('builtin:rtu-5-ton@3')).toBe(false)
   })
 
   test.each([
-    'builtin:rtu-5-ton@2',
+    'builtin:rtu-5-ton@3',
     'builtin:supply-diffuser-24@1',
     'builtin:water-closet-floor@1',
     'builtin:lavatory-wall@1',

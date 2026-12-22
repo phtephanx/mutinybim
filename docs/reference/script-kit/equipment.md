@@ -490,13 +490,13 @@ export default defineScript({
 
 ## equipment.hostOnWall
 
-Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits. A flush back box needs a wall_face type with positive length type parameters wall_recess_width, wall_recess_height and wall_recess_depth centred at the insertion point. The pocket must fit on one face, clear of openings. See example wall-recess.
+Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits. A flush back box needs a wall_face type with positive length type parameters wall_recess_width, wall_recess_height and wall_recess_depth. Optional signed length wall_recess_offset shifts the recess centre vertically from the insertion point (default 0, positive up). The pocket must fit on one face, clear of openings. See example wall-recess.
 
 ```ts
 hostOnWall(ctx: ScriptContext, partIds: string | readonly string[], onWall?: WallMountSpec | "nearest", opts?: { maxDistance?: Measure }): readonly { partId: string; wallId: string; side: 1 | -1; stationMm: number }[]
 ```
 
-Topics: wall host, wall face, rehost, hostOnWall, receptacle, switch, flush on wall, mount on wall, wall recess, recessed box, flush outlet, recessed device, wall pocket, back box, flush receptacle, wall_recess_depth
+Topics: wall host, wall face, rehost, hostOnWall, receptacle, switch, flush on wall, mount on wall, wall recess, recessed box, flush outlet, recessed device, wall pocket, back box, flush receptacle, wall_recess_offset, wall_recess_depth
 
 <details><summary>Example script</summary>
 

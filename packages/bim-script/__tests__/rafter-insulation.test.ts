@@ -53,6 +53,21 @@ function block(m: Log) {
   return shape.blocks[0]!;
 }
 
+it("keeps insulation out of a native opening without blocking other bays", async () => {
+  const m = fixture();
+  const draw = (y: number) => m.ok({ type: "set_element_placement", elementId: "roof", placement: {
+    kind: "area", levelId: "L2", offsetMm: 0, vertical: "bottom",
+    outline: [{ x: -200, y: 0 }, { x: 800, y: 0 }, { x: 800, y: 5000 }, { x: -200, y: 5000 }],
+    holes: [[{ x: 100, y }, { x: 300, y }, { x: 300, y: y + 200 }, { x: 100, y: y + 200 }]],
+  } });
+  const add = (ctx: ScriptContext) => { building.rafterInsulation(ctx, bay); };
+  draw(3000);
+  const batch = await preview(m, add);
+  draw(800);
+  await expect(preview(m, add)).rejects.toThrow(/without openings/);
+  expect(m.refused(batch)).toMatch(/without openings/);
+});
+
 it("previews one uphill bay, touches both rafters, exports one covering and undoes cleanly", async () => {
   const m = fixture();
   const before = canonicalJson(m.head.elements);

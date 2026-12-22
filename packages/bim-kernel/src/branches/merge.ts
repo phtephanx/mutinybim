@@ -29,10 +29,10 @@ import { textBlockFor } from "../annotation/text-note";
 import { parseStructuredBlockTable } from "../drawing/table-blocks";
 import { DEFAULT_BRANCH_APPROVALS, readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
 import type { ElementCoverage } from "../responsibility/types";
-import { danglingReferenceConflicts, mergeElementName } from "./merge-refs";
+import { danglingReferenceConflicts, mergeElementName, resolvedJointConflicts } from "./merge-refs";
 export { mergeElementName } from "./merge-refs";
 import { identifyMergeConflicts } from "./merge-conflict-summary";
-import { boundedConflict, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeSideNames, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
+import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeSideNames, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
 
 const IGNORED_MERGE_KEYS = new Set(["version", "authoredRev"]);
 
@@ -85,6 +85,24 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** A custom choice is untyped on the wire. Check endpoint shapes before
+ * reading the proposed links, including ports on a whole replacement. */
+function validJointFields(record: Record<string, unknown>): boolean {
+  const endpoint = (v: unknown) => isPlainRecord(v) && typeof v.elementId === "string" && v.elementId.length > 0 && typeof v.port === "string" && v.port.length > 0;
+  switch (record.kind) {
+    case "part":
+      return record.links === undefined || (isPlainRecord(record.links) && Object.values(record.links).every(endpoint));
+    case "run_segment":
+      return isPlainRecord(record.links) && Object.values(record.links).every(v => v === undefined || endpoint(v));
+    case "run_fitting":
+      return Array.isArray(record.ports) && record.ports.every((p: unknown) => isPlainRecord(p) && (p.link === undefined || endpoint(p.link)));
+    case "load_point":
+      return record.joinedTo === undefined || endpoint(record.joinedTo);
+    default:
+      return true;
+  }
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   return canonicalJson(a ?? null) === canonicalJson(b ?? null);
 }
@@ -125,8 +143,8 @@ function mergeHiddenIds(base: unknown = [], ours: unknown = [], theirs: unknown 
   return merged.size <= MAX_VIEW_HIDDEN_ELEMENTS ? [...merged] : null;
 }
 
-/** Each linked model has one display override. Keep the existing field conflict for competing edits to one override. */
-function mergeReferenceDisplays(base: unknown = {}, ours: unknown = {}, theirs: unknown = {}): Record<string, unknown> | null {
+/** Each id owns one complete value. Never mix fields of competing values or treat a dot in an id as a path. */
+function mergeById(base: unknown = {}, ours: unknown = {}, theirs: unknown = {}): Record<string, unknown> | null {
   if (!isPlainRecord(base) || !isPlainRecord(ours) || !isPlainRecord(theirs)) return null;
   const result = new Map(Object.entries(ours));
   for (const id of new Set([...Object.keys(base), ...Object.keys(theirs)])) {
@@ -191,10 +209,13 @@ function mergeObjectThreeWay(
         continue;
       }
     }
-    if (viewProps && key === "references") {
-      const references = mergeReferenceDisplays(bv, ov, tv);
-      if (references) {
-        out[key] = references;
+    // Only a placed part has a map of independent connector ids. As in
+    // withLink, omit the map when the last connector is disconnected.
+    const partLinks = skipIgnoredTopLevel && baseObj.kind === "part" && key === "links";
+    if (partLinks || (viewProps && key === "references")) {
+      const entries = mergeById(bv, ov, tv);
+      if (entries) {
+        if (!partLinks || Object.keys(entries).length) out[key] = entries;
         continue;
       }
     }
@@ -822,7 +843,16 @@ export function resolveThreeWayMerge(
   // A caller may pass a one-shot iterator. Keep it available for checking custom placements.
   const documents = mainElements && resolutions.length > 0 && !Array.isArray(mainElements) ? [...mainElements] : mainElements;
   const initial = threeWayMerge(base, main, branch, changedOnBranch, changedOnMain, connections, documents, sides);
-  return resolveMergeConflicts(initial, { base, main, branch, changedOnMain, resolutions, ...(documents ? { mainElements: documents } : {}), ...(sides ? { sides } : {}) });
+  const resolved = resolveMergeConflicts(initial, { base, main, branch, changedOnMain, resolutions, ...(documents ? { mainElements: documents } : {}), ...(sides ? { sides } : {}) });
+  if (!resolutions.length || resolved.conflicts.length) return resolved;
+  const joints = resolvedJointConflicts(main, resolved.writes);
+  if (!joints.blocked.size) return resolved;
+  return {
+    ...resolved,
+    writes: resolved.writes.filter(w => !joints.blocked.has(w.elementId)),
+    autoMerged: (resolved.autoMerged ?? []).filter(id => !joints.blocked.has(id)),
+    conflicts: identifyMergeConflicts(joints.conflicts.map(boundedConflict), id => branch(id) ?? main(id) ?? base(id)),
+  };
 }
 
 /**
@@ -851,6 +881,7 @@ export function resolveMergeConflicts(
 
   const byElement = new Map<ElementId, MergeResolution[]>();
   for (const r of resolutions) {
+    if (!hasMergeResolutionValue(r)) continue;
     const list = byElement.get(r.elementId) ?? [];
     list.push(r);
     byElement.set(r.elementId, list);
@@ -887,6 +918,10 @@ export function resolveMergeConflicts(
         writes.push({ elementId: conflict.elementId, record: theirs });
       } else if (whole.choose === "custom") {
         const record = (whole.value ?? null) as BimElement | null;
+        if (record !== null && (!isPlainRecord(record) || !validJointFields(record))) {
+          remainingConflicts.push({ ...conflict, words: "Give each connected port a complete elementId and port, then preview again." });
+          continue;
+        }
         if (record?.kind === "view" && invalidVisibility(record.props)) continue;
         if (conflict.kind === "duplicate_document" && record !== null) {
           // A whole-record replacement must identify the same document. Reject
@@ -935,7 +970,13 @@ export function resolveMergeConflicts(
         merged = setFieldAtPath(merged, fc.path, chosen);
       }
       if (unresolvedFields.length === 0) {
-        if (merged.kind === "view" && resList.some(r => r.choose === "custom") && invalidVisibility(merged.props)) continue;
+        if (resList.some(r => r.choose === "custom")) {
+          if (!validJointFields(merged)) {
+            remainingConflicts.push({ ...conflict, words: "Give each connected port a complete elementId and port, then preview again." });
+            continue;
+          }
+          if (merged.kind === "view" && invalidVisibility(merged.props)) continue;
+        }
         autoMerged.push(conflict.elementId);
         writes.push({ elementId: conflict.elementId, record: merged as unknown as BimElement });
       } else {
@@ -1085,7 +1126,7 @@ export function threeWayMergeSettings(
   resolutions: readonly MergeResolution[] = [],
   sides?: MergeSideNames,
 ): SettingsMergeResult {
-  const resList = resolutions.filter((r) => r.elementId === MODEL_SETTINGS_MERGE_ID);
+  const resList = resolutions.filter((r) => r.elementId === MODEL_SETTINGS_MERGE_ID && hasMergeResolutionValue(r));
   const wholeRes = resList.find((r) => !r.field);
   const rawOut: Record<string, unknown> = { ...ours };
   const changedKeys: string[] = [];

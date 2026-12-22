@@ -89,6 +89,7 @@ describe("m12 dampers at rated crossings", () => {
       const round = (y: number): RouteSpan => ({ ...DUCT, section: "round", widthMm: 300, bottomMm: 2820, topMm: 3120, start: { x: 0, y }, end: { x: 8000, y } });
       expect(hits(checkRouteSpan(placed, round(120))).map(h => h.hostId)).toEqual(["corridor", "smoke"]);
       expect(hits(checkRouteSpan(placed, round(90))).map(h => h.hostId)).toEqual(["smoke"]);
+      expect(hits(checkRouteSpan(model, { ...DUCT, serviceId: "mechanical.transfer_air" })).map(h => h.hostId)).toEqual(["corridor", "smoke"]);
       expect(hits(checkRouteSpan(model, { ...DUCT, serviceId: "domestic_cold_water" }))).toEqual([]);
     });
   });

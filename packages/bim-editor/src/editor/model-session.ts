@@ -6,7 +6,7 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { CommitOutcome, ConnectionStatus, Presence, SaveState, ScheduleClientPort, ServerMessage, SyncClient } from '@permitzip/bim-sync'
@@ -380,6 +380,10 @@ interface RouteTarget {
   readonly elevationMm?: number
   /** Present when starting from an open end whose outward direction is straight up or down (vertical pipe/duct end). */
   readonly verticalEnd?: { readonly z: number; readonly dirZ: number }
+}
+
+function rigidRunOf(command: Command) {
+  return command.type === 'route_into_flex' ? command.route : command.type === 'route_run' ? command : null
 }
 
 /** How close (plan/3D mm) the pointer must be to an open run end to connect to it rather than branch off the run. */
@@ -2287,7 +2291,7 @@ export class ModelSession {
     const engine = (this.pressureEngine ??= new airPack.PressureEngine())
     const pressure = summary.systemIds.map((sid) => {
       const report = engine.report(view, sid)
-      return { system: report?.systemName ?? sid, espInWc: report?.calculable ? report.requiredEspInWc : null, reason: report && !report.calculable ? (report.reason ?? null) : null }
+      return { system: report?.systemName ?? sid, espInWc: report?.calculable && report.hasFan ? report.requiredEspInWc : null, reason: report && !report.calculable ? (report.reason ?? null) : null }
     })
     return { summary, pressure }
   }
@@ -4331,9 +4335,7 @@ export class ModelSession {
         const info = kernel.portInfo(view.elements, { elementId: ep.elementId as ElementId, port: ep.port })
         if (!info || isVerticalDirection(info.direction)) return { mustLeaveAlongIncoming: false }
         const sameSz = !info.size || kernel.sameSize(info.size, spec.size)
-        const protocol = this.client?.serverProtocolOf()
-        const everyRun = protocol ? protocol.features.includes(ROUTING_PLUS_EVERY_RUN_FEATURE) : true
-        const canTurnAtEnd = el?.kind === 'run_segment' && sameSz && everyRun
+        const canTurnAtEnd = el?.kind === 'run_segment' && sameSz && this.supportsTurnAtStart()
         return { incomingDir: { x: info.direction.x, y: info.direction.y }, mustLeaveAlongIncoming: !canTurnAtEnd }
       }
     }
@@ -4397,6 +4399,11 @@ export class ModelSession {
     return pts && pts.length > 0 ? pts[pts.length - 1]! : null
   }
 
+  private supportsTurnAtStart(): boolean {
+    const protocol = this.client?.serverProtocolOf()
+    return protocol ? protocol.features.includes(ROUTING_PLUS_EVERY_RUN_FEATURE) : true
+  }
+
   /** The route_run command for what is drawn so far, plus the pointer's point(s) or target. */
   private routeCommand(
     spec: RouteSpec,
@@ -4408,7 +4415,7 @@ export class ModelSession {
     const r = this.routing
     const from = r?.from ?? null
     const drawn = [...(r?.points ?? [])]
-    const extras = extra === null ? [] : Array.isArray(extra) ? extra : [extra]
+    const extras = extra === null ? [] : isReadonlyArray(extra) ? extra : [extra]
     for (const pt of extras) {
       // A vertical step stays at the last point's plan position: it is a rise or drop there.
       if (pt.elevationMm !== undefined) {
@@ -4423,6 +4430,7 @@ export class ModelSession {
     }
     let elevationMm = r?.startElevationMm ?? spec.elevationMm
     let effectiveDrawn = drawn
+    const everyRun = this.supportsTurnAtStart()
     let verticalZExtension = false
     if (from?.endpoint.kind === 'run_end' && from.verticalEnd) {
       const resolved = resolveVerticalOpenEndRoute(
@@ -4435,7 +4443,11 @@ export class ModelSession {
         drawn,
         this.minStraight(),
       )
-      elevationMm = resolved.elevationMm
+      // An eligible '+' starts at the open end itself. A deliberate Z
+      // extension and the kernel-checked setback fallback still use the stub solver.
+      if (resolved.extendedAlongZ || !everyRun || opts?.turnAtStart === false || elevationMm !== from.verticalEnd.z) {
+        elevationMm = resolved.elevationMm
+      }
       effectiveDrawn = resolved.points
       verticalZExtension = resolved.extendedAlongZ
     } else if (from?.endpoint.kind === 'run_branch' && from.endpoint.face && from.verticalEnd) {
@@ -4457,8 +4469,6 @@ export class ModelSession {
     }
     const points = [...(from?.endpoint.kind === 'run_branch' ? [from.point] : []), ...effectiveDrawn]
     if (to?.endpoint.kind === 'run_branch') points.push(to.point)
-    const protocol = this.client?.serverProtocolOf()
-    const everyRun = protocol ? protocol.features.includes(ROUTING_PLUS_EVERY_RUN_FEATURE) : true
     const continued = from?.systemId ?? to?.systemId ?? null
     const continuedSystem = continued ? this.view?.elements[continued] : undefined
     const system = continuedSystem?.kind === 'mep_system' ? { id: continuedSystem.id, kind: continuedSystem.systemKind } : spec.system
@@ -4610,6 +4620,18 @@ export class ModelSession {
     if (res.ok) return { ok: true, res, command, worked: false, auto: null }
 
     const r = this.routing
+    // If the existing straight cannot fit a bend, keep the former extension
+    // available. Preview and commit use the very same validated command.
+    if (r?.from?.verticalEnd && res.error.code === 'min_straight_length') {
+      const run = rigidRunOf(command)
+      if (run?.turnAtStart && run.elevationMm === r.from.verticalEnd.z) {
+        const withStub = this.routeCommand(spec, extra, target, idPrefix, { turnAtStart: false })
+        if (withStub) {
+          const retry = this.decideLikeServer(kernel, evalView, withStub)
+          if (retry.ok) return { ok: true, res: retry, command: withStub, worked: false, auto: null }
+        }
+      }
+    }
     let joined: ReturnType<KernelModule['executeCommand']> | null = null
     if (target) {
       const auto = this.autoConnectFor(target, idPrefix)
@@ -4735,7 +4757,11 @@ export class ModelSession {
         this.showRouteFallbackGhost(spec, lastPt, target)
       }
     }
-    const what = `${this.routeSummary(res.model, res.changedIds)} at ${feetInches(lastPt?.elevationMm ?? this.currentRouteElevation(spec))}`
+    // A short riser can require a setback. Report the actual preview height
+    // until the user supplies a later rise or drop.
+    const base = this.routing?.from?.verticalEnd && !this.routing.points.some(p => p.elevationMm !== undefined)
+      ? rigidRunOf(solved.command)?.elevationMm : undefined
+    const what = `${this.routeSummary(res.model, res.changedIds)} at ${feetInches(lastPt?.elevationMm ?? base ?? this.currentRouteElevation(spec))}`
     const readout = this.routeReadout(res.model, res.changedIds)
     const tail = readout ? ` ${readout}.` : ''
     const checks = this.checkRoute(res.model, res.changedIds)
@@ -4863,14 +4889,16 @@ export class ModelSession {
     const info = kernel.portInfo(view.elements, { elementId: el.id, port })
     const label = `the open end of the ${kernel.runLabel(view.elements, el)}`
     if (info && isVerticalDirection(info.direction)) {
-      const stubElev = verticalStubElevationMm(info.position.z, info.direction.z, spec.size)
+      const endpoint = { kind: 'run_end', elementId: el.id, port } as const
+      const direct = this.supportsTurnAtStart() && kernel.allowsTurnAtStart(view, { from: endpoint, points: [], turnAtStart: true })
+        && !kernel.hasSides(spec.size) && (!info.size || kernel.sameSize(info.size, spec.size))
       return {
-        endpoint: { kind: 'run_end', elementId: el.id, port },
+        endpoint,
         point: { x: info.position.x, y: info.position.y },
         label,
         systemId: el.systemId,
         join: { kind: 'run_end', elementId: el.id, port },
-        elevationMm: stubElev,
+        elevationMm: direct ? info.position.z : verticalStubElevationMm(info.position.z, info.direction.z, spec.size),
         verticalEnd: { z: info.position.z, dirZ: info.direction.z },
       }
     }

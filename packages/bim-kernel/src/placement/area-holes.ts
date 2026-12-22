@@ -36,10 +36,13 @@ function onSegment(p: Vec2, a: Vec2, b: Vec2): boolean {
 }
 
 /** Crossing, sharing an endpoint, and collinear overlap all count as contact. */
+export function segmentsTouch(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  return (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0)
+    || onSegment(a, c, d) || onSegment(b, c, d) || onSegment(c, a, b) || onSegment(d, a, b);
+}
+
 function touches(a: Edge, b: Edge): boolean {
-  if (!overlaps(a, b)) return false;
-  return (side(a.a, a.b, b.a) * side(a.a, a.b, b.b) < 0 && side(b.a, b.b, a.a) * side(b.a, b.b, a.b) < 0)
-    || onSegment(a.a, b.a, b.b) || onSegment(a.b, b.a, b.b) || onSegment(b.a, a.a, a.b) || onSegment(b.b, a.a, a.b);
+  return overlaps(a, b) && segmentsTouch(a.a, a.b, b.a, b.b);
 }
 
 function checkedRing(raw: readonly Vec2[], name: string): Ring | string {

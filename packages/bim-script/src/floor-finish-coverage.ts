@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  isReadonlyArray,
   HOST_VOID_POINT, areaOf, areaPlacementMatchesOutline, asElementId, elementsOfKind, flatSlabTopOffsetMm, hostedIds, isLiveElement, planAreaCoverage, roundVec,
   type AreaPlacement, type BimElement, type ModelState, type PlanAreaCoverage, type Vec2,
 } from "@permitzip/bim-kernel";
@@ -44,7 +45,7 @@ type Surface = Pick<AreaPlacement, "outline" | "holes" | "offsetMm" | "levelId">
 const unknown = (reason: string): FloorFinishCoverage => ({ status: "not_verified", reason });
 const validId = (id: string) => typeof id === "string" && id.trim().length > 0;
 const mm = (m: Measure) => m?.kind === "length" && Number.isFinite(m.value) ? measureIn(m, "mm") : NaN;
-const polygon = (points: readonly PlanPoint[]): Vec2[] => Array.isArray(points) && points.length <= 512
+const polygon = (points: readonly PlanPoint[]): Vec2[] => isReadonlyArray(points) && points.length <= 512
   ? points.map(p => ({ x: mm(p?.x), y: mm(p?.y) })) : [];
 
 function saved(model: ModelState, id: string): BimElement | undefined {
@@ -115,7 +116,7 @@ export function floorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverag
   return onUneditedInput(ctx, "checks.floorFinishCoverage", (model, slice) => {
     if (!model || !slice) return unknown("Run this check on the saved input before staging any edits.");
     if (!sliceHoldsAll(slice, "level")) return unknown("Set reads.levels to true to compare the saved levels.");
-    if (!Array.isArray(spec?.finishIds) || !spec.finishIds.length || spec.finishIds.length > 64 || !spec.finishIds.every(validId)) {
+    if (!isReadonlyArray(spec?.finishIds) || !spec.finishIds.length || spec.finishIds.length > 64 || !spec.finishIds.every(validId)) {
       return unknown("Supply 1 to 64 explicit saved finish IDs.");
     }
     if (Object.keys(spec).some(k => !specKeys.has(k))) return unknown("Use target, finishIds, exclusions and tolerance for this check.");
@@ -126,7 +127,7 @@ export function floorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverag
     const level = saved(model, target.levelId);
     if (level?.kind !== "level" || !Number.isFinite(level.elevationMm) || !Number.isFinite(target.offsetMm)) return unknown("Read the target level and supply a valid floor offset.");
     const exclusions = spec.exclusions === undefined ? [] : spec.exclusions;
-    if (!Array.isArray(exclusions) || exclusions.length > 64) return unknown("Supply at most 64 closed exclusion polygons.");
+    if (!isReadonlyArray(exclusions) || exclusions.length > 64) return unknown("Supply at most 64 closed exclusion polygons.");
     const finishIds = [...new Set(spec.finishIds)].sort();
     const finishes: Surface[] = [];
     for (const id of finishIds) {

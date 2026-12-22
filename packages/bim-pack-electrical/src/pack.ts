@@ -194,7 +194,7 @@ const ELECTRICAL_DIAGRAM_UI = {
 const ONE_LINE: DiagramGraphDef = {
   kind: "one_line",
   ui: ELECTRICAL_DIAGRAM_UI,
-  build: (elements, hints) => electricalDiagramGraph(elements, hints),
+  build: (elements, hints, context) => electricalDiagramGraph(elements, hints, "dotted", context.units),
   roots(elements, graph, hints) {
     if (hints.utility === false) return graph.roots;
     // A root drawn only because its feeders loop is not a service either.
@@ -203,7 +203,7 @@ const ONE_LINE: DiagramGraphDef = {
   },
 };
 
-const RISER: DiagramGraphDef = { kind: "electrical_riser", ui: ELECTRICAL_DIAGRAM_UI, build: (elements, hints) => electricalDiagramGraph(elements, hints) };
+const RISER: DiagramGraphDef = { kind: "electrical_riser", ui: ELECTRICAL_DIAGRAM_UI, build: (elements, hints, context) => electricalDiagramGraph(elements, hints, "dashed", context.units) };
 
 type Elements = Readonly<Record<string, BimElement>>;
 

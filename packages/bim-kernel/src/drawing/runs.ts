@@ -3,8 +3,8 @@ import { paperTextWidth } from "../annotation/text-layout";
 import { partToWorld } from "../parts";
 import { flexPlanLines, flexPlanPoints } from "../routing/flex";
 import { FaceIndex, planProjector, projectSolid, splitHidden } from "./projection";
-import { elementSolid } from "./solids";
-import { fittingBody, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
+import { elementSolid, ringPoints } from "./solids";
+import { fittingBody, segmentRings, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
 import { resolveFitting } from "../routing/fittings/library";
 import { resolveSegmentFlowDirection } from "../routing/flow-direction";
 import { pipeBranchStyle, type PipeBranchStyle } from "../routing/pipe/families";
@@ -172,6 +172,9 @@ export interface DrawPartSymbolOptions {
 }
 
 export interface RunDrawOptions {
+  /** Draw a vertical's true cross-section when the caller needs an isolated
+   * run outline. Standard plans leave the rise/drop symbol to the fitting. */
+  readonly verticalProfile?: boolean;
   /** Where the plan prints its room names: a crowded size label steps further out before covering one. */
   readonly roomNames?: PartLabelIndex;
   /** Resolved detail level for this run (category override ?? view detailLevel). */
@@ -895,6 +898,15 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
   }
   if (opts?.showInsulation !== false) drawInsulationPlan(model, seg, line);
   if (vertical(seg)) {
+    if (opts?.verticalProfile) {
+      const profile = ringPoints(segmentRings(model.elements, seg).start);
+      let previous = profile.at(-1);
+      for (const point of profile) {
+        if (previous) line(plan(previous), plan(point), weight ?? "medium");
+        previous = point;
+      }
+      return;
+    }
     // A drop, rise, or through-riser seen from above.
     const ownedByFitting = [seg.links.start, seg.links.end].some((l) => {
       const f = l ? model.elements[l.elementId] : undefined;

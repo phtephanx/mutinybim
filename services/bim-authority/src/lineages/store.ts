@@ -1,3 +1,4 @@
+import { toJson } from "../pg-json";
 import {
   branchModelId,
   readAuthorRef,
@@ -152,7 +153,7 @@ export class PgLineageStore implements LineageStore, ChildLineageRegistry {
     const parentModelId = lineageModelId(input.baseModelId, parentRow.lineage);
     const id = branchModelId(input.baseModelId, newCopyId());
     const l = input.lineage;
-    const forkSettings = input.settings !== undefined ? this.sql.json(JSON.parse(JSON.stringify(input.settings))) : null;
+    const forkSettings = input.settings !== undefined ? this.sql.json(toJson(input.settings)) : null;
     try {
       // One statement: the copy's model row (same project and fork-revision settings as its base), its copy row, and the pin on its parent's line.
       const [made] = await this.sql<{ id: string }[]>`

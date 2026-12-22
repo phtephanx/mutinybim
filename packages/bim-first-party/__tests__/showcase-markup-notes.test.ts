@@ -13,7 +13,7 @@ const FT = 304.8;
 
 /** The stroke of each mark that names one change: the sheet it is on, the element it asks to change and words its note must use. */
 const NOTED: Record<string, { sheet: string; target: string; says: string[] }> = {
-  "markup-bccf2c3f-3c91-4cd0-9327-47b4ff4f6141": { sheet: "M-101", target: "ra-main-s5", says: ["return main", "RG-2", "16x12", "12x10"] },
+  "markup-bccf2c3f-3c91-4cd0-9327-47b4ff4f6141": { sheet: "M-101", target: "ra-main-s5", says: ["return main", "16x8", "940 CFM", "630 CFM"] },
   "markup-f1a4cf80-0739-4100-a74f-cc68dbd5a7d6": { sheet: "M-101", target: "rg-2", says: ["return grille", "RG-2"] },
   "markup-ea3733c3-4bba-4282-b338-00040b0f6b82": { sheet: "M-101", target: "sheet-m101", says: ["M-101", "LEVEL 1 MECHANICAL HVAC PLAN & SCHEDULES"] },
   "markup-ce624818-9b74-459e-8b1c-6005cdfe73d5": { sheet: "E-102", target: "lt-18", says: ["F1-9", "D105"] },

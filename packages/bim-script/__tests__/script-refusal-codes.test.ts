@@ -93,7 +93,7 @@ describe("script-refusal-codes: a step the kernel refuses carries its code and e
     expect(got.refusal).toEqual({ kernel_code: "wrong_kind", element_ids: [sourceId] });
   });
 
-  it.each(["builtin:rtu-5-ton@1", "builtin:rtu-5-ton@2"])("%s with runs connected can't be rotated: anchored_would_move, naming the part", async (type) => {
+  it.each(["builtin:rtu-5-ton@1", "builtin:rtu-5-ton@3"])("%s with runs connected can't be rotated: anchored_would_move, naming the part", async (type) => {
     let unitId = "";
     let steps = 0;
     const got = await stoppedBy((ctx) => {
@@ -107,7 +107,7 @@ describe("script-refusal-codes: a step the kernel refuses carries its code and e
     expect(reason).toBe(`Step ${steps + 2} (rotate_elements) was refused: RTU-1 has runs connected to it; disconnect them before rotating it`);
     if (type.endsWith("@1")) {
       expect(reports).toHaveLength(1);
-      expect(reports[0]).toMatch(/^Earlier part type version: "builtin:rtu-5-ton@1 is an earlier version.*offers builtin:rtu-5-ton@2 /);
+      expect(reports[0]).toMatch(/^Earlier part type version: "builtin:rtu-5-ton@1 is an earlier version.*offers builtin:rtu-5-ton@3 /);
     } else expect(reports).toEqual([]);
     expect(got.refusal).toEqual({ kernel_code: "anchored_would_move", element_ids: [unitId] });
   });

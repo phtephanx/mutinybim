@@ -71,3 +71,12 @@ it("uses one three-minute deadline including the first apply and the last poll",
   expect(call.mock.calls[3]?.[2]?.timeout).toBe(250);
   expect(call).toHaveBeenCalledTimes(4);
 });
+
+it("keeps the last receipt and stops polling when a save reply is truncated", async () => {
+  const { call, run } = connection();
+  call.mockResolvedValueOnce(reply(pending)).mockResolvedValueOnce({ content: [{ type: "text", text: '{"status":"saved",' }] });
+  const result = run();
+  await jest.advanceTimersByTimeAsync(500);
+  expect(await result).toMatchObject({ ok: false, applied: { status: "pending", apply_id: pending.apply_id } });
+  expect(call).toHaveBeenCalledTimes(4);
+});

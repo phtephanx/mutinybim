@@ -567,6 +567,28 @@ describe("built-in electrical parts", () => {
     expect(node()?.emergency?.feed).toMatchObject({ linkId: "backup", typeMark: "ALT", lengthFt: 15, deviceLabel: "225A/3P", conductors: "4#4/0 CU, 1#4 G" });
   });
 
+  it("styles a retained standby source and labels its removal without changing the normal side", () => {
+    const b = referenceDistribution();
+    placeBuiltin(b, "gen", "builtin:generator-150kw-480@1", { panel_name: "GEN-1" });
+    placeBuiltin(b, "ats", "builtin:ats-400-480@1", { panel_name: "ATS-1" });
+    b.ok({ type: "create_service_link", linkId: "normal", sourceId: "mdp", members: [{ elementId: "ats", connector: "normal" }] });
+    b.ok({ type: "create_service_link", linkId: "backup", sourceId: "gen", members: [{ elementId: "ats", connector: "emergency" }] });
+    const node = (pattern: "dotted" | "dashed" = "dotted") => electricalDiagramGraph(b.head.elements, {}, pattern)
+      .roots.find(r => r.id === "mdp")?.children.find(c => c.id === "ats");
+    b.ok({ type: "set_element_phases", ids: ["gen"], phaseCreated: "phase-existing" });
+    const retained = node();
+    expect(retained?.emergency?.tone).toBe("halftone");
+    expect(retained?.emergency?.pattern).toBeUndefined();
+    expect(retained?.emergency?.lines).not.toContainEqual({ text: "(TO BE DEMOLISHED)" });
+    b.ok({ type: "demolish_elements", ids: ["gen"] });
+    const removed = node();
+    expect(removed?.emergency).toMatchObject({ tone: "halftone", pattern: "dotted", feed: { linkId: "backup" } });
+    expect(removed?.emergency?.lines).toContainEqual({ text: "(TO BE DEMOLISHED)" });
+    expect(removed?.feed).toEqual(retained?.feed);
+    expect(removed?.pattern).toBeUndefined();
+    expect(node("dashed")?.emergency?.pattern).toBe("dashed");
+  });
+
   it("a generator feeds a transfer switch's emergency side and sees the load behind it; the normal side carries it upstream", () => {
     const b = referenceDistribution();
     placeBuiltin(b, "gen", "builtin:generator-150kw-480@1", { panel_name: "GEN-1" });

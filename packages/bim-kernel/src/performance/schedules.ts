@@ -98,25 +98,19 @@ function monthDayKey(month: number, day: number): number {
   return month * 100 + day;
 }
 
-/**
- * Evaluates an `OperatingSchedule` at a given `dayType`, fractional `hourOfDay`
- * in `[0, 24)`, and optional `{ month, day }` (defaults to `{ month: 7, day: 21 }`).
- */
-export function evaluateOperatingSchedule(
+/** Resolve the day once for callers working with a whole profile, including minute boundaries. */
+export function operatingSchedulePeriods(
   schedule: OperatingSchedule,
   dayType: ScheduleDayType,
-  hourOfDay: number,
-  monthDay: { readonly month: number; readonly day: number } = { month: 7, day: 21 },
-): number | null {
-  if (!Number.isFinite(hourOfDay) || hourOfDay < 0 || hourOfDay > 24) return null;
+  monthDay: { readonly month: number; readonly day: number },
+): readonly SchedulePeriod[] {
   const targetMd = monthDayKey(monthDay.month, monthDay.day);
-  const minuteOfDay = hourOfDay === 24 ? 24 * 60 : Math.floor(hourOfDay * 60);
 
   // Filter rules whose seasonal `throughMonth/throughDay` covers targetMd, taking the earliest matching seasonal block.
   const seasonalMatches = schedule.rules.filter(
     (r) => monthDayKey(r.throughMonth ?? 12, r.throughDay ?? 31) >= targetMd,
   );
-  if (seasonalMatches.length === 0) return null;
+  if (seasonalMatches.length === 0) return [];
   const earliestThrough = Math.min(
     ...seasonalMatches.map((r) => monthDayKey(r.throughMonth ?? 12, r.throughDay ?? 31)),
   );
@@ -128,9 +122,40 @@ export function evaluateOperatingSchedule(
     blockRules.find((r) => r.dayTypes.includes(dayType)) ??
     blockRules.find((r) => r.dayTypes.includes("all_days")) ??
     blockRules.find((r) => r.dayTypes.includes("all_other_days"));
-  if (!matchRule) return null;
+  return matchRule ? resolveRulePeriods(matchRule) : [];
+}
 
-  const periods = resolveRulePeriods(matchRule);
+/** Mean value in each clock hour. A half-hour shift contributes half its
+ * value, even when it starts and stops between two hourly observations. */
+export function hourlyScheduleMeans(periods: readonly SchedulePeriod[]): readonly number[] {
+  if (!periods.length) return [];
+  const means = Array<number>(24).fill(0);
+  let start = 0;
+  for (const [index, period] of periods.entries()) {
+    const end = index === periods.length - 1 ? 1440 : Math.min(1440, periodMinutes(period));
+    while (start < end) {
+      const hour = Math.floor(start / 60);
+      const next = Math.min(end, (hour + 1) * 60);
+      means[hour] = (means[hour] ?? 0) + period.value * ((next - start) / 60);
+      start = next;
+    }
+  }
+  return means;
+}
+
+/**
+ * Evaluates an `OperatingSchedule` at a given `dayType`, fractional `hourOfDay`
+ * in `[0, 24)`, and optional `{ month, day }` (defaults to `{ month: 7, day: 21 }`).
+ */
+export function evaluateOperatingSchedule(
+  schedule: OperatingSchedule,
+  dayType: ScheduleDayType,
+  hourOfDay: number,
+  monthDay: { readonly month: number; readonly day: number } = { month: 7, day: 21 },
+): number | null {
+  if (!Number.isFinite(hourOfDay) || hourOfDay < 0 || hourOfDay > 24) return null;
+  const minuteOfDay = hourOfDay === 24 ? 24 * 60 : Math.floor(hourOfDay * 60);
+  const periods = operatingSchedulePeriods(schedule, dayType, monthDay);
   if (periods.length === 0) return null;
   for (const p of periods) {
     const endMin = periodMinutes(p);

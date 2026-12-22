@@ -37,7 +37,11 @@ export const FIRST_PARTY_MANIFESTS: readonly PackManifest[] = [ELECTRICAL_MANIFE
 /** The reserved first-party ids: only a `firstParty` pack with one of these may contribute bare ids. */
 export const FIRST_PARTY_PACK_IDS: readonly string[] = FIRST_PARTY_MANIFESTS.map((m) => m.id);
 
-const BY_DISCIPLINE: Readonly<Record<string, FirstPartyPackId>> = { electrical: "electrical", plumbing: "plumbing_gas", mechanical: "mechanical" };
+const E: FirstPartyPackId = "electrical";
+const P: FirstPartyPackId = "plumbing_gas";
+const M: FirstPartyPackId = "mechanical";
+
+const BY_DISCIPLINE: Readonly<Record<string, FirstPartyPackId>> = { electrical: "electrical", plumbing: "plumbing_gas", mechanical: "mechanical", [`${M}.automation`]: M };
 
 /** The first-party pack a built-in row of this discipline belongs to; null for shared rows (architecture, general). */
 export function firstPartyPackOfDiscipline(discipline: string): FirstPartyPackId | null {
@@ -55,16 +59,12 @@ export function isFirstPartyPackId(id: string): id is FirstPartyPackId {
  */
 type StoredNameKind = "command" | "claim" | "diagram" | "form" | "table" | "pipe_material" | "catalog" | "fitting_family";
 
-const E: FirstPartyPackId = "electrical";
-const P: FirstPartyPackId = "plumbing_gas";
-const M: FirstPartyPackId = "mechanical";
-
 const STORED_OWNERS: Readonly<Record<StoredNameKind, ReadonlyMap<string, FirstPartyPackId>>> = {
-  command: new Map([["place_service_layout", E], ["copy_wall_face_device_with_branch", E], ["name_stacks", P], ["edit_stack", P], ["delete_stacks", P], ["set_stack_checks", P], ["set_run_insulation", M], ["set_pipe_insulation", M], ["set_terminal_cfm", M]]),
+  command: new Map([["place_service_layout", E], ["copy_wall_face_device_with_branch", E], ["name_stacks", P], ["edit_stack", P], ["delete_stacks", P], ["set_stack_checks", P], ["set_run_insulation", M], ["set_pipe_insulation", M], ["set_terminal_cfm", M], [`${M}.configure_rtu`, M], [`${M}.create_sequence_steps`, M], [`${M}.record_sequence_test`, M]]),
   /** Kernel commands whose case for a kind a first-party add-on owns (`PackCommandDef.claims`): refused naming it when it isn't loaded. */
   claim: new Map([["slide_branch", M], ["resize_run", M], ["move_equipment", M]]),
-  diagram: new Map([["one_line", E], ["electrical_riser", E], ["controls_diagram", E], ["plumbing_riser", P], ["plumbing_isometric", P], ["air_schematic", M]]),
-  form: new Map([["panel", E], ["switchboard", E], ["feeder", E], ["connection_types", E], ["equipment_connections", E], ["lighting_controls", E], ["photometric_summary", E], ["egress_lighting_compliance", E], ["gas_equipment", P], ["gas_connections", P]]),
+  diagram: new Map([["one_line", E], ["electrical_riser", E], ["controls_diagram", E], ["plumbing_riser", P], ["plumbing_isometric", P], ["air_schematic", M], [`${M}.rtu_flow`, M], [`${M}.rtu_modes`, M], [`${M}.rtu_tests`, M], [`${M}.rtu_objects`, M]]),
+  form: new Map([["panel", E], ["switchboard", E], ["feeder", E], ["connection_types", E], ["equipment_connections", E], ["lighting_controls", E], ["photometric_summary", E], ["egress_lighting_compliance", E], ["gas_equipment", P], ["gas_connections", P], [`${M}.rtu_points`, M], [`${M}.rtu_spaces`, M], [`${M}.rtu_proof`, M], [`${M}.rtu_sequence`, M], [`${M}.rtu_bacnet`, M], [`${M}.rtu_alarms`, M], [`${M}.rtu_commissioning`, M]]),
   table: new Map([
     ["ventilation", M],
     ["pressurization", M],
@@ -78,7 +78,7 @@ const STORED_OWNERS: Readonly<Record<StoredNameKind, ReadonlyMap<string, FirstPa
   /** Built-in pipe materials whose products (sizes, joints) a first-party add-on supplies. */
   pipe_material: new Map(["copper", "pex", "cpvc", "cast_iron", "pvc", "abs", "steel", "black_steel", "galvanized", "pp_r", "csst", "pe"].map((m) => [m, P])),
   /** Stored catalog record types (`CATALOG_ENTRY_POINT`) a first-party add-on registers (round 12, E12). */
-  catalog: new Map([["feeder_type", E], ["circuit_template", E], ["photometric_profile", E], ["demand_profile", E], ["pipe_type", P], ["plumbing_settings", P]]),
+  catalog: new Map([["feeder_type", E], ["circuit_template", E], ["photometric_profile", E], ["demand_profile", E], ["energy_code", M], ["pipe_type", P], ["plumbing_settings", P]]),
   /** Stored fitting family ids by their first word (`pipe.…`): the kernel draws no pipe family of its own (round 12). */
   fitting_family: new Map([["pipe", P]]),
 };

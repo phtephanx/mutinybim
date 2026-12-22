@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elbowFrame, fittingBody, samePoint, straightPiece, type ModelState, type RunPoint, type RunSegment } from "@permitzip/bim-kernel";
+import { isReadonlyArray, elbowFrame, fittingBody, samePoint, straightPiece, type ModelState, type RunPoint, type RunSegment } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
 
 export interface PathPiece {
@@ -28,7 +28,7 @@ const opposite = (side: Side): Side => side === "start" ? "end" : "start";
 
 /** An explicit series, in traversal order. Do not infer a path through a network or jump between parallel ways. */
 export function tracePath(ctx: ScriptContext, model: ModelState, ids: readonly string[]): PathTrace {
-  if (!Array.isArray(ids) || !ids.length || ids.length > 128) return broken("Choose 1 to 128 segments in path order.");
+  if (!isReadonlyArray(ids) || !ids.length || ids.length > 128) return broken("Choose 1 to 128 segments in path order.");
   if (new Set(ids).size !== ids.length) return broken("List each segment only once.");
   const segments: RunSegment[] = [];
   for (const id of ids) {

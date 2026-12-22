@@ -445,7 +445,7 @@ describe("evaluateMultiZoneSystemFromModel & ventilationMultiZoneCalc end-to-end
   it("reads served zones, space Voz, supply airflows (from zone values AND supply air_terminals), and unit OA from the model", () => {
     const supplyDiffType = starterPartType("builtin:supply-diffuser-24@1", "type-sd");
     const returnGrilleType = starterPartType("builtin:return-grille-24@1", "type-rg");
-    const rtuType = starterPartType("builtin:rtu-5-ton@2", "type-rtu");
+    const rtuType = starterPartType("builtin:rtu-5-ton@3", "type-rtu");
 
     // Dining zone gets Vpz = 1,200 cfm from two 600 cfm supply diffusers inside sp-dining
     // (a 500 cfm return grille in the same space must NOT be counted as supply!).

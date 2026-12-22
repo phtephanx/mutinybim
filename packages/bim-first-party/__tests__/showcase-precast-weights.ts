@@ -13,6 +13,17 @@ const S506_WEIGHT_WARNINGS = [
   `SO-L1's section "L4X3X3/8" isn't in the catalogue, so its own weight isn't counted`,
 ];
 
+/**
+ * S-510's tubes name no catalogue section, so the load path, which weighs a member by its catalogue section, can't weigh
+ * them: HSS self-weight is not counted yet. (Their takeoff measures them by their net outline.)
+ */
+const S510_WEIGHT_WARNINGS = [
+  `HT-B1's section "HSS8X4X1/4" isn't in the catalogue, so its own weight isn't counted`,
+  `HT-B2's section "8x4 bar" isn't in the catalogue, so its own weight isn't counted`,
+  `HT-C1's section "" isn't in the catalogue, so its own weight isn't counted`,
+  `HT-C2's section "" isn't in the catalogue, so its own weight isn't counted`,
+];
+
 /** S-508's timber frame (#1513) is the same: plain posts and beams with no catalogue section. */
 const S508_WEIGHT_WARNINGS: readonly string[] = [
   ...[1, 2, 3, 4].map((n) => `TB-${n}'s section "TB-${n}" isn't in the catalogue, so its own weight isn't counted`),
@@ -51,7 +62,7 @@ const S602_WEIGHT_WARNINGS = [
 
 /** Every reported problem, so missing warnings and unexpected ones both fail. */
 export const SHOWCASE_LOAD_PATH_WARNINGS: readonly string[] = [
-  ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS,
+  ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S510_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS,
   ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS, ...S522_SUPPORT_WARNINGS, ...S529_WEIGHT_WARNINGS, ...S532_WEIGHT_WARNINGS,
 
 ].sort();

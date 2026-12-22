@@ -16,6 +16,8 @@ import {
 import { FORM_SCHEDULE_POINT } from "../src/schedules/forms/evaluate";
 import { empty as emptyForm } from "../src/schedules/forms/support";
 import { PackSet, contribute, definePack, withPackSet } from "../src/packs";
+import { SCHEDULE_FOOTER_NOTE_MAX_LENGTH, SCHEDULE_FOOTER_NOTES_MAX_ITEMS, applyScheduleSteps } from "../src/schedules/engine/steps";
+import { SCHEDULES_FOOTER_NOTES_FEATURE } from "../src/commands/document-steps";
 
 function emptyModel(id: string): ModelState {
   return { modelId: id, revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -417,6 +419,335 @@ describe("kernel unified text-patching across all text surfaces", () => {
         { mark: "G", text: "Provide GFCI protection per Article 210.8." },
         { mark: "A", text: "Added in Addendum 1." },
       ]);
+    });
+  });
+
+  it("sets, patches, removes, and validates list schedule footer notes (#1334)", () => {
+    let m = baseModelWithSheet();
+    m = run(m, {
+      type: "create_view",
+      viewId: "sched-pipes",
+      viewType: "schedule",
+      name: "Condensate Stack Schedule",
+      props: {
+        scheduleV2: {
+          name: "Condensate Stack Schedule",
+          source: { kind: "classes", classes: ["mep.pipe"], includeSubclasses: false },
+          columns: [
+            { id: "mark", kind: "field", path: "mark", heading: "MARK" },
+            { id: "size", kind: "field", path: "size", heading: "SIZE" },
+          ],
+          filters: [],
+          sort: [],
+          groups: [],
+          grandTotals: false,
+          itemize: true,
+          display: { textSizeMm: 2.5, emptyText: "NONE" },
+          presentation: { kind: "list" },
+        },
+      },
+    });
+
+    // Patching or removing before any footer notes exist is refused clearly.
+    const emptyPatch = tryRun(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "patch_footer_note", index: 0, replace: [{ old: "a", new: "b" }] }],
+    });
+    expect(emptyPatch.ok).toBe(false);
+    if (!emptyPatch.ok) expect(emptyPatch.error.message).toContain("no footer notes to patch");
+
+    const emptyRemove = tryRun(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "remove_footer_note", index: 0 }],
+    });
+    expect(emptyRemove.ok).toBe(false);
+    if (!emptyRemove.ok) expect(emptyRemove.error.message).toContain("no footer notes to remove");
+
+    // Set, patch (single + all: true), and remove in one atomic edit_schedule command.
+    m = run(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [
+        {
+          op: "set_footer_notes",
+          notes: [
+            "  Verify slope in field.  ",
+            "Preliminary size; Preliminary basis.",
+            "Remove before permit issue.",
+          ],
+        },
+        {
+          op: "patch_footer_note",
+          index: 1,
+          replace: [{ old: "Preliminary", new: "Confirmed", all: true }],
+        },
+        { op: "remove_footer_note", index: 2 },
+      ],
+    });
+    const updated = (m.elements["sched-pipes"] as ViewElement).props?.scheduleV2;
+    expect(updated?.footerNotes).toEqual([
+      "Verify slope in field.",
+      "Confirmed size; Confirmed basis.",
+    ]);
+    // Unrelated schedule fields remain intact.
+    expect(updated?.columns.map((c) => c.id)).toEqual(["mark", "size"]);
+
+    // Atomic refusal: a failing later step leaves earlier footer note changes unapplied.
+    const failedMulti = tryRun(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [
+        { op: "set_footer_notes", notes: ["Should not commit."] },
+        { op: "patch_footer_note", index: 3, replace: [{ old: "x", new: "y" }] },
+      ],
+    });
+    expect(failedMulti.ok).toBe(false);
+    if (!failedMulti.ok) expect(failedMulti.error.message).toContain("Step 2: Footer note index 3 is out of range");
+    expect((m.elements["sched-pipes"] as ViewElement).props?.scheduleV2?.footerNotes).toEqual([
+      "Verify slope in field.",
+      "Confirmed size; Confirmed basis.",
+    ]);
+
+    // Ambiguous match without all: true and missing match are refused.
+    const ambiguous = tryRun(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "patch_footer_note", index: 1, replace: [{ old: "Confirmed", new: "Final" }] }],
+    });
+    expect(ambiguous.ok).toBe(false);
+    if (!ambiguous.ok) expect(ambiguous.error.message).toContain("matched");
+
+    const missing = tryRun(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "patch_footer_note", index: 0, replace: [{ old: "not here", new: "x" }] }],
+    });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.error.message).toContain("could not find");
+
+    // Patching a note down to empty/whitespace is refused with guidance to remove it.
+    const clearedByPatch = tryRun(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "patch_footer_note", index: 0, replace: [{ old: "Verify slope in field.", new: "   " }] }],
+    });
+    expect(clearedByPatch.ok).toBe(false);
+    if (!clearedByPatch.ok) expect(clearedByPatch.error.message).toContain("remove_footer_note");
+
+    // Removing the last note or setting [] omits footerNotes cleanly while preserving the schedule definition.
+    const removedOne = run(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "remove_footer_note", index: 1 }],
+    });
+    expect((removedOne.elements["sched-pipes"] as ViewElement).props?.scheduleV2?.footerNotes).toEqual([
+      "Verify slope in field.",
+    ]);
+    const removedLast = run(removedOne, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "remove_footer_note", index: 0 }],
+    });
+    const removedLastDef = (removedLast.elements["sched-pipes"] as ViewElement).props?.scheduleV2;
+    expect(removedLastDef).toBeDefined();
+    expect("footerNotes" in removedLastDef!).toBe(false);
+
+    const clearedAll = run(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "set_footer_notes", notes: [] }],
+    });
+    const clearedAllDef = (clearedAll.elements["sched-pipes"] as ViewElement).props?.scheduleV2;
+    expect(clearedAllDef).toBeDefined();
+    expect("footerNotes" in clearedAllDef!).toBe(false);
+
+    // Exact boundary cases: 20 notes and 300 chars succeed; patching to 300 chars + trailing whitespace trims and succeeds.
+    const exactMaxNote = "a".repeat(SCHEDULE_FOOTER_NOTE_MAX_LENGTH);
+    const maxNotes = Array.from({ length: SCHEDULE_FOOTER_NOTES_MAX_ITEMS }, (_, i) => (i === 0 ? exactMaxNote : `Note ${i}`));
+    const atLimits = run(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "set_footer_notes", notes: maxNotes }],
+    });
+    expect((atLimits.elements["sched-pipes"] as ViewElement).props?.scheduleV2?.footerNotes).toEqual(maxNotes);
+
+    const paddedBase = run(m, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "set_footer_notes", notes: ["seed"] }],
+    });
+    const paddedPatched = run(paddedBase, {
+      type: "edit_schedule",
+      viewId: "sched-pipes",
+      steps: [{ op: "patch_footer_note", index: 0, replace: [{ old: "seed", new: `${exactMaxNote}   ` }] }],
+    });
+    expect((paddedPatched.elements["sched-pipes"] as ViewElement).props?.scheduleV2?.footerNotes).toEqual([exactMaxNote]);
+
+    // Schema and step-engine limits match scheduleV2ObjectSchema (max 20 notes, 300 chars each, non-empty, integer index 0..19).
+    const tooLong = "x".repeat(SCHEDULE_FOOTER_NOTE_MAX_LENGTH + 1);
+    expect(
+      commandSchema.safeParse({
+        type: "edit_schedule",
+        viewId: "sched-pipes",
+        steps: [{ op: "set_footer_notes", notes: [tooLong] }],
+      }).success,
+    ).toBe(false);
+    expect(
+      commandSchema.safeParse({
+        type: "edit_schedule",
+        viewId: "sched-pipes",
+        steps: [{ op: "set_footer_notes", notes: ["   "] }],
+      }).success,
+    ).toBe(false);
+    expect(
+      commandSchema.safeParse({
+        type: "edit_schedule",
+        viewId: "sched-pipes",
+        steps: [{ op: "set_footer_notes", notes: Array.from({ length: SCHEDULE_FOOTER_NOTES_MAX_ITEMS + 1 }, (_, i) => `Note ${i}`) }],
+      }).success,
+    ).toBe(false);
+    for (const badIndex of [-1, 0.5, SCHEDULE_FOOTER_NOTES_MAX_ITEMS]) {
+      expect(
+        commandSchema.safeParse({
+          type: "edit_schedule",
+          viewId: "sched-pipes",
+          steps: [{ op: "patch_footer_note", index: badIndex, replace: [{ old: "a", new: "b" }] }],
+        }).success,
+      ).toBe(false);
+      expect(
+        commandSchema.safeParse({
+          type: "edit_schedule",
+          viewId: "sched-pipes",
+          steps: [{ op: "remove_footer_note", index: badIndex }],
+        }).success,
+      ).toBe(false);
+    }
+
+    const baseDef = (m.elements["sched-pipes"] as ViewElement).props!.scheduleV2!;
+    expect(applyScheduleSteps(baseDef, [{ op: "set_footer_notes", notes: [tooLong] }]).ok).toBe(false);
+    expect(applyScheduleSteps(baseDef, [{ op: "patch_footer_note", index: 0, replace: [{ old: "Verify", new: tooLong }] }]).ok).toBe(false);
+    for (const badIndex of [-1, 0.5, SCHEDULE_FOOTER_NOTES_MAX_ITEMS]) {
+      expect(applyScheduleSteps(baseDef, [{ op: "patch_footer_note", index: badIndex, replace: [{ old: "Verify", new: "x" }] }]).ok).toBe(false);
+      expect(applyScheduleSteps(baseDef, [{ op: "remove_footer_note", index: badIndex }]).ok).toBe(false);
+    }
+    // Direct step-engine call with empty search string or empty replace array refuses cleanly.
+    const emptyOld = applyScheduleSteps(baseDef, [{ op: "patch_footer_note", index: 0, replace: [{ old: "", new: "x" }] }]);
+    expect(emptyOld.ok).toBe(false);
+    if (!emptyOld.ok) expect(emptyOld.reason).toContain("cannot be empty");
+    const emptyReplace = applyScheduleSteps(baseDef, [{ op: "patch_footer_note", index: 0, replace: [] }]);
+    expect(emptyReplace.ok).toBe(false);
+    if (!emptyReplace.ok) expect(emptyReplace.reason).toContain("at least one replacement");
+    const overMaxNotes = applyScheduleSteps(baseDef, [
+      { op: "set_footer_notes", notes: Array.from({ length: SCHEDULE_FOOTER_NOTES_MAX_ITEMS + 1 }, (_, i) => `Note ${i}`) },
+    ]);
+    expect(overMaxNotes.ok).toBe(false);
+    if (!overMaxNotes.ok) expect(overMaxNotes.reason).toContain("at most 20 footer notes");
+
+    // Older peers without `schedules:footer_notes` refuse in plain English.
+    const olderPeer = withUpgradePolicy(
+      (feature) => feature !== SCHEDULES_FOOTER_NOTES_FEATURE,
+      () => executeCommand(m, commandSchema.parse({ type: "edit_schedule", viewId: "sched-pipes", steps: [{ op: "set_footer_notes", notes: ["New note."] }] })),
+    );
+    expect(olderPeer.ok).toBe(false);
+    if (!olderPeer.ok) expect(olderPeer.error.message).toContain("older version");
+
+    // Form schedules (v1 formSchedule, v2 embedded form, and v2 template-only form) refuse list footer-note steps.
+    const testFormSet = PackSet.create([
+      definePack(
+        { id: "zz_forms_footer", name: "Test Form Footer Refusal", version: "1.0.0", kernel: "^1.0.0" },
+        [
+          contribute(FORM_SCHEDULE_POINT, [
+            {
+              kind: "test_board",
+              label: "Board schedule",
+              source: { kind: "classes", classes: ["mep.part"], includeSubclasses: false },
+              evaluate: (_m, def) => emptyForm(def, "", ""),
+            },
+          ]),
+        ],
+      ),
+    ]);
+    withPackSet(testFormSet, () => {
+      const formDef = {
+        kind: "test_board",
+        template: {
+          name: "Standard Board",
+          title: "BOARD {name}",
+          header: { columns: 1, fields: [{ label: "SUPPLY", value: "{supply_from}" }] },
+          body: { layout: "rows" as const, columns: [{ heading: "CKT", value: "{mark}" }] },
+          notes: [{ mark: "G", text: "Existing note." }],
+        },
+      };
+      let fm = run(m, {
+        type: "create_view",
+        viewId: "sched-form-refusal",
+        viewType: "schedule",
+        name: "Board Schedule",
+        props: { formSchedule: formDef },
+      });
+      fm = run(fm, {
+        type: "create_view",
+        viewId: "sched-v2-form-embedded",
+        viewType: "schedule",
+        name: "Embedded Form V2",
+        props: {
+          scheduleV2: {
+            name: "Embedded Form V2",
+            source: { kind: "classes", classes: ["mep.pipe"], includeSubclasses: false },
+            columns: [{ id: "mark", kind: "field", path: "mark" }],
+            filters: [],
+            sort: [],
+            groups: [],
+            grandTotals: false,
+            itemize: true,
+            display: { textSizeMm: 2.5, emptyText: "NONE" },
+            presentation: { kind: "form", template: "test_board", form: formDef },
+          },
+        },
+      });
+      fm = run(fm, {
+        type: "create_view",
+        viewId: "sched-v2-form-template",
+        viewType: "schedule",
+        name: "Template Form V2",
+        props: {
+          scheduleV2: {
+            name: "Template Form V2",
+            source: { kind: "classes", classes: ["mep.pipe"], includeSubclasses: false },
+            columns: [{ id: "mark", kind: "field", path: "mark" }],
+            filters: [],
+            sort: [],
+            groups: [],
+            grandTotals: false,
+            itemize: true,
+            display: { textSizeMm: 2.5, emptyText: "NONE" },
+            presentation: { kind: "form", template: "test_board" },
+          },
+        },
+      });
+      for (const viewId of ["sched-form-refusal", "sched-v2-form-embedded"]) {
+        for (const step of [
+          { op: "set_footer_notes", notes: ["Nope"] },
+          { op: "patch_footer_note", index: 0, replace: [{ old: "a", new: "b" }] },
+          { op: "remove_footer_note", index: 0 },
+        ]) {
+          const res = tryRun(fm, { type: "edit_schedule", viewId, steps: [step] });
+          expect(res.ok).toBe(false);
+          if (!res.ok) {
+            expect(res.error.message).toContain("upsert_form_note");
+            expect(res.error.message).toContain("form footer notes have no incremental step yet");
+          }
+        }
+      }
+      const tplOnly = tryRun(fm, {
+        type: "edit_schedule",
+        viewId: "sched-v2-form-template",
+        steps: [{ op: "set_footer_notes", notes: ["Nope"] }],
+      });
+      expect(tplOnly.ok).toBe(false);
+      if (!tplOnly.ok) expect(tplOnly.error.message).toContain("laid out by its form");
     });
   });
 });

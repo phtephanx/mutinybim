@@ -988,7 +988,7 @@ export function renderPsychrometricCoilTable(
   }
   if (anyCoilLoad) {
     lines.push(
-      `Unit load: every room on the unit at the same hour from the design-day reference calculation, 8 AM to 5 PM solar time on each cooling design day, plus the unit's outdoor air and supply fan heat${fanAssumed ? ` (${fmtInt(DEFAULT_SUPPLY_FAN.pressureRisePa)} Pa at ${fmtFixed(DEFAULT_SUPPLY_FAN.totalEfficiency * 100, 0)}% efficiency where the unit gives none)` : ""}. Loads someone entered count in full at every hour. A rating holds at its own test conditions: check the unit's total and sensible capacity at these conditions in its product data.`,
+      `Unit load: every room on the unit at the same hour from the design-day reference calculation, 8 AM to 5 PM solar time on each cooling design day (all 24 hours with scheduled room gains), plus the unit's outdoor air and supply fan heat${fanAssumed ? ` (${fmtInt(DEFAULT_SUPPLY_FAN.pressureRisePa)} Pa at ${fmtFixed(DEFAULT_SUPPLY_FAN.totalEfficiency * 100, 0)}% efficiency where the unit gives none)` : ""}. Loads someone entered count in full at every hour. A rating holds at its own test conditions: check the unit's total and sensible capacity at these conditions in its product data.`,
     );
   }
   lines.push(formatSiteLine(model));

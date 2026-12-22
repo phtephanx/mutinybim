@@ -14,7 +14,21 @@
     "maxDraftOpenPrs": 3,
     "maxTotalOpenPrs": 5,
     "extended": {
-      "logins": ["5hyycjb77y", "ReverseZoom2151", "vibhanshu-mishra", "VonHoltenCodes", "sc-frederick"],
+      "logins": [
+        "5hyycjb77y",
+        "Ah-chill",
+        "AyushSki",
+        "Binoybalanpz",
+        "carter315",
+        "herinreynold",
+        "keneek",
+        "Pnbpz",
+        "ReverseZoom2151",
+        "sc-frederick",
+        "vibhanshu-mishra",
+        "VonHoltenCodes",
+        "vsmidhun"
+      ],
       "maxReadyOpenPrs": 12,
       "maxDraftOpenPrs": 12,
       "maxTotalOpenPrs": 20

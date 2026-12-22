@@ -10,6 +10,7 @@ import { Input } from '../../ui/input'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../../ui/empty'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../../ui/item'
 import { SettingsCard } from '../../ui/settings-page'
+import { libraryErrorText } from '../part-editor/part-type-library'
 import { ConnectorReport } from '../part-editor/ConnectorReport'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
@@ -35,12 +36,7 @@ export async function saveImportedPartTypeFrom(port: LibraryPort, definition: Co
   if (!port) return unavailableWords('Saving to the firm library')
   const res = await port.importPartType({ definition })
   if (res.ok) return null
-  const body: unknown = await res.json().catch((err: unknown) => {
-    console.error('[PartImportSection] error body unreadable', err)
-    return null
-  })
-  const message = typeof body === 'object' && body !== null ? Reflect.get(body, 'error') : null
-  return typeof message === 'string' ? message : `HTTP ${res.status}`
+  return libraryErrorText(res)
 }
 
 /**

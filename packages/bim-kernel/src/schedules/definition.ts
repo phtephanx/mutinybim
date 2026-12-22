@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { lengthLabelSchema, type LengthLabel } from "../length-label";
 import { z } from "zod";
 import { UNITS, type Precision, type UnitCode } from "@permitzip/bim-units";
@@ -324,7 +325,7 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
         },
       ];
     });
-  } else if (Array.isArray(rec.columns)) {
+  } else if (isReadonlyArray(rec.columns)) {
     next.columns = rec.columns.map((col) => {
       if (!col || typeof col !== "object" || Array.isArray(col)) return col;
       const c = { ...(col as Record<string, unknown>) };
@@ -354,7 +355,7 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
     });
   }
 
-  if (Array.isArray(rec.filters)) {
+  if (isReadonlyArray(rec.filters)) {
     next.filters = rec.filters.map((f) => {
       if (!f || typeof f !== "object" || Array.isArray(f)) return f;
       const fr = { ...(f as Record<string, unknown>) };
@@ -366,7 +367,7 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
     });
   }
 
-  if (Array.isArray(rec.sort)) {
+  if (isReadonlyArray(rec.sort)) {
     next.sort = rec.sort.map((s) => {
       if (!s || typeof s !== "object" || Array.isArray(s)) return s;
       const sr = { ...(s as Record<string, unknown>) };
@@ -379,7 +380,7 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
   }
 
   const promotedSort: Array<{ path: string; direction: "asc" | "desc" }> = [];
-  if (Array.isArray(rec.groups)) {
+  if (isReadonlyArray(rec.groups)) {
     next.groups = rec.groups.map((g) => {
       if (typeof g === "string") {
         return { path: g, header: true, footer: false, totals: false };
@@ -405,10 +406,10 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
   }
 
   if (promotedSort.length > 0) {
-    const existingSort = Array.isArray(next.sort) ? [...next.sort] : [];
+    const existingSort = isReadonlyArray(next.sort) ? [...next.sort] : [];
     const existingPaths = new Set(
       existingSort
-        .map((s) => (s && typeof s === "object" && "path" in s && typeof (s as { path?: unknown }).path === "string" ? (s as { path: string }).path : null))
+        .map((s) => (s && typeof s === "object" && "path" in s && typeof s.path === "string" ? s.path : null))
         .filter((p): p is string => p !== null),
     );
     const additions = promotedSort.filter((s) => !existingPaths.has(s.path));

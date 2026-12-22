@@ -207,7 +207,8 @@ describe("what a design-day ideal-loads document asks EnergyPlus to report", () 
     const requested = Object.values(doc["Output:Variable"] ?? {}).map((v) => v.variable_name);
     expect(requested.includes("Cooling Coil Total Cooling Rate")).toBe(reportsRealCoils);
     expect(requested.filter((name) => (Object.values(IDEAL_LOADS_REPORT_VARIABLES) as unknown[]).includes(name))).toEqual([]);
-    expect(doc["ZoneControl:Humidistat"]).toBeUndefined();
+    // The only humidistats are of units whose own reheat coil is simulated.
+    expect(Object.keys(doc["ZoneControl:Humidistat"] ?? {})).toEqual(reportsRealCoils ? ["Humidistat_Zone_218_sp-218"] : []);
     const parsed = parseEnergyPlusSummaryOutput(other, undefined, sizingCsv([{ zoneName: [...other.zoneNameToSpaceId.keys()][0]!, coolW: 900, heatW: 700, flow: 0.06, oa: 0.02 }]));
     expect(parsed.spaces[0]).toMatchObject({ loadBasis: "zone", coolingLatentW: null, coolingTotalW: null });
     expect(parsed.spaces[0]!.unavailable?.coolingLatentW).toMatch(/did not ask EnergyPlus for ideal-loads coil rates/);

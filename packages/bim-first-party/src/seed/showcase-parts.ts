@@ -1,6 +1,7 @@
 import { projectPiece } from "./showcase-fitout";
 import { basin, basinNotes, kitchenette, kitchenetteBowl, vanity } from "./showcase-casework";
 import { downlight, sconce, troffer } from "./showcase-lighting";
+import { signal } from "./showcase-coordination";
 import { builtinPartType, BUILTIN_LIBRARY_VERSION, type ParamDef, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import {
   SHOWCASE_CAFE_ISLAND_VISUAL,
@@ -23,7 +24,7 @@ export { SHOWCASE_LOUNGE_SOFA, SHOWCASE_LOUNGE_ARMCHAIR, SHOWCASE_COFFEE_TABLE, 
  * - Local `y = 0` is the rear mounting wall face; the fixture projects into `+Y`.
  * - `rotationDeg = 0` faces North (+Y); `90` faces West (-X); `180` faces South (-Y); `270` faces East (+X).
  *
- * References and project allowances are distinguished in the type records (Carrier 48FCDA06,
+ * References and project allowances are distinguished in the type records (Trane RTU-1 candidate,
  * Project exhaust, Titus TMS-3-8-24X24, A.O. Smith DRE-52, Kohler K-4350 Wellcomme,
  * Kohler K-2210 Caxton, Elkay LR2522 Lustertone, Lithonia 2GTL4 / LDN6 / WDGE2).
  */
@@ -59,22 +60,25 @@ const halfCircleLeft = (r: number, steps = 20): Array<[number, number]> =>
   });
 
 // =============================================================================
-// 1. Carrier 48FCDA06 — 5-Ton Packaged Rooftop Unit (RTU-1)
-//    Cut sheet: 74-3/8" L × 46-5/8" W × 33-3/8" H (1889 × 1184 × 848 mm)
-//    14" (356 mm) roof curb; bottom supply & return drops; 556 lb base weight
+// 1. RTU-1. Trane Precedent YHK072, RT-PRC115F-EN Tables 9, 49, 124, 178 and 179.
+//    2,000 supply = 1,600 recirculated + 400 outdoor. Of 1,700 return, relieve 100.
+//    The other 300 leave through the two restroom exhaust grilles on EF-1.
 // =============================================================================
 export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeDefinition } = {
-  id: "showcase:rtu-carrier-50fc06@1",
+  id: "showcase:rtu-design-6t@1",
   definition: {
     familyName: "Rooftop unit, packaged DX",
-    typeName: "Carrier 48FCDA06 (5 Ton, 2000 CFM, 480V/3Ø)",
+    typeName: "Precedent YHK072 (6 ton, 460 V, 3Ø)",
     category: "mechanical_equipment",
-    description: "5-ton gas/electric with low gas heat and economizer. 460 V equipment on 480 V project service. Curb, transitions, airflow and circuit load are project allowances. Verify final accessories and clearances.",
+    description: "Design candidate only. Medium staged gas heat, R-454B, economizer and Symbio. Require a project selection for humidity control, relief, curb transitions and actual option weights before release.",
     typeParams: [
       txt("manufacturer", "Manufacturer"),
       txt("model", "Model"),
       txt("material_id", "Material"),
-      num("cooling_tons", "Cooling capacity (tons)", "none"),
+      txt("cut_sheet", "Cut sheet URL"),
+      num("cooling_tons", "Nominal size (tons)", "none"),
+      num("cooling_capacity_btuh", "AHRI net cooling at rated conditions", "btuh"),
+      num("base_weight_lb", "Base operating weight (lb)"),
       num("heating_mbh", "Heating capacity (MBH)", "none"),
       num("input_mbh", "Gas input (MBH)", "none"),
       num("supply_cfm", "Supply airflow", "cfm"),
@@ -84,31 +88,31 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
       num("voltage", "Voltage", "v"),
       num("mca", "MCA", "a"),
       num("mocp", "MOCP", "a"),
-      num("operating_weight", "Base weight (lb)", "none"),
+      num("operating_weight", "Operating weight allowance (lb)", "none"),
       txt("curb_size", "Roof curb size"),
       len("service_clearance", "Service clearance"),
       txt("sequence_of_operation", "Sequence of operation"),
-      txt("cut_sheet", "Cut sheet URL"),
     ],
     typeValues: {
-      manufacturer: "Carrier",
-      model: "48FCDA06",
+      manufacturer: "Trane",
+      model: "YHK072A4S0M",
+      cut_sheet: "[Trane Precedent RT-PRC115F-EN](https://elibrary.tranetechnologies.com/public/commercial-hvac/Literature/Product%20Catalog/RT-PRC115F-EN_08292026.pdf)",
       "material_id": "architecture.galvanized_steel",
-      cooling_tons: 5,
-      heating_mbh: 54,
-      input_mbh: 67,
+      cooling_tons: 6,
+      cooling_capacity_btuh: 78000,
+      heating_mbh: 97.2,
+      input_mbh: 120,
       supply_cfm: 2000,
       outdoor_cfm: 400,
-      economizer_high_limit_f: 70,
-      hp: 2,
-      voltage: 480,
-      mca: 13,
-      mocp: 15,
-      operating_weight: 556,
-      curb_size: "74 x 47 in",
-      service_clearance: 36 * IN,
-      sequence_of_operation: "Occupied 68F/74F w/ economizer, CO2 DCV & night setback",
-      cut_sheet: "[Carrier 48FCDA06](https://brandportal.carrier.com/asset/1b93ce80-5078-457f-a16f-11afbb1d7e9e/48-50FC-4-7-07PD.pdf)",
+      hp: 3,
+      voltage: 460,
+      mca: 20,
+      mocp: 25,
+      base_weight_lb: 937,
+      operating_weight: 1300,
+      curb_size: "B.0 with 14 in adapter allowance",
+      service_clearance: 48 * IN,
+      sequence_of_operation: "BA-102/103 · Single zone. Occupied fan proof enables measured OA and Symbio DX or staged gas heat. Recovery disabled. Unoccupied setback. Independent safeties override.",
     },
     instanceParams: [txt("circuit", "Circuit"), txt("serves", "Serves"), txt("room", "Location")],
     connectors: [
@@ -118,10 +122,10 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
         domain: "duct",
         systemKind: "supply_air",
         role: "source",
-        position: [-420, -240, 0],
+        position: [153, -205, 0],
         direction: [0, 0, -1],
         shape: "rect",
-        width: 16 * IN,
+        width: 20 * IN,
         height: 10 * IN,
         endType: "mechanical.flanged",
         flowDirection: "out",
@@ -133,25 +137,25 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
         domain: "duct",
         systemKind: "return_air",
         role: "source",
-        position: [-420, 260, 0],
+        position: [153, 1037, 0],
         direction: [0, 0, -1],
         shape: "rect",
-        width: 16 * IN,
+        width: 18 * IN,
         height: 12 * IN,
         endType: "mechanical.flanged",
         flowDirection: "in",
-        flow: 2000,
+        flow: 1700,
       },
       {
         id: "g",
-        label: "Natural gas inlet",
+        label: "Through-base gas to 1/2 in inlet",
         domain: "pipe",
         systemKind: "natural_gas",
         role: "load",
-        position: [-550, -627, 560],
-        direction: [0, -1, 0],
+        position: [-460, -400, 0],
+        direction: [0, 0, -1],
         shape: "round",
-        diameter: 0.75 * IN,
+        diameter: 0.5 * IN,
         endType: "plumbing_gas.threaded",
         flowDirection: "in",
       },
@@ -162,59 +166,45 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
         systemKind: "power",
         flowDirection: "in",
         role: "load",
-        position: [945, -300, 500],
-        direction: [1, 0, 0],
+        position: [-676, -650, 620],
+        direction: [-1, 0, 0],
         shape: "none",
         voltage: 480,
         poles: 3,
-        flow: 8200,
+        // Connected load estimate at 480 V using 7.0 + 4.2 compressor RLA,
+        // 4.6 blower and 1.5 condenser FLA. Verify option loads on the submittal.
+        flow: 14400,
       },
     ],
+    // B.0 cabinet, control panels west, economizer north. The project adapter
+    // shifts the two downflow connections to independent openings either side of the girder.
     geometry: [
-      // 14" (356 mm) insulated roof mounting curb
-      { kind: "box", center: [0, 0, 178], size: [1790, 1085, 356] },
-      // Main powder-coated equipment cabinet (74-3/8" × 46-5/8" × 33-3/8")
-      { kind: "box", center: [0, 0, 356 + 424], size: [1889, 1184, 848] },
-      // Crisp top drip-edge roof cap overhang
-      { kind: "box", center: [0, 0, 356 + 848 + 18], size: [1930, 1224, 36] },
-      // Raised top condenser fan discharge shroud (26" Ø × 6" H)
-      { kind: "cylinder", center: [440, 0, 356 + 884 + 75], radius: 330, height: 150, axis: "z" },
-      // Outdoor air economizer intake hood on west end
-      { kind: "box", center: [-1035, 0, 356 + 340], size: [190, 780, 480] },
-      // Electrical disconnect / control vestibule on east-south corner
-      { kind: "box", center: [970, -300, 356 + 380], size: [55, 280, 420] },
-      // 3/4" NPT gas heating train stub on south face (-Y, flush at -627)
-      { kind: "cylinder", center: [-550, -609.5, 560], radius: 18, height: 35, axis: "y" },
+      { kind: "box", center: [0, 0, 178], size: [1280, 2146, 356] },
+      { kind: "box", center: [153, 1165, 178], size: [700, 200, 356] },
+      { kind: "box", center: [0, 0, 356 + 628], size: [1352, 2251, 1256] },
+      { kind: "box", center: [0, 0, 1630], size: [1352, 2251, 36] },
+      { kind: "cylinder", center: [0, -600, 1655], radius: 330, height: 14, axis: "z" },
+      { kind: "box", center: [0, 1326, 856], size: [980, 400, 700] },
     ],
+    // The engine's local front and back faces are +X and -X respectively.
     clearances: [
-      {
-        id: "service",
-        name: "Service & Filter Access",
-        purpose: "service_access",
-        face: "front",
-        depth: 36 * IN,
-        cite: "IMC 306.1",
-      },
-      {
-        id: "condenser_airflow",
-        name: "Condenser Coil Discharge Airflow Clearance (60 in above unit)",
-        purpose: "mechanical.airflow",
-        face: "top",
-        depth: 60 * IN,
-        cite: "Manufacturer IOM",
-      },
+      { id: "service", name: "East access", purpose: "service_access", face: "front", depth: 36 * IN, cite: "Trane RT-PRC115F-EN Fig. 35" },
+      { id: "controls", name: "Control and compressor access", purpose: "service_access", face: "back", depth: 48 * IN, cite: "Trane RT-PRC115F-EN Fig. 35" },
+      { id: "intake", name: "Outdoor air hood", purpose: "mechanical.airflow", face: "left", depth: 36 * IN, cite: "Trane RT-PRC115F-EN Fig. 35" },
+      { id: "coil", name: "Condenser access", purpose: "service_access", face: "right", depth: 36 * IN, cite: "Trane RT-PRC115F-EN Fig. 35" },
+      { id: "condenser_airflow", name: "Condenser discharge", purpose: "mechanical.airflow", face: "top", depth: 72 * IN, cite: "Trane RT-PRC115F-EN Fig. 35" },
     ],
     symbol: [
-      { kind: "rect", center: [0, 0], size: [1889, 1184], fill: "mask", pen: "medium" },
-      { kind: "rect", center: [-1035, 0], size: [190, 780], fill: "mask", pen: "thin" },
-      { kind: "circle", center: [440, 0], radius: 330, pen: "thin" },
-      { kind: "line", from: [160, 0], to: [720, 0], pen: "thin" },
-      { kind: "line", from: [440, -280], to: [440, 280], pen: "thin" },
-      { kind: "rect", center: [-420, -240], size: [406, 254], pen: "thin" },
-      { kind: "line", from: [-623, -367], to: [-217, -113], pen: "thin" },
-      { kind: "line", from: [-623, -113], to: [-217, -367], pen: "thin" },
-      { kind: "rect", center: [-420, 260], size: [406, 305], pen: "thin" },
-      { kind: "line", from: [-623, 108], to: [-217, 412], pen: "thin" },
+      { kind: "rect", center: [0, 0], size: [1352, 2251], fill: "mask", pen: "medium" },
+      { kind: "rect", center: [0, 1326], size: [980, 400], fill: "mask", pen: "thin" },
+      { kind: "circle", center: [0, -600], radius: 330, pen: "thin" },
+      { kind: "line", from: [-280, -600], to: [280, -600], pen: "thin" },
+      { kind: "line", from: [0, -880], to: [0, -320], pen: "thin" },
+      { kind: "rect", center: [153, -205], size: [508, 254], pen: "thin" },
+      { kind: "line", from: [-101, -332], to: [407, -78], pen: "thin" },
+      { kind: "line", from: [-101, -78], to: [407, -332], pen: "thin" },
+      { kind: "rect", center: [153, 1037], size: [457, 305], pen: "thin" },
+      { kind: "line", from: [-76, 885], to: [382, 1189], pen: "thin" },
     ],
     tagFields: ["mark"],
     source: src(),
@@ -351,7 +341,7 @@ export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: Pa
       mocp: 15,
       operating_weight: 34,
       service_clearance: 36 * IN,
-      sequence_of_operation: "Continuous during occupied hours; indoor serviceable access",
+      sequence_of_operation: "BA-102 · DDC requests exhaust with outdoor air. Verify fan proof and 300 CFM separately.",
     },
     instanceParams: [txt("circuit", "Circuit"), txt("serves", "Serves"), txt("room", "Location")],
     connectors: [
@@ -397,6 +387,7 @@ export const SHOWCASE_INLINE_FAN: { readonly id: string; readonly definition: Pa
         poles: 1,
         flow: 220,
       },
+      { ...signal("bas", "Start and airflow proof", [296, 0, 60], [1, 0, 0]), flowDirection: "in" },
     ],
     geometry: [
       // Insulated galvanized steel inline fan cabinet (20" × 16" × 14" H)

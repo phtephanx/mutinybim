@@ -1,4 +1,5 @@
 import {
+  isReadonlyArray,
   DEFAULT_NOTE_SIZE_MM,
   DETAIL_LINE_STYLES,
   DRAFTING_CAD_STANDARDS_FEATURE,
@@ -1331,7 +1332,7 @@ export const drafting = {
       const measured = layoutNote(paragraphs, { width: widthMm, height: null, size: textSizeMm });
       const firstMidPaperMm = measured.lines[0] ? measured.lines[0].top + measured.lines[0].height / 2 : measured.height / 2;
       const at: Vec2 = { x: Math.round(noteX * 1000) / 1000, y: Math.round(cursorY * 1000) / 1000 };
-      const targets = entry.to === undefined ? [] : Array.isArray(entry.to) ? entry.to : [entry.to];
+      const targets = entry.to === undefined ? [] : isReadonlyArray(entry.to) ? entry.to : [entry.to];
       const leaders = targets.map((t, ti) => {
         const to = ptMm(t, `calloutStack.notes[${idx}].to[${ti}]`);
         const shoulderModel = 0.18 * IN_MM * owner.scale;

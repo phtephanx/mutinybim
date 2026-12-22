@@ -94,6 +94,7 @@ export const AIR_SYSTEM_KINDS: ReadonlySet<string> = new Set([
   "outside_air",
   "relief_air",
   "transfer_air",
+  "mechanical.transfer_air",
 ]);
 
 const HYDRONIC_PAIRS: Readonly<Record<string, string>> = {

@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { cutInput } from "../src/ifc-plan-input";
+import { placement } from "../src/ifc-references";
 import { packagePlanWorker } from "../src/ifc-plan-package";
 
 test("the packaged plan worker cuts a rotated IFC without a TS loader, shared cache or host credentials", async () => {
@@ -43,3 +45,12 @@ test("the packaged plan worker cuts a rotated IFC without a TS loader, shared ca
     await rm(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+test("the plan worker accepts host placements and rejects incomplete matrices", () => {
+  const input = { id: "studio", label: "Entry", discipline: "architecture", cut: { kind: "plan", level: "Level 1", cutHeightMm: 1200 } };
+  const matrix = placement({ x: 2, y: 0, z: 0, rotationDeg: 90 });
+  expect(cutInput.parse({ ...input, placement: matrix }).placement).toEqual(matrix);
+  expect(cutInput.parse({ ...input, placement: null }).placement).toBeNull();
+  expect(cutInput.safeParse({ ...input, placement: matrix?.slice(1) }).success).toBe(false);
+  expect(cutInput.safeParse({ ...input, placement: matrix?.map(row => row.slice(1)) }).success).toBe(false);
+});

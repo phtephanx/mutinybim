@@ -91,6 +91,7 @@ describe("k14-stand-ins-gone", () => {
       "plumbing_gas.rinse_agent", "plumbing_gas.diesel_supply", "plumbing_gas.diesel_return", "plumbing_gas.regulator_vent",
       "mechanical.flue",
       "mechanical.combustion_air",
+      "mechanical.transfer_air",
       "struct.gravity_load",
       "civil.storm",
       "civil.water",

@@ -3,7 +3,7 @@
  *
  * Wave 8 (#1068): verifies O(N + G) spatial-grid part-clearance lookup in
  * `computePlanRunLayout`, multi-trade parity across pipe and conduit stacked
- * runs inside host walls, and linear scaling from 500 to 2,000 parts/groups.
+ * runs inside host walls, and linear scaling from 2,000 to 16,000 parts/groups.
  */
 import { performance } from "node:perf_hooks";
 import {
@@ -235,59 +235,49 @@ describe("stacked-runs spatial part grid and multi-trade parity (#1068)", () => 
     expect(conduitLines).toHaveLength(2);
   });
 
-  it("matches exact per-group wall-clearance output and scales linearly from 500 to 2,000 groups/parts", () => {
-    const small = buildWallClusterWorkload(500);
-    const large = buildWallClusterWorkload(2000);
-
-    const measure = (input: StackedRunLayoutInput) => {
-      const t0 = performance.now();
-      const layout = computePlanRunLayout(input);
-      const ms = performance.now() - t0;
-      return { layout, ms };
-    };
-
-    // One sample of each size is at the mercy of a shared runner: a pause
-    // during the 500-group run alone once pushed the ratio past 10 while the
-    // 2,000-group run still met its absolute limit. Warm up both sizes, then
-    // take the median of interleaved rounds so one slow sample cannot decide
-    // the ratio. Quadratic work still shows in every round, so the median
-    // keeps catching it.
-    computePlanRunLayout(small.input);
-    computePlanRunLayout(large.input);
-
-    const ROUNDS = 5;
-    const samples500: ReturnType<typeof measure>[] = [];
-    const samples2000: ReturnType<typeof measure>[] = [];
-    for (let round = 0; round < ROUNDS; round++) {
-      samples500.push(measure(small.input));
-      samples2000.push(measure(large.input));
-    }
-    const medianOf = (samples: readonly ReturnType<typeof measure>[]) => {
-      const sorted = [...samples].sort((a, b) => a.ms - b.ms);
-      return sorted[Math.floor(sorted.length / 2)]!;
-    };
-    const res500 = medianOf(samples500);
-    const res2000 = medianOf(samples2000);
-
-    expect(res500.layout.groups).toHaveLength(500);
-    expect(res2000.layout.groups).toHaveLength(2000);
+  it("matches exact per-group wall-clearance output and scales linearly from 2,000 to 16,000 groups/parts", () => {
+    const GROWTH = 8;
+    const small = buildWallClusterWorkload(2000);
+    const large = buildWallClusterWorkload(2000 * GROWTH);
 
     // Verify exact deterministic side-selection on every single group at both scales.
-    for (const [segId, expectedSign] of small.expectedSideBySegId) {
-      const off = res500.layout.offsets.get(segId);
-      expect(off).toBeDefined();
-      expect(Math.sign(off!.y)).toBe(expectedSign);
-    }
-    for (const [segId, expectedSign] of large.expectedSideBySegId) {
-      const off = res2000.layout.offsets.get(segId);
-      expect(off).toBeDefined();
-      expect(Math.sign(off!.y)).toBe(expectedSign);
+    // These layouts also warm up the code before it is timed.
+    for (const { input, expectedSideBySegId } of [small, large]) {
+      const layout = computePlanRunLayout(input);
+      expect(layout.groups).toHaveLength(expectedSideBySegId.size / 2);
+      for (const [segId, expectedSign] of expectedSideBySegId) {
+        const off = layout.offsets.get(segId);
+        expect(off).toBeDefined();
+        expect(Math.sign(off!.y)).toBe(expectedSign);
+      }
     }
 
-    // 4x increase in both groups and parts (O(G*P) would be ~16x; O(N+G) is ~4x).
-    // Compare medians, not single samples.
-    const ratio = res2000.ms / Math.max(res500.ms, 0.5);
-    expect(ratio).toBeLessThan(10);
-    expect(res2000.ms).toBeLessThan(1000);
+    // Each sample lays out 16,000 groups in all: the large model once, or the small one
+    // eight times, so garbage collection skews the comparison far less. One layout of
+    // each let a small one finish between two collections when a large one couldn't, and
+    // linear work failed now and then. Taking the fastest of five interleaved rounds keeps
+    // pauses on a shared runner from deciding the result. A scan of every part per group
+    // adds work in every round.
+    const timeLayouts = (input: StackedRunLayoutInput, count: number): number[] => {
+      const kept: unknown[] = []; // Small layouts stay in memory for the whole sample, as a large one does.
+      return Array.from({ length: count }, () => {
+        const t0 = performance.now();
+        kept.push(computePlanRunLayout(input));
+        return performance.now() - t0;
+      });
+    };
+    const smallSamples: number[][] = [];
+    const largeSamples: number[][] = [];
+    for (let round = 0; round < 5; round++) {
+      smallSamples.push(timeLayouts(small.input, GROWTH));
+      largeSamples.push(timeLayouts(large.input, 1));
+    }
+    const fastest = (samples: readonly number[][]) => Math.min(...samples.map((sample) => sample.reduce((sum, ms) => sum + ms, 0)));
+    const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+
+    // The same number of groups, so O(N+G) takes about as long either way. O(G*P) takes about 8x
+    // as long once it outweighs the rest.
+    expect(fastest(largeSamples) / fastest(smallSamples)).toBeLessThan(2.5);
+    expect(median(smallSamples.flat())).toBeLessThan(1000);
   });
 });

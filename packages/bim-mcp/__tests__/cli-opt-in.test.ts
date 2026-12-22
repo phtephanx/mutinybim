@@ -2,6 +2,7 @@
 import { OPT_IN_ADDONS_ENV } from "@permitzip/bim-kernel/packs";
 import { sliceModel } from "@permitzip/bim-script";
 import { parseArgs, startCli, starterModel, type CliOptions } from "../src/cli";
+import { loadLocalOptInAddOns } from "../src/local/opt-in";
 import { localModelAccess } from "../src/local/models";
 
 // Exercise startup without taking ownership of the test process's stdio.
@@ -26,6 +27,17 @@ it("sends a listed add-on to the runner only in a model slice that pins its vers
     } finally {
       await cli.close();
     }
+  } finally {
+    if (before === undefined) delete process.env[OPT_IN_ADDONS_ENV];
+    else process.env[OPT_IN_ADDONS_ENV] = before;
+  }
+});
+
+it("refuses a listed module without an addOnPack export", async () => {
+  const before = process.env[OPT_IN_ADDONS_ENV];
+  process.env[OPT_IN_ADDONS_ENV] = "zod";
+  try {
+    await expect(loadLocalOptInAddOns()).rejects.toThrow("zod has no add-on");
   } finally {
     if (before === undefined) delete process.env[OPT_IN_ADDONS_ENV];
     else process.env[OPT_IN_ADDONS_ENV] = before;

@@ -42,6 +42,7 @@ import {
   type ResolvedSpaceInternalLoads,
   type SpaceDesignOutdoorAir,
 } from "../internal-loads";
+import { gainScheduleData, roomGainSchedules } from "../gain-schedules";
 import {
   DEFAULT_CEILING_R_SI,
   DEFAULT_EXTERIOR_WALL_R_SI,
@@ -343,22 +344,17 @@ function sanitizeEpName(raw: string): string {
   return cleaned.length > 0 ? cleaned.slice(0, 96) : "Unnamed";
 }
 
+// EnergyPlus compares object names without regard to case. Keep the original
+// spelling in the file but reserve names in the same namespace as its reader.
 function makeUniqueName(preferred: string, used: Set<string>): string {
   const base = sanitizeEpName(preferred);
-  if (!used.has(base)) {
-    used.add(base);
-    return base;
+  let candidate = base;
+  for (let i = 2; used.has(candidate.toUpperCase()); i++) {
+    const suffix = `_${i}`;
+    candidate = base.slice(0, 100 - suffix.length) + suffix;
   }
-  for (let i = 2; i < 10_000; i++) {
-    const candidate = `${base}_${i}`;
-    if (!used.has(candidate)) {
-      used.add(candidate);
-      return candidate;
-    }
-  }
-  const fallback = `${base}_${used.size}`;
-  used.add(fallback);
-  return fallback;
+  used.add(candidate.toUpperCase());
+  return candidate;
 }
 
 /** Magnus-Tetens dew-point (°C) from dry-bulb (°C) and relative humidity fraction in (0, 1]. */
@@ -935,6 +931,23 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const hvacZoneInputs: HvacTopologyZoneInput[] = [];
   const returnPlenums: ReturnPlenumInput[] = [];
   const thermostatObj: Record<string, Record<string, unknown>> = {};
+  // People, lights and equipment follow the hours of the unit that serves the room.
+  const roomGains = roomGainSchedules(model);
+  warnings.push(...roomGains.warnings);
+  const gainSchedulesObj: Record<string, Record<string, unknown>> = {};
+  const gainScheduleNames = new Map<string, string>();
+  const usedGainNames = new Set<string>(["InternalGains_DesignDay".toUpperCase()]);
+  const gainScheduleName = (spaceId: ElementId): string => {
+    const room = roomGains.bySpace.get(spaceId);
+    if (!room) return "InternalGains_DesignDay";
+    let name = gainScheduleNames.get(room.key);
+    if (!name) {
+      name = makeUniqueName(`InternalGains_${room.key}`, usedGainNames);
+      gainScheduleNames.set(room.key, name);
+      gainSchedulesObj[name] = { schedule_type_limits_name: "Fraction", data: gainScheduleData(room) };
+    }
+    return name;
+  };
   const extraSchedulesObj: Record<string, Record<string, unknown>> = {};
   const dualSetpointObj: Record<string, Record<string, unknown>> = {
     DualSetpoint_Default: {
@@ -1025,10 +1038,11 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     if (spaceEl?.kind === "space") {
       const hasExteriorExposure = sp.surfaces.some((s) => s.adjacency.kind === "outside");
       const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure, infiltrationAch });
+      const gains = gainScheduleName(sp.spaceId);
       if (loads.occupants > 0) {
         peopleObj[`People_${zoneName}`] = {
           zone_or_zonelist_or_space_or_spacelist_name: zoneName,
-          number_of_people_schedule_name: "InternalGains_DesignDay",
+          number_of_people_schedule_name: gains,
           number_of_people_calculation_method: "People",
           number_of_people: loads.occupants,
           fraction_radiant: 0.3,
@@ -1039,7 +1053,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       if (loads.lightingW > 0) {
         lightsObj[`Lights_${zoneName}`] = {
           zone_or_zonelist_or_space_or_spacelist_name: zoneName,
-          schedule_name: "InternalGains_DesignDay",
+          schedule_name: gains,
           design_level_calculation_method: "LightingLevel",
           lighting_level: loads.lightingW,
           return_air_fraction: loads.lightingToReturnFraction,
@@ -1051,7 +1065,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       if (loads.equipmentW > 0) {
         equipObj[`Equip_${zoneName}`] = {
           zone_or_zonelist_or_space_or_spacelist_name: zoneName,
-          schedule_name: "InternalGains_DesignDay",
+          schedule_name: gains,
           design_level_calculation_method: "EquipmentLevel",
           design_level: loads.equipmentW,
           fraction_latent: 0.0,
@@ -1584,6 +1598,11 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     : undefined;
   if (hvacCompiled) {
     warnings.push(...hvacCompiled.warnings);
+    for (const unit of hvacCompiled.summary.airLoops) {
+      if (unit.scheduleName === "AlwaysOn") continue;
+      const full = unit.servedZoneNames.filter((z) => { const id = zoneNameToSpaceId.get(z); return id !== undefined && !roomGains.bySpace.has(id) && !roomGains.stated.has(id); });
+      if (full.length > 0) warnings.push(`${unit.equipmentMark} follows an operating schedule, but people, lights and equipment stay at full all day in ${full.length} of its rooms on the cooling design day, because no thermal zone names it as their unit: ${full.slice(0, 5).join(", ")}. Set the zone's unit, or the rooms' own hours.`);
+    }
     if ((opts.runWeatherFilePeriod || opts.annual) && hvacCompiled.summary.equipment.some((e) => e.coolingTable?.dehumidification?.simulated)) {
       warnings.push("This run has a reheat coil. EnergyPlus 26.1 keeps reporting the coil's last compressor power after it stops, so do not use the run's cooling energy totals.");
     }
@@ -1697,18 +1716,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
     "Schedule:Compact": {
       // Standard ASHRAE heating design-day sizing takes no credit for internal gains on WinterDesignDay.
-      InternalGains_DesignDay: {
-        schedule_type_limits_name: "Fraction",
-        data: [
-          { field: "Through: 12/31" },
-          { field: "For: WinterDesignDay" },
-          { field: "Until: 24:00" },
-          { field: 0.0 },
-          { field: "For: AllOtherDays" },
-          { field: "Until: 24:00" },
-          { field: 1.0 },
-        ],
-      },
+      InternalGains_DesignDay: { schedule_type_limits_name: "Fraction", data: gainScheduleData() },
+      ...gainSchedulesObj,
     },
     ...(Object.keys(matReg.materials).length > 0 ? { Material: matReg.materials } : {}),
     "Material:NoMass": matReg.noMass,
@@ -1798,7 +1807,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     model,
     sortedSpaces,
     sortedShadings,
-    [...(hvacCompiled?.watchedElementIds ?? []), ...splitRooms.map((r) => r.spaceId)],
+    [...(hvacCompiled?.watchedElementIds ?? []), ...splitRooms.map((r) => r.spaceId), ...roomGains.watchedElementIds],
   );
 
   const counts: EpJsonCompileCounts = {

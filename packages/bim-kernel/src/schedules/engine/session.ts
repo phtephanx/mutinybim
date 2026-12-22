@@ -898,7 +898,7 @@ class Session implements ScheduleSession {
 
   private cellReader(classId: string | null, path: string, parameter = false): PathReader | null {
     let byPath = this.cellReaders.get(classId);
-    if (!byPath) this.cellReaders.set(classId, (byPath = new Map()));
+    if (!byPath) this.cellReaders.set(classId, (byPath = new Map<string, PathReader | null>()));
     const cacheKey = parameter ? `${path}\u0001p` : path;
     const known = byPath.get(cacheKey);
     if (known !== undefined) return known;
@@ -1190,7 +1190,7 @@ class Session implements ScheduleSession {
       this.outByKey = new Map(this.out.map((r) => [r.key, r]));
     }
     this.groups = this.computeGroups();
-    this.totals = this.definition.grandTotals ? this.computeTotals(0, this.out.length) : new Map();
+    this.totals = this.definition.grandTotals ? this.computeTotals(0, this.out.length) : new Map<ColumnId, Measure | null>();
   }
 
   private computeTotals(start: number, count: number): Map<ColumnId, Measure | null> {
@@ -1273,12 +1273,12 @@ class Session implements ScheduleSession {
     for (const r of out) {
       for (const [col, set] of r.children) {
         let m = children.get(col);
-        if (!m) children.set(col, (m = new Map()));
+        if (!m) children.set(col, (m = new Map<RowKey, RowSet>()));
         m.set(r.key, set);
       }
       for (const [col, h] of r.highlights) {
         let m = highlights.get(col);
-        if (!m) highlights.set(col, (m = new Map()));
+        if (!m) highlights.set(col, (m = new Map<RowKey, RowHighlight>()));
         m.set(r.key, h);
       }
       for (const col of r.varying) {

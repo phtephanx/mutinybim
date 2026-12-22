@@ -33,6 +33,12 @@ export const COMBUSTION_SERVICES: readonly ServiceRow[] = [
   { ...air("mechanical.combustion_air", "Combustion air", "VENTILATION", "#348b80", false), feature: SERVICES_REGISTRY_FEATURE },
 ];
 
+/** A transfer duct connects air terminals without creating a separate load service. */
+export const TRANSFER_AIR_SERVICE: ServiceRow = {
+  ...air("mechanical.transfer_air", "Transfer air", "VENTILATION", "#268782", false), feature: SERVICES_REGISTRY_FEATURE,
+  sourceDirection: "out",
+};
+
 export const MECHANICAL_SERVICE_ROWS: readonly ServiceRow[] = [
   air("supply_air", "Supply air", "AIRCONDITIONING", "#2f7fd8", true),
   air("return_air", "Return air", "AIRCONDITIONING", "#b04fc8", false),

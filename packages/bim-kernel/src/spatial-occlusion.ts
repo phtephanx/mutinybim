@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "./is-readonly-array";
 import { relativeLuminance } from "./materials/luminance";
 import { isOpenToStructure } from "./ceilings/read";
 import type { Ceiling } from "./ceilings/types";
@@ -351,7 +352,7 @@ function buildGrid2D<T>(
   const width = maxCx - minCx + 1;
   const height = maxCy - minCy + 1;
   if (width > 0 && height > 0 && width * height <= MAX_DENSE_CELLS) {
-    const dense: (T[] | undefined)[] = new Array(width * height);
+    const dense = new Array<T[] | undefined>(width * height);
     for (let i = 0; i < items.length; i++) {
       const it = items[i]!;
       const cx0 = cellCoord(minXOf(it));
@@ -736,7 +737,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
       baseOffsetMm?: number;
       slope?: { directionDeg: number; rise: number };
     };
-    if (typeof raw.kind !== "string" || !raw.kind.endsWith(".roof") || !Array.isArray(raw.outline) || raw.outline.length < 3) continue;
+    if (typeof raw.kind !== "string" || !raw.kind.endsWith(".roof") || !isReadonlyArray(raw.outline) || raw.outline.length < 3) continue;
     const baseZ = (raw.levelId ? levels.get(raw.levelId) : undefined) ?? resolveElementBaseZ(el, levels, sortedLevels);
     const zBase = baseZ + (typeof raw.baseOffsetMm === "number" ? raw.baseOffsetMm : 0);
     const thick = typeof raw.thicknessMm === "number" && raw.thicknessMm > 10 ? raw.thicknessMm : 200;

@@ -220,19 +220,22 @@ it.each([
 
 it("asks beside a pipe elbow and withholds the result only where an unresolved body decides it", async () => {
   const m = pair();
-  // The elbow sits at one point: it has a box and no clash pieces.
+  // The swept elbow includes the solder hub, 1.10 times the 2-inch copper tube OD.
   m.ok({ type: "route_run", idPrefix: "cw", levelId: "L1", domain: "pipe", elevationMm: 500,
     size: { shape: "pipe", nominalMm: 50.8, material: "copper" }, system: { id: "cw", kind: "domestic_cold_water", name: "Cold water" },
     points: [{ x: 1000, y: 1500, elevationMm: 500 }, { x: 3000, y: 1500, elevationMm: 500 }, { x: 3000, y: 1500, elevationMm: 2500 }] });
-  expect(await check(m.head)).toMatchObject(about(1473.0125));
+  expect(await check(m.head)).toMatchObject(about(1500 - 53.975 * 1.10 / 2));
   wall(m, "wall", 0, 2300);
   expect(await check(m.head)).toMatchObject(about(700));
   const elbow = m.head.elements["cw-f1"];
   if (elbow?.kind !== "run_fitting") throw new Error("Missing test elbow.");
   const position = { x: 3000, y: 2650, z: 500 };
-  const lone = { ...elbow, id: asElementId("lone"), position, ports: elbow.ports.map(({ link: _, ...port }) => ({ ...port, position })) };
+  const bend = { ...elbow, id: asElementId("lone"), position, ports: elbow.ports.map(({ link: _, ...port }) => ({ ...port, position })) };
+  // With a fitting family the sweep still blocks the crossing even without linked runs.
+  expect(await check({ ...m.head, elements: { ...m.head.elements, lone: bend } })).toMatchObject(clear);
+  // Without the family only the box remains. That cannot establish a clear crossing.
+  const { family: _family, ...lone } = bend;
   const beside = () => ({ ...m.head, elements: { ...m.head.elements, lone } });
-  // With no pipe beside it, only its box says whether 700 mm stays open.
   expect(await check(beside())).toMatchObject({ status: "not_verified", reason: expect.stringContaining("lone") });
   wall(m, "rest", 2300, 3000);
   expect(await check(beside())).toMatchObject(clear);

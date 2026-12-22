@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineCalc, methodCite, round, type CalcIssue, type CalcStep, type CalcValue, type Citation } from "@permitzip/bim-calc";
-import { elementsOfKind, siteBarometricPressurePa, siteOf, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
-import { coolingCapacityAt, DX_RATING_POINT, readCoolingCapacityTables, topCoolingStage } from "@permitzip/bim-pack-thermal";
+import { elementsOfKind, paramValue, siteBarometricPressurePa, siteOf, type ModelState, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import {
+  coolingCapacityAt,
+  DEHUMIDIFICATION_SETPOINT_PARAM,
+  DX_RATING_POINT,
+  readCoolingCapacityTables,
+  SELECTION_BASIS_OPTIONAL,
+  SELECTION_BASIS_PARAM_DEFS,
+  SELECTION_BASIS_REQUIRED,
+  selectionBasisParam,
+  topCoolingStage,
+  type CoolingCapacityTables,
+  type SelectionBasisKey,
+} from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 import { z } from "zod";
 import { selectUnit, type SelectionCheck, type UnitSelectionResult } from "./unit-selection";
@@ -49,7 +61,7 @@ const unitSelectionInput = z
   .strict();
 
 /** A unit by id or mark, or a type by id. */
-function findUnitType(model: ModelState, ref: string): { readonly def: PartTypeDefinition; readonly values: Readonly<Record<string, unknown>>; readonly label: string; readonly elementId?: string } | string {
+function findUnitType(model: ModelState, ref: string): { readonly def: PartTypeDefinition; readonly values: PartInstance["values"]; readonly label: string; readonly elementId?: string } | string {
   const own = model.elements[ref];
   if (own?.kind === "part_type") return { def: own.definition, values: {}, label: own.definition.typeName, elementId: own.id };
   const marked = own?.kind === "part" ? [own] : elementsOfKind(model.elements, "part").filter((p) => p.mark === ref);
@@ -62,6 +74,88 @@ function findUnitType(model: ModelState, ref: string): { readonly def: PartTypeD
 }
 
 const toC = (v: number): number => convert(v, "degF", "degC");
+
+type UnitSelectionArgs = z.infer<typeof unitSelectionInput>;
+interface UnitType {
+  readonly def: PartTypeDefinition;
+  readonly values: PartInstance["values"];
+  readonly label: string;
+}
+
+/** The check itself, for the calc and for a drawing that shows its air states. */
+function runUnitSelection(elements: ModelState["elements"], unit: UnitType, args: UnitSelectionArgs): { readonly result: UnitSelectionResult; readonly tables: CoolingCapacityTables } | { readonly refused: string } {
+  const { tables, issues } = readCoolingCapacityTables(unit);
+  if (!tables) return { refused: issues[0] ? `${unit.label}: ${issues[0]}` : `${unit.label} has no published cooling capacity table. Add it to the part type with PartBuilder.coolingCapacityTables.` };
+  try {
+    const result = selectUnit({
+      tables,
+      ...(args.table_pressure ? { tablePressure: args.table_pressure } : {}),
+      barometricPressurePa: args.barometric_pressure_pa ?? siteBarometricPressurePa(siteOf({ elements })),
+      cooling: {
+        outdoorDryBulbC: toC(args.outdoor_db_f),
+        outdoorWetBulbC: toC(args.outdoor_wb_f),
+        roomDryBulbC: toC(args.room_db_f),
+        roomRelativeHumidity: args.room_rh_pct / 100,
+        outdoorAirCfm: args.outdoor_air_cfm,
+        roomSensibleBtuh: args.room_sensible_btuh,
+        roomLatentBtuh: args.room_latent_btuh,
+        ...(args.plenum_btuh !== undefined ? { plenumSensibleBtuh: args.plenum_btuh } : {}),
+        fanW: args.fan_w,
+        ...(args.stage_fan_w ? { stageFanWatts: args.stage_fan_w } : {}),
+        fanPosition: args.fan_position,
+        ...(args.max_room_rh_pct !== undefined ? { maxRoomRelativeHumidity: args.max_room_rh_pct / 100 } : {}),
+        ...(args.humidity_setpoint_pct !== undefined ? { humiditySetpoint: args.humidity_setpoint_pct / 100 } : {}),
+        ...(args.room_ua_btuh_per_f !== undefined ? { roomUaBtuhPerF: args.room_ua_btuh_per_f } : {}),
+      },
+      ...(args.heating
+        ? {
+            heating: {
+              outdoorDryBulbC: toC(args.heating.outdoor_db_f),
+              roomDryBulbC: toC(args.heating.room_db_f),
+              roomLossBtuh: args.heating.room_loss_btuh,
+              capacityBtuh: args.heating.capacity_btuh,
+              outdoorAirCfm: args.heating.outdoor_air_cfm ?? args.outdoor_air_cfm,
+              airflowCfm: args.heating.airflow_cfm ?? topCoolingStage(tables).airflowCfm,
+            },
+          }
+        : {}),
+    });
+    return { result, tables };
+  } catch (e) {
+    if (e instanceof RangeError) return { refused: `${unit.label}: ${e.message}` };
+    throw e;
+  }
+}
+
+/**
+ * The check run from the design load kept on a placed unit (`design_*`
+ * parameters). Null when the unit keeps none; otherwise a result, or why there
+ * is none: a missing value is named, never assumed.
+ */
+export function selectionFromUnit(
+  elements: ModelState["elements"],
+  unit: UnitType,
+): { readonly result: UnitSelectionResult; readonly source: string; readonly outdoor: { readonly dryBulbF: number; readonly wetBulbF: number } } | { readonly refused: string } | null {
+  const own = (key: SelectionBasisKey): unknown => {
+    const v = paramValue(unit.def, unit.values, selectionBasisParam(key));
+    return v === "" ? undefined : v;
+  };
+  const keys = [...SELECTION_BASIS_REQUIRED, ...SELECTION_BASIS_OPTIONAL];
+  const given = Object.fromEntries(keys.flatMap((k) => (own(k) === undefined || own(k) === null ? [] : [[k, own(k)]])));
+  if (Object.keys(given).length === 0) return null;
+  const missing = SELECTION_BASIS_REQUIRED.filter((k) => !(k in given));
+  const labelOf = (k: SelectionBasisKey): string => SELECTION_BASIS_PARAM_DEFS.find((d) => d.name === selectionBasisParam(k))?.label ?? k;
+  if (missing.length > 0) return { refused: `Not given on the unit: ${missing.map(labelOf).join(", ")}.` };
+  const setpoint = paramValue(unit.def, unit.values, DEHUMIDIFICATION_SETPOINT_PARAM);
+  const args = unitSelectionInput.safeParse({ ...given, unit: unit.label.slice(0, 128) || "unit", ...(typeof setpoint === "number" ? { humidity_setpoint_pct: setpoint } : {}) });
+  if (!args.success) {
+    const key = String(args.error.issues[0]?.path[0] ?? "");
+    const label = (keys as readonly string[]).includes(key) ? labelOf(key as SelectionBasisKey) : key === "humidity_setpoint_pct" ? "Dehumidification setpoint" : "A design value";
+    return { refused: `${label} on the unit is out of range.` };
+  }
+  const ran = runUnitSelection(elements, unit, args.data);
+  return "refused" in ran ? ran : { result: ran.result, source: ran.tables.source, outdoor: { dryBulbF: args.data.outdoor_db_f, wetBulbF: args.data.outdoor_wb_f } };
+}
 
 export const unitSelectionCalc = defineCalc({
   id: "mech.unit_selection",
@@ -79,48 +173,10 @@ export const unitSelectionCalc = defineCalc({
     if (!ctx.model) return refuse("The unit selection check needs a model.");
     const unit = findUnitType(ctx.model, args.unit);
     if (typeof unit === "string") return refuse(unit);
-    const { tables, issues: tableIssues } = readCoolingCapacityTables(unit);
-    if (!tables) return refuse(tableIssues[0] ? `${unit.label}: ${tableIssues[0]}` : `${unit.label} has no published cooling capacity table. Add it to the part type with PartBuilder.coolingCapacityTables.`);
+    const ran = runUnitSelection(ctx.model.elements, unit, args);
+    if ("refused" in ran) return refuse(ran.refused);
+    const { result, tables } = ran;
     const top = topCoolingStage(tables);
-    let result: UnitSelectionResult;
-    try {
-      result = selectUnit({
-        tables,
-        ...(args.table_pressure ? { tablePressure: args.table_pressure } : {}),
-        barometricPressurePa: args.barometric_pressure_pa ?? siteBarometricPressurePa(siteOf(ctx.model)),
-        cooling: {
-          outdoorDryBulbC: toC(args.outdoor_db_f),
-          outdoorWetBulbC: toC(args.outdoor_wb_f),
-          roomDryBulbC: toC(args.room_db_f),
-          roomRelativeHumidity: args.room_rh_pct / 100,
-          outdoorAirCfm: args.outdoor_air_cfm,
-          roomSensibleBtuh: args.room_sensible_btuh,
-          roomLatentBtuh: args.room_latent_btuh,
-          ...(args.plenum_btuh !== undefined ? { plenumSensibleBtuh: args.plenum_btuh } : {}),
-          fanW: args.fan_w,
-          ...(args.stage_fan_w ? { stageFanWatts: args.stage_fan_w } : {}),
-          fanPosition: args.fan_position,
-          ...(args.max_room_rh_pct !== undefined ? { maxRoomRelativeHumidity: args.max_room_rh_pct / 100 } : {}),
-          ...(args.humidity_setpoint_pct !== undefined ? { humiditySetpoint: args.humidity_setpoint_pct / 100 } : {}),
-          ...(args.room_ua_btuh_per_f !== undefined ? { roomUaBtuhPerF: args.room_ua_btuh_per_f } : {}),
-        },
-        ...(args.heating
-          ? {
-              heating: {
-                outdoorDryBulbC: toC(args.heating.outdoor_db_f),
-                roomDryBulbC: toC(args.heating.room_db_f),
-                roomLossBtuh: args.heating.room_loss_btuh,
-                capacityBtuh: args.heating.capacity_btuh,
-                outdoorAirCfm: args.heating.outdoor_air_cfm ?? args.outdoor_air_cfm,
-                airflowCfm: args.heating.airflow_cfm ?? top.airflowCfm,
-              },
-            }
-          : {}),
-      });
-    } catch (e) {
-      if (e instanceof RangeError) return refuse(`${unit.label}: ${e.message}`);
-      throw e;
-    }
 
     const values: CalcValue[] = [{ key: "verdict", label: `${unit.label} selection`, value: result.verdict === "not_verified" ? "not verified" : result.verdict, unit: null, cite: CITES }];
     for (const c of result.checks) {

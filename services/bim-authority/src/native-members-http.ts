@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { parseBranchModelId } from "@permitzip/bim-kernel";
 import { servedModelId, type ServedModels } from "./config";
+import { requestChunk } from "./request-chunk";
 import type { PgNativeModelMembers } from "./native-model-members";
 
 type MemberStore = Pick<PgNativeModelMembers, "updateMembership" | "readMemberships">;
@@ -48,8 +49,13 @@ export async function nativeMembershipRequest(req: IncomingMessage, encodedModel
   if (Number(req.headers["content-length"]) > maxBytes) return tooLarge;
   const chunks: Buffer[] = [];
   let length = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+  const bodyStream: AsyncIterable<unknown> = req.iterator({ destroyOnReturn: false });
+  for await (const chunk of bodyStream) {
+    const bytes = requestChunk(chunk);
+    if (!bytes) {
+      req.resume();
+      return invalidChange;
+    }
     length += bytes.length;
     if (length > maxBytes) {
       req.resume();

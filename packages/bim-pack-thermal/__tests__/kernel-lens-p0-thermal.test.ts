@@ -34,8 +34,15 @@ describe("kernel-lens P0 thermal regressions", () => {
       expect(loop.servedZoneNames.some((z) => z.includes("sp-211"))).toBe(false);
       expect(loop.hasEnergyRecovery).toBe(false);
     }
+    // The Showcase gas/DX unit has an economizer and no heat exchanger.
     const rtuLoop = airLoopSummaries.find((l) => l.equipmentMark === "RTU-1");
-    expect(rtuLoop?.hasEnergyRecovery).toBe(true);
+    expect(rtuLoop).toMatchObject({
+      equipmentId: "rtu-1",
+      kind: "rtu",
+      heatingCoilType: "Coil:Heating:Fuel",
+      coolingCoilType: expect.stringMatching(/^Coil:Cooling:DX:/),
+      hasEnergyRecovery: false,
+    });
 
     // Showcase CHW PlantLoop compiles BOTH chillers + 24/7 data center schedule + custom chiller curve
     const plantLoops = (compiled.epJson as Record<string, Record<string, unknown>>).PlantLoop ?? {};

@@ -20,13 +20,13 @@
  *
  * Run locally with `npm run example -- steel-connectivity-check`.
  */
-import { building, checks, defineScript, units } from "@permitzip/bim-script";
+import { building, checks, defineScript, equipment, parts, units } from "@permitzip/bim-script";
 
 const { ft, in: inch } = units;
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type"] },
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type", "part", "part_type"] },
   parameters: {},
   notes: { publicNote: "Check a conceptual steel bay's connectivity, then run the short filler beam to its girder." },
   run(ctx) {
@@ -53,7 +53,17 @@ export default defineScript({
     const structure = () => checks.clashReport(ctx, { ids: [...members, filler], types: ["structure"], detail: "full" });
     ctx.report("Before: structure against structure", structure());
 
-    ctx.edit({ type: "delete_elements", ids: [filler], policy: "disconnect" });
+    // A nominated part can touch the beam without proving a connection to the girder.
+    const post = parts.part("Temporary post", { type: "6 x 6 in.", category: "generic", hosting: "free" });
+    post.box({ length: inch(6), width: inch(6), height: inch(128) });
+    const typeId = ctx.id("candidate-post");
+    ctx.edit({ type: "save_part_types", label: "Review post", types: [{ typeId, definition: post.build() }] });
+    const candidate = equipment.place(ctx, { level: l1, type: typeId, at: at(7, 11), mark: "P1" });
+    const review = checks.clashes(ctx, { ids: [...members, filler, candidate.id], onlyRules: ["struct.steel_connectivity"],
+      ruleParams: { "struct.beam_end_unsupported": { candidate_part_ids: [candidate.id] } } });
+    ctx.report("Review the candidate separately", review.map((f) => [f.severity, f.message]));
+
+    ctx.edit({ type: "delete_elements", ids: [filler, candidate.id], policy: "disconnect" });
     filler = steel("SB-1A", [7, 4 / 12], [7, 12 - 4 / 12]);
     ctx.report("After: structure against structure", structure());
     ctx.label("Check steel connectivity");

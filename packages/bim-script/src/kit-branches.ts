@@ -1,6 +1,6 @@
 import type { ScriptContext } from "./context";
 import type { ScriptBranchRebaseResolution } from "./output";
-import { branchApprovalsOf, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
+import { isReadonlyArray, branchApprovalsOf, hasMergeResolutionValue, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
 import type { ScriptUndoHistory, SliceBranchInfo } from "./slice";
 import { ScriptBuildError, onWorkingIfAny, recordBranchAction, workingSlice } from "./working";
 
@@ -144,7 +144,7 @@ function validateBranchText(raw: unknown, label: string, maxLen: number): string
 
 function validateResolutions(raw: readonly BranchRebaseResolution[] | undefined): BranchRebaseResolution[] | undefined {
   if (raw === undefined) return undefined;
-  if (!Array.isArray(raw)) throw new ScriptBuildError("resolutions must be an array of { elementId, field?, choose, value? }.");
+  if (!isReadonlyArray(raw)) throw new ScriptBuildError("resolutions must be an array of { elementId, field?, choose, value? }.");
   if (raw.length > 500) throw new ScriptBuildError(`resolutions supports at most 500 entries (got ${raw.length}).`);
   return raw.map((entry, idx) => {
     if (!entry || typeof entry !== "object") throw new ScriptBuildError(`resolutions[${idx}] must be an object.`);
@@ -153,6 +153,7 @@ function validateResolutions(raw: readonly BranchRebaseResolution[] | undefined)
     if (entry.choose !== "ours" && entry.choose !== "theirs" && entry.choose !== "custom") {
       throw new ScriptBuildError(`resolutions[${idx}].choose must be "ours", "theirs", or "custom".`);
     }
+    if (!hasMergeResolutionValue(entry)) throw new ScriptBuildError(`resolutions[${idx}].value is required for a custom resolution.`);
     return { elementId, ...(field !== undefined ? { field } : {}), choose: entry.choose, ...(entry.value !== undefined ? { value: entry.value } : {}) };
   });
 }
@@ -233,7 +234,7 @@ export const branches = {
    */
   discardChanges(ctx: ScriptContext, spec: BranchDiscardSpec): void {
     const ids = spec?.ids;
-    if (!Array.isArray(ids) || ids.length === 0) throw new ScriptBuildError("branches.discardChanges: ids must list at least one element id.");
+    if (!isReadonlyArray(ids) || ids.length === 0) throw new ScriptBuildError("branches.discardChanges: ids must list at least one element id.");
     if (ids.length > 500) throw new ScriptBuildError(`branches.discardChanges: at most 500 ids in one discard (got ${ids.length}); split the work.`);
     const clean = ids.map((id, i) => validateBranchText(id, `ids[${i}]`, 200));
     const reason = spec.reason !== undefined ? validateBranchText(spec.reason, "Discard reason", 200) : undefined;
@@ -342,31 +343,7 @@ export const branches = {
     if (spec?.summary !== undefined) {
       summary = validateBranchText(spec.summary, "Rebase summary", 400);
     }
-    let resolutions: BranchRebaseResolution[] | undefined;
-    if (spec?.resolutions !== undefined) {
-      if (!Array.isArray(spec.resolutions)) {
-        throw new ScriptBuildError("resolutions must be an array of { elementId, field?, choose, value? }.");
-      }
-      if (spec.resolutions.length > 500) {
-        throw new ScriptBuildError(`resolutions supports at most 500 entries (got ${spec.resolutions.length}).`);
-      }
-      resolutions = spec.resolutions.map((entry, idx) => {
-        if (!entry || typeof entry !== "object") {
-          throw new ScriptBuildError(`resolutions[${idx}] must be an object.`);
-        }
-        const elementId = validateBranchText(entry.elementId, `resolutions[${idx}].elementId`, 200);
-        const field = entry.field !== undefined ? validateBranchText(entry.field, `resolutions[${idx}].field`, 200) : undefined;
-        if (entry.choose !== "ours" && entry.choose !== "theirs" && entry.choose !== "custom") {
-          throw new ScriptBuildError(`resolutions[${idx}].choose must be "ours", "theirs", or "custom".`);
-        }
-        return {
-          elementId,
-          ...(field !== undefined ? { field } : {}),
-          choose: entry.choose,
-          ...(entry.value !== undefined ? { value: entry.value } : {}),
-        };
-      });
-    }
+    const resolutions = validateResolutions(spec?.resolutions);
     recordBranchAction(ctx, "branches.rebaseFromMain", {
       action: "rebase_from_main",
       ...(summary !== undefined ? { summary } : {}),

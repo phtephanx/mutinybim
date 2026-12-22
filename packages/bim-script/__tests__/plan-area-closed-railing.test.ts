@@ -31,6 +31,27 @@ async function build(run: Parameters<typeof defineScript>[0]["run"]): Promise<{ 
 }
 
 describe("building.planArea", () => {
+  it.each(["flat", "shed"] as const)("keeps openings through a saved %s roof and reads the net plan area", async (form) => {
+    const { model } = await build((ctx) => {
+      const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+      const roof = building.roof(ctx, {
+        id: "deck", level, form, ...(form === "shed" ? { slopeRise: 0.25, slopeDirectionDeg: 90 } : {}),
+        points: [at(0, 0), at(40, 0), at(40, 30), at(0, 30)],
+        holes: [[at(5, 5), at(15, 5), at(15, 13), at(5, 13)], [at(30, 20), at(30, 25), at(34, 25), at(34, 20)]],
+      });
+      expect(units.in_(building.planArea(ctx, roof).netArea, "ft2")).toBeCloseTo(1100, 6);
+    });
+    const read = defineScript({
+      kind: "layout", reads: { ids: ["deck"] }, parameters: {},
+      run(ctx) {
+        const area = building.planArea(ctx, "deck");
+        ctx.report("Roof", [area.holes.length, ...[area.grossArea, area.holesArea, area.netArea].map(a => units.in_(a, "ft2"))]);
+      },
+    });
+    const result = await execute(model, read);
+    expect(result.kind === "edits" && result.report?.[0]?.value).toEqual([2, expect.closeTo(1200, 6), expect.closeTo(100, 6), expect.closeTo(1100, 6)]);
+  });
+
   it("nets a slab's holes (drawn with the floor, or cut later) out of its outline, and agrees with qto.area", async () => {
     let read: PlanAreaRead | undefined;
     let ceilingRead: PlanAreaRead | undefined;

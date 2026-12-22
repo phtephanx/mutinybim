@@ -368,7 +368,7 @@ export class RequirementsEngine {
   /** `${prefix}:${id}`, one string per engine. */
   private scopeKeyOf(prefix: string, id: string): string {
     let byId = this.scopeKeys.get(prefix);
-    if (!byId) this.scopeKeys.set(prefix, (byId = new Map()));
+    if (!byId) this.scopeKeys.set(prefix, (byId = new Map<string, string>()));
     let key = byId.get(id);
     if (key === undefined) byId.set(id, (key = `${prefix}:${id}`));
     return key;
@@ -378,7 +378,7 @@ export class RequirementsEngine {
   private groupKey = (kind: "space" | "zone", id: string, cls: string | null): string => {
     const byScope = this.groupKeys[kind];
     let byCls = byScope.get(id);
-    if (!byCls) byScope.set(id, (byCls = new Map()));
+    if (!byCls) byScope.set(id, (byCls = new Map<string, string>()));
     const c = cls ?? "*";
     let key = byCls.get(c);
     if (key === undefined) byCls.set(c, (key = groupKeyOf({ kind, id }, cls)));

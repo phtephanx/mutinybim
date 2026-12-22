@@ -19,6 +19,8 @@ export interface ProductOption {
   /** Only offer the listed sizes for the same body and connection layout. */
   /** Keep the generic option visible for a different rating or mounting. */
   retainBase?: boolean;
+  /** The number after the @ in its id. A changed definition takes the next one, so a pinned type keeps its own. Absent: 1. */
+  version?: number;
   sizes?: { param: string; mm: number[] };
 }
 
@@ -51,7 +53,7 @@ export function productOption(base: LibraryEntry, option: ProductOption): Librar
   }
   const key = (manufacturer + "-" + model).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
   return {
-    id: base.id.replace(/@\d+$/, "-" + key + "@1"),
+    id: base.id.replace(/@\d+$/, "-" + key + "@" + (option.version ?? 1)),
     definition: {
       ...d, typeName: manufacturer + " " + model, typeParams, typeValues, geometry,
       connectors: option.connectors ?? d.connectors,

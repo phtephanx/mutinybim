@@ -1,3 +1,5 @@
+import { isReadonlyArray } from "../is-readonly-array";
+
 /**
  * What a model stores to say which add-on it uses (D5, round 11 A11): the
  * add-on's id and exact version, and for an outside add-on the digest of the
@@ -108,7 +110,7 @@ export function readStoredPackPin(value: unknown): PinRead {
  */
 export function readStoredPackPins(raw: unknown): readonly PackPin[] | undefined {
   if (raw === undefined) return undefined;
-  if (!Array.isArray(raw)) {
+  if (!isReadonlyArray(raw)) {
     console.error("[bim-kernel/packs] model settings `packs` is not a list of pins; ignoring it", { packs: raw });
     return undefined;
   }

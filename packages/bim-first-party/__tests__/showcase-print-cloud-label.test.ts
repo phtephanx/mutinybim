@@ -39,6 +39,15 @@ describe.each([["imperial", "CLOUD 8'-10\""], ["metric", "CLOUD 2 700 mm"]] as c
     const texts = buildSheetSceneFor(model, sheet.id, { projectName: "Showcase" }).primitives.filter((p): p is Text => p.kind === "text");
     const labels = texts.filter((t) => words(t) === label);
     expect(labels).toHaveLength(plans);
+    if (number === "A-104") {
+      const studio = texts.filter((t) => words(t) === (units === "imperial" ? "CLOUD 9'-6\"" : "CLOUD 2 896 mm"));
+      expect(studio).toHaveLength(1);
+      for (const word of ["DESIGN STUDIO", "104", "PRINT / PLOTTER", "105"]) {
+        const room = texts.filter((t) => words(t) === word);
+        expect(room).toHaveLength(1);
+        expect(near(textBox(room[0]!), textBox(studio[0]!))).toBe(false);
+      }
+    }
 
     // A 2 ft by 4 ft troffer, as each plan on the sheet draws it.
     const troffers = sheetViewports(model, sheet).filter(({ view }) => view.viewType === "ceiling_plan").map(({ viewport, view }): Box => {

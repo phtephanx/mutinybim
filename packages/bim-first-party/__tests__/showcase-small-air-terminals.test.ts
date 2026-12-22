@@ -7,7 +7,7 @@
  * outside face), ducted to an ERV that one service link says serves them.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { hvacSystemSchematicGraph } from "@permitzip/bim-pack-mechanical";
+import { hvacSystemSchematicGraph, resolveAirTerminalFlow } from "@permitzip/bim-pack-mechanical";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { buildSheetSceneFor, sceneToSvg, sheetProof, validateModel, type BimElement, type PartInstance, type RunSegment } from "@permitzip/bim-kernel";
 import {
@@ -35,6 +35,16 @@ describe("Showcase M-403: small air terminals, exterior wall caps and intake hoo
       const part = get<PartInstance>(t.id);
       expect(part).toMatchObject({ kind: "part", typeId: t.type, mark: t.mark });
       expect(part.values).toMatchObject(t.values);
+    }
+  });
+
+  it("keeps a directed transfer independent of the ERV", () => {
+    const { transferFrom, transferTo } = SMALL_AIR_TERMINALS;
+    for (const [part, flowDirection] of [[transferFrom, "out"], [transferTo, "in"]] as const) {
+      expect(resolveAirTerminalFlow(m.elements, part.id)).toMatchObject({
+        usable: true, connectors: [{ role: "mechanical.transfer_air", flowDirection, flowStatus: "present" }],
+      });
+      expect(get<PartInstance>(part.id).served?.neck).toBeUndefined();
     }
   });
 
@@ -110,6 +120,10 @@ describe("Showcase M-403: small air terminals, exterior wall caps and intake hoo
     const print = (id: string) => sceneToSvg(buildSheetSceneFor(m, id, { projectName: "Showcase" }));
     const sheet = print(SMALL_AIR_TERMINALS_SHEET);
     expect(sheet).toContain("SMALL AIR TERMINALS");
+    expect(sheet).toContain("TG-1");
+    expect(sheet).toContain("TG-2");
+    expect(sheet).toMatch(/Count\s+TG-1\s+and\s+TG-2\s+once/);
+    expect(segments("m403-ta-").map((segment) => segment.flow)).toEqual([50, 50, 50]);
     for (const text of ["WC-1", "IH-1", "SR-1", "RG-1", "Exterior wall cap, hooded", "Exterior intake hood", "Return filter grille", "450"]) expect(sheet).toContain(text);
     // The building's plan, air device schedule and schematics leave the demo out.
     for (const building of ["sheet-m101", "sheet-m201", "sheet-m202"]) {

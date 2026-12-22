@@ -7,6 +7,7 @@ import { branches } from "./kit-branches";
 import { building, equipment } from "./kit-building";
 import { checks } from "./kit-checks";
 import { civil } from "./kit-civil";
+import { controls } from "./kit-controls";
 import { cost } from "./kit-cost";
 import { documents } from "./kit-documents";
 import { drafting } from "./kit-drafting";
@@ -15,11 +16,13 @@ import { fireAlarm } from "./kit-fire-alarm";
 import { ifc } from "./kit-ifc";
 import { markups } from "./kit-markups";
 import { mechanical } from "./kit-mechanical";
+import { automation } from "./kit-automation";
 import { parts } from "./kit-parts";
 import { plumbing } from "./kit-plumbing";
 import { rendering } from "./kit-rendering";
 import { routes } from "./kit-routes";
 import { schedule } from "./kit-schedule";
+import { sequence } from "./kit-sequence";
 import { sightlines } from "./kit-sightlines";
 import { thermal } from "./kit-thermal";
 import { KIT_ENTRIES } from "./reference";
@@ -55,6 +58,9 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   fireAlarm,
   plumbing,
   mechanical,
+  automation,
+  controls,
+  sequence,
   thermal,
   civil,
   rendering,
@@ -150,7 +156,7 @@ export function guardKitNamespaces(): void {
   for (const call of ctxFirstKitCalls().values()) {
     const ns = KIT_NAMESPACES[call.namespace] as Record<string, unknown>;
     const descriptor = Object.getOwnPropertyDescriptor(ns, call.member);
-    const fn = descriptor?.value;
+    const fn: unknown = descriptor?.value;
     if (typeof fn !== "function" || GUARDED.has(fn) || !descriptor?.writable) continue;
     const original = fn as (...args: unknown[]) => unknown;
     const guarded = function (this: unknown, ...args: unknown[]): unknown {

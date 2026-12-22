@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Extension } from '@tiptap/core'
+import { Extension, type JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import TextAlign from '@tiptap/extension-text-align'
@@ -69,6 +69,12 @@ export interface NoteEditorProps {
   readonly onDiscard: () => void
 }
 
+// ProseMirror types its own serialization as any. Only accept the editor's document root.
+function isNoteDocument(value: unknown): value is JSONContent {
+  return typeof value === 'object' && value !== null && 'type' in value && value.type === 'doc' &&
+    (!('content' in value) || Array.isArray(value.content))
+}
+
 const SIZE_LABEL = (mm: number) => NOTE_SIZE_CHOICES.find((c) => Math.abs(c.mm - mm) < 0.01)?.label ?? `${mm.toFixed(2)} mm`
 
 export function NoteEditor({ origin, rotation, width, height, paper, pxPerMm, size, lineSpacing, initial, overflow, onDraft, onCommit, onDiscard }: NoteEditorProps) {
@@ -91,20 +97,14 @@ export function NoteEditor({ origin, rotation, width, height, paper, pxPerMm, si
     editorProps: {
       attributes: { 'aria-label': 'Note text', 'data-testid': 'note-editor', spellcheck: 'true' },
       handleKeyDown: (view, event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          event.stopPropagation()
-          latest.current.onCommit(docToParagraphs(view.state.doc.toJSON()))
-          return true
-        }
-        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-          // Cmd/Ctrl+Enter commits and closes; plain Enter inserts a new line or list item.
-          event.preventDefault()
-          event.stopPropagation()
-          latest.current.onCommit(docToParagraphs(view.state.doc.toJSON()))
-          return true
-        }
-        return false
+        // Cmd/Ctrl+Enter commits and closes; plain Enter inserts a new line or list item.
+        if (event.key !== 'Escape' && !(event.key === 'Enter' && (event.metaKey || event.ctrlKey))) return false
+        event.preventDefault()
+        event.stopPropagation()
+        const doc: unknown = view.state.doc.toJSON()
+        if (!isNoteDocument(doc)) throw new Error('The note editor returned an invalid document.')
+        latest.current.onCommit(docToParagraphs(doc))
+        return true
       },
     },
     onUpdate: ({ editor: ed }) => latest.current.onDraft(docToParagraphs(ed.getJSON())),
@@ -114,7 +114,7 @@ export function NoteEditor({ origin, rotation, width, height, paper, pxPerMm, si
     editor,
     selector: ({ editor: ed }) => {
       if (!ed) return null
-      const cap = ed.getAttributes('textStyle')[NOTE_SIZE_ATTR]
+      const cap: unknown = ed.getAttributes('textStyle')[NOTE_SIZE_ATTR]
       return {
         bold: ed.isActive('bold'),
         italic: ed.isActive('italic'),

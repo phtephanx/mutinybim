@@ -31,11 +31,12 @@ import {
   type KindSolidShape,
   type ModelState,
   type SurfaceEvaluator,
+  type SurfaceProfilePiece,
   type Wall,
 } from "../src";
 import { elementSolid } from "../src/drawing/solids";
 import { projectSolid, type Projector } from "../src/drawing/projection";
-import { querySurfaceElevation, sampleSurfaceAlongPath } from "../src/placement/terrain-query";
+import { querySurfaceElevation, sampleSurfaceAlongPath, surfaceProfileAlong } from "../src/placement/terrain-query";
 import { ELEMENT_KIND_POINT } from "../src/registry/element-kind-point";
 import { PACK_CONTRACT_VERSION, PackSet, contribute, definePack, withPackSet } from "../src/packs";
 import { elementSolids } from "../../bim-viewer-3d/src/native-geometry";
@@ -468,6 +469,35 @@ describe("KindSurfaceQueryFace, terrain-query, and surface binding to terrain", 
       expect(samples.map((s) => s.stationMm)).toEqual([0, 2500, 5000, 7500, 10_000]);
       expect(samples.map((s) => s.elevationMm)).toEqual([1000, 1125, 1250, 1375, 1500]);
     });
+  });
+
+  it("reads a surface exactly along a line: highest, lowest and first across surfaces, holes, and none without a profile", () => {
+    const face = (raw: readonly SurfaceProfilePiece[] | null, bounds = { minX: 0, minY: -10, maxX: 1_000, maxY: 10 }): SurfaceEvaluator => ({
+      elevationAt: () => 0, boundsMm: () => bounds, ...(raw === null ? {} : { profileAlong: () => raw }),
+    });
+    const piece = (fromMm: number, toMm: number, fromElevationMm: number, toElevationMm = fromElevationMm): SurfaceProfilePiece => ({ fromMm, toMm, fromElevationMm, toElevationMm });
+    const along = (list: readonly SurfaceEvaluator[], pick?: "highest" | "lowest" | "first") => surfaceProfileAlong(list, { x: 0, y: 0 }, { x: 1_000, y: 0 }, pick);
+
+    // Faces in any order; the first one wins where two overlap, as it does for one point.
+    expect(along([face([piece(600, 1_000, 6), piece(0, 700, 0, 7)])])).toEqual([
+      piece(0, 600, 0, 6), { ...piece(600, 700, 6), conflicting: true }, piece(700, 1_000, 6),
+    ]);
+    // Two surfaces that cross: the turning point is where they meet, on neither one's own faces.
+    const rising = face([piece(0, 1_000, 0, 100)]), falling = face([piece(0, 1_000, 100, 0)]);
+    expect(along([rising, falling])).toEqual([piece(0, 500, 100, 50), piece(500, 1_000, 50, 100)]);
+    expect(along([rising, falling], "lowest")).toEqual([piece(0, 500, 0, 50), piece(500, 1_000, 50, 0)]);
+    expect(along([rising, falling], "first")).toEqual([piece(0, 1_000, 0, 100)]);
+    // A second surface fills the hole in the first.
+    const holed = face([piece(0, 400, 5), piece(500, 1_000, 5)]);
+    expect(along([holed])).toEqual([piece(0, 400, 5), piece(500, 1_000, 5)]);
+    expect(along([holed, face([piece(300, 600, 9)])], "first")).toEqual([piece(0, 400, 5), piece(400, 500, 9), piece(500, 1_000, 5)]);
+    // One surface on the line that can only be asked point by point: there is no exact answer. Off the line, it doesn't matter.
+    expect(along([holed, face(null)])).toBeNull();
+    expect(along([holed, face(null, { minX: 0, minY: 50, maxX: 1_000, maxY: 90 })])).toHaveLength(2);
+    expect(along([])).toEqual([]);
+    // A line on a surface's outer edge can round to just outside its box; one that is clear of it is still skipped.
+    expect(along([face([piece(0, 1_000, 5)], { minX: 0, minY: 1e-9, maxX: 1_000, maxY: 10 })])).toEqual([piece(0, 1_000, 5)]);
+    expect(along([face([piece(0, 1_000, 5)], { minX: 0, minY: 0.5, maxX: 1_000, maxY: 10 })])).toEqual([]);
   });
 
   it("includes terrain in SURFACE_BIND_TARGETS and binds a wall base across a ridged terrain surface", () => {

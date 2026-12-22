@@ -580,7 +580,7 @@ describe('ThermalLoadsPanel UI', () => {
       use: { libraryId: SPACE_USE_LIBRARY_ID, useId: kitchenUse.id, name: kitchenUse.name },
       occupants: 10,
     }
-    const rtuStarter = mechanicalStarterTypes('1.0.0').find((d) => d.id === 'builtin:rtu-5-ton@2')!
+    const rtuStarter = mechanicalStarterTypes('1.0.0').find((d) => d.id === 'builtin:rtu-5-ton@3')!
     const rtuTypeEl: PartTypeElement = {
       ...rec('type-rtu'),
       kind: 'part_type',

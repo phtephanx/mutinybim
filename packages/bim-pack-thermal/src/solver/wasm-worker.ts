@@ -6,6 +6,8 @@ import { compileModelToEpJson, type EpJsonCompileResult } from "../epjson/compil
 import { idealLoadsSystemName } from "../epjson/ideal-loads-report";
 import { validateEpJsonDocument } from "../epjson/schema-check";
 import { readHvacSystemResults, type HvacSystemResult } from "./hvac-readback";
+import { runSeries } from "./eso-series";
+import { readUnitAirStates, type UnitAirStatesResult } from "./unit-air-states";
 import { readIdealLoadsDesignDayPeaks } from "./ideal-loads-eso";
 import {
   ZERO_THERMAL_COMPONENTS,
@@ -221,7 +223,7 @@ export function parseEnergyPlusSummaryOutput(
   summaryJson: unknown,
   tabularCsv?: string,
   variablesEso?: string,
-): { readonly spaces: readonly ThermalSpaceLoadResult[]; readonly hvacSystems: readonly HvacSystemResult[]; readonly warnings: readonly string[] } {
+): { readonly spaces: readonly ThermalSpaceLoadResult[]; readonly hvacSystems: readonly HvacSystemResult[]; readonly unitAirStates: readonly UnitAirStatesResult[]; readonly warnings: readonly string[] } {
   const warnings: string[] = [];
   const zoneByUpper = new Map<string, { readonly spaceId: ElementId; readonly zoneName: string }>();
   for (const [zoneName, spaceId] of compiled.zoneNameToSpaceId.entries()) {
@@ -446,11 +448,15 @@ export function parseEnergyPlusSummaryOutput(
       `${zoneOnly.length} of ${spaces.length} space(s) hold the room's own load only, with no outdoor-air load${zoneOnly.some((s) => s.coolingLatentW === null) ? " and no latent load" : ""}. These results cannot establish an equipment load and are not written back.${reason ? ` ${reason}` : ""}`,
     );
   }
-  const hvacSystems = readHvacSystemResults(compiled.hvacReport, variablesEso);
+  // One read of the file for both: a design-day series can be tens of megabytes.
+  const run = compiled.hvacReport.length > 0 ? runSeries(variablesEso) : undefined;
+  const hvacSystems = readHvacSystemResults(compiled.hvacReport, run);
+  const unitAirStates = readUnitAirStates(compiled.hvacReport, run);
+  for (const u of unitAirStates) for (const m of u.mismatches) warnings.push(`${u.equipmentMark || u.equipmentId}: ${m.message}`);
   for (const s of hvacSystems) {
     if (s.cooling === null) warnings.push(`${s.equipmentMark || s.airLoopName}: no coil results were read. ${s.unavailable.find((u) => u.field === "all" || u.field.startsWith("cooling"))?.reason ?? ""}`.trim());
   }
-  return { spaces, hvacSystems, warnings };
+  return { spaces, hvacSystems, unitAirStates, warnings };
 }
 
 /**
@@ -568,6 +574,7 @@ export class WasmThermalSolver implements ThermalSolver {
         spaces: parsed.spaces,
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
         ...(parsed.hvacSystems.length > 0 ? { hvacSystems: parsed.hvacSystems } : {}),
+        ...(parsed.unitAirStates.length > 0 ? { unitAirStates: parsed.unitAirStates } : {}),
         // What the loads cover comes first: hosts show only the first warnings of a long list.
         warnings: [...parsed.warnings, ...compiled.warnings],
         diagnostics,

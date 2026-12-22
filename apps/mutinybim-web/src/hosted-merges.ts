@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  branchModelId, canonicalJson, projectModelForAudience, type ModelState, type PullRule, type PullRules, pullRuleFor, hasPullMergeRole, evaluateBranchProtection,
+  branchModelId, canonicalJson, disciplineLabel, projectModelForAudience, type ModelState, type PullRule, type PullRules, pullRuleFor, hasPullMergeRole, evaluateBranchProtection,
   MODEL_SETTINGS_MERGE_ID, summarizeMergeConflicts, type MergeConflictSummary,
 } from "@permitzip/bim-kernel";
 import { ProposalCheckReuse, mergeProposalChecksAsync } from "@permitzip/bim-lint";
@@ -932,7 +932,11 @@ export class HostedMerges {
     ));
     if (result.type === "merge_refused") throw new MergeRefusal(409, result.message);
     if (result.type !== "merge_apply_result") throw unavailable();
-    return { viewerId: person.id, allLanded: result.allLanded };
+    return {
+      viewerId: person.id, allLanded: result.allLanded,
+      landed: [...new Set(result.landed.map(part => disciplineLabel(part.discipline)))],
+      waiting: result.waiting.map(part => ({ part: part.discipline && disciplineLabel(part.discipline), words: part.words })),
+    };
   }
 
   readonly bind: InMemoryMergeSession = session => {

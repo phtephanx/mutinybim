@@ -52,6 +52,32 @@ export function symmetricISectionOutline(dimensions: {
   ];
 }
 
+/** Sharp-corner rectangular section with a constant wall. The outer ring
+ * runs counterclockwise and the inner one clockwise. No material or design
+ * thickness is inferred. Like the I profile, the datum is the centre or top. */
+export function hollowRectangleSection(dimensions: {
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly wallMm: number;
+  readonly verticalDatum?: "center" | "top";
+}): { outline: SectionPoint[]; sectionHole: SectionPoint[]; areaMm2: number } | null {
+  const { widthMm, depthMm, wallMm } = dimensions;
+  if (![widthMm, depthMm, wallMm].every(v => Number.isFinite(v) && v > 0)
+    || 2 * wallMm >= Math.min(widthMm, depthMm)) return null;
+  const top = dimensions.verticalDatum === "top" ? 0 : depthMm / 2;
+  const ring = (inset: number) => {
+    const x = widthMm / 2 - inset;
+    const y0 = top - depthMm + inset;
+    const y1 = top - inset;
+    return [{ x: -x, y: y0 }, { x, y: y0 }, { x, y: y1 }, { x: -x, y: y1 }];
+  };
+  return {
+    outline: ring(0),
+    sectionHole: ring(wallMm).reverse(),
+    areaMm2: 2 * wallMm * (widthMm + depthMm - 2 * wallMm),
+  };
+}
+
 /** Corners one outline may have. A rolled section with its fillets drawn as short lines has about 24. */
 export const SECTION_OUTLINE_MAX_POINTS = 256;
 /** The furthest any corner may be from the member's line or point, mm (a member's largest stated width or depth). */

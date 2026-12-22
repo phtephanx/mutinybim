@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isLineLoop, isMaterial } from "./scene-objects";
 
 /**
  * Levels in the 3D view: a faint outline at each level's height around the
@@ -177,9 +178,9 @@ export class LevelPlanes {
     this.labels = [];
     for (const child of [...this.object.children]) {
       child.traverse((o) => {
-        if (o instanceof THREE.LineLoop) {
+        if (isLineLoop(o)) {
           o.geometry.dispose();
-          if (o.material instanceof THREE.Material) o.material.dispose();
+          if (isMaterial(o.material)) o.material.dispose();
         }
         if (o instanceof THREE.Sprite) {
           o.material.map?.dispose();

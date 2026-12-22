@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalJson } from "../canonical";
 import { elementTypeValue } from "../elements/types";
 import { OPENING_SHAPE_KEY, openingSillMm } from "../hosting/rows";
@@ -114,7 +115,7 @@ export function hostedOpenings(elements: Readonly<Record<string, BimElement>> | 
   let index = hostedIndex.get(elements);
   if (!index) {
     const byHost = new Map<ElementId, BimElement[]>();
-    const openings = Array.isArray(elements) ? elements.filter((el) => el.kind === "opening") : elementsOfKind(elements as Readonly<Record<string, BimElement>>, "opening");
+    const openings = isReadonlyArray(elements) ? elements.filter((el) => el.kind === "opening") : elementsOfKind(elements, "opening");
     for (const o of openings) {
       if (o.kind !== "opening" || ("deleted" in o && o.deleted)) continue;
       const list = byHost.get(o.hostId);
@@ -131,7 +132,7 @@ export function hostedOpenings(elements: Readonly<Record<string, BimElement>> | 
 /** The model as a record by id, for a plan's list of records: built once per list. */
 const byIdIndex = new WeakMap<object, Readonly<Record<string, BimElement>>>();
 function recordOf(elements: Readonly<Record<string, BimElement>> | readonly BimElement[]): Readonly<Record<string, BimElement>> {
-  if (!Array.isArray(elements)) return elements as Readonly<Record<string, BimElement>>;
+  if (!isReadonlyArray(elements)) return elements;
   const known = byIdIndex.get(elements);
   if (known) return known;
   const byId: Readonly<Record<string, BimElement>> = Object.fromEntries(elements.map((el) => [el.id, el]));

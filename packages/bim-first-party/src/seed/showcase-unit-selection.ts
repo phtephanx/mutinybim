@@ -11,6 +11,8 @@ import {
   DEHUMIDIFICATION_SETPOINT_PARAM,
   fitCoolingStage,
   readCoolingCapacityTables,
+  SELECTION_BASIS_PARAM_DEFS,
+  unitAirPath,
   type CoolingCapacityRow,
   type CoolingCapacityTables,
 } from "@permitzip/bim-pack-thermal";
@@ -26,8 +28,8 @@ import { convert } from "@permitzip/bim-units";
  * `mechanical.selectUnit`) gives for one design load, at three humidity
  * setpoints, and how closely the EnergyPlus coil follows the tables.
  *
- * The type is saved but not placed: a unit in the campus would join its loads
- * and its energy model. A script can check it live by its type id.
+ * A script can check the type live by its type id. The one placed unit is
+ * M-312's, on no duct system, so it joins no load or energy model.
  * Every number is synthetic.
  */
 export const UNIT_SELECTION_SHEET = "sheet-m308";
@@ -39,8 +41,13 @@ const STAGES = [
   { cfm: 2000, btuh: 60_000 },
 ] as const;
 
+interface SyntheticStage {
+  readonly cfm: number;
+  readonly btuh: number;
+}
+
 /** Straight lines in wet bulb, outdoor temperature and airflow, so each cell can be checked by hand. */
-function rows(stage: (typeof STAGES)[number], reheatShare: number): CoolingCapacityRow[] {
+function rows(stage: SyntheticStage, reheatShare: number): CoolingCapacityRow[] {
   return [stage.cfm * 0.8, stage.cfm, stage.cfm * 1.2].flatMap((airflowCfm) =>
     [57, 62, 67, 72].flatMap((ewbF) =>
       [75, 80, 85].flatMap((edbF) =>
@@ -58,13 +65,23 @@ function rows(stage: (typeof STAGES)[number], reheatShare: number): CoolingCapac
 const SOURCE = "Synthetic table SYN-RTU-5R, not a manufacturer's data";
 const airflow = (stage: number): ParamDef => ({ name: coolingStageAirflowParam(stage), label: `Supply airflow, cooling stage ${stage}`, kind: "number", unit: "cfm" });
 
-export function unitSelectionPartType(): PartTypeDefinition {
+/** Made-up capacity for every stage, in cooling, subcooling and hot gas reheat: the curves, parameters and values a part type carries. */
+export function syntheticCapacity(source: string, stages: readonly SyntheticStage[]): { readonly curves: NonNullable<PartTypeDefinition["curves"]>; readonly params: readonly ParamDef[]; readonly values: Readonly<Record<string, string | number>> } {
   const built = buildCoolingCapacityTables({
     basis: "gross",
-    source: SOURCE,
-    stages: STAGES.map((stage) => ({ airflowCfm: stage.cfm, rows: rows(stage, 0), subcooling: { rows: rows(stage, 0.25) }, hotGasReheat: { rows: rows(stage, 0.7) } })),
+    source,
+    stages: stages.map((stage) => ({ airflowCfm: stage.cfm, rows: rows(stage, 0), subcooling: { rows: rows(stage, 0.25) }, hotGasReheat: { rows: rows(stage, 0.7) } })),
   });
-  if (built.issues.length > 0) throw new Error(`M-308: ${built.issues.join(" ")}`);
+  if (built.issues.length > 0) throw new Error(`${source}: ${built.issues.join(" ")}`);
+  return {
+    curves: built.curves,
+    params: [{ name: COOLING_TABLE_SOURCE_PARAM, label: "Cooling capacity source", kind: "text" }, ...built.stageAirflowCfm.map((_, i) => airflow(i + 1))],
+    values: { [COOLING_TABLE_SOURCE_PARAM]: source, ...Object.fromEntries(built.stageAirflowCfm.map((cfm, i) => [coolingStageAirflowParam(i + 1), cfm])) },
+  };
+}
+
+export function unitSelectionPartType(): PartTypeDefinition {
+  const capacity = syntheticCapacity(SOURCE, STAGES);
   return {
     familyName: "Packaged rooftop unit",
     typeName: "5 ton two-stage with hot gas reheat (synthetic)",
@@ -73,14 +90,16 @@ export function unitSelectionPartType(): PartTypeDefinition {
     symbol: [{ kind: "rect", center: [0, 0], size: [2134, 1219] }],
     tagFields: ["mark"],
     source: { kind: "builtin", libraryVersion: "1" },
-    connectors: [],
-    typeParams: [
-      { name: COOLING_TABLE_SOURCE_PARAM, label: "Cooling capacity source", kind: "text" },
-      ...built.stageAirflowCfm.map((_, i) => airflow(i + 1)),
+    connectors: [
+      { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", position: [-600, 0, 0], direction: [0, 0, -1], shape: "rect", width: 508, height: 356, flowDirection: "out" },
+      { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", position: [600, 0, 0], direction: [0, 0, -1], shape: "rect", width: 508, height: 406, flowDirection: "in" },
     ],
-    typeValues: { [COOLING_TABLE_SOURCE_PARAM]: SOURCE, ...Object.fromEntries(built.stageAirflowCfm.map((cfm, i) => [coolingStageAirflowParam(i + 1), cfm])) },
-    instanceParams: [{ name: DEHUMIDIFICATION_SETPOINT_PARAM, label: "Dehumidification setpoint, room RH", kind: "number", unit: "%", min: 1, max: 99 }],
-    curves: built.curves,
+    // The cutaway the airside schematic on M-312 draws.
+    ...unitAirPath({ fan: "blow_through", economizer: true, damperActuators: "separate", relief: "barometric", filterMerv: 13, reheat: "hot_gas", heat: "electric", smokeDetectors: ["return", "supply"] }),
+    typeParams: [...capacity.params],
+    typeValues: { ...capacity.values },
+    instanceParams: [...SELECTION_BASIS_PARAM_DEFS, { name: DEHUMIDIFICATION_SETPOINT_PARAM, label: "Dehumidification setpoint, room RH", kind: "number", unit: "%", min: 1, max: 99 }],
+    curves: capacity.curves,
   };
 }
 

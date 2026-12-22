@@ -46,6 +46,7 @@ const panelFields: ProviderField[] = [
   ...([["bus", "Bus rating as printed"], ["mains_text", "Mains as printed"], ["voltage_system", "Voltage system"], ["volts", "Voltage"], ["phases_wires", "Phases and wires"], ["primary_system", "Transformer primary"], ["secondary_system", "Transformer secondary"], ["capacity", "What limits capacity"], ["rules", "Code rules"]] as const).map(
     text(PANEL, "Electrical", locked(LIVE_PANEL)),
   ),
+  text(PANEL, "Electrical", locked("Edit width, height and depth on the wire trough type."))(["wireway_size", "Wire trough width × height × depth"]),
   text(PANEL, "Electrical", instanceParam("mounting"))(["mounting", "Mounting"]),
   ...([
     ["supply_from", "Supply from"],

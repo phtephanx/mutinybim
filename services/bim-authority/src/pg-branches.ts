@@ -1,3 +1,4 @@
+import { toJson } from "./pg-json";
 import {
   asBranchState,
   branchModelId,
@@ -101,7 +102,7 @@ export class PgBranchRegistry implements BranchRegistry {
 
   async create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string; readonly settings?: ModelSettings }): Promise<BranchRef> {
     const id = branchModelId(input.baseModelId, newBranchId());
-    const forkSettings = input.settings !== undefined ? this.sql.json(JSON.parse(JSON.stringify(input.settings))) : null;
+    const forkSettings = input.settings !== undefined ? this.sql.json(toJson(input.settings)) : null;
     try {
       // One statement: the branch row (same project and fork-revision settings as its base, at the base revision) and its pin.
       const [row] = await this.sql<BranchRow[]>`

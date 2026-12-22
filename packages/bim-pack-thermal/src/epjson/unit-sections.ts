@@ -6,18 +6,29 @@ import { HVAC_RATING_PARAM_DEFS, HVAC_RATING_PARAMS } from "./hvac-product-data"
 
 /**
  * What a packaged unit's sections say about it: which section does what, by
- * role, parameters and links, and in what order the air meets them. No section
- * name is read.
+ * role and links, never by the words in a name. The EnergyPlus export reads
+ * the fan position, the economizer and the section results from here.
  */
 
 export type PartGraph = Pick<PartTypeDefinition, "sections" | "sectionLinks"> & Partial<Pick<PartTypeDefinition, "connectors">>;
 
-/** Airflow data used by the packaged-unit export. */
+const HEAT_RECOVERY_ROLES: ReadonlySet<string> = new Set(["heat_recovery", "energy_recovery", "enthalpy_wheel"]);
+
+/** The unit's sections by what they do, from roles, parameters and links. */
 export interface UnitSections {
   readonly all: readonly PartSection[];
-  readonly outdoorDamper?: PartSection;
-  readonly coolingCoil?: PartSection;
-  readonly fan?: PartSection;
+  readonly intake: PartSection | undefined;
+  readonly outdoorDamper: PartSection | undefined;
+  readonly returnDamper: PartSection | undefined;
+  readonly mixing: PartSection | undefined;
+  readonly heatRecovery: PartSection | undefined;
+  readonly coolingCoil: PartSection | undefined;
+  readonly reheat: PartSection | undefined;
+  readonly fan: PartSection | undefined;
+  /** Heating sections in airflow order. */
+  readonly heating: readonly PartSection[];
+  /** The first section the return air meets. */
+  readonly returnAir: PartSection | undefined;
 }
 
 export function unitSections(def: PartGraph): UnitSections {
@@ -25,8 +36,8 @@ export function unitSections(def: PartGraph): UnitSections {
   const byId = new Map(all.map((s) => [s.id, s]));
   const trace = sectionFlowTracer(def.sectionLinks);
   const role = (...roles: string[]) => all.find((s) => roles.includes(s.role));
-  const mixing = role("mixing_box");
-  const intake = role("intake");
+  const [mixing, intake] = [role("mixing_box"), role("intake")];
+  const damper = (path: readonly string[]) => path.map((id) => byId.get(id)).find((s) => s?.role === "damper");
   const outside = (def.connectors ?? []).filter((c) => /^(?:outside|outdoor)_air$/.test(c.systemKind ?? "") && c.flowDirection === "in");
   const fromConnectors = trace(outside.map((c) => ({ kind: "connector", connectorId: c.id })), mixing?.id);
   const outdoorPath = !fromConnectors.length && intake ? trace([{ kind: "section", sectionId: intake.id }], mixing?.id) : fromConnectors;
@@ -35,10 +46,17 @@ export function unitSections(def: PartGraph): UnitSections {
   const upstream = new Set([...returnPath, ...outdoorPath]);
   return {
     all,
-    outdoorDamper: outdoorPath.map((id) => byId.get(id)).find((s) => s?.role === "damper"),
+    intake,
+    outdoorDamper: damper(outdoorPath),
+    returnDamper: damper(returnPath),
+    mixing,
+    heatRecovery: all.find((s) => HEAT_RECOVERY_ROLES.has(s.role)),
     coolingCoil: role("cooling_coil", "dx_coil", "evaporator"),
+    reheat: role("reheat"),
     // A return or relief fan is upstream of the mixing box.
     fan: role("supply_fan") ?? all.find((s) => (s.role === "fan" || s.role === "blower") && (!mixing || !upstream.has(s.id))),
+    heating: all.filter((s) => s.role === "heating_coil"),
+    returnAir: role("return") ?? returnPath.map((id) => byId.get(id)).find((s) => s !== intake && s !== mixing),
   };
 }
 
@@ -65,7 +83,8 @@ export interface EconomizerHighLimit {
 
 /** The unit's stated high limit: its outdoor air damper's, then its economizer section's, then the part's own (`part` reads a part parameter). */
 export function economizerHighLimit({ all, outdoorDamper }: UnitSections, part: (name: string) => unknown): EconomizerHighLimit | { invalid: string } {
-  const sections = [outdoorDamper, ...all.filter((s) => s.role === "economizer")];
+  // A type can list its economizer damper without linking its sections.
+  const sections = [outdoorDamper, ...all.filter((s) => s.role === "economizer" || s.params?.economizer === true)];
   const limits: EconomizerHighLimit = {};
   for (const [key, name] of [
     ["dryBulbF", HVAC_RATING_PARAMS.economizerHighLimitF],
@@ -83,10 +102,16 @@ export function economizerHighLimit({ all, outdoorDamper }: UnitSections, part: 
   return limits;
 }
 
-/** The limit in words, for the report. */
-export function economizerControlText({ dryBulbF, enthalpyBtuLb }: EconomizerHighLimit): string {
+/** The limit as "70 °F", "28 Btu/lb" or both, or null when none is stated. */
+export function economizerLimitText({ dryBulbF, enthalpyBtuLb }: EconomizerHighLimit, joined: "and" | "or" = "and"): string | null {
   const limits = [...(dryBulbF !== undefined ? [`${dryBulbF} °F`] : []), ...(enthalpyBtuLb !== undefined ? [`${enthalpyBtuLb} Btu/lb`] : [])];
-  return limits.length ? `differential dry bulb, closed to minimum above ${limits.join(" or ")} outdoors` : "differential dry bulb, no high limit stated";
+  return limits.length ? limits.join(` ${joined} `) : null;
+}
+
+/** The limit in words, for the report. */
+export function economizerControlText(limit: EconomizerHighLimit): string {
+  const limits = economizerLimitText(limit, "or");
+  return limits ? `differential dry bulb, closed to minimum above ${limits} outdoors` : "differential dry bulb, no high limit stated";
 }
 
 /** `Controller:OutdoorAir` economizer fields. EnergyPlus tests every limit given, whichever control type is named. */

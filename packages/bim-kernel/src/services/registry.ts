@@ -298,7 +298,7 @@ const KINDS_BY_ADAPTER = new WeakMap<ServiceRegistry, Map<ServiceAdapterId, read
 /** The walked system kinds a trade adapter carries, in view order; the same array for the same registry, so a reader may key a cache on it. */
 export function systemKindsWithAdapter(adapter: ServiceAdapterId, registry: ServiceRegistry = activeServiceRegistry()): readonly ServiceId[] {
   let byAdapter = KINDS_BY_ADAPTER.get(registry);
-  if (!byAdapter) KINDS_BY_ADAPTER.set(registry, (byAdapter = new Map()));
+  if (!byAdapter) KINDS_BY_ADAPTER.set(registry, (byAdapter = new Map<ServiceAdapterId, readonly ServiceId[]>()));
   let kinds = byAdapter.get(adapter);
   if (!kinds) {
     kinds = registry.systemKindIds.filter((id) => {

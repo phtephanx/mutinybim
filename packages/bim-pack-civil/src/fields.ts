@@ -382,7 +382,8 @@ export const CIVIL_FIELD_PROVIDER: FieldProvider = {
     derivedQuantity("civil.utility_max_trench", "Max trench depth", UTILITY_PIPE_CLASSES, "length", "ft", "Utilities", (el, els) => utilityIndexOf(els).pipeById.get(el.id)?.maxTrenchDepthFt ?? null, READS_UTILITIES),
     derivedText("civil.utility_cover_status", "Cover status", UTILITY_PIPE_CLASSES, "Utilities", (el, els) => {
       const p = utilityIndexOf(els).pipeById.get(el.id);
-      if (!p || p.meetsMinCover === null) return "No Surface";
+      if (!p || p.minCoverFt === null) return "No Surface";
+      if (p.meetsMinCover === null) return "Partial Surface";
       return p.meetsMinCover ? "OK" : `Shallow (<${p.minRequiredCoverFt.toFixed(1)} ft)`;
     }, READS_UTILITIES),
     derivedText("civil.utility_structure_type", "Appurtenance type", UTILITY_STRUCTURE_CLASSES, "Identity", (el) => {

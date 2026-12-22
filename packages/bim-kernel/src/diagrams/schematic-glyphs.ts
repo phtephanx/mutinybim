@@ -42,6 +42,8 @@ export interface SchematicRoleGlyphDef {
   readonly defaultWidthMm: number;
   readonly defaultHeightMm: number;
   render(section: PartSection, box: SchematicBox, ctx: SchematicGlyphContext): readonly OneLineItem[];
+  /** Its symbol inside one continuous casing (`composeCasingSchematic`), across a stream that runs `ctx.flow`. Absent: a named box. */
+  renderInCasing?(section: PartSection, box: SchematicBox, ctx: SchematicGlyphContext & { readonly flow: "horizontal" | "vertical" }): readonly OneLineItem[];
 }
 
 export const SCHEMATIC_ROLE_GLYPH_POINT = defineExtensionPoint<SchematicRoleGlyphDef>({
@@ -524,13 +526,15 @@ export function composePartSchematic(
         const a = fromBox ? boxBorderFacing(fromBox, rawB) : rawA;
         const b = toBox ? boxBorderFacing(toBox, rawA) : rawB;
         const isDashed = link.kind === "control" || link.kind === "bypass" || link.kind === "thermal_coupling";
-        items.push({
-          shape: "line",
-          points: [a, b],
-          weight: "thin",
-          nodeId,
-          ...(isDashed ? { dashed: true } : {}),
-        });
+        // Two sections on different rows are joined square, as the parts between them run, not by a diagonal.
+        const square = fromBox !== undefined && toBox !== undefined && a.x !== b.x && a.y !== b.y;
+        const midX = (a.x + b.x) / 2;
+        const dashed = isDashed ? { dashed: true } : {};
+        items.push(
+          square
+            ? { shape: "polyline", points: [a, pt(midX, a.y), pt(midX, b.y), b], weight: "thin", nodeId, ...dashed }
+            : { shape: "line", points: [a, b], weight: "thin", nodeId, ...dashed },
+        );
       }
     } else {
       for (let i = 0; i + 1 < sectionBoxes.length; i++) {

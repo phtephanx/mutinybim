@@ -1,7 +1,8 @@
 /**
  * Flush device with a one-sided back box. Run with npm run example -- wall-recess.
  * Positive length type values centre the pocket on the wall station and
- * mounting height. Local -Y is into the wall. Only proud trim can overhang.
+ * mounting height unless wall_recess_offset shifts the centre vertically.
+ * Local -Y is into the wall. Only proud trim can overhang.
  * Coordination still checks the opposite face, other equipment and openings.
  * On disposable Showcase with the Studio IFC, set showcase=true to preview
  * a temporary native host over the link. Keep the linked clash for review.
@@ -52,8 +53,12 @@ export default defineScript({
     ctx.edit({ type: "save_part_types", label: "Flush outlet", types: [{ typeId: type, definition: p.build() }] });
     const onWall = { wall, along: mm(1000), toward: { x: mm(821000), y: mm(500) } };
     const outlet = equipment.place(ctx, { type, level, onWall, height: mm(450), mark: "R1" });
-    // Reducing the declared depth to 40 mm here leaves a hard clash with the wall.
-    ctx.report("Hard clashes", checks.clashes(ctx, { ids: [outlet.id], involving: true, types: ["hard"] }));
+    // The starter boxes are 55 × 95 × 20 mm. Their centres are 60 mm above
+    // the insertion point, so at 450 mm the box and connector sit at 510 mm.
+    const duplex = equipment.place(ctx, { type: "builtin:duplex-receptacle@1", level, onWall: { wall, along: mm(2000), side: 1 }, height: mm(450), mark: "R2" });
+    const gfci = equipment.place(ctx, { type: "builtin:gfci-receptacle@1", level, onWall: { wall, along: mm(3000), side: -1 }, height: mm(450), mark: "G1" });
+    // Reducing the custom box's declared depth to 40 mm leaves a hard clash.
+    ctx.report("Hard clashes", checks.clashes(ctx, { ids: [outlet.id, duplex.id, gfci.id], involving: true, types: ["hard"] }));
     ctx.label("Check recessed outlet fit");
   },
 });

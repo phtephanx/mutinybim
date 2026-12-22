@@ -45,12 +45,17 @@ describe("Showcase M-204: a supply riser through a datum level", () => {
     const tap = Object.values(m.elements).find((el): el is RunFitting => el.kind === "run_fitting" && el.host?.segmentId === low.id);
     expect(tap).toBeDefined();
     expect(low.start.z + tap!.host!.s).toBeCloseTo(levelElevationOf(m.elements, RISER_DATUM_LEVEL) + RISER_DATUM_TAP_ABOVE_MM, 0);
-    expect(m.elements[`${RISER_DATUM_BRANCH}-s1`]?.kind).toBe("run_segment");
+    expect(m.elements[`${RISER_DATUM_BRANCH}-s1`]).toMatchObject({
+      kind: "run_segment", levelId: RISER_DATUM_LEVEL, links: { start: { elementId: "m204-tap-1-s1" } },
+    });
   });
 
   it("only the barrier at the ceiling datum intersects the supply branch", () => {
-    const [leg] = checkRouteLegs(m, [`${RISER_DATUM_BRANCH}-s1`]);
-    expect(leg?.hits.map(hit => hit.hostId)).toEqual(["m204-barrier"]);
+    const [tap, branch] = checkRouteLegs(m, ["m204-tap-1-s1", `${RISER_DATUM_BRANCH}-s1`]);
+    expect(tap?.refused).toBeUndefined();
+    expect(branch?.refused).toBeUndefined();
+    expect(tap?.hits.map(hit => hit.hostId)).toEqual(["m204-barrier"]);
+    expect(branch?.hits).toEqual([]);
   });
 
   it("prints the branch across both wall stations in a separate west elevation", () => {
@@ -68,10 +73,12 @@ describe("Showcase M-204: a supply riser through a datum level", () => {
     expect(sheetProof(m, RISER_DATUM_SHEET, options).findings).toEqual([]);
   });
 
-  it("keeps both example walls on M-204 and out of the building inventory", () => {
+  it("keeps both walls and both branch legs on M-204 and out of the building inventory", () => {
     const walls = ["m204-barrier", "m204-low-wall"];
+    const legs = ["m204-tap-1-s1", `${RISER_DATUM_BRANCH}-s1`];
     const group = "group-m204-riser-datum";
     for (const id of walls) expect(m.elements[id]).toMatchObject({ kind: "wall", groupId: group });
+    for (const id of legs) expect(m.elements[id]).toMatchObject({ kind: "run_segment", groupId: group });
     const section = m.elements[RISER_BRANCH_SECTION];
     expect(section?.kind === "view" && section.props?.groupDisplay?.[group]).toBe("show");
     for (const id of ["view-sched-walls", "view-sched-campus-takeoff", "view-quantity-handoff"]) {
@@ -80,7 +87,7 @@ describe("Showcase M-204: a supply riser through a datum level", () => {
       const rows = openScheduleWithFallback(m, view.props.scheduleV2, { viewId: id, revision: m.revision }).rows();
       const ids = rows.rowElementIds?.flat() ?? rows.elementIds;
       expect(ids.length).toBeGreaterThan(0);
-      expect(ids.filter(wall => walls.includes(wall))).toEqual([]);
+      expect(ids.filter(id => m.elements[id]?.groupId === group)).toEqual([]);
     }
     expect(sheetProof(m, "sheet-a103").counts.viewport_overhang).toBe(0);
   });

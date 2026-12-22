@@ -1,5 +1,5 @@
 import {
-  drawnWidth, fittingBody, flexPoints, insulationEnvelope, segmentRings, sizeHeight, sizeWidth, runInsulationSchema, runOuterSize, runSizeSchema,
+  drawnWidth, fittingBody, ringBoxRadius, flexPoints, insulationEnvelope, segmentRings, sizeHeight, sizeWidth, runInsulationSchema, runOuterSize, runSizeSchema,
   type ModelState, type Ring, type RunFitting, type RunPoint, type RunSegment, type RunSize,
 } from "@permitzip/bim-kernel";
 import { moveExtrusionBox } from "./move-oriented-envelope";
@@ -20,10 +20,7 @@ export class MoveEnvelope {
     }
   }
   ring(r: Ring): void {
-    // All ring styles lie in the parallelogram c +/- a +/- b; for a round/ellipse the
-    // support along a world axis is hypot(a_i,b_i). Oval (stadium) uses the wider box.
-    const radius = (k: keyof P3): number => r.shape === "round" ? Math.hypot(r.a[k], r.b[k]) : Math.abs(r.a[k]) + Math.abs(r.b[k]);
-    const extent = { x: radius("x"), y: radius("y"), z: radius("z") };
+    const extent = ringBoxRadius(r);
     this.cover(r.center, extent);
     if (r.saddle) {
       // ringPoint projects the rim onto the host cylinder. Its height along

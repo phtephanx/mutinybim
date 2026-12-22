@@ -89,21 +89,25 @@ describe("mechanical.unitFlows", () => {
     expect(output.batches).toHaveLength(0);
     const rows = Object.fromEntries((output.report ?? []).map((r) => [r.label, r.value]));
     expect(rows.supply_air).toMatchObject({
-      scheduledFlow: 2000, connectedFlow: 1700, difference: -300, state: "under",
-      terminals: [{ partId: "sd-1", flow: 450 }, { partId: "sd-2", flow: 450 }, { partId: "sd-3", flow: 400 }, { partId: "sd-4", flow: 400 }],
+      scheduledFlow: 2000, connectedFlow: 2000, difference: 0, state: "matches",
+      terminals: [320, 320, 170, 170, 120, 120, 260, 100, 420].map((flow, index) => ({ partId: `sd-${index + 1}`, flow })),
     });
-    expect(rows.return_air).toMatchObject({ connectedFlow: 1700, scheduledFlow: 2000, difference: -300 });
-    expect(sheet(model)).toEqual(expect.arrayContaining(["JOINED SUPPLY", "1700 CFM (300 short)", "2,000 CFM"]));
-    const result = withUpgradePolicy(() => true, () => executeCommand(model, { type: "set_parameters", id: "sd-3", scope: "instance", values: { airflow: 500 } }));
+    expect(rows.return_air).toMatchObject({
+      scheduledFlow: 1700, connectedFlow: 1700, difference: 0, state: "matches",
+      terminals: [760, 310, 370, 260].map((flow, index) => ({ partId: `rg-${index + 1}`, flow })),
+    });
+    expect(sheet(model)).toEqual(expect.arrayContaining(["JOINED SUPPLY", "2000 CFM (matches)", "2,000 CFM"]));
+    // Reduce one 170 CFM diffuser by 100 CFM. The return still matches its own schedule.
+    const result = withUpgradePolicy(() => true, () => executeCommand(model, { type: "set_parameters", id: "sd-3", scope: "instance", values: { airflow: 70 } }));
     if (!result.ok) throw new Error(result.error.message);
-    expect(sheet(result.model)).toContain("1800 CFM (200 short)");
+    expect(sheet(result.model)).toContain("1900 CFM (100 short)");
     const after = unitFlows(result.model, { units: ["rtu-1"] });
-    expect(after.units.find((row) => row.connector === "supply")).toMatchObject({ difference: -200, connectedFlow: 1800 });
-    expect(after.units.find((row) => row.connector === "return")).toMatchObject({ difference: -300, connectedFlow: 1700 });
+    expect(after.units.find((row) => row.connector === "supply")).toMatchObject({ difference: -100, connectedFlow: 1900, state: "under" });
+    expect(after.units.find((row) => row.connector === "return")).toMatchObject({ difference: 0, connectedFlow: 1700, state: "matches" });
     const partial = { ...model.elements };
     delete partial["sd-1"];
     const row = unitFlows({ ...model, elements: partial }, { units: ["RTU-1"] }).units.find((r) => r.connector === "supply");
-    expect(row).toMatchObject({ state: "unknown", difference: null, connectedFlow: 1250 });
+    expect(row).toMatchObject({ state: "unknown", difference: null, connectedFlow: 1680 });
     expect(row?.line).toContain("incomplete network");
   }, 120_000);
 

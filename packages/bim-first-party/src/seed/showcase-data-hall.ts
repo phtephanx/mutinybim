@@ -1184,7 +1184,7 @@ export function showcaseDataHall(): readonly Command[] {
       name: "Building B — Data Hall Liquid Cooling & Chilled-Water Plan",
       viewType: "floor_plan",
       crop: { min: pt(DC_X0 - 6 * FT, DC_Y0 - 6 * FT), max: pt(DC_X1 + 6 * FT, 94 * FT) },
-      props: { level: "Level 1", scale: 135, cutHeightMm: 3400, discipline: "mechanical", showClearanceLabels: false, categoryOverrides: routingLabels, phaseId: "phase-2-data-center" },
+      props: { level: "Level 1", scale: 128, cutHeightMm: 3400, discipline: "mechanical", showClearanceLabels: false, categoryOverrides: routingLabels, phaseId: "phase-2-data-center" },
     },
     {
       type: "create_view",
@@ -1198,8 +1198,8 @@ export function showcaseDataHall(): readonly Command[] {
           source: { kind: "classes", classes: ["mep.mechanical_equipment"], includeSubclasses: true },
           columns: [
             { id: "mark", kind: "field", path: "mark", heading: "MARK", widthMm: 22 },
-            { id: "own.manufacturer", kind: "parameter", path: "manufacturer", heading: "MANUFACTURER", widthMm: 28 },
-            { id: "own.model", kind: "parameter", path: "model", heading: "MODEL", widthMm: 38 },
+            { id: "own.manufacturer", kind: "parameter", path: "manufacturer", heading: "MANUFACTURER", widthMm: 40 },
+            { id: "own.model", kind: "parameter", path: "model", heading: "MODEL", widthMm: 42 },
             { id: "own.sensible_kw", kind: "parameter", path: "sensible_kw", heading: "SENSIBLE kW", widthMm: 24 },
             { id: "own.supply_cfm", kind: "parameter", path: "supply_cfm", heading: "SUPPLY CFM", widthMm: 26 },
             { id: "own.serves", kind: "parameter", path: "serves", heading: "SERVES", widthMm: 62 },
@@ -1227,7 +1227,7 @@ export function showcaseDataHall(): readonly Command[] {
       },
     },
     { type: "create_sheet", sheetId: "sheet-m152", number: "M-152", name: "BUILDING B — DATA HALL ROUTING & CRAH SCHEDULE", discipline: "mechanical", group: "Mechanical", sortOrder: 452 },
-    { type: "place_viewport", viewportId: "vp-data-hall-mechanical", sheetId: "sheet-m152", viewId: "view-data-hall-mechanical", center: { x: 405, y: 242 } },
+    { type: "place_viewport", viewportId: "vp-data-hall-mechanical", sheetId: "sheet-m152", viewId: "view-data-hall-mechanical", center: { x: 405, y: 242 }, titleOffsetMm: { x: 0, y: 18 }, titleRuleMm: 174 },
     { type: "place_viewport", viewportId: "vp-sched-dc-crah", sheetId: "sheet-m152", viewId: "view-sched-dc-crah", center: { x: 405, y: 465 } },
     {
       type: "create_text_note",

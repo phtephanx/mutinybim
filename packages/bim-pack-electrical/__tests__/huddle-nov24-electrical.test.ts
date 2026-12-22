@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, asRevision, commandSchema, elementsOfKind, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asElementId, asRevision, commandSchema, elementsOfKind, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { ELECTRICAL_LINT_RULES, deriveCircuitGraphics, electricalDiagramGraph, electricalStarterTypes, previewWireCurve } from "../src";
 
@@ -189,6 +189,13 @@ describe("Nov 24 huddle electrical features", () => {
       return engine.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.rule === "equipment-missing-disconnect");
     };
     expect(check(model).some((f) => f.elementIds.includes("rtu-1"))).toBe(true);
+
+    // A room sensor can also feed a remote unit, but that signal carries no power.
+    const { ["ckt-direct"]: circuit, ...others } = model.elements;
+    if (circuit?.kind !== "service_link") throw new Error("Missing test circuit");
+    const signal = { ...circuit, adapter: "mechanical", id: asElementId("signal") };
+    expect(check({ ...model, elements: { ...others, signal } })).toHaveLength(0);
+    expect(check({ ...model, elements: { ...others, signal, "ckt-direct": circuit } }).some((f) => f.elementIds.includes("rtu-1"))).toBe(true);
 
     // Insert local disconnect on the roof and re-circuit HP-1 -> SD-RTU-1 -> RTU-1.
     model = run(model, { type: "place_part", partId: "sd-rtu-1", typeId: "pt-disc", partType: discDef, levelId: "roof", position: { x: 19000, y: 0 }, mark: "SD-RTU-1" });

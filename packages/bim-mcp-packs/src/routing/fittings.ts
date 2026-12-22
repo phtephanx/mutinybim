@@ -455,7 +455,8 @@ export function pressureTable(model: ModelState, report: SystemPressureReport) {
     ...(report.reason ? { reason: report.reason } : {}),
     fan: report.hasFan ? report.rootLabel : null,
     air: { density_kg_m3: Math.round(report.air.densityKgM3 * 10_000) / 10_000, altitude_ft: Math.round(report.air.altitudeM / 0.3048), temperature_f: Math.round(report.air.temperatureC * 1.8 + 32), material: report.air.material, friction: report.air.frictionMethod },
-    ...(report.calculable ? { required_esp_in_wc: report.requiredEspInWc } : {}),
+    ...(report.requiredEspInWc !== null ? { required_esp_in_wc: report.requiredEspInWc } : {}),
+    ...(report.calculable && !report.hasFan ? { pressure_datum: report.rootLabel, estimated_loss_pa: report.totalPa } : {}),
     critical_path: report.criticalPath.map((s) => ({ element_id: s.elementId, what: s.label, loss_in_wc: wc(s.lossPa), cumulative_in_wc: wc(s.cumulativePa) })),
     elements: Object.values(report.elements).map((e) =>
       e.kind === "segment"

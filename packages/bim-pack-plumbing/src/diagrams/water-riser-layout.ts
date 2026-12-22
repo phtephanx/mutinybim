@@ -1176,6 +1176,9 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       { x: xLeft - 20, y: lineY + h + extraGap, displaced: forceLeader },
       { x: xLeft + 34, y: lineY + h + extraGap, displaced: forceLeader },
       { x: xLeft - 34, y: lineY + h + extraGap, displaced: forceLeader },
+      // Stack a crowded header above the first callout before using the space
+      // below the pipe, where its fixture drop and size label will be drawn.
+      { x: xLeft + 8, y: lineY + 2 * h + extraGap + 1, displaced: true },
       { x: xLeft, y: lineY - 2.0, displaced: true },
       { x: xLeft + 10, y: lineY - 2.0, displaced: true },
       { x: xLeft, y: lineY + h + extraGap + 4.0, displaced: true },
@@ -1304,6 +1307,8 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
   };
 
   let originX = LEFT + 6;
+  let previousStart = 0;
+  const sourceGap = 2.5;
   let anyHot = false;
   let anyHwr = false;
 
@@ -1334,7 +1339,21 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       maxHotGroup = Math.max(maxHotGroup, hotGrp);
     });
 
-    // Horizontal layout coordinates (zero overlaps!)
+    const rootLines = root.lines.slice(0, 3);
+    const rootW = tightTextWidth(
+      rootLines.map((l) => l.text),
+      18,
+      LEFT - 4,
+    );
+    // A short hot-water header can put its callout beyond the last fixture.
+    // Leave room for the new source caption to the left of its connection.
+    // Each completed tree is measured once, including its leaders and text.
+    if (items.length > 0) {
+      const right = oneLineItemsExtent(items.slice(previousStart)).max.x;
+      originX = Math.max(originX, right + sourceGap + rootW + 2);
+    }
+    previousStart = items.length;
+
     let cursorX = originX;
     const serviceX = cursorX;
     cursorX += 14;
@@ -1395,16 +1414,10 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       weight: "medium",
       nodeId: root.id,
     });
-    const rootLines = root.lines.slice(0, 3);
-    const rootW = tightTextWidth(
-      rootLines.map((l) => l.text),
-      18,
-      LEFT - 4,
-    );
     const rootH = oneLineTextHeight(rootLines, rootW);
     items.push({
       shape: "text",
-      at: round({ x: rootX - rootW - 2.5, y: rootY + rootH / 2 }),
+      at: round({ x: rootX - rootW - sourceGap, y: rootY + rootH / 2 }),
       widthMm: rootW,
       lines: rootLines,
       nodeId: root.id,
@@ -1925,7 +1938,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
             align: "center",
           });
         }
-        const fixLines = primary.lines.slice(0, 2);
+        const fixLines = primary.lines.slice(0, opts.showFixtureLoads === false ? 1 : 2);
         const fixW = tightTextWidth(
           fixLines.map((l) => l.text),
           12,
@@ -2141,13 +2154,14 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     originX = rightEndX + COL;
   }
 
-  const extentX = Math.max(originX, oneLineItemsExtent(items).max.x + 8, LEFT + 80);
+  const waterExtent = oneLineItemsExtent(items);
+  const extentX = Math.max(originX, waterExtent.max.x + 8, LEFT + 80);
 
   if (anyHot || anyHwr) {
     const legW = 47;
     const legX = extentX - (legW + 18);
-    // Lift legend cleanly above top datum line (ROOF) so bottom legend row clears ROOF by >= 8 mm!
-    const legY = floorY(0) + (anyHwr ? 22 : 16);
+    // The top datum may be occupied by fixtures when there is no roof level.
+    const legY = Math.max(floorY(0), waterExtent.max.y) + (anyHwr ? 22 : 16);
     items.push(
       { shape: "line", points: [round({ x: legX, y: legY }), round({ x: legX + 12, y: legY })], weight: "medium", nodeId: "legend:cw" },
       { shape: "text", at: round({ x: legX + 14, y: legY + 1.5 }), widthMm: legW, lines: [{ text: "COLD WATER (CW)" }], nodeId: "legend:cw", role: "note" },

@@ -1,6 +1,7 @@
 import { requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
 export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
+  isReadonlyArray,
   add3,
   asElementId,
   builtinPartType,
@@ -2090,8 +2091,8 @@ export const plumbing = {
       const direct = m.elements[stack];
       if (direct?.kind === "run_segment" || direct?.kind === "run_fitting") return stack;
       const named = (el: unknown): string | null => {
-        const pipe = Reflect.get(el as object, "pipeId");
-        return Reflect.get(el as object, "kind") === "vertical_run" && typeof pipe === "string" ? pipe : null;
+        const row = asRecord(el);
+        return row?.kind === "vertical_run" && typeof row.pipeId === "string" ? row.pipeId : null;
       };
       if (direct) return named(direct);
       const wanted = stack.trim().toLowerCase();
@@ -2167,13 +2168,13 @@ export const plumbing = {
    * the schedule to routed pipe systems via `set_pipe_insulation`.
    */
   setInsulationSchedule(ctx: ScriptContext, spec: SetInsulationScheduleSpec): SetInsulationScheduleResult {
-    if (!spec || !Array.isArray(spec.rows) || spec.rows.length === 0) {
+    if (!spec || !isReadonlyArray(spec.rows) || spec.rows.length === 0) {
       throw new ScriptRunError(
         'plumbing.setInsulationSchedule requires a non-empty `rows` array, e.g. { rows: [{ systemKinds: ["domestic_hot_water"], belowNominal: units.in(1.5), thickness: units.in(1), material: "fiberglass" }], source: "IECC 2021" }.',
       );
     }
     for (const [idx, row] of spec.rows.entries()) {
-      if (!row || !Array.isArray(row.systemKinds) || row.systemKinds.length === 0) {
+      if (!row || !isReadonlyArray(row.systemKinds) || row.systemKinds.length === 0) {
         throw new ScriptRunError(`plumbing.setInsulationSchedule: rows[${idx}].systemKinds must be a non-empty array of pipe system kinds.`);
       }
       if (row.belowNominal === undefined || row.belowNominal === null) {

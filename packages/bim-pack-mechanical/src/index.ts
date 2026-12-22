@@ -7,6 +7,11 @@
  * the kernel.
  */
 export * from "./pack";
+export * from "./automation/controls";
+export * from "./automation/review";
+export * from "./automation/drawing-set";
+export { unitEnergyReport, type UnitEnergyGroup, type UnitEnergyReport, type UnitEnergyRow } from "./automation/drawing-energy";
+export { rtuOperation, simulateRtu } from "./automation/sequence";
 export { MECHANICAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { MECHANICAL_LINKED_REFERENCE } from "./linked-reference";
 export * from "./kinds";
@@ -35,6 +40,8 @@ export * from "./calc/mechanical/makeup-air";
 export * from "./calc/mechanical/pressurization";
 export * from "./calc/ventilation";
 export * from "./calc/psychrometrics";
+export * from "./energy-code";
+export { energyCodeOptionRule } from "./lint/energy-code";
 export * from "./lint/balance";
 export { MECHANICAL_END_TYPES } from "./connections/end-types";
 export { evaluateUnitCoolingLoad, unitsServingSpaces, type UnitCoolingCheck } from "./calc/unit-cooling";
@@ -68,9 +75,22 @@ export * from "./controls/starter";
 export { CONTROL_POINT_FIELD_PROVIDER } from "./controls/fields";
 export { controlPointRules } from "./controls/lint";
 export { CONTROL_POINTS_LIST } from "./schedules/control-points";
+// Sequence of operation: one record per step, read by sheets BA-102 and BA-103, the checks and the scripts.
+export { SEQUENCE_FIELD_PROVIDER } from "./sequence/fields";
+export * from "./sequence/steps";
+export { sequenceIndexOf, type ResolvedStep, type SequenceIndex, type SequenceProblem, type SequenceProblemKind } from "./sequence/resolve";
+export { sequenceProgramOf, type ProgramTest, type SequenceProgram, type TestStatus } from "./sequence/program";
+export { starterSequenceOf, type StarterSequence, type StarterStep } from "./sequence/starter";
+export { airBalanceOf, type AirBalance, type BalanceRow } from "./sequence/balance";
+export { SEQUENCE_TEST_KIND } from "./sequence/results";
+export { RECORD_SEQUENCE_TEST } from "./sequence/record-test";
+export { fieldLogCsv } from "./sequence/field-log";
+export { type AlarmRow } from "./sequence/checks";
+export { sequenceRules } from "./sequence/lint";
 export { MECHANICAL_DESIGN_LIMIT_DEFAULTS, DUCT_CEILING_CLEARANCE_LIMIT_ID } from "./design-limits";
 // Round 15 M15: Connect › To duct, Size ducts on a whole air system, equipment and air device schedules.
 export * from "./connect/terminals";
+export * from "./units/unit-description";
 export * from "./routing/size-system";
 export * from "./schedules/templates";
 export * from "./fields/vendor";

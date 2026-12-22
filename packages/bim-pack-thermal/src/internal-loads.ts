@@ -83,6 +83,11 @@ export function sharedReturnReview(elements: ModelState["elements"], ids: readon
   return `Check exhaust and make-up air for ${names.join(", ")}. The model assumes a shared return. Verify separation and recirculation before using the unit load. No exhaust flow is inferred.`;
 }
 
+/** The operating schedule a room's people, lights and equipment follow, by key, or `"always_on"`. Blank: the schedule of the unit that serves the room. */
+export const GAIN_SCHEDULE_PARAM = "mechanical.gain_schedule";
+/** The value that keeps a room's people, lights and equipment at full all day, for a server room. */
+export const GAINS_ALWAYS_ON = "always_on";
+
 /** How a room under a return plenum returns its air: through the plenum (blank or `"plenum"`), or in duct (`"ducted"`). */
 export const RETURN_AIR_PATH_PARAM = "mechanical.return_air_path";
 export const RETURN_AIR_PATHS = ["plenum", "ducted"] as const;
@@ -176,6 +181,16 @@ export const MECHANICAL_THERMAL_PARAMETER_SET: PackParameterSet = {
       group: "Thermal",
       description: "How a room under a return plenum returns its air in the energy model: through the plenum (blank or plenum) or in duct (ducted).",
       ifc: { pset: "Pset_SpaceThermalDesign", property: "ReturnAirPath" },
+    },
+    {
+      key: GAIN_SCHEDULE_PARAM,
+      label: "Hours of people, lights and equipment",
+      classes: ["gen.space"],
+      valueType: "text",
+      group: "Thermal",
+      description:
+        "The operating schedule, by key, that the room's people, lights and equipment follow. Enter always_on for a room that runs all night, such as a server room. Blank follows the unit that serves the room.",
+      ifc: { pset: "Pset_SpaceThermalDesign", property: "InternalGainSchedule" },
     },
   ],
 };
