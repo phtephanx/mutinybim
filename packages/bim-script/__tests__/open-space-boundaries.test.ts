@@ -201,6 +201,23 @@ it.each([
   expect(await check(m.head)).toMatchObject(blocked ? clear : question(3000));
 });
 
+it.each([
+  // The beam runs across both rooms. Its low end is outside the 600 mm strip.
+  { from: 1000, to: 5000, width: 3000 },
+  { from: 1000, to: 2000, width: 1400 },
+  { from: 2200, to: 2200, width: 1400 },
+  { from: 2201, to: 2201, width: 3000 },
+])("clips a beam rising from $from to $to mm to the crossing height", async ({ from, to, width }) => {
+  const m = pair();
+  const line = { kind: "line", start: { x: 0, y: 1500 }, end: { x: 6000, y: 1500 } };
+  m.ok({ type: "create_element", kind: "beam", levelId: "L1", elementId: "beam", placement: line,
+    size: { widthMm: 200, depthMm: 200 } });
+  m.ok({ type: "set_element_placement", elementId: "beam", placement: {
+    ...line, levelId: "L1", startOffsetMm: from, endOffsetMm: to, lateral: "center", vertical: "top",
+  } });
+  expect(await check(m.head)).toMatchObject(about(width));
+});
+
 it("asks beside a pipe elbow and withholds the result only where an unresolved body decides it", async () => {
   const m = pair();
   // The elbow sits at one point: it has a box and no clash pieces.

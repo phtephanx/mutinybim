@@ -186,6 +186,17 @@ export function pointsInBand(piece: Convex, depth: (p: P3) => number, half: numb
   return out;
 }
 
+/** Support points above a floor and up to and including the clear height.
+ * The floor itself is support. A horizontal face touching the upper plane
+ * still occupies that height, unlike the open bands used for penetration. */
+export function pointsInHeightBand(piece: Convex, floorMm: number, heightMm: number): readonly P3[] {
+  const top = floorMm + heightMm;
+  if (!(heightMm > 0) || !Number.isFinite(top)) return [];
+  if (piece.points.every(p => p.z >= top)) return piece.points.filter(p => p.z === top);
+  const half = heightMm / 2;
+  return pointsInBand(piece, p => p.z - floorMm - half, half, 0);
+}
+
 /** An upright prism over a convex plan outline (counter-clockwise or not), from z0 to z1. */
 export function prismConvex(outline: ReadonlyArray<{ readonly x: number; readonly y: number }>, z0: number, z1: number): Convex {
   return loftConvex(

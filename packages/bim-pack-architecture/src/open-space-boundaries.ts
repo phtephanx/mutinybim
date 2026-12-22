@@ -7,7 +7,7 @@ import {
   roundVec, scale, slabMaterialProblem, spaceOutlines, SPACE_ROLE_KEY, sub, unit,
   type AreaPlacement, type BimElement, type Level, type ModelState, type Vec2,
 } from "@permitzip/bim-kernel";
-import { convexHull2 } from "@permitzip/bim-lint";
+import { convexHull2, pointsInHeightBand } from "@permitzip/bim-lint";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { modelScene, type CodeScene } from "./building-code-geometry";
 
@@ -182,7 +182,12 @@ function passage({ start, end }: Edge, a: Region, b: Region, evidence: Evidence)
     if (solid.box.max.z <= evidence.z || !evidence.present(el)) continue;
     if (el?.kind === "slab" && FLOOR_CLASSES.includes(el.classId ?? "") && solid.box.max.z <= evidence.z + STEP_MM) continue;
     const pieces = solid.pieces();
-    for (const piece of pieces) block(clipPolygonToConvex(convexHull2(piece.points), strip));
+    // The index sees the entire body. A low end outside this crossing must
+    // not turn the high end of a sloping member into a divider.
+    for (const piece of pieces) {
+      const points = pointsInHeightBand(piece, evidence.z, HEIGHT_MM);
+      if (points.length) block(clipPolygonToConvex(convexHull2(points), strip));
+    }
     // A point fitting or an unloaded mesh has bounds but no reliable solid.
     const { min, max } = solid.box;
     if (!pieces.length) {
