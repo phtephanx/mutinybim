@@ -60,7 +60,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
       # Before the install: npm ci accepts most of what this catches.
       - name: Check that the lockfiles match package.json
         run: $REPORT --kind lines --name "Lockfiles" -- node scripts/check-lockfiles.mjs
@@ -118,7 +117,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
       - name: Install the model server's own dependencies (the typecheck covers it too)
@@ -136,23 +134,25 @@ jobs:
           if-no-files-found: ignore
 
   test:
-    name: Unit tests (${{ matrix.shard }}/4)
+    name: Unit tests (${{ matrix.shard }}/10)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Pull requests test on ARM, where the suite finishes sooner. Pushes to main test on x64, which
+    # most people run, and the Main CI report opens an issue when that fails.
+    # To go back to x64 everywhere, make this line `runs-on: ubuntu-latest`. The workers follow.
+    runs-on: ${{ github.event_name == 'push' && 'ubuntu-latest' || 'ubuntu-26.04-arm' }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         # tools/jest/sequencer.cjs splits the suites by their CI time (tools/jest/durations.json;
-        # refresh it with `node tools/jest/durations.cjs --from-ci`). The suites take about 210
-        # worker-minutes on a usual runner, which runs two workers at full speed (a third only
-        # slows the other two). Four shards of about 26 minutes leave a runner 1.5x slower than
-        # usual inside the limit; three were about 35, and slow runners reached 45.
+        # refresh it with `node tools/jest/durations.cjs --from-ci`).
         # The "Unit tests" job below passes only when every shard passed, whatever their number.
-        shard: [1, 2, 3, 4]
+        # To change the number, edit this list and each "10" in this job. More than 10 won't finish
+        # sooner while the longest suite takes about 8 minutes by itself.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       CI_JOB_KEY: test-${{ matrix.shard }}
-      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/4)
+      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/10)
       MUTINYBIM_TEST_S3_ENDPOINT: http://127.0.0.1:19000
       MUTINYBIM_TEST_S3_KEY: &s3key testkey
       MUTINYBIM_TEST_S3_SECRET: &s3secret testsecret123
@@ -170,25 +170,67 @@ jobs:
           persist-credentials: false
           # The merged-into commit too, so a failed source check can name the lines a pull request added.
           fetch-depth: 2
-      - uses: actions/setup-node@v7
+      - id: node
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
+          # No npm cache: the install takes about 10 seconds with or without one.
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
       - name: Install the model server's own dependencies (its tests run in this suite)
         working-directory: services/bim-authority
         run: node "$GITHUB_WORKSPACE/.github/scripts/ci-report.cjs" run --kind lines --name "Install the model server" -- bash -c "$INSTALL"
+      # Jest's compiled test code (JavaScript and source maps), from the latest run on main that saved
+      # it. Pull requests only read it. The one step that saves is below, for pushes to main. Jest's
+      # list of test files and its past results stay out, so it can't change which tests run. With no
+      # match, or if the download stalls, Jest compiles everything again, which is about 9% slower.
+      # The key is the Node version and the installed packages that decide the compiled code. It leaves
+      # out package-lock.json, which changes several times a day: each new key saves about 570 MB.
+      - id: compiled
+        env:
+          COMPILER: >-
+            ${{ hashFiles(
+              'tools/jest/esbuild-transform.cjs',
+              'node_modules/esbuild/package.json',
+              'node_modules/@babel/*/package.json',
+              'node_modules/babel-plugin-jest-hoist/package.json',
+              'node_modules/@jest/transform/package.json',
+              'node_modules/@jridgewell/*/package.json',
+              'node_modules/convert-source-map/package.json',
+              'node_modules/jsesc/package.json'
+            ) }}
+          KEY: ${{ steps.node.outputs.node-version }}-${{ matrix.shard }}of10-
+        run: echo "key=jest-$COMPILER-$KEY" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        if: github.event_name != 'push'
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 2
+        with:
+          path: &compiled ${{ runner.temp }}/jest-cache/jest-transform-cache-*
+          key: ${{ steps.compiled.outputs.key }}
+          restore-keys: ${{ steps.compiled.outputs.key }}
       - name: Jest (includes the kernel trade-word ratchet, import-layer and cycle baselines)
         # Recycle workers between suites before accumulated heap reaches Node's limit on long shards.
         # Shared runners vary several-fold in speed: tests keep their machine-relative checks and
         # skip absolute millisecond budgets, which the calibrated perf runs enforce.
         env:
           MUTINYBIM_PERF_BUDGETS: relative
+        # An x64 runner's 4 CPUs are 2 cores with two threads each, so a third worker only slows the other two.
         run: |
+          WORKERS=$([ "$RUNNER_ARCH" = ARM64 ] && echo 3 || echo 2)
           $REPORT --kind jest --name "Jest" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
-            npx jest --shard=${{ matrix.shard }}/4 --maxWorkers=2 --workerIdleMemoryLimit=1GB \
+            npx jest --shard=${{ matrix.shard }}/10 --maxWorkers="$WORKERS" --workerIdleMemoryLimit=1GB \
+              --cacheDirectory="$RUNNER_TEMP/jest-cache" \
               --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
+      # Once a day per shard, and again if the key above changes. Other runs find the key taken and save nothing.
+      - id: today
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.today.outputs.date }}
+        with:
+          path: *compiled
+          key: ${{ steps.compiled.outputs.key }}${{ steps.today.outputs.date }}
       - name: Upload the full log
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
@@ -212,7 +254,7 @@ jobs:
           RESULT: ${{ needs.test.result }}
         run: |
           if [ "$RESULT" != "success" ]; then
-            echo "::error title=Unit tests::A unit-test shard did not pass (result: $RESULT). Open the failing \"Unit tests (N/4)\" job above."
+            echo "::error title=Unit tests::A unit-test shard did not pass (result: $RESULT). Open the failing \"Unit tests (N/10)\" job above."
             exit 1
           fi
           echo "Every unit-test shard passed."
@@ -232,15 +274,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
       - name: Install
         working-directory: services/bim-authority
         run: node "$GITHUB_WORKSPACE/.github/scripts/ci-report.cjs" run --kind lines --name "Install" -- bash -c "$INSTALL"
       - name: Typecheck
         working-directory: services/bim-authority
         run: node "$GITHUB_WORKSPACE/.github/scripts/ci-report.cjs" run --kind tsc --name "Typecheck the model server" -- npx tsc -p tsconfig.json
+      # On its own, so a failed build is never retried. A name that starts with "Docker build" lets
+      # main-ci-report.cjs tell a failed download from a failed check.
+      - name: "Docker build: download the base image"
+        run: $REPORT --kind lines --name "Download the base image" -- bash .github/scripts/pull-base-image.sh services/bim-authority/Dockerfile
       - name: Docker build (not pushed)
-        run: $REPORT --kind lines --name "Docker build" -- docker build --progress=plain -f services/bim-authority/Dockerfile -t mutinybim-authority:ci .
+        run: $REPORT --kind lines --name "Docker build" -- docker build $BASE_IMAGE_ARGS --progress=plain -f services/bim-authority/Dockerfile -t mutinybim-authority:ci .
       - name: Upload the full log
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
@@ -265,11 +310,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
+      - name: "Docker build: download the base image"
+        run: $REPORT --kind lines --name "Download the base image" -- bash .github/scripts/pull-base-image.sh packages/bim-script-runner/Dockerfile
       - name: Docker build (not pushed)
-        run: $REPORT --kind lines --name "Docker build" -- docker build --progress=plain -f packages/bim-script-runner/Dockerfile -t mutinybim-script-runner .
+        run: $REPORT --kind lines --name "Docker build" -- docker build $BASE_IMAGE_ARGS --progress=plain -f packages/bim-script-runner/Dockerfile -t mutinybim-script-runner .
       # No network, no writes, no settings, nobody; a part script end to end; the kit's conformance suite.
       - name: Sealed container test
         env:
@@ -305,7 +351,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
       - name: Install EnergyPlus 26.1.0
         run: |
           $REPORT --kind lines --name "Install EnergyPlus" -- bash -c '
@@ -392,7 +437,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
       - name: Install
         run: bash -c "$INSTALL" && mkdir -p "$OUT"
 

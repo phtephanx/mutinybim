@@ -46,7 +46,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-          cache: npm
       - name: Install engine dependencies (needed to assemble generated docs)
         run: npm ci --no-audit --no-fund
       - name: Install docs-site dependencies

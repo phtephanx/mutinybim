@@ -1654,6 +1654,7 @@ export interface HvacRatings {
   readonly heating: "heat_pump" | "electric_resistance" | "gas" | "hot_water" | "none";
   readonly coolingBtuh?: number; readonly heatingBtuh?: number; readonly supplementalHeatKw?: number; readonly airflowCfm?: number; readonly outdoorAirCfm?: number;
   readonly seer2?: number; readonly eer2?: number; readonly hspf2?: number; readonly eer?: number; readonly cop47?: number; readonly afue?: number;
+  readonly economizer?: boolean; readonly economizerHighLimitF?: number; readonly economizerHighLimitBtuLb?: number;
 }
 /** One published capacity point. Sensible may be zero or negative only in a reheat mode. */
 export interface CoolingCapacityRow {
@@ -3185,7 +3186,7 @@ export interface ActivityStageMap {
 }
 export interface ScheduleClassFields { readonly id: string; readonly label: string; readonly fields: readonly { readonly path: string; readonly label: string; readonly valueType: string; readonly kind?: string; readonly unit?: string; readonly totals?: string }[]; readonly relationships: readonly { readonly id: string; readonly label: string; readonly to: string }[] }
 export type AutoTagCategory = "duct" | "pipe" | "air_terminal" | "equipment" | "fixture" | "part" | "room" | "space" | "opening" | "beam" | "column" | "wall" | "slab" | "footing";
-/** A piece of equipment in a one-line you describe: kind ("utility", "switchboard", "panelboard", "transformer"…), name, ratings, what it feeds. */
+/** One-line equipment with a name, ratings and children. A "fused_disconnect" with no children ends at the fuse. */
 export interface OneLineNode { readonly id: string; readonly kind: string; readonly name: string; readonly ratings?: readonly string[]; readonly main?: { readonly device: string; readonly label?: string }; readonly feeder?: Readonly<Record<string, string | number | undefined>>; readonly children?: readonly OneLineNode[]; readonly placeholder?: boolean }
 /** A surface found over or under a point: its elevation (mm) and height above the floor. */
 export interface SurfaceAt { readonly role: string; readonly elevationMm: number; readonly aboveFloorMm: number | null; readonly source: unknown }
@@ -3998,6 +3999,7 @@ export interface SiteDesignConditionSpec {
   readonly id: string; readonly label: string; readonly season: "summer" | "winter" | (string & {});
   readonly basis?: "cooling_dry_bulb" | "peak_enthalpy" | "peak_dew_point" | "peak_wet_bulb" | "heating_dry_bulb" | "custom" | (string & {});
   readonly dryBulb: Measure | number; readonly wetBulb?: Measure | number; readonly dailyRange?: Measure | number;
+  readonly dewPoint?: Measure | number; readonly enthalpy?: Measure | number; readonly enthalpyBtuLb?: number;
   readonly month?: number; readonly day?: number; readonly windSpeed?: Measure | number;
   readonly windDirectionDeg?: number; readonly skyClearness?: number;
 }
@@ -5966,7 +5968,7 @@ export interface PsychrometricAirInput {
   readonly wetBulb?: Measure | number;
   readonly dewPoint?: Measure | number;
   readonly humidityRatio?: Measure | number;
-  readonly enthalpy?: Measure | number;
+  readonly enthalpy?: Measure | number; readonly enthalpyBtuLb?: number;
 }
 export interface PsychrometricPressureInput {
   readonly barometricPressure?: Measure | number;
@@ -6251,6 +6253,51 @@ export interface RoomCrosstalkResult {
   readonly issues: readonly SoundIssue[];
   readonly citations: readonly string[];
 }
+export interface DeliveryAirState { readonly dryBulbC: number; readonly relativeHumidity: number }
+export interface DeliveryAirStream { readonly dryAirKgPerS: number; readonly leaving: DeliveryAirState | "untreated" }
+export interface OutdoorAirDeliverySpec {
+  readonly spaceId: string;
+  readonly conditionId: string;
+  readonly destination: "room" | "return";
+  readonly room: DeliveryAirState;
+  readonly primaryDryAirKgPerS: number;
+  readonly fanHeatW: number;
+  readonly supply: DeliveryAirStream | readonly (DeliveryAirStream & { readonly hour: number })[];
+}
+export interface AirDeliveryLoad { readonly sensibleW: number; readonly latentW: number; readonly totalW: number }
+export interface AirDeliveryHour {
+  readonly hour: number;
+  readonly spaceLoad: AirDeliveryLoad;
+  readonly residual: AirDeliveryLoad;
+  readonly upstream: AirDeliveryLoad & { readonly waterKgPerS: number };
+  readonly delivery: AirDeliveryLoad & { readonly waterKgPerS: number };
+  readonly coil: AirDeliveryLoad;
+  readonly coilWaterKgPerS: number;
+  readonly offCoil: { readonly dryBulbC: number; readonly humidityRatioKgPerKg: number } | null;
+  readonly warnings: readonly string[];
+  readonly netW: number;
+  readonly roomSupplyKgPerS: number;
+  readonly exhaustKgPerS: number;
+  readonly recirculatedKgPerS: number;
+  readonly inletDryBulbC: number;
+  readonly inletHumidityRatio: number;
+  readonly outdoorDryBulbC: number;
+  readonly outdoorHumidityRatio: number;
+  readonly deliveredDryBulbC: number;
+  readonly deliveredHumidityRatio: number;
+}
+export interface OutdoorAirDeliveryReport {
+  readonly spaceId: string;
+  readonly conditionId: string;
+  readonly destination: "room" | "return";
+  readonly fanHeatW: number;
+  readonly barometricPa: number;
+  readonly rows: readonly AirDeliveryHour[];
+  readonly upstreamPeak: AirDeliveryHour;
+  readonly coilPeak: AirDeliveryHour;
+  readonly netPeak: AirDeliveryHour;
+}
+
 export interface DesignDayLoadsSpec {
   readonly spaceIds?: readonly string[];
   readonly unitId?: string;
@@ -6275,18 +6322,24 @@ export interface UnitPeakLoad {
   readonly hour: number;
   readonly roomSensibleBtuh: number;
   readonly roomLatentBtuh: number;
+  /** The unit's outdoor air at the coil, after any energy recovery. */
   readonly outdoorAirSensibleBtuh: number;
   readonly outdoorAirLatentBtuh: number;
   readonly fanHeatBtuh: number;
   readonly sensibleBtuh: number;
   readonly latentBtuh: number;
-  /** Estimated gross coil load, including supply fan heat. */
+  /** Estimated gross coil load including fan heat. Check design-condition capacity separately. */
   readonly totalBtuh: number;
-  /** Sum of each room’s individual peak. These may occur at different hours. */
+  /** Sum of individual room peaks. These may occur at different hours. */
   readonly sumOfRoomPeaksBtuh: number;
   readonly supplyCfm: number;
   readonly outdoorAirCfm: number;
-  /** Published net or nominal rating for reference. Verify capacity at actual design conditions. */
+  /** Air entering the unit before relief. Only the remainder reaches the mixer. */
+  readonly returnAirCfm: number;
+  readonly reliefAirCfm: number;
+  /** An open return assumes room conditions and omits plenum heat pickup. */
+  readonly openReturn: boolean;
+  /** Nameplate net rating or nominal tons, for reference only. */
   readonly ratedBtuh: number | null;
   readonly ratedFrom: "net_rating" | "nominal_tons" | null;
   /** True when at least one fan input uses a default (600 Pa or 62% efficiency). */

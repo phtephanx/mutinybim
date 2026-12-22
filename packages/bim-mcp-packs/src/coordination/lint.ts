@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { activeLintRules, lintConfigSchema, LintDeadline, rulesTurnedOff, RULESETS, SNAPSHOT_MODES, blockFinding, notCheckedWords, type Finding, type LintConfig, type LintEngine } from "@permitzip/bim-lint";
-import { checkRuleOverridesSchema, elementsOfKind, type ModelState } from "@permitzip/bim-kernel";
+import { checkRuleOverridesSchema, elementsOfKind, sheetReferenceMatches, type ModelState } from "@permitzip/bim-kernel";
 import { summarizeModel } from "@permitzip/bim-sync";
 import { withPinnedPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
 import { acceptanceReasonProblem } from "./acceptance-reason";
@@ -261,10 +261,13 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
             partial = true;
           }
           const resolveIds = (names: readonly string[] | undefined, kind: "view" | "sheet") => {
-            // One indexed read per kind (elementsOfKind) instead of a full
-            // model scan per name — the no-full-model-scan guard's contract.
-            const candidates = elementsOfKind(model.elements, kind);
-            return (names ?? []).map((n) => candidates.find((e) => e.id === n || (e.kind === "view" ? e.name === n : e.number === n || e.title === n))?.id ?? n);
+            if (kind === "sheet") return (names ?? []).map(n => {
+              const hits = sheetReferenceMatches(model, n, true);
+              if (hits.length > 1) throw new Error(`Sheet "${n}" is ambiguous. Pass a sheet ID.`);
+              return hits[0]?.id ?? n;
+            });
+            const candidates = elementsOfKind(model.elements, "view");
+            return (names ?? []).map(n => candidates.find(v => v.id === n || v.name === n)?.id ?? n);
           };
           const pictures = await host.pictures(model, edits.flatMap((e) => e.changed), args.max_images ?? 3, { views: resolveIds(args.views, "view"), sheets: resolveIds(args.sheets, "sheet") });
           return { model, findings, partial, pictures };

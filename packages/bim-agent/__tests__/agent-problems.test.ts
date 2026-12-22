@@ -10,6 +10,7 @@ import path from "node:path";
 import { LlmError } from "@permitzip/bim-ai";
 import { startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { agentAiClient, askPerson, problemNote, redactSecrets, runAgent, startLocalAgent, type AgentTools, type LocalAgent } from "../src";
+import { NOT_RUN_AFTER_REPEAT } from "../src/loop";
 import { ProblemList } from "../src/problems";
 import { LEVEL_SCRIPT, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn } from "./recorded";
 
@@ -71,6 +72,10 @@ describe("problems the agent cannot fix", () => {
     expect(result.message).toMatch(/\n\nThe agent hit a problem: bim_check_output failed 3 times in a row with the same error \(The script runner is not reachable.*\)\.$/);
     expect(JSON.stringify(result.problems) + result.message).not.toContain(FAKE_KEY);
     expect(result.message).toContain("api_key=[redacted]");
+    // The second identical failure asked for a revised plan; the third, after it, stopped the run.
+    expect(result.replans).toHaveLength(1);
+    expect(JSON.stringify(replies.sent[3]?.body.messages)).toContain("You are not making progress");
+    expect(result.message).toContain("even after a revised plan");
   });
 
   it("calls a failing kit reference a reference problem", async () => {
@@ -175,6 +180,109 @@ describe("problems the agent cannot fix", () => {
     expect(result.problems).toEqual([{ kind: "model", what: expect.stringContaining("Could not reach the AI vendor") }]);
     expect(result.message).toMatch(/^The AI call failed\.\n\nThe agent hit a problem: the AI could not answer \(Could not reach the AI vendor/);
     expect(result.message).not.toContain(FAKE_KEY);
+  });
+});
+
+describe("one revised plan before the stop", () => {
+  const PLAN = "Done: nothing.\nRemaining: the check.\nWhat changes: check a smaller script.";
+
+  /** The first reply calls the check three times and then asks to apply, all in one reply. */
+  async function batched(turns: readonly Turn[], errors: readonly (string | null)[], limits: { maxReplans?: number; maxSteps?: number; exhaustBudget?: boolean } = {}) {
+    const replies = recordedReplies(turns);
+    const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, agent.state);
+    const complete = ai.complete.bind(ai);
+    const requests = jest.spyOn(ai, "complete").mockImplementationOnce(async (req) => {
+      const reply = await complete(req);
+      const [first] = reply.toolCalls;
+      const more = [{ ...first!, id: "again-1" }, { ...first!, id: "again-2" }, { id: "edit", name: "bim_apply_output", input: { model_id: MODEL } }];
+      // The calls go in the reply's message as well, so the next request answers calls the provider made.
+      const parts = [...reply.message.parts, ...more.map((c) => ({ type: "tool-call" as const, ...c }))];
+      return { ...reply, toolCalls: [...reply.toolCalls, ...more], message: { ...reply.message, parts } };
+    });
+    const { exhaustBudget, ...options } = limits;
+    if (exhaustBudget) requests.mockRejectedValueOnce(new LlmError("budget", "No tokens left."));
+    const tools = failing("bim_check_output", errors);
+    const result = await runAgent({ task: "Check the script.", modelId: MODEL, ai, tools, state: agent.state, plan: false, ...options });
+    return { result, replies };
+  }
+
+  it("asks for a revised plan when one reply fails the same way three times, runs nothing after it, then stops on the next repeat", async () => {
+    const { result, replies } = await batched([check, { text: PLAN }, check, { text: "Done." }], ["same", "same", "same", "same"]);
+
+    expect(result.toolCalls.map((c) => [c.name, c.ok, c.status])).toEqual([
+      ["bim_check_output", false, null], ["bim_check_output", false, null], ["bim_check_output", false, null],
+      ["bim_apply_output", false, "not_run"], ["bim_check_output", false, null],
+    ]);
+    expect(result.applies).toEqual([]);
+    expect(agent.state.decisions).toEqual([]);
+
+    // The request after the failing reply carries the plan request and an answer for the call that never ran.
+    const second = replies.sent[1]?.body.messages as { role: string; content: unknown; tool_call_id?: string }[];
+    expect(second.find((m) => m.tool_call_id === "edit")?.content).toBe(NOT_RUN_AFTER_REPEAT);
+    expect(String(second.at(-1)?.content)).toMatch(/^You are not making progress: bim_check_output failed 3 times in a row the same way \(Review the latest tool failure\.\)/);
+    expect(result.replans).toEqual([{ step: 2, stalledOn: "Review the latest tool failure.", plan: PLAN, remaining: [
+      "Failing check: Review the latest tool failure.", "Polish: finish with a summary of what changed, the revision, and anything left open.",
+    ] }]);
+
+    expect(result).toMatchObject({ status: "stopped", reason: "problem", steps: 3 });
+    expect(replies.sent).toHaveLength(3);
+    expect(result.problems).toEqual([{ kind: "tool", what: "bim_check_output failed 4 times in a row with the same error (same)" }]);
+    expect(result.message).toMatch(/^Stopped: bim_check_output kept failing the same way, even after a revised plan, so trying again would not help\./);
+  });
+
+  it.each([
+    ["steps", { maxSteps: 1 }],
+    ["budget", { exhaustBudget: true }],
+  ] as const)("keeps the redacted outage when %s run out before the revised plan", async (reason, limits) => {
+    const error = `Runner unavailable, api_key=${FAKE_KEY}`;
+    const { result } = await batched([check], [error, error, error], limits);
+    expect(result).toMatchObject({ status: "stopped", reason, replans: [] });
+    expect(result.problems).toEqual([{
+      kind: "tool", what: "bim_check_output failed 3 times in a row with the same error (Runner unavailable, api_key=[redacted])",
+    }]);
+    expect(result.message).toContain("The agent hit a problem: bim_check_output failed 3 times");
+    expect(JSON.stringify(result)).not.toContain(FAKE_KEY);
+    expect(agent.state.decisions).toEqual([]);
+  });
+
+  it("keeps the outage through a local refusal while waiting for a dispatched recovery", async () => {
+    const wrongModel = { tool: "bim_check_output", args: { model_id: "other", script: { source: LEVEL_SCRIPT } } };
+    const { result } = await batched([check, { text: PLAN }, wrongModel], ["same", "same", "same"], { maxSteps: 3 });
+    expect(result).toMatchObject({ status: "stopped", reason: "steps", steps: 3 });
+    expect(result.problems).toEqual([{ kind: "tool", what: "bim_check_output failed 3 times in a row with the same error (same)" }]);
+  });
+
+  it("goes on when the revised plan works", async () => {
+    const { result } = await batched([check, { text: PLAN }, check, { text: "Checked it." }], ["same", "same", "same", null]);
+    expect(result).toMatchObject({ status: "done", reason: "finished", message: "Checked it.", problems: [] });
+    expect(result.replans).toHaveLength(1);
+    expect(result.toolCalls.at(-1)).toMatchObject({ name: "bim_check_output", ok: true });
+  });
+
+  it("returns a local model refusal after replanning and counts only the next dispatched failure", async () => {
+    const wrongModel = { tool: "bim_check_output", args: { model_id: "other", script: { source: LEVEL_SCRIPT } } };
+    const { result, replies } = await batched([check, { text: PLAN }, wrongModel, check], ["same", "same", "same", "same"]);
+    expect(JSON.stringify(replies.sent[3]?.body.messages)).toContain("Only the model selected for this run is available.");
+    expect(result).toMatchObject({ status: "stopped", reason: "problem", steps: 4 });
+    expect(result.replans).toHaveLength(1);
+    expect(result.problems).toEqual([{ kind: "tool", what: "bim_check_output failed 4 times in a row with the same error (same)" }]);
+    expect(agent.state.decisions).toEqual([]);
+  });
+
+  it("refuses invalid replan budgets before making any AI call", async () => {
+    for (const limit of [Number.NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const { result, replies } = await batched([], [], { maxReplans: limit });
+      expect(result).toMatchObject({ status: "failed", reason: "error", steps: 0, message: expect.stringContaining("maxReplans") });
+      expect(replies.sent).toHaveLength(0);
+    }
+  });
+
+  it("stops at once when the run may not replan", async () => {
+    const { result, replies } = await batched([check, { text: PLAN }, { text: "Done." }], ["same", "same", "same"], { maxReplans: 0 });
+    expect(result).toMatchObject({ status: "stopped", reason: "problem", steps: 1, replans: [] });
+    expect(replies.sent).toHaveLength(1);
+    expect(result.toolCalls).toHaveLength(3);
+    expect(result.message).toMatch(/^Stopped: bim_check_output kept failing the same way, so trying again would not help\./);
   });
 });
 

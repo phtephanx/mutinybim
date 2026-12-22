@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { designHumidityText } from "./design-humidity";
 import {
   asElementId,
   asRevision,
@@ -371,14 +372,7 @@ export function renderLoadAssumptionsTable(
   );
 
   const ddParts = simulationBasis.designDays.map((dd) => {
-    const moisture =
-      dd.wetBulbF !== undefined
-        ? `${metric ? degC(dd.wetBulbF) : `${fmtFixed(dd.wetBulbF, 1)}F`} WB`
-        : dd.enthalpyBtuPerLb !== undefined
-          ? metric
-            ? `${fmtFixed(convert(dd.enthalpyBtuPerLb, "Btu/lb", "kJ/kg"), 1)} kJ/kg`
-            : `${fmtFixed(dd.enthalpyBtuPerLb, 1)} Btu/lb`
-          : "Dry";
+    const moisture = dd.humidity ? designHumidityText(dd.humidity, metric, true) : "Humidity assumed";
     return `${dd.label}: ${metric ? degC(dd.dryBulbF) : `${fmtFixed(dd.dryBulbF, 1)}F`} DB / ${moisture}`;
   });
 

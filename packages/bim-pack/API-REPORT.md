@@ -372,6 +372,7 @@ Contract version: **1.16.0**
 - `type ElementKindItem`
 - `type ElementKindShapeFace`
 - `type ElementKindValue`
+- `elementTypeReadIssue`
 - `emitNotChecked`
 - `END_INVERT_KEY`
 - `type EndCleanup`

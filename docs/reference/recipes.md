@@ -13,6 +13,7 @@ Check what bim_apply_output saved using an independent read of the same model an
 1. Check and preview the verify-saved-edit example on Showcase. Expect two new records, a draft note on G-025 and its Storybook entry.
 2. After approval, use apply_with.args unchanged. Compare verification.evidence.read_revision and saved_revision. A verification_note means the save could not be verified.
 3. Review different_values, missing or additional IDs and introduced findings. If anything differs, inspect the saved model before reporting success.
+4. On a fresh disposable Showcase, ask mutiny agent to run the same example with largeEdit set to true. Preview 60 numbered notes. After approval, compare the agent's partial read with notes 01 through 60 on the reopened G-025.
 
 Uses: `ctx.edit`, `ctx.report`, `documents.sheet`
 

@@ -1,7 +1,6 @@
 {
   "name": "@permitzip/bim-cli",
   "version": "0.2.0",
-  "private": true,
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -22,6 +21,7 @@
   "files": [
     "bin",
     "src",
+    "README.md",
     "LICENSE"
   ],
   "scripts": {

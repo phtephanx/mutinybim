@@ -95,7 +95,7 @@ const ADDED_ENVELOPE = [
 const ADDED_DRAWINGS = ["off-linked-drawing"];
 
 /** Named wall surface bindings (#416, #561), unbound wall tops short of the structure over them, and wall end attachments (#715) run immediately after the envelope rules. */
-const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "architecture.stair_arrival", "architecture.continuous_surface_split"];
+const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "architecture.stair_arrival", "architecture.wall_rating_metadata", "architecture.continuous_surface_split"];
 
 /** The Architecture add-on's door clearance check (MEP and components in a door's swing or landing), in the coordination group after the stair arrival. */
 const ADDED_DOOR_CLEARANCE = ["architecture.door_clearance", "architecture.exterior_door_landing"];

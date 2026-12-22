@@ -7530,7 +7530,7 @@ function buildShowcase(modelId: string): ModelState {
     type: "create_text_note", itemId: "note-g025-script-reads", ownerId: "sheet-g025-title", at: { x: 28, y: 154.5 }, width: 290, textSize: 3.4,
     paragraphs: [
       { runs: [{ text: "CHECK A SAVED SCRIPT EDIT", bold: true }] },
-      { runs: [{ text: "Preview verify-saved-edit on a disposable copy. It adds one draft note below and a Storybook entry. After approval, compare the response’s saved and read revisions, inspect any differences and reopen this sheet to check the note." }] },
+      { runs: [{ text: "Run verify-saved-edit on a disposable copy. Preview one draft note or set largeEdit to true for 60 notes. After approval, compare revisions and reopen G-025. Check all 60 numbers if the agent could only verify part of the edit." }] },
       { runs: [{ text: "If code creates an ID already in the model, the check leaves the model unchanged. Read that ID before you reuse, edit or replace it. Run refusal-repair-hints or follow-next-step to see the next call and the revision it read." }] },
     ],
   }]);

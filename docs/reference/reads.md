@@ -44,6 +44,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `mechanical.control_points_list` | Points list schedule |
 | `mechanical.control_starter_points` | Starter control points |
 | `mechanical.duct_size` | The duct size a system's criteria call for |
+| `mechanical.outdoor_air_delivery` | Hourly room and return outdoor air delivery |
 | `mechanical.thermal_design_day_basis` | EnergyPlus compiler input digest, exact zone map, source units and missing design facts |
 | `plumbing.review_indirect_waste` | Review indirect waste discharge |
 | `run_performance` | Duct velocity and friction |

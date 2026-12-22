@@ -17,6 +17,10 @@ import {
   renderLoadAssumptionsTable,
 } from "@permitzip/bim-pack-mechanical";
 import {
+  DEFAULT_SITE,
+  SITE_ID,
+  asElementId,
+  type SiteElement,
   buildSheetSceneFor,
   executeCommand,
   fieldProviderRegistry,
@@ -35,12 +39,45 @@ import {
   SPACE_THERMAL_PARAM,
   compileModelToEpJson,
   extractThermalEnvelopeAndAssumptions,
+  resolveDesignHumidityRatio,
   validateEpJsonDocument,
 } from "../src";
 
 describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
   const model = createShowcaseDemoModel("envelope-wiring-test");
   const report = extractThermalEnvelopeAndAssumptions(model);
+
+  it("retains signed air-balance checks when peak enthalpy controls the humidity", () => {
+    const day = { id: "chart", label: "Chart", season: "summer", basis: "peak_enthalpy", dryBulbC: 24, wetBulbC: 16, enthalpyKJPerKg: 47.264 } as const;
+    const w = (47.264 - 1.006 * 24) / (2501 + 1.86 * 24);
+    expect(resolveDesignHumidityRatio(day, 101325, true)).toBeCloseTo(w, 8);
+    expect(resolveDesignHumidityRatio({ ...day, enthalpyKJPerKg: 1 }, 101325)).toBe(0.0005);
+    expect(() => resolveDesignHumidityRatio({ ...day, enthalpyKJPerKg: 1 }, 101325, true)).toThrow(/humidity ratio/);
+    expect(() => resolveDesignHumidityRatio({ ...day, wetBulbC: 25 }, 101325, true)).toThrow(/moisture/);
+  });
+
+  it("prints the peak chosen by EnergyPlus on both chart datums when wet bulb is also supplied", () => {
+    const site: SiteElement = {
+      ...DEFAULT_SITE, id: asElementId(SITE_ID), version: 1, authoredRev: {},
+      designConditions: [
+        { id: "chart", label: "Chart", season: "summer", basis: "peak_enthalpy", dryBulbC: 24, wetBulbC: 16, enthalpyKJPerKg: 47.264 },
+        { id: "dew", label: "Dew", season: "summer", basis: "peak_dew_point", dryBulbC: 24, wetBulbC: 16, dewPointC: 11 },
+      ],
+    };
+    const next = { ...model, elements: { ...model.elements, [SITE_ID]: site } };
+    const doc = compileModelToEpJson(next).epJson as Record<string, Record<string, Record<string, unknown>>>;
+    expect(Object.values(doc["SizingPeriod:DesignDay"]!)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ humidity_condition_type: "Enthalpy", enthalpy_at_maximum_dry_bulb: 47_264 }),
+      expect.objectContaining({ humidity_condition_type: "DewPoint", wetbulb_or_dewpoint_at_maximum_dry_bulb: 11 }),
+    ]));
+    const days = extractThermalEnvelopeAndAssumptions(next).simulationBasis.designDays;
+    expect(days.find((d) => d.id === "chart")?.enthalpyBtuPerLb).toBe(28);
+    const text = (unitSystem: "metric" | "imperial") => renderLoadAssumptionsTable({ ...next, settings: { ...next.settings, unitSystem } }, { kind: "model" }).text;
+    expect(text("imperial")).toContain("28.0 Btu/lb");
+    const metric = text("metric");
+    expect(metric).toContain("47.3 kJ/kg");
+    expect(metric).toContain("11.0°C DP");
+  });
 
   it("compiles authored wall, roof, ground slab, window, door, and infiltration properties directly into EnergyPlus 26.1 epJSON", () => {
     const compiled = compileModelToEpJson(model);

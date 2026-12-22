@@ -1,4 +1,7 @@
-import { canonicalJson, isLiveElement, withoutPrivateNote, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import {
+  canonicalJson, fineLengthText, isLiveElement, lengthText, lineLengthsMm, normalizeAngleDeg, parseLengthText, rigidPlanTurnDeg, unitSystemOf, withoutPrivateNote,
+  type BimElement, type ModelState, type UnitSystem,
+} from "@permitzip/bim-kernel";
 import type { ScriptExportRequest } from "./output";
 
 /**
@@ -16,7 +19,8 @@ import type { ScriptExportRequest } from "./output";
  * - The elements that actually differ between the model before and after
  *   the staged edits: added, deleted, moved or resized (geometry), changed
  *   in a lock or sign-off field, or changed in any other field (property).
- *   Each family carries a bounded sample with before → after values.
+ *   Each family carries a bounded sample: moves and turns in words in the model’s units,
+ *   other values as before → after, never raw object JSON.
  *
  * Cost: one pass over the changed ids (the preview passes the ids the
  * kernel reported), comparing only the fields of those records.
@@ -159,11 +163,15 @@ export function operationFamily(type: string): OperationFamily | null {
   return Object.hasOwn(OPERATION_FAMILIES, type) ? (OPERATION_FAMILIES[type] ?? null) : null;
 }
 
-/** One changed field of a sampled element, as short text. */
+/** One changed field of a sampled element, as short text: never raw object JSON. */
 export interface ConsequenceFieldChange {
+  /** The field, with a dotted path into a nested record (`placement.start`, `values.cfm`). */
   readonly field: string;
+  /** A number, a quoted string, a point as `(x, y)`, or a count such as `3 points` or `2 items`. */
   readonly before: string;
   readonly after: string;
+  /** `point`: the value is one point. `object`: a list or record a person reads by name only. Absent: a plain value. */
+  readonly shape?: "point" | "object";
 }
 
 /** One sampled element of a family. */
@@ -171,6 +179,13 @@ export interface ConsequenceSample {
   readonly id: string;
   readonly kind: string;
   readonly name?: string;
+  /**
+   * Changed elements only, when points or a placed part’s orientation changed, in
+   * words, lengths in the model’s units (`moved 609.6 mm in x`, `moved by (300 mm, -150 mm)`,
+   * `rotated 90°`, `resized: length 6 096 mm → 6 705.6 mm (end moved 609.6 mm in x)`,
+   * `reshaped`). The point fields it describes are left out of `fields`.
+   */
+  readonly summary?: string;
   /** Changed elements only: the first fields that differ, the ones that put it in its family first. */
   readonly fields?: readonly ConsequenceFieldChange[];
   /** Changed fields past the ones shown. */
@@ -254,8 +269,10 @@ type ElementFamily = "signoff" | "geometry" | "property";
 
 function fieldFamily(field: string, before: unknown, after: unknown): ElementFamily {
   if (isSignoffField(field)) return "signoff";
-  const leaf = field.slice(field.lastIndexOf(".") + 1);
-  if (GEOMETRY_FIELDS.has(leaf) || /Mm$/.test(leaf) || hasPoint(before) || hasPoint(after)) return "geometry";
+  // The element's own field decides (`placement` for `placement.start`); an add-on value is read by its key (`values.widthMm`).
+  const [first = field, second] = field.split(".");
+  const head = first === "values" && second !== undefined ? second : first;
+  if (GEOMETRY_FIELDS.has(head) || /Mm$/.test(head) || hasPoint(before) || hasPoint(after)) return "geometry";
   return "property";
 }
 
@@ -273,10 +290,65 @@ function clip(text: string): string {
   return text.length > VALUE_CHARS ? `${text.slice(0, VALUE_CHARS - 1)}…` : text;
 }
 
-function shortText(value: unknown): string {
+/** An angle as a person reads it: to 0.1, without a trailing ".0" or a "-0". */
+function round1(n: number): string {
+  const r = Math.round(n * 10) / 10;
+  return String(Object.is(r, -0) ? 0 : r);
+}
+
+interface Point { readonly x: number; readonly y: number; readonly z?: number }
+
+function asPoint(value: unknown): Point | null {
+  if (!isPlain(value) || typeof value.x !== "number" || typeof value.y !== "number") return null;
+  if (Object.keys(value).some((key) => key !== "x" && key !== "y" && key !== "z") ||
+    (value.z !== undefined && typeof value.z !== "number")) return null;
+  return typeof value.z === "number" ? { x: value.x, y: value.y, z: value.z } : { x: value.x, y: value.y };
+}
+
+// Preserve sub-millimetre changes even when both values round to the same architectural fraction.
+function dimension(mm: number, units: UnitSystem): string {
+  if (units === "imperial") {
+    const text = lengthText(mm, units);
+    const rounded = parseLengthText(text, units);
+    if (rounded !== null && Math.abs(rounded - mm) < 1e-6) return text;
+  }
+  return fineLengthText(mm, units);
+}
+
+function pointText(p: Point, units: UnitSystem): string {
+  const coordinates = p.z === undefined ? [p.x, p.y] : [p.x, p.y, p.z];
+  return `(${coordinates.map((v) => dimension(v, units)).join(", ")})`;
+}
+
+/** A field value as short text. Records and lists are counted, never printed as JSON. */
+function shortText(value: unknown, field: string, units: UnitSystem): string {
   if (value === undefined) return "(none)";
-  if (typeof value === "number") return String(Math.round(value * 1000) / 1000);
-  return clip(typeof value === "string" ? JSON.stringify(value) : canonicalJson(value));
+  if (typeof value === "number") {
+    if (field.endsWith("Mm")) return dimension(value, units);
+    const number = String(Math.round(value * 1000) / 1000);
+    return field.endsWith("Deg") ? number + "°" : number;
+  }
+  if (typeof value === "string") return clip(JSON.stringify(value));
+  if (value === null || typeof value === "boolean") return String(value);
+  const point = asPoint(value);
+  if (point) return pointText(point, units);
+  if (Array.isArray(value)) {
+    const points = value.length > 0 && value.every((v) => asPoint(v) !== null);
+    return plural(value.length, points ? "point" : "item");
+  }
+  return isPlain(value) ? plural(Object.keys(value).length, "field") : "(value)";
+}
+
+function valueShape(value: unknown): ConsequenceFieldChange["shape"] {
+  if (value === undefined || value === null || typeof value !== "object") return undefined;
+  return asPoint(value) ? "point" : "object";
+}
+
+function fieldShape(before: unknown, after: unknown): ConsequenceFieldChange["shape"] {
+  const b = valueShape(before);
+  const a = valueShape(after);
+  if (b === "object" || a === "object") return "object";
+  return b ?? a;
 }
 
 interface FieldChange {
@@ -285,26 +357,192 @@ interface FieldChange {
   readonly after: unknown;
 }
 
-/** Fields of a changed element that differ; its add-on `values` are read key by key (`values.cfm`). */
+/** Nested records are read this deep (`placement.start`), so a changed record names its changed fields. */
+const FIELD_DEPTH = 3;
+
+function pushChanges(out: FieldChange[], path: string, bv: unknown, av: unknown, depth: number): void {
+  const nested = depth < FIELD_DEPTH && (bv === undefined || (isPlain(bv) && !asPoint(bv))) && (av === undefined || (isPlain(av) && !asPoint(av))) && (bv !== undefined || av !== undefined);
+  if (!nested) {
+    out.push({ field: path, before: bv, after: av });
+    return;
+  }
+  const bo = (bv ?? {}) as Record<string, unknown>;
+  const ao = (av ?? {}) as Record<string, unknown>;
+  const keys = [...new Set([...Object.keys(bo), ...Object.keys(ao)])].sort();
+  if (!keys.length) out.push({ field: path, before: bv, after: av });
+  for (const k of keys) {
+    if (!same(bo[k], ao[k])) pushChanges(out, `${path}.${k}`, bo[k], ao[k], depth + 1);
+  }
+}
+
+/** Fields of a changed element that differ; a nested record (its add-on `values`, its `placement`) is read key by key (`values.cfm`). */
 function changedFields(before: BimElement, after: BimElement): FieldChange[] {
   const b: Record<string, unknown> = Object.fromEntries(Object.entries(before));
   const a: Record<string, unknown> = Object.fromEntries(Object.entries(after));
   const out: FieldChange[] = [];
   for (const key of [...new Set([...Object.keys(b), ...Object.keys(a)])].sort()) {
     if (BOOKKEEPING.has(key) || same(b[key], a[key])) continue;
-    const bv = b[key];
-    const av = a[key];
-    if (key === "values" && (bv === undefined || isPlain(bv)) && (av === undefined || isPlain(av))) {
-      const bo = bv ?? {};
-      const ao = av ?? {};
-      for (const k of [...new Set([...Object.keys(bo), ...Object.keys(ao)])].sort()) {
-        if (!same(bo[k], ao[k])) out.push({ field: `values.${k}`, before: bo[k], after: ao[k] });
-      }
-      continue;
-    }
-    out.push({ field: key, before: bv, after: av });
+    pushChanges(out, key, b[key], a[key], 1);
   }
   return out;
+}
+
+const SAME_MM = 0.05;
+
+function deltaOf(b: Point, a: Point): Point {
+  return { x: a.x - b.x, y: a.y - b.y, ...(a.z !== undefined || b.z !== undefined ? { z: (a.z ?? 0) - (b.z ?? 0) } : {}) };
+}
+
+function isZero(d: Point): boolean {
+  return Math.abs(d.x) < SAME_MM && Math.abs(d.y) < SAME_MM && Math.abs(d.z ?? 0) < SAME_MM;
+}
+
+function shiftWords(d: Point, units: UnitSystem): string {
+  const axes = (["x", "y", "z"] as const).filter((k) => Math.abs(d[k] ?? 0) >= SAME_MM);
+  const [only] = axes;
+  if (axes.length === 1 && only) return `${dimension(d[only] ?? 0, units)} in ${only}`;
+  return `by ${pointText(axes.includes("z") ? d : { x: d.x, y: d.y }, units)}`;
+}
+
+interface PointPair { readonly before: Point; readonly after: Point }
+type Line = { start: Point; end: Point; lengthMm: number; prefix: string };
+
+/** A placement can carry the only endpoints, including their independent elevations above the level. */
+function lineEnds(el: BimElement): Line | null {
+  const fields: Record<string, unknown> = Object.fromEntries(Object.entries(el));
+  const placement = "placement" in el && el.placement?.kind === "line" ? el.placement : undefined;
+  const line = placement ?? fields;
+  const start = asPoint(line.start);
+  const end = asPoint(line.end);
+  if (!start || !end) return null;
+  if (placement) {
+    const { lengthMm } = lineLengthsMm({ start, end, placement });
+    return {
+      start: { ...start, z: placement.startOffsetMm }, end: { ...end, z: placement.endOffsetMm },
+      prefix: "placement.", lengthMm,
+    };
+  }
+  const d = deltaOf(start, end);
+  return { start, end, prefix: "", lengthMm: Math.hypot(d.x, d.y, d.z ?? 0) };
+}
+
+/** A turn preserves lengths, angles and elevation differences across the entire shape. */
+function motion(pairs: readonly PointPair[], units: UnitSystem, line: boolean): string | null {
+  const first = pairs[0];
+  if (!first) return null;
+  const shift = deltaOf(first.before, first.after);
+  if (pairs.every((p) => isZero(deltaOf(shift, deltaOf(p.before, p.after))))) {
+    return isZero(shift) ? null : `moved ${shiftWords(shift, units)}`;
+  }
+  if (pairs.some((p) => Math.abs((p.after.z ?? 0) - (p.before.z ?? 0) - (shift.z ?? 0)) >= SAME_MM)) return null;
+  const turn = rigidPlanTurnDeg(pairs, SAME_MM);
+  if (turn === null || round1(turn) === "0") return null;
+  const label = `rotated ${round1(turn)}°`;
+  if (line && isZero(shift)) return `${label} about its start`;
+  if (line && pairs[1] && isZero(deltaOf(pairs[1].before, pairs[1].after))) return `${label} about its end`;
+  const centreShift = {
+    x: pairs.reduce((s, p) => s + p.after.x - p.before.x, 0) / pairs.length,
+    y: pairs.reduce((s, p) => s + p.after.y - p.before.y, 0) / pairs.length,
+    z: shift.z ?? 0,
+  };
+  return isZero(centreShift) ? label : `${label} and moved ${shiftWords(centreShift, units)}`;
+}
+
+function pointList(value: unknown): Point[] | null {
+  const one = asPoint(value);
+  if (one) return [one];
+  if (!Array.isArray(value)) return null;
+  const points: Point[] = [];
+  for (const v of value) {
+    const point = asPoint(v);
+    if (!point) return null;
+    points.push(point);
+  }
+  return points;
+}
+
+// Vectors such as a viewport's size or a direction are not positions.
+// Describe secondary geometry by name. A moving hole need not move its slab.
+const POSITIONS = new Set(["start", "end", "position", "placement.position", "center", "origin", "location", "at"]);
+const SHAPES = new Set(["outline", "holes", "points", "boundary", "vertices", "polygon", "path", "tagAt", "anchor"]);
+
+function holeMotion(field: FieldChange, units: UnitSystem): string | null {
+  const b = field.before;
+  const a = field.after;
+  if (!Array.isArray(b) || !Array.isArray(a)) return null;
+  const changed = `${field.field} reshaped`;
+  if (b.length !== a.length) return changed;
+  const pairs: PointPair[] = [];
+  for (let i = 0; i < b.length; i++) {
+    const old = pointList(b[i]);
+    const current = pointList(a[i]);
+    if (!old || !current || old.length !== current.length) return changed;
+    old.forEach((p, j) => pairs.push({ before: p, after: current[j] as Point }));
+  }
+  const description = motion(pairs, units, false);
+  return description ? `${field.field} ${description}` : changed;
+}
+
+/** Suppress only fields actually described. A changed tag is independent of a wall's endpoints. */
+function geometrySummary(before: BimElement, after: BimElement, changes: readonly FieldChange[], units: UnitSystem) {
+  // A placed part turns around its insertion point. A real rotate_elements
+  // command can leave every point fixed and change only rotationDeg.
+  if (before.kind === "part" && after.kind === "part") {
+    const angle = changes.find((f) => f.field === "rotationDeg");
+    const turn = normalizeAngleDeg(after.rotationDeg - before.rotationDeg);
+    if (angle && round1(turn) !== "0") {
+      const covered = [angle];
+      const position = changes.find((f) => f.field === "position");
+      const shift = deltaOf(before.position, after.position);
+      let summary = `rotated ${round1(turn)}°`;
+      if (position && !isZero(shift)) {
+        covered.push(position);
+        summary += ` and moved ${shiftWords(shift, units)}`;
+      }
+      return { summary, covered };
+    }
+  }
+  const lb = lineEnds(before);
+  const la = lineEnds(after);
+  if (lb && la && lb.prefix === la.prefix) {
+    const ends = (["start", "end"] as const).map((name) => ({ name, before: lb[name], after: la[name] }));
+    const moved = ends.flatMap((e) => {
+      const d = deltaOf(e.before, e.after);
+      return isZero(d) ? [] : [`${e.name} moved ${shiftWords(d, units)}`];
+    });
+    if (moved.length) {
+      const covered = changes.filter((f) => ends.some((e) => f.field === lb.prefix + e.name ||
+        f.field === lb.prefix + e.name + "OffsetMm" ||
+        (f.field === e.name && same(f.before, { x: e.before.x, y: e.before.y }) && same(f.after, { x: e.after.x, y: e.after.y }))));
+      const lengthB = lb.lengthMm;
+      const lengthA = la.lengthMm;
+      const resized = Math.abs(lengthB - lengthA) >= SAME_MM;
+      const what = resized ? `resized: length ${dimension(lengthB, units)} → ${dimension(lengthA, units)}` : "reshaped";
+      const summary = (resized ? null : motion(ends, units, true)) ?? `${what} (${moved.join(", ")})`;
+      return { summary, covered };
+    }
+  }
+  // Compare corresponding points in one field. Never pair a removed point with an added point in another field.
+  for (const field of changes) {
+    const primary = POSITIONS.has(field.field);
+    const key = field.field.split(".").at(-1) ?? "";
+    if (!primary && !SHAPES.has(key)) continue;
+    if (key === "holes") {
+      const summary = holeMotion(field, units);
+      if (summary) return { summary, covered: [field] };
+    }
+    const b = pointList(field.before);
+    const a = pointList(field.after);
+    if (!b || !a) continue;
+    const covered = [field];
+    if (b.length !== a.length) return { summary: `reshaped (${plural(b.length, "point")} → ${a.length})`, covered };
+    const pairs = b.map((p, i) => ({ before: p, after: a[i] as Point }));
+    const described = motion(pairs, units, false);
+    if (!described && pairs.every((p) => isZero(deltaOf(p.before, p.after)))) continue;
+    const prefix = !primary || (lb && la) ? `${field.field} ` : "";
+    return { summary: prefix + (described ?? "reshaped"), covered };
+  }
+  return null;
 }
 
 function nameOf(el: BimElement): string | undefined {
@@ -334,6 +572,7 @@ interface FamilyTally {
 
 /** What applying the staged operations does to the model, grouped by family. */
 export function applyConsequences(input: ConsequenceInput): ApplyConsequences {
+  const units = unitSystemOf(input.before);
   const tallies = new Map<ConsequenceFamily, FamilyTally>();
   const tally = (f: ConsequenceFamily): FamilyTally => {
     let t = tallies.get(f);
@@ -380,12 +619,23 @@ export function applyConsequences(input: ConsequenceInput): ApplyConsequences {
       changed++;
       const families = new Set(fields.map((f) => f.family));
       const family: ElementFamily = families.has("signoff") ? "signoff" : families.has("geometry") ? "geometry" : "property";
-      if (!visible) { note(family); continue; }
+      if (!visible || tally(family).sample.length >= CONSEQUENCE_SAMPLE_ELEMENTS) { note(family); continue; }
+      // Point fields read as one summary in words; the rest are listed.
+      const geometry = fields.filter((f) => f.family === "geometry");
+      const description = geometrySummary(publicBefore, publicAfter, geometry, units);
+      const summary = description?.summary;
+      const listed = description ? fields.filter((f) => !description.covered.includes(f)) : fields;
       // The fields that put it in its family first, so the sample shows why.
-      const ordered = [...fields.filter((f) => f.family === family), ...fields.filter((f) => f.family !== family)];
-      const shown = ordered.slice(0, CONSEQUENCE_SAMPLE_FIELDS).map((f) => ({ field: f.field, before: shortText(f.before), after: shortText(f.after) }));
+      const ordered = [...listed.filter((f) => f.family === family), ...listed.filter((f) => f.family !== family)];
+      const shown = ordered.slice(0, CONSEQUENCE_SAMPLE_FIELDS).map((f) => {
+        const shape = fieldShape(f.before, f.after);
+        return { field: f.field, before: shortText(f.before, f.field, units), after: shortText(f.after, f.field, units), ...(shape ? { shape } : {}) };
+      });
       const name = nameOf(after) ?? nameOf(before);
-      note(family, { id, kind: after.kind, ...(name ? { name } : {}), fields: shown, ...(fields.length > shown.length ? { moreFields: fields.length - shown.length } : {}) });
+      note(family, {
+        id, kind: after.kind, ...(name ? { name } : {}), ...(summary ? { summary } : {}),
+        ...(shown.length ? { fields: shown } : {}), ...(listed.length > shown.length ? { moreFields: listed.length - shown.length } : {}),
+      });
     }
   }
   const unmapped = new Set<string>();
@@ -424,11 +674,19 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+/**
+ * One sampled element in words: who it is, what happened to its points, then
+ * plain values as before → after, and lists or records by name only
+ * (`changed: placement.kind, tags`). Never raw object JSON.
+ */
 function sampleWords(s: ConsequenceSample): string {
   const who = `${s.kind} ${s.id}${s.name ? ` "${s.name}"` : ""}`;
-  if (!s.fields?.length) return who;
-  const fields = s.fields.map((f) => `${f.field} ${f.before} → ${f.after}`).join("; ");
-  return `${who}: ${fields}${s.moreFields ? `; +${s.moreFields} more` : ""}`;
+  const fields = s.fields ?? [];
+  const valued = fields.filter((f) => f.shape !== "object").map((f) => `${f.field} ${f.before} → ${f.after}`);
+  const named = fields.filter((f) => f.shape === "object").map((f) => f.field);
+  const parts = [...valued, ...(named.length ? [`changed: ${named.join(", ")}`] : []), ...(s.moreFields ? [`+${s.moreFields} more`] : [])];
+  const head = s.summary ? `${who} ${s.summary}` : who;
+  return parts.length ? `${head}${s.summary ? ";" : ":"} ${parts.join("; ")}` : head;
 }
 
 /** The heading of one family's lines: deletes, exports and bulk changes in capitals, so plain text still stands out. */

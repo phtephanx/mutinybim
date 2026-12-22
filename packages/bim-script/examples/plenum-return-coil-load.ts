@@ -75,5 +75,24 @@ export default defineScript({
     read("As placed");
     parts.setConnectorDisposition(ctx, unit.id, "return", { status: "open_as_designed", reason: "Open to the ceiling plenum" });
     read("With the return open to the ceiling plenum");
+
+    // Alternative to the RTU intake, with no outdoor air counted a second time.
+    // Room air equal to the fresh dry-air mass leaves the building.
+    const day = building.siteLocation(ctx).designConditions.find(d => d.id === "summer-0.4-enth");
+    if (day) {
+      for (const destination of ["room", "return"] as const) {
+        const study = mechanical.outdoorAirDelivery(ctx, {
+          spaceId: office, conditionId: day.id, destination,
+          room: { dryBulbC: 24, relativeHumidity: 0.5 }, primaryDryAirKgPerS: 1, fanHeatW: 600,
+          supply: { dryAirKgPerS: 0.2, leaving: { dryBulbC: 17, relativeHumidity: 0.65 } },
+        });
+        const row = study.netPeak;
+        ctx.report("Fixed-flow alternative, dedicated outdoor air to " + destination, {
+          primaryDryAirKgPerS: 1, outdoorDryAirKgPerS: row.exhaustKgPerS, fanHeatW: study.fanHeatW,
+          hour: row.hour, roomW: row.spaceLoad.totalW, residualW: row.residual.totalW,
+          warnings: row.warnings, inletC: row.inletDryBulbC, coilW: row.coil.totalW, upstreamW: row.upstream.totalW, netW: row.netW,
+        });
+      }
+    }
   },
 });

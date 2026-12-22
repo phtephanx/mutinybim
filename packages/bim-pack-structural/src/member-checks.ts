@@ -1,7 +1,7 @@
 import { clipPolygonToConvex, convexHullCcw, fineLengthText, isAnalyticalStandIn, lengthText, signedPolygonArea, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement } from "@permitzip/bim-kernel/types";
 import { infer, nearly, reaches, reachTo, type AnalyticalSupport, type Reach } from "./analytical";
-import { deepestOverlap, distance, effectiveRuleParams, elementPlacementOf, elementTypeValue, engagedInterval, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, solidInWallOpening, stationRange, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { deepestOverlap, distance, effectiveRuleParams, elementPlacementOf, elementTypeReadIssue, elementTypeValue, engagedInterval, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, solidInWallOpening, stationRange, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import type { FrameSupportColumn } from "./frame";
 import { beamEndColumn, BEARING_SLACK_MM } from "./load-path";
 import { memberMaterial, type MemberMaterial } from "./member-material";
@@ -717,12 +717,7 @@ function runBeamEndUnsupported(ctx: RuleContext, el: BimElement): void {
 
 /** Missing type data must never revive a stale section from the beam itself. */
 export function beamTypeReadIssue(rule: string): NonNullable<RuleDef["partialReadIssue"]> {
-  return (model, subject, scope) => {
-    if (subject.kind === "beam" && subject.typeId && !model.elements[subject.typeId] && !scope.holdsAll("element_type")) {
-      return `To run ${rule}, include beam type "${subject.typeId}" in reads.ids or add element_type to reads.kinds.`;
-    }
-    return null;
-  };
+  return elementTypeReadIssue(rule, "beam");
 }
 
 function runSteelConnectivity(ctx: RuleContext, el: BimElement): void {

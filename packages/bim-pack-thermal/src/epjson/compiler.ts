@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { designHumidity } from "../design-air";
 import {
   SITE_ID,
   asElementId,
@@ -396,24 +397,16 @@ function compileDesignDay(cond: SiteDesignCondition, barometricPressurePa: numbe
     sky_clearness: roundN(cond.skyClearness ?? (winter ? 0.0 : 1.0), 3),
   };
 
-  if (cond.basis === "peak_enthalpy" && cond.enthalpyKJPerKg !== undefined) {
+  const humidity = designHumidity(cond);
+  if (humidity?.kind === "enthalpy") {
     base.humidity_condition_type = "Enthalpy";
-    base.enthalpy_at_maximum_dry_bulb = roundN(cond.enthalpyKJPerKg * 1000, 1);
-  } else if (cond.basis === "peak_dew_point" && cond.dewPointC !== undefined) {
+    base.enthalpy_at_maximum_dry_bulb = roundN(humidity.kJPerKg * 1000, 1);
+  } else if (humidity?.kind === "dew_point" || humidity?.kind === "wet_bulb") {
+    base.humidity_condition_type = humidity.kind === "dew_point" ? "DewPoint" : "WetBulb";
+    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(humidity.tempC, 2);
+  } else if (humidity?.kind === "relative_humidity") {
     base.humidity_condition_type = "DewPoint";
-    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(cond.dewPointC, 2);
-  } else if (cond.wetBulbC !== undefined) {
-    base.humidity_condition_type = "WetBulb";
-    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(cond.wetBulbC, 2);
-  } else if (cond.dewPointC !== undefined) {
-    base.humidity_condition_type = "DewPoint";
-    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(cond.dewPointC, 2);
-  } else if (cond.enthalpyKJPerKg !== undefined) {
-    base.humidity_condition_type = "Enthalpy";
-    base.enthalpy_at_maximum_dry_bulb = roundN(cond.enthalpyKJPerKg * 1000, 1);
-  } else if (cond.relativeHumidity !== undefined) {
-    base.humidity_condition_type = "DewPoint";
-    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = dewPointFromDbRh(cond.dryBulbC, cond.relativeHumidity);
+    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = dewPointFromDbRh(cond.dryBulbC, humidity.fraction);
   } else {
     base.humidity_condition_type = "WetBulb";
     base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(winter ? cond.dryBulbC : Math.min(cond.dryBulbC - 5, 22.0), 2);

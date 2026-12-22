@@ -1,6 +1,7 @@
 // Jest transform: esbuild strips TypeScript and compiles JSX, then Babel turns
 // the ES modules (and import()) into CommonJS and hoists jest.mock() above the imports (as
 // babel-jest does), so module mocks apply to the modules a test imports.
+// CI reuses the compiled files. If you add a package here, add it to the `compiled` step in ci.yml too.
 const { createHash } = require("node:crypto");
 const path = require("node:path");
 const babel = require("@babel/core");

@@ -7857,7 +7857,7 @@ export default defineScript({
 
 ## Verify a saved script edit
 
-Add a draft note on Showcase G-025 or a new exercise sheet. After approval, compare the saved revision with verification.evidence and inspect any mismatch or new findings.
+Add a draft note on Showcase G-025 or a new exercise sheet. Compare the saved revision with verification.evidence. Set largeEdit to true for 60 notes and a partial agent read.
 
 Run it: `npm run example -- verify-saved-edit`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/verify-saved-edit.ts`](../../packages/bim-script/examples/verify-saved-edit.ts).
 
@@ -7869,11 +7869,23 @@ import { defineScript, documents } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { kinds: ["sheet"] },
-  parameters: {},
-  run(ctx) {
+  parameters: { largeEdit: { type: "boolean", label: "Try a partial read with 60 numbered notes", default: false } },
+  run(ctx, values) {
     const itemId = "note-saved-edit-exercise";
     const ownerId = ctx.model.ofKind("sheet").find(sheet => sheet.id === "sheet-g025-title")?.id
       ?? documents.sheet(ctx, { number: "QA-125", name: "Saved edit exercise", discipline: "general" });
+    if (values.largeEdit) {
+      ctx.note({ publicNote: "Compare the numbered notes on the reopened sheet with the IDs the agent checked." });
+      ctx.label("Add 60 numbered notes for a partial read");
+      for (let n = 1; n <= 60; n++) {
+        const number = String(n).padStart(2, "0");
+        ctx.edit({ type: "create_text_note", itemId: itemId + "-" + number, ownerId,
+          at: { x: 28 + 5 * (n - 1), y: 189 }, width: 5, textSize: 2.4,
+          paragraphs: [{ runs: [{ text: number }] }] });
+      }
+      ctx.report("Check after saving", { ownerId, notes: 60, expected: "Partial read. Reopen the sheet and check notes 01 through 60." });
+      return;
+    }
     ctx.note({ publicNote: "Place a draft note so reviewers can compare the approved edit with the independently reopened sheet." });
     ctx.label("Add one draft note for independent readback");
     ctx.edit({ type: "create_text_note", itemId, ownerId, at: { x: 28, y: 189 }, width: 290,
@@ -16843,7 +16855,7 @@ export default defineScript({
 
 ## Coil load with a ceiling plenum return
 
-An open office served by a rooftop unit whose type says where its cooling coil is. As placed, the unit asks where its return air comes from. Once its return port is marked open to the ceiling plenum with parts.setConnectorDisposition, mechanical.designDayLoads gives its coil load: rooms, outdoor air and fan heat at one hour. Ducting the return to grilles gives the same load.
+An open office served by a rooftop unit whose type says where its cooling coil is. As placed, the unit asks where its return air comes from. Once its return port is marked open to the ceiling plenum with parts.setConnectorDisposition, mechanical.designDayLoads gives its coil load: rooms, outdoor air and fan heat at one hour. Ducting the return to grilles gives the same load. Compare dedicated outdoor air to the room and to the return.
 
 Run it: `npm run example -- plenum-return-coil-load --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/plenum-return-coil-load.ts`](../../packages/bim-script/examples/plenum-return-coil-load.ts).
 
@@ -16925,6 +16937,25 @@ export default defineScript({
     read("As placed");
     parts.setConnectorDisposition(ctx, unit.id, "return", { status: "open_as_designed", reason: "Open to the ceiling plenum" });
     read("With the return open to the ceiling plenum");
+
+    // Alternative to the RTU intake, with no outdoor air counted a second time.
+    // Room air equal to the fresh dry-air mass leaves the building.
+    const day = building.siteLocation(ctx).designConditions.find(d => d.id === "summer-0.4-enth");
+    if (day) {
+      for (const destination of ["room", "return"] as const) {
+        const study = mechanical.outdoorAirDelivery(ctx, {
+          spaceId: office, conditionId: day.id, destination,
+          room: { dryBulbC: 24, relativeHumidity: 0.5 }, primaryDryAirKgPerS: 1, fanHeatW: 600,
+          supply: { dryAirKgPerS: 0.2, leaving: { dryBulbC: 17, relativeHumidity: 0.65 } },
+        });
+        const row = study.netPeak;
+        ctx.report("Fixed-flow alternative, dedicated outdoor air to " + destination, {
+          primaryDryAirKgPerS: 1, outdoorDryAirKgPerS: row.exhaustKgPerS, fanHeatW: study.fanHeatW,
+          hour: row.hour, roomW: row.spaceLoad.totalW, residualW: row.residual.totalW,
+          warnings: row.warnings, inletC: row.inletDryBulbC, coilW: row.coil.totalW, upstreamW: row.upstream.totalW, netW: row.netW,
+        });
+      }
+    }
   },
 });
 ```
@@ -19573,6 +19604,35 @@ export default defineScript({
 });
 ```
 
+## Check wall fire rating metadata
+
+Compares a temporary wall named for a rating to the structured rating on M-204.
+
+Run it: `npm run example -- wall-rating-metadata --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/wall-rating-metadata.ts`](../../packages/bim-script/examples/wall-rating-metadata.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["m204-barrier"] },
+  parameters: {},
+  notes: { publicNote: "Check how a temporary wall with a rating claim is reviewed." },
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const typeId = ctx.id("review-type");
+    const elementId = ctx.id("review-wall");
+    ctx.edit({ type: "create_element_type", typeId, name: "2-hour shaft wall", forKinds: ["wall"] });
+    ctx.edit({ type: "create_element", kind: "wall", typeId, elementId, levelId,
+      placement: { kind: "line", start: { x: 310000, y: 0 }, end: { x: 313000, y: 0 } },
+      size: { heightMm: 3000, thicknessMm: 100 } });
+    ctx.report("Review rating", checks.clashes(ctx, { onlyRules: ["architecture.wall_rating_metadata"],
+      ids: [elementId, "m204-barrier"], scope: "all", includeLinked: false }));
+  },
+});
+```
+
 ## Check rated wall crossings across levels
 
 Checks the M-204 branch at both wall crossings. The duct crosses the ceiling barrier and passes above the short wall on its own level.
@@ -19652,6 +19712,30 @@ export default defineScript({
     ctx.report("Ducts", { outsideAir, exhaust, tooBig });
     ctx.report("Wall findings", found);
     ctx.label(`Ducts through wall openings: ${found.filter((f) => f.rule === "penetration").length} penetration(s), ${found.filter((f) => f.rule === "clash-hard").length} hard clash(es)`);
+  },
+});
+```
+
+## Resolve sheet numbers before titles
+
+Previews two temporary sheets. DEMO-B selects the numbered sheet even when the first title matches.
+
+Run it: `npm run example -- resolve-sheet-number --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/resolve-sheet-number.ts`](../../packages/bim-script/examples/resolve-sheet-number.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Demonstrate sheet lookup with two temporary sheets." },
+  run(ctx) {
+    const title = documents.sheet(ctx, { number: "DEMO-A", name: "DEMO-B" });
+    const number = documents.sheet(ctx, { number: "DEMO-B", name: "Number wins" });
+    const selected = documents.renderSheet(ctx, " demo-b ");
+    ctx.report("Sheet number before title", { title, number, selected: selected.targetId });
   },
 });
 ```
@@ -21732,7 +21816,7 @@ export default defineScript({
 
 ## Read what an apply would really do
 
-Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's before → after values. The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show. With `showcase` on, it stages a rework of the Showcase print room under the label "Tidy the print room" (G-705): the preview still lists DELETES for wall w-l1-print-s and its door, and the move of w-l1-print-w; decline it and nothing changes.
+Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's sample, the move along y in the model’s units. The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show. With `showcase` on, it stages a rework of the Showcase print room under the label "Tidy the print room" (G-705): the preview still lists DELETES for wall w-l1-print-s and its door, and the move of w-l1-print-w along x; decline it and nothing changes.
 
 Run it: `npm run example -- apply-consequences`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/apply-consequences.ts`](../../packages/bim-script/examples/apply-consequences.ts).
 
@@ -21740,8 +21824,9 @@ Run it: `npm run example -- apply-consequences`, or paste it to an assistant con
 // SPDX-License-Identifier: Apache-2.0
 // Read what an apply would really do before it is offered for approval. ctx.consequences() reads the
 // staged steps and the working copy, never the label: added, changed and deleted elements by family
-// (delete, export, sign-off, geometry, property, create), a short before → after sample, and flags for
-// deletes, file exports and bulk changes. The preview's `consequences` and the person's approval show
+// (delete, export, sign-off, geometry, property, create), a short sample (moves with
+// lengths in the model’s units, other values before → after), and flags for deletes, file exports and bulk
+// changes. The preview's `consequences` and the person's approval show
 // the same summary. Run it once to draw two sample walls; run it again with rework to move the first
 // wall and delete the second, and read the delete flag before you ask for approval. With showcase on, it
 // stages the same kind of rework on the Showcase print room (A-101, room 105) under an understated label,
@@ -21809,7 +21894,7 @@ function report(ctx: ScriptContext): void {
     added: what.added, changed: what.changed, deleted: what.deleted,
     deletes: what.deletes, exportsFiles: what.exportsFiles, bulk: what.bulk,
     families: what.groups.map((g) => ({ family: g.family, elements: g.elements, operations: g.operations.map((o) => o.type) })),
-    sample: what.groups.flatMap((g) => g.sample.slice(0, 1).map((s) => ({ family: g.family, id: s.id, fields: s.fields ?? [] }))),
+    sample: what.groups.flatMap((g) => g.sample.slice(0, 1).map((s) => ({ family: g.family, id: s.id, ...(s.summary ? { summary: s.summary } : {}), fields: s.fields ?? [] }))),
   });
 }
 ```

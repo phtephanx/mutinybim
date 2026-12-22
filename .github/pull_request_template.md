@@ -17,17 +17,14 @@
 
 ## Evidence / verification
 
-<!-- For UI, 3D or sheet changes: paste a screenshot or short clip (light and dark). For script/MCP or calc changes: paste the script snippet or verification output. -->
+<!-- Say which checks you ran and what `npm run check:changed` left to CI. For UI, 3D or sheet changes: paste a screenshot or short clip (light and dark). For script/MCP or calc changes: paste the script snippet or verification output. -->
 
 ## Checklist
 
-- [ ] Every commit is signed off (`git commit -s`), per the DCO.
 - [ ] Tests added or updated, and they fail without this change.
-- [ ] `npm run typecheck`, `npm test` and `npm run lint` pass locally.
-- [ ] Built on the shared kernel: trade logic is in an add-on, not in the kernel, and no kernel gap is worked around.
-- [ ] Quantities carry units from `@permitzip/bim-units`; no bare numbers cross a package boundary.
-- [ ] No ratchet went up (trade words in the kernel, import cycles, layer violations). Baselines lowered if they went down.
-- [ ] No performance budget was raised.
+- [ ] `npm run check:changed` passes, and what it left to CI is listed above.
+- [ ] Built on the shared kernel: trade logic is in an add-on, no kernel gap is worked around, and quantities carry units from `@permitzip/bim-units`.
+- [ ] No ratchet count or performance budget was raised.
 - [ ] No client, project, building or personal data, and no secrets.
 - [ ] No new dependency on closed-source or copyleft code; any new third-party notice is in `NOTICE`.
 - [ ] Messages and labels are in plain words that tell a person what to do next.

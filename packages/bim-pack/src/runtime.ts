@@ -133,7 +133,7 @@ export { type KeyLogCheckpoint, type UnsignedKeyLogCheckpoint, type CheckpointKe
 export { type QuestionForward, questionForwards, questionAddresseePeople, QUESTION_FORWARD_PERSON_FEATURE, answersMadeStaleByEdit, type AnswerMadeStale } from "@permitzip/bim-kernel";
 
 // Lint.
-export { LINT_RULE_POINT, emitNotChecked, type RuleContext, type RuleDef, type RuleScope, type Finding, type Severity } from "@permitzip/bim-lint";
+export { LINT_RULE_POINT, elementTypeReadIssue, emitNotChecked, type RuleContext, type RuleDef, type RuleScope, type Finding, type Severity } from "@permitzip/bim-lint";
 // A rule's parameters in force (declared defaults, then the settings over them), for a rule that reads a sibling rule's settings (`RuleDef.limits`).
 export { effectiveRuleParams } from "@permitzip/bim-lint";
 // Lint geometry an add-on rule measures with: a body's convex pieces, the separating-axis overlap, a member's oriented box, and whether a solid passes a wall through an opening nothing fills.

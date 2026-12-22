@@ -80,17 +80,18 @@ export function mayBeReadRequest(text: string): boolean {
 }
 
 /**
- * Holds streamed reply text back while it could still be a read request, so a person never sees `read r3 12000`.
+ * Holds streamed reply text back while it could still be a read request (or, with `mayBeForLoop`, another line meant
+ * for the loop), so a person never sees `read r3 12000`.
  * Text that cannot be one passes through as it arrives; `end` lets held text through, or drops it for a read.
  */
-export function readGate(onText: ((delta: string) => void) | undefined) {
+export function readGate(onText: ((delta: string) => void) | undefined, mayBeForLoop: (text: string) => boolean = mayBeReadRequest) {
   let held = "";
   let open = !onText;
   return {
     onText: onText && ((delta: string) => {
       if (open) return onText(delta);
       held += delta;
-      if (mayBeReadRequest(held)) return;
+      if (mayBeForLoop(held)) return;
       open = true;
       onText(held);
       held = "";

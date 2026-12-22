@@ -1,4 +1,4 @@
-import { meshFileBodies, meshFileDigestsOf, projectModelForAudience, type MeshFileMesh, type ModelState } from '@permitzip/bim-kernel'
+import { meshFileBodies, meshFileDigestsOf, plainElements, projectModelForAudience, type MeshFileMesh, type ModelState } from '@permitzip/bim-kernel'
 import { modelStatePackSet } from '@permitzip/bim-kernel/packs'
 
 export interface FileSnapshot {
@@ -15,7 +15,9 @@ export function fileSnapshot(source: ModelState): FileSnapshot {
     const mesh = meshFileBodies.exactMesh(digest)
     return mesh ? [{ digest, mesh }] : []
   })
-  return { model, meshes, packs: JSON.stringify(modelStatePackSet(model)?.pins() ?? []) }
+  // The committed element store is a Proxy. Materialize only the public record
+  // for postMessage, keeping pack lookup on the original projected model.
+  return { model: { ...model, elements: plainElements(model.elements) }, meshes, packs: JSON.stringify(modelStatePackSet(model)?.pins() ?? []) }
 }
 
 /** A single-use module worker. No scheduler, queue or registry survives the job.

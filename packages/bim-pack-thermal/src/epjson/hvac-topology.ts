@@ -42,6 +42,7 @@ import {
   W_PER_TON,
   CFM_TO_M3S,
   HEATING_TYPE_HOW_TO,
+  HVAC_RATING_PARAMS,
   btuhText,
   cfmPerTon,
   cfmText,
@@ -70,7 +71,7 @@ import { known } from "./known";
 import type { HvacReportSystem } from "./hvac-report";
 import { createReturnPathWriter, type CompiledReturnPlenum, type ReturnPlenumInput, type ReturnZone } from "./return-plenum";
 import { measureIn } from "@permitzip/bim-units";
-import { sectionEconomizer, sectionFanPosition, unitSections } from "./unit-sections";
+import { economizerControlText, economizerControllerFields, economizerHighLimit, sectionEconomizer, sectionFanPosition, unitSections, type EconomizerHighLimit, type UnitSections } from "./unit-sections";
 
 /**
  * Real EnergyPlus 26.1.0 `AirLoopHVAC`, `PlantLoop` (CHW, HW, CW, storage/buffer
@@ -1497,6 +1498,25 @@ export function compileHvacTopologyToEpJson(
     }
     return d;
   };
+  /** The unit's stated economizer limit. None is made up: without one, humid air can still open the damper, and the warning says so. */
+  const economizerOf = (rp: ResolvedPart, sections: UnitSections): { from: string; limit: EconomizerHighLimit } | undefined => {
+    const section = sectionEconomizer(sections);
+    const product = productDataOf(rp).economizer;
+    const from = section === true ? "outdoor air section" : section === undefined && product?.value ? product.from : undefined;
+    if (from === undefined) return undefined;
+    const limit = economizerHighLimit(sections, (name) => paramValue(rp.def, rp.part.values, name));
+    if ("invalid" in limit) {
+      warnings.push(`${rp.part.mark || rp.part.id}: invalid ${limit.invalid}. Economizer disabled for simulation. Correct the stated control limit.`);
+      return undefined;
+    }
+    if (limit.dryBulbF === undefined && limit.enthalpyBtuLb === undefined) {
+      warnings.push(
+        `${rp.part.mark || rp.part.id}: no economizer high limit is stated, so the simulation compares outdoor and return dry bulb only, with no humidity limit. It can bring in too much outdoor air in humid weather. Set ${HVAC_RATING_PARAMS.economizerHighLimitF} or ${HVAC_RATING_PARAMS.economizerHighLimitBtuLb} on the outdoor air damper section or the part type.`,
+      );
+    }
+    return { from, limit };
+  };
+
   /** The heating the data states; a unit piped to a modelled boiler states hot water by that connection. */
   const heatingOf = (rp: ResolvedPart): Sourced<HvacHeatingType> | undefined =>
     productDataOf(rp).heatingType ??
@@ -1876,9 +1896,9 @@ export function compileHvacTopologyToEpJson(
     const oaConnector = rp.def.connectors.some((c) => /outside_air|outdoor_air/.test(String(c.systemKind ?? "").toLowerCase()));
     const hasOa = oaConnector || oaFlow !== undefined || ervSec !== undefined || folded !== undefined;
     // The outdoor air damper's own control decides; a part without one is read by its description.
-    const sectionCapability = sectionEconomizer(sections);
-    const economizer = hasOa && (sectionCapability ?? data.economizer?.value === true);
-    const economizerFrom = sectionCapability ? "outdoor air section" : (data.economizer?.from ?? "");
+    const economizerControl = hasOa ? economizerOf(rp, sections) : undefined;
+    const economizer = !!economizerControl;
+    const highLimit = economizerControl?.limit;
     /** The part's section order places the fan; a part without sections keeps it before the coil. */
     const drawThrough = sectionFanPosition(sections) === "draw_through";
     const continuousFan = hasOa;
@@ -1947,7 +1967,7 @@ export function compileHvacTopologyToEpJson(
         actuator_node_name: oaInletNode,
         minimum_outdoor_air_flow_rate: flow(oaFlow?.value),
         maximum_outdoor_air_flow_rate: economizer ? flow(sizing.airflowM3s) : flow(oaFlow?.value),
-        economizer_control_type: economizer ? "DifferentialDryBulb" : "NoEconomizer",
+        ...(highLimit ? economizerControllerFields(highLimit) : { economizer_control_type: "NoEconomizer" }),
         minimum_limit_type: "FixedMinimum",
         // The full minimum whenever the unit runs: ventilation is not scaled by occupancy fraction.
         minimum_outdoor_air_schedule_name: "AlwaysOn",
@@ -1969,7 +1989,7 @@ export function compileHvacTopologyToEpJson(
       });
       outdoorAir = [
         `Controller:OutdoorAir, minimum ${oaFlow ? `${cfmText(oaFlow.value)} (${oaFlow.from})` : "autosized from the zones' outdoor-air requirements (an outdoor-air connection, no stated airflow)"}`,
-        economizer ? `differential dry-bulb economizer (${economizerFrom}, assumed control)` : "no economizer",
+        highLimit ? `economizer (${economizerControl?.from}), ${economizerControlText(highLimit)}` : "no economizer",
         ...(hxSource ? [`HeatExchanger:AirToAir:SensibleAndLatent from ${hxSource}`] : []),
       ].join("; ");
     } else {
@@ -2519,6 +2539,8 @@ export function compileHvacTopologyToEpJson(
       usedNames,
     );
     airLoopNameByPartId.set(rp.part.id, loopName);
+    const economizerControl = isDoas ? undefined : economizerOf(rp, unitSections(rp.def));
+    const highLimit = economizerControl?.limit;
 
     const schedName = resolveScheduleFromModel(ctx, rp.def.scheduleKey, "AlwaysOn");
     const availMgrName = `${loopName}_AvailMgr`;
@@ -2611,7 +2633,7 @@ export function compileHvacTopologyToEpJson(
       actuator_node_name: oaInletNode,
       minimum_outdoor_air_flow_rate: "Autosize",
       maximum_outdoor_air_flow_rate: "Autosize",
-      economizer_control_type: isDoas ? "NoEconomizer" : "DifferentialDryBulb",
+      ...(highLimit ? economizerControllerFields(highLimit) : { economizer_control_type: "NoEconomizer" }),
       // The full minimum whenever the unit runs: ventilation is not scaled by occupancy fraction.
       minimum_outdoor_air_schedule_name: "AlwaysOn",
     });
@@ -3122,7 +3144,7 @@ export function compileHvacTopologyToEpJson(
       terminals: centralTerminals,
       controlZoneDetail: `none: the supply air is held at ${roundN(satC, 1)} °C (SetpointManager:Scheduled); the terminals control each zone`,
       sizing: { coolingCapacity: central, heatingCapacity: central, airflow: central },
-      outdoorAir: `Controller:OutdoorAir, minimum autosized from the zones' outdoor-air requirements; ${isDoas ? "100% outdoor air" : "differential dry-bulb economizer (assumed)"}${hasEnergyRecovery ? "; HeatExchanger:AirToAir:SensibleAndLatent" : ""}`,
+      outdoorAir: `Controller:OutdoorAir, minimum autosized from the zones' outdoor-air requirements; ${highLimit ? `economizer (${economizerControl?.from}), ${economizerControlText(highLimit)}` : isDoas ? "100% outdoor air" : "no economizer"}${hasEnergyRecovery ? "; HeatExchanger:AirToAir:SensibleAndLatent" : ""}`,
     });
     airLoopSummaries.push({
       name: loopName,

@@ -21,7 +21,7 @@ const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
  *
  * Each suite goes, longest first, to the shard with the least time so far
  * (tools/jest/durations.json: CI seconds per suite, refreshed from green runs
- * on main with `node tools/jest/durations.cjs --from-ci`). Every runner
+ * on pull requests with `node tools/jest/durations.cjs --from-ci`). Every runner
  * computes the same split from the same list, including filtered runs.
  */
 module.exports = class TestSequencer extends JestSequencer {

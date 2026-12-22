@@ -68,6 +68,7 @@ describe("the Mechanical add-on", () => {
       "run_performance",
       "mechanical.duct_size",
       "mechanical.thermal_design_day_basis",
+      "mechanical.outdoor_air_delivery",
       "mechanical.control_points",
       "mechanical.control_starter_points",
       "mechanical.control_points_list",

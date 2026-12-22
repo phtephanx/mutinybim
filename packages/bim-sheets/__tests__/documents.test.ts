@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 import {
+  DEFAULT_SETTINGS,
   buildSheetScene,
   demoSheetDefinition,
   executeCommand,
@@ -13,7 +14,7 @@ import {
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
-import { DETAILS_DIR, DetailHashMismatchError, captureSnapshot, issueFromSnapshot, renderSheetPdf } from "../src";
+import { DETAILS_DIR, DetailHashMismatchError, captureSnapshot, issueFromSnapshot, renderSheetPdf, resolveSetSheets } from "../src";
 
 const FT = 304.8;
 
@@ -91,4 +92,19 @@ describe("issued drawings are pinned and immutable", () => {
     await expect(renderSheetPdf(tampered, { title: "t", modelRevision: 0, snapshotSha256: "x", renderer: "t" })).rejects.toBeInstanceOf(DetailHashMismatchError);
     await copyFile(path.join(DETAILS_DIR, "typ-branch-takeoff.pdf"), path.join(os.tmpdir(), "detail-copy.pdf"));
   });
+});
+
+it("resolves exact and pasted sheet IDs before numbers and withholds ambiguous legacy numbers", () => {
+  let model: ModelState = { modelId: "legacy", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, elements: {}, connections: [] };
+  for (const [sheetId, number] of [["first", "A-101"], ["A-101", "M-201"], [" A-101 ", "M-202"]] as const) {
+    model = apply(model, { type: "create_sheet", sheetId, number, name: "Plan" });
+  }
+  const selection = resolveSetSheets(model, [" A-101 ", "  A-101  ", "M-201", " first "]);
+  expect(selection.missing).toEqual([]);
+  expect(selection.sheets.map(s => s.id)).toEqual([" A-101 ", "A-101", "first"]);
+  const duplicate = model.elements[" A-101 "];
+  if (duplicate?.kind !== "sheet") throw new Error("Missing legacy sheet");
+  const legacy = { ...model, elements: { ...model.elements, [duplicate.id]: { ...duplicate, number: " m-201 " } } };
+  expect(resolveSetSheets(legacy, ["M-201"])).toEqual({ sheets: [], missing: ["M-201"] });
+  expect(resolveSetSheets(legacy, ["A-101"]).sheets.map(s => s.id)).toEqual(["A-101"]);
 });

@@ -50,7 +50,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Service inline codes | 1 |
 | Services | 8 |
 | Source supplies | 1 |
-| Symbols | 35 |
+| Symbols | 36 |
 | Tag style presets | 1 |
 | View graphics | 2 |
 
@@ -140,7 +140,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Network adapters | 1 |
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
-| Pack reads | 6 |
+| Pack reads | 7 |
 | Parameter sets | 4 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
@@ -185,7 +185,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Lint rules | 14 |
+| Lint rules | 15 |
 | Material layer sets | 9 |
 | Materials | 42 |
 | Parameter sets | 1 |

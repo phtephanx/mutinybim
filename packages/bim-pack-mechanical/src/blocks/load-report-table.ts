@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { designHumidityText } from "./design-humidity";
 import {
   DEFAULT_SETTINGS,
   LOAD_REPORT_SECTIONS,
@@ -149,7 +150,7 @@ function summaryLines(model: BlockTableModel, report: LoadCalculationReport): st
     "Reference peaks include untreated outdoor air. Unit rows use the modeled path at one hour. Never add the two.",
     `Confirm before use: ${report.toConfirm.length} ${report.toConfirm.length === 1 ? "item" : "items"}, listed in the third part of this report.`,
     `Site: ${basis.site}, climate zone ${basis.climateZone}. Indoor ${temp(basis.indoorCoolingF)} at ${basis.indoorRhPct}% RH in cooling and ${temp(basis.indoorHeatingF)} in heating, unless a room sets its own.`,
-    `Design days: ${basis.designDays.map((d) => `${d.label} ${metric ? `${fixed(convert(d.dryBulbF, "degF", "degC"), 1)} °C` : `${fixed(d.dryBulbF, 1)} °F`}${d.wetBulbF !== undefined ? ` / ${metric ? `${fixed(convert(d.wetBulbF, "degF", "degC"), 1)} °C` : `${fixed(d.wetBulbF, 1)} °F`} wet bulb` : ""}`).join("; ")}.`,
+    `Design days: ${basis.designDays.map((d) => `${d.label} ${metric ? `${fixed(convert(d.dryBulbF, "degF", "degC"), 1)} °C` : `${fixed(d.dryBulbF, 1)} °F`}${d.humidity ? ` / ${designHumidityText(d.humidity, metric, false)}` : ""}`).join("; ")}.`,
     `Method: ${basis.method}`,
     `Input digest: ${basis.inputDigest.replace(/^([a-z0-9]+:[0-9a-f]{12}).*$/, "$1")}.`,
   );

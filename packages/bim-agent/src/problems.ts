@@ -12,7 +12,10 @@ export interface AgentProblem {
   readonly what: string;
 }
 
-/** The same error from the same tool this many times in a row stops the run. */
+/**
+ * The same error from the same tool this many times in a row stops the run, after one revised plan (replan.ts) when
+ * the streak has not had one yet and the run may still replan.
+ */
 export const SAME_ERROR_LIMIT = 3;
 const MAX_PROBLEMS = 5;
 const MAX_WHAT = 240;

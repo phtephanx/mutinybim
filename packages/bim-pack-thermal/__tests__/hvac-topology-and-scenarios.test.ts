@@ -373,6 +373,17 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     const ahuSummary = resA.summary.airLoops.find((a) => a.kind === "vav_ahu");
     expect(doasSummary?.hasEnergyRecovery).toBe(true);
     expect(ahuSummary?.cascadeFromAirLoop).toBe(doasSummary?.name);
+    // A central air loop and outside ventilation are not evidence of an installed economizer.
+    const controlTypes = (objects: typeof resA.objects) => Object.values(objects["Controller:OutdoorAir"] ?? {}).map((c) => c.economizer_control_type).sort();
+    expect(controlTypes(resA.objects)).toEqual(["NoEconomizer", "NoEconomizer"]);
+    const withRating = (economizer?: boolean) => withAddedElements(model, [{
+      ...ahuType,
+      definition: { ...ahuType.definition, typeValues: { ...ahuType.definition.typeValues, economizer_high_limit_f: 70, ...(economizer === undefined ? {} : { economizer }) } },
+    }]);
+    expect(controlTypes(compileHvacTopologyToEpJson(withRating(), zones).objects)).toEqual(["NoEconomizer", "NoEconomizer"]);
+    const rated = compileHvacTopologyToEpJson(withRating(true), zones);
+    expect(controlTypes(rated.objects)).toEqual(["DifferentialDryBulb", "NoEconomizer"]);
+    expect(Object.values(rated.objects["Controller:OutdoorAir"] ?? {})).toContainEqual(expect.objectContaining({ economizer_maximum_limit_dry_bulb_temperature: 21.111 }));
     expect(ahuSummary?.coolingCoilType).toBe("Coil:Cooling:Water");
     expect(ahuSummary?.heatingCoilType).toBe("Coil:Heating:Water");
     expect(ahuSummary?.fanType).toBe("Fan:VariableVolume");
@@ -1255,17 +1266,19 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
     const flowLinks = (ids: readonly string[]): PartTypeDefinition["sectionLinks"] =>
       ids.slice(1).map((id, i) => ({ id: `l${i}`, from: { kind: "section" as const, sectionId: ids[i]! }, to: { kind: "section" as const, sectionId: id }, kind: "flow" as const }));
     /** The unit's sections in airflow order. Their names say nothing about what they do. */
-    const unit = (order: readonly string[], heating: Record<string, number | string>, damperControl?: string, description?: string): EpObjects => {
+    const compiled = (order: readonly string[], heating: Record<string, number | string>, damper: Readonly<Record<string, string | number | boolean>> = {}, description?: string) => {
       const base = freshShowcase("hvac-unitary-sections");
       const { zones, levelId } = zoneInputsFromShowcase(base, 2);
-      const sections = order.map((role, i) => ({ id: `s_${role}`, name: `Section ${i + 1}`, role, order: i, ...(role === "damper" && damperControl ? { params: { control: damperControl } } : {}) }));
+      const sections = order.map((role, i) => ({ id: `s_${role}`, name: `Section ${i + 1}`, role, order: i, ...(role === "damper" ? { params: { ...damper } } : {}) }));
       const type = makePartType("pt-rtu", {
         familyName: "Rooftop unit", typeName: "5 ton", category: "mechanical_equipment", connectors: [...supplyAir, ...oa], sections, sectionLinks: flowLinks(sections.map((x) => x.id)),
         typeValues: { cooling_capacity_btuh: 60000, supply_airflow_cfm: 2000, outdoor_cfm: 400, eer2: 11, ...heating, ...(description ? { description } : {}) },
       });
       const model = withAddedElements(withoutExistingHvac(base), [type, makePart("eq-rtu-1", "pt-rtu", levelId, "RTU-1", { x: 0, y: 0 }), makeZone("zone-rtu", "RTU-1 zones", zones.map((z) => z.spaceId), "eq-rtu-1")]);
-      return compileHvacTopologyToEpJson(model, zones).objects as EpObjects;
+      return compileHvacTopologyToEpJson(model, zones);
     };
+    const unit = (order: readonly string[], heating: Record<string, number | string>, damperControl?: string, description?: string): EpObjects =>
+      compiled(order, heating, damperControl ? { control: damperControl } : {}, description).objects as EpObjects;
     const blowThrough = ["intake", "damper", "mixing_box", "filter", "fan", "cooling_coil", "heating_coil"];
     const drawThrough = ["intake", "damper", "mixing_box", "filter", "cooling_coil", "heating_coil", "fan"];
 
@@ -1291,6 +1304,52 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
         const [, fan] = one(objects, "Fan:OnOff");
         expect(one(objects, "SetpointManager:MixedAir")[1]).toMatchObject({ fan_inlet_node_name: fan.air_inlet_node_name, fan_outlet_node_name: fan.air_outlet_node_name });
       }
+    });
+
+    it("closes the economizer above the unit's stated high limit, and says so when none is stated", () => {
+      const heating = { heating_type: "gas", heating_mbh: 54, input_mbh: 67 };
+      const run = (limits: Record<string, number>, part: Record<string, number> = {}) => {
+        const { objects, summary, warnings } = compiled(blowThrough, { ...heating, ...part }, { control: "modulating", economizer: true, ...limits });
+        const noLimit = warnings.filter((w) => /no economizer high limit is stated/.test(w));
+        return { controller: one(objects as EpObjects, "Controller:OutdoorAir")[1], noLimit, says: summary.equipment.find((e) => e.equipmentMark === "RTU-1")?.outdoorAir };
+      };
+      for (const invalid of [true, "unverified", 0, -1, 101]) {
+        const rejected = compiled(blowThrough, { ...heating, economizer_high_limit_f: 72 }, { economizer: true, economizer_high_limit_f: invalid });
+        expect(one(rejected.objects as EpObjects, "Controller:OutdoorAir")[1].economizer_control_type).toBe("NoEconomizer");
+        expect(rejected.warnings.join(" ")).toContain("invalid economizer_high_limit_f");
+      }
+      expect(run({ economizer_high_limit_btu_lb: 61 }).controller.economizer_control_type).toBe("NoEconomizer");
+      const dryBulb = run({ economizer_high_limit_f: 70 });
+      expect(dryBulb.controller).toMatchObject({ economizer_control_type: "DifferentialDryBulb", economizer_maximum_limit_dry_bulb_temperature: 21.111 });
+      expect(dryBulb.controller).not.toHaveProperty("economizer_maximum_limit_enthalpy");
+      expect(dryBulb.says).toContain("closed to minimum above 70 °F outdoors");
+      const both = run({ economizer_high_limit_f: 75, economizer_high_limit_btu_lb: 28 });
+      expect(both.controller).toMatchObject({ economizer_control_type: "DifferentialDryBulb", economizer_maximum_limit_dry_bulb_temperature: 23.889 });
+      // 28 Btu/lb is 47 kJ/kg: the two scales start from different zeros.
+      expect(both.controller.economizer_maximum_limit_enthalpy as number).toBeCloseTo(47_264, -2);
+      expect(run({ economizer_high_limit_btu_lb: 28 }).controller).toMatchObject({ economizer_control_type: "DifferentialDryBulb" });
+      // The damper section wins over the part type.
+      expect(run({ economizer_high_limit_f: 65 }, { economizer_high_limit_f: 75 }).controller.economizer_maximum_limit_dry_bulb_temperature).toBeCloseTo(18.333, 3);
+      expect(run({}, { economizer_high_limit_f: 75 }).controller.economizer_maximum_limit_dry_bulb_temperature).toBeCloseTo(23.889, 3);
+      expect([dryBulb, both].flatMap((r) => r.noLimit)).toEqual([]);
+
+      const none = run({});
+      expect(none.controller.economizer_control_type).toBe("DifferentialDryBulb");
+      expect(none.noLimit).toEqual([expect.stringMatching(/^RTU-1: .*no humidity limit/)]);
+      expect(compiled(blowThrough, heating, { control: "fixed" }).warnings.join(" ")).not.toMatch(/economizer high limit/);
+    });
+
+    it("respects a fixed outdoor damper fed directly by the air connector without an intake section", () => {
+      const layout = unitSections({
+        connectors: oa,
+        sections: [
+          { id: "oa-damper", name: "1", role: "damper", params: { control: "fixed" } },
+          { id: "economizer", name: "2", role: "economizer" },
+        ],
+        sectionLinks: [{ id: "1", from: { kind: "connector", connectorId: "oa" }, to: { kind: "section", sectionId: "oa-damper" } }],
+      });
+      expect(layout.outdoorDamper?.id).toBe("oa-damper");
+      expect(sectionEconomizer(layout)).toBe(false);
     });
 
     it("isolates the return fan and its damper from the supply stream through a shared recovery section", () => {

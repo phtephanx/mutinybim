@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom'
 import { randomUUID } from 'node:crypto'
+import { MessageChannel, receiveMessageOnPort } from 'node:worker_threads'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from '@permitzip/bim-kernel'
+import { DEFAULT_SETTINGS, executeCommand, freezeElements, withUpgradePolicy, type Command, type ModelState, type Revision } from '@permitzip/bim-kernel'
 import { EditorHostProvider } from '../src/host'
 import { createBrowserIfcExport, createLocalEditorHost } from '../src/host/local'
-import { runFileWorker } from '../src/host/browser-file-worker'
+import { fileSnapshot, runFileWorker } from '../src/host/browser-file-worker'
 import type { IfcFileJob } from '../src/host/ifc-worker-client'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { ifcExportDownloadSchema, ifcExportListSchema, ifcExportViewSchema } from '../src/contracts/building-model/ifc-export-contract'
@@ -148,6 +149,24 @@ describe('IFC file worker', () => {
   afterEach(() => {
     jest.restoreAllMocks()
     jest.useRealTimers()
+  })
+
+  it('can send a committed model before reload when there are no private notes to redact', () => {
+    const source = savedModel()
+    const elements = freezeElements(source.elements)
+    const model = { ...source, elements }
+    // The jsdom structuredClone fallback uses JSON, which silently accepts a Proxy.
+    const { port1, port2 } = new MessageChannel()
+    try {
+      port1.postMessage(fileSnapshot(model))
+      expect(receiveMessageOnPort(port2)?.message).toMatchObject({
+        model: { modelId: model.modelId, revision: model.revision, elements: { L1: { name: 'Level 1' } } },
+      })
+      expect(model.elements).toBe(elements)
+    } finally {
+      port1.close()
+      port2.close()
+    }
   })
 
   it('posts only the public projection, limits concurrency and drops cancelled and stale results', async () => {

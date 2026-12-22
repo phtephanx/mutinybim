@@ -26,8 +26,8 @@ function item(details: readonly string[]): PendingApproval {
 
 test("the consequences are a card with flags and samples; the assistant's words stay in their own block", () => {
   const consequences = applyConsequences({
-    before: { settings: DEFAULT_SETTINGS, elements: { a: element("a", { start: { x: 0, y: 0 } }), b: element("b", { start: { x: 0, y: 3048 } }) } },
-    after: { settings: DEFAULT_SETTINGS, elements: { a: element("a", { version: 2, start: { x: 0, y: 610 } }) } },
+    before: { settings: { ...DEFAULT_SETTINGS, unitSystem: "metric" }, elements: { a: element("a", { start: { x: 0, y: 0 } }), b: element("b", { start: { x: 0, y: 3048 } }) } },
+    after: { settings: { ...DEFAULT_SETTINGS, unitSystem: "metric" }, elements: { a: element("a", { version: 2, start: { x: 0, y: 610 } }) } },
     operations: ["move_elements", "delete_elements"],
     exports: [{ target: "ifc", label: "Coordination model" }],
   });
@@ -40,7 +40,8 @@ test("the consequences are a card with flags and samples; the assistant's words 
   expect(card).toContain(">Deletes<");
   expect(card).toContain(">Exports files<");
   expect(card).toContain("DELETES 1 element (delete_elements)");
-  expect(card).toContain("wall a: start {&quot;x&quot;:0,&quot;y&quot;:0} → {&quot;x&quot;:0,&quot;y&quot;:610}");
+  expect(card).toContain("wall a moved 610 mm in y");
+  expect(card).not.toContain("&quot;x&quot;");
   expect(html).toContain('aria-label="What the assistant sent"');
   expect(html).toContain("(the agent&#x27;s description)");
   expect(html).toContain('aria-label="Also"');

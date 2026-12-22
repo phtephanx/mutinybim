@@ -323,5 +323,8 @@
   ],
   "packages/bim-script/__tests__/structural-member-checks-1226.test.ts": [
     "struct.bearing_length"
+  ],
+  "packages/bim-script/__tests__/wall-rating-metadata.test.ts": [
+    "architecture.wall_rating_metadata"
   ]
 }

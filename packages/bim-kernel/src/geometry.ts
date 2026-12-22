@@ -78,6 +78,34 @@ export function rotatePlanVector(v: Vec2, degrees: number): Vec2 {
   return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
 }
 
+/**
+ * Signed rigid turn between corresponding plan points, independent of translation.
+ * Positive is counter-clockwise. Reject scale, reflection and distortion by
+ * checking every point in distance units rather than tolerating angle drift.
+ * A collapsed set of points gives no evidence for a turn.
+ */
+export function rigidPlanTurnDeg(pairs: readonly { before: Vec2; after: Vec2 }[], toleranceMm: number): number | null {
+  const origin = pairs[0];
+  if (!origin || !(toleranceMm >= 0)) return null;
+  let span = toleranceMm;
+  let degrees: number | null = null;
+  for (const pair of pairs) {
+    const before = sub(pair.before, origin.before);
+    const radius = length(before);
+    if (radius <= span) continue;
+    const after = sub(pair.after, origin.after);
+    const angle = Math.atan2(cross(before, after), dot(before, after)) * 180 / Math.PI;
+    degrees = angle === -180 ? 180 : angle;
+    span = radius;
+  }
+  if (degrees === null) return null;
+  for (const pair of pairs) {
+    const turned = rotatePlanVector(sub(pair.before, origin.before), degrees);
+    if (!(distance(turned, sub(pair.after, origin.after)) <= toleranceMm)) return null;
+  }
+  return degrees;
+}
+
 export function unit(a: Vec2): Vec2 {
   const len = length(a);
   if (len === 0) return { x: 0, y: 0 };

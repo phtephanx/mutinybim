@@ -9,7 +9,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { publishableDirs } from "../packages.mjs";
+import { publishableDirs, requiredPackageDirs } from "../packages.mjs";
 import { nextVersion } from "../versions.mjs";
 
 const SCRIPT = resolve(__dirname, "../next-version.mjs");
@@ -97,4 +97,14 @@ describe("publishableDirs", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it("ships the CLI, agent and the script runner's bundled imports without opting into additional peers", () => {
+  expect(requiredPackageDirs(["@permitzip/bim-cli"])).toEqual(expect.arrayContaining([
+    "packages/bim-cli", "packages/bim-agent", "packages/bim-ai", "packages/bim-mcp", "packages/bim-mcp-packs",
+  ]));
+  // Standalone kit users can leave motion checks out. The runner bundles
+  // checks.move and workcells even for scripts that don't call them.
+  expect(requiredPackageDirs(["@permitzip/bim-script"])).not.toContain("packages/bim-moves");
+  expect(requiredPackageDirs(["@permitzip/bim-script-runner"])).toContain("packages/bim-moves");
 });

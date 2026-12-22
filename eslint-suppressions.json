@@ -1379,10 +1379,7 @@
   },
   "packages/bim-kernel/src/drawing/views.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 63
-    },
-    "no-restricted-syntax": {
-      "count": 1
+      "count": 61
     }
   },
   "packages/bim-kernel/src/edit-distance.ts": {

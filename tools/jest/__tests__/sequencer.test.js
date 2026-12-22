@@ -2,6 +2,7 @@
 // @mutinybim-bare-kernel
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import config from "../../../jest.config.cjs";
 import refresh from "../durations.cjs";
@@ -74,7 +75,7 @@ it("runs every suite Jest finds exactly once across CI's unit-test shards", () =
   expect(matrix).toEqual(Array.from({ length: count }, (_, i) => i + 1));
 
   const jest = path.join(rootDir, "node_modules/jest/bin/jest.js");
-  const listed = JSON.parse(execFileSync(process.execPath, [jest, "--listTests", "--json"], { cwd: rootDir, encoding: "utf8" }));
+  const listed = JSON.parse(execFileSync(process.execPath, [jest, "--listTests", "--json", "--runInBand"], { cwd: rootDir, encoding: "utf8" }));
   const all = listed.map((file) => path.relative(rootDir, file).split(path.sep).join("/")).sort();
   expect(all.length).toBeGreaterThan(1000);
   expect(new Set(all).size).toBe(all.length);
@@ -104,4 +105,25 @@ it("reads suite times from a CI job log", () => {
     ["packages/a/__tests__/quick.test.ts", null],
     ["apps/b/__tests__/broken.test.tsx", 12],
   ]);
+});
+
+it("keeps the first saved log when refreshing durations without --runs", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "suite-times-"));
+  try {
+    const script = path.join(dir, "tools/jest/durations.cjs");
+    const file = path.join(dir, "tools/jest/durations.json");
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.copyFileSync(path.join(rootDir, "tools/jest/durations.cjs"), script);
+    fs.writeFileSync(file, "{}");
+    fs.writeFileSync(path.join(dir, "slow.test.ts"), "");
+    fs.writeFileSync(path.join(dir, "first.log"), "PASS slow.test.ts (87.1 s)");
+    const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+    execFileSync(process.execPath, [script, "first.log"], { cwd: dir });
+    expect(read()).toEqual({ "slow.test.ts": 87 });
+    fs.writeFileSync(path.join(dir, "second.log"), "PASS slow.test.ts (12.9 s)");
+    execFileSync(process.execPath, [script, "first.log", "second.log"], { cwd: dir });
+    expect(read()).toEqual({ "slow.test.ts": 50 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

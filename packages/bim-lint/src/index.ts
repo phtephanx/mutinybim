@@ -9,6 +9,7 @@ export { LOAD_RULE_FIX, loadRuleAt } from "./rules/packs/requirements";
 export {
   RULESET_PACKS,
   effectiveRuleParams,
+  elementTypeReadIssue,
   findingId,
   inspectLintRules,
   mergeRuleOverrides,

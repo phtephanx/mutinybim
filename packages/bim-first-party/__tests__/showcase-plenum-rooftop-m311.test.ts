@@ -31,6 +31,12 @@ describe("Showcase M-311 rooftop unit with a plenum return", () => {
     expect(Math.abs(total - btuh.reduce((a, b) => a + b, 0))).toBeLessThanOrEqual(3);
   });
 
+  it("prints the two distinct ways to deliver treated air and the combined load at one hour", () => {
+    expect(sheet).toContain("Supply to room");
+    expect(sheet).toContain("Supply to return");
+    expect(sheet).toContain("separate air treatment");
+  });
+
   it("fits the sheet and saves none of the study in the campus", () => {
     const { counts } = sheetProof(model, P.sheetId, { projectName: "Showcase" });
     expect(counts.viewport_overhang).toBe(0);
