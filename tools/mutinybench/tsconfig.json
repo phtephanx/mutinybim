@@ -1,6 +1,5 @@
 {
   "//": "Type checking for the MutinyBench runner only (npx tsc -p tools/mutinybench). It is not part of `npm run typecheck`.",
   "extends": "../../packages/tsconfig.bim.json",
-  "compilerOptions": { "baseUrl": "../../packages" },
   "include": ["*.ts", "agents/*.ts", "__tests__/*.ts"]
 }

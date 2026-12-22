@@ -8,15 +8,15 @@ export const SWEPT_PATH_TRACK_RATIO = 0.88;
 const FT = 304.8;
 const angle = z.number().finite().min(0).lt(90).optional();
 const threshold = z.number().finite().nonnegative().optional();
-const limitsSchema = z.object({
+export const sweptPathLimitsSchema = z.object({
   groundClearanceMm: threshold,
   approachAngleDeg: angle,
   departureAngleDeg: angle,
   maxGradePct: threshold,
   maxCrossSlopePct: threshold,
 });
-export type SweptPathLimits = Readonly<z.infer<typeof limitsSchema>>;
-export const sweptPathTerrainSchema = limitsSchema.extend({
+export type SweptPathLimits = Readonly<z.infer<typeof sweptPathLimitsSchema>>;
+export const sweptPathTerrainSchema = sweptPathLimitsSchema.extend({
   surfaceId: z.string().trim().min(1).max(120),
 }).strict();
 export type SweptPathTerrainOptions = Readonly<z.infer<typeof sweptPathTerrainSchema>>;
@@ -161,7 +161,12 @@ export function evaluateSweptPathTerrain(
 ): SweptPathTerrainResult {
   const { surfaceId, ...overrides } = sweptPathTerrainSchema.parse(opts);
   const vehicle = result.vehicle;
-  const limits = { ...limitsSchema.parse(vehicle), ...overrides };
+  // An absent project value inherits the vehicle limit. A numeric zero is explicit.
+  const limits = sweptPathLimitsSchema.parse(vehicle);
+  for (const key of sweptPathLimitsSchema.keyof().options) {
+    const value = overrides[key];
+    if (value !== undefined) limits[key] = value;
+  }
   const configured = Object.values(limits).some(v => v !== undefined);
   const conflicts: SweptPathTerrainConflict[] = [];
   const elementId = asElementId(surfaceId);

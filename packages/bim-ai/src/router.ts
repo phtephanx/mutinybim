@@ -54,6 +54,7 @@ const NEVER_FALL_BACK: ReadonlySet<LlmErrorKind> = new Set(["bad_request", "cont
 export function createRouter(config: AiRouterConfig): AiRouter {
   let tokens = 0;
   let costUsd = 0;
+  let incomplete: "token" | "spending" | undefined;
   const fallbackOn = new Set(config.fallbackOn ?? DEFAULT_FALLBACK);
   const allows = (e: AiEndpoint) => {
     const want = config.dataPolicy;
@@ -83,6 +84,9 @@ export function createRouter(config: AiRouterConfig): AiRouter {
     check({ tokens: next, costUsd: nextCost, target }) {
       const b = config.budget;
       if (!b) return;
+      if (incomplete) {
+        throw new LlmError("budget", `The previous usage report was incomplete. The ${incomplete} limit cannot be verified. Check the provider's usage before continuing.`);
+      }
       if (b.maxTotalTokens !== undefined && tokens + next > b.maxTotalTokens) {
         throw new LlmError("budget", `The AI token limit would be passed: ${tokens} of ${b.maxTotalTokens} used, this call may use up to ${next}. Raise the limit or start a new run.`);
       }
@@ -96,6 +100,16 @@ export function createRouter(config: AiRouterConfig): AiRouter {
       }
     },
     record(receipt) {
+      // A successful call with missing counts is not free. A provider's own
+      // charge may still settle a money-only budget without token counts.
+      const b = config.budget;
+      if (b && receipt.outcome === "ok") {
+        const missing = receipt.usage.inputTokens === null || receipt.usage.outputTokens === null;
+        if (b.maxTotalTokens !== undefined && missing) incomplete = "token";
+        else if (b.maxCostUsd !== undefined && (receipt.cost.usd === null || (missing && receipt.cost.source !== "endpoint"))) {
+          incomplete = "spending";
+        }
+      }
       tokens += (receipt.usage.inputTokens ?? 0) + (receipt.usage.outputTokens ?? 0);
       if (receipt.cost.usd !== null) costUsd += receipt.cost.usd;
     },

@@ -54,6 +54,27 @@ function answerOf(promise: Promise<CommitOutcome>): { outcome: CommitOutcome | n
 }
 
 describe("SavedInMemoryCommitStore behind a sequencer", () => {
+  it.each([true, false])("settled waits for an edit submitted before the barrier (grouped: %s)", async (grouped) => {
+    const start = createDemoModel("site-1");
+    const host = await InMemoryBranchHost.start(start, {}, null, {}, undefined, grouped ? { save: async () => {} } : null);
+    const { sequencer } = host.main;
+    expect(sequencer.groupCommit()).toBe(grouped);
+    const gate = Promise.withResolvers<void>();
+    const sent = sequencer.submit(cfm("barrier-edit", start.revision, 500), {
+      recheck: async () => { await gate.promise; return null; },
+    });
+    // No event-loop turn between submit and settled. A grouped edit can
+    // still be awaiting its prior-outcome read outside the decision queue.
+    let returned = false;
+    const barrier = sequencer.settled().then(() => { returned = true; });
+    await settle();
+    expect(returned).toBe(false);
+    gate.resolve();
+    await barrier;
+    expect((await sequencer.head()).revision).toBe(start.revision + 1);
+    expect((await sent).status).toBe("committed");
+  });
+
   it("shows an edit at once and calls it durable only after the save lands", async () => {
     const held = heldSave();
     const start = createDemoModel("site-1");

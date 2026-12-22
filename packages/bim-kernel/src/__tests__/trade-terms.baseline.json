@@ -1,5 +1,5 @@
 {
-  "comment": "Trade-specific words per kernel source file (trade-terms.test.ts). Shrink-only: lower these when a trade moves into a pack; never raise one.",
+  "comment": "Trade-specific words per kernel source file (trade-terms.test.ts). Shrink-only: each word's total over all files may fall, never rise. One file's count may rise when a word moves between files.",
   "terms": [
     "electrical",
     "plumbing",
@@ -44,7 +44,7 @@
       "duct": 11,
       "fixture": 7,
       "gas": 13,
-      "cfm": 8,
+      "cfm": 6,
       "airflow": 2,
       "circuit": 1,
       "panel": 1,
@@ -58,7 +58,8 @@
       "fixture": 5,
       "plumbing": 1,
       "mechanical": 1,
-      "electrical": 1
+      "electrical": 1,
+      "panel": 1
     },
     "packages/bim-kernel/src/annotation/detail-snaps.ts": {
       "duct": 1
@@ -136,14 +137,15 @@
       "plumbing": 1,
       "gas": 1,
       "mechanical": 1,
-      "receptacle": 1
+      "receptacle": 1,
+      "fixture": 1
     },
     "packages/bim-kernel/src/categories/element.ts": {
       "duct": 10,
       "grease": 2
     },
     "packages/bim-kernel/src/categories/registry.ts": {
-      "duct": 13,
+      "duct": 14,
       "electrical": 19,
       "fixture": 10,
       "panel": 1,
@@ -164,7 +166,7 @@
       "fixture": 1
     },
     "packages/bim-kernel/src/command-core.ts": {
-      "airflow": 11
+      "airflow": 8
     },
     "packages/bim-kernel/src/commands.ts": {
       "cfm": 1
@@ -188,7 +190,8 @@
     "packages/bim-kernel/src/connections/adapter.ts": {
       "electrical": 7,
       "feeder": 2,
-      "breaker": 1
+      "breaker": 1,
+      "panel": 1
     },
     "packages/bim-kernel/src/connections/aggregate.ts": {
       "fixture": 1,
@@ -252,8 +255,7 @@
       "mechanical": 2,
       "conductor": 9,
       "amps": 1,
-      "voltage": 2,
-      "conduit": 1
+      "voltage": 2
     },
     "packages/bim-kernel/src/connections/validate.ts": {
       "panel": 1,
@@ -305,7 +307,7 @@
       "duct": 1
     },
     "packages/bim-kernel/src/drawing/runs.ts": {
-      "duct": 17,
+      "duct": 16,
       "conduit": 1,
       "vent": 1,
       "gas": 1
@@ -315,8 +317,7 @@
       "mechanical": 1
     },
     "packages/bim-kernel/src/drawing/solids.ts": {
-      "duct": 10,
-      "conduit": 2
+      "duct": 10
     },
     "packages/bim-kernel/src/drawing/views.ts": {
       "duct": 10,
@@ -324,12 +325,6 @@
     },
     "packages/bim-kernel/src/fields/params.ts": {
       "panel": 1
-    },
-    "packages/bim-kernel/src/fields/piping.ts": {
-      "fixture": 1,
-      "mbh": 1,
-      "dfu": 1,
-      "sanitary": 1
     },
     "packages/bim-kernel/src/fields/providers/level-room.ts": {
       "plumbing": 2
@@ -435,7 +430,6 @@
     },
     "packages/bim-kernel/src/load-points/findings.ts": {
       "panel": 1,
-      "plumbing": 1,
       "fixture": 3
     },
     "packages/bim-kernel/src/load-points/model.ts": {
@@ -588,7 +582,7 @@
       "sprinkler": 2,
       "sanitary": 1,
       "cfm": 1,
-      "voltage": 7,
+      "voltage": 6,
       "receptacle": 1,
       "hvac": 1,
       "nec": 2
@@ -739,22 +733,20 @@
       "plumbing": 1
     },
     "packages/bim-kernel/src/routing/commands.ts": {
-      "duct": 31,
+      "duct": 30,
       "electrical": 1,
-      "conduit": 5,
-      "drainage": 1,
+      "conduit": 1,
       "panel": 1
     },
     "packages/bim-kernel/src/routing/connect-commands.ts": {
       "duct": 10,
-      "drainage": 1
+      "drainage": 2
     },
     "packages/bim-kernel/src/routing/derive.ts": {
-      "panel": 4,
+      "fixture": 3,
       "mechanical": 1,
       "electrical": 1,
-      "fixture": 4,
-      "interceptor": 1
+      "panel": 2
     },
     "packages/bim-kernel/src/routing/fitting-commands.ts": {
       "duct": 46,
@@ -773,7 +765,7 @@
     },
     "packages/bim-kernel/src/routing/fittings/library.ts": {
       "hvac": 1,
-      "duct": 3,
+      "duct": 2,
       "conduit": 1,
       "mbh": 1,
       "drainage": 2
@@ -787,7 +779,7 @@
       "drainage": 1
     },
     "packages/bim-kernel/src/routing/geometry.ts": {
-      "conduit": 6
+      "conduit": 8
     },
     "packages/bim-kernel/src/routing/levels-across.ts": {
       "diffuser": 1
@@ -815,7 +807,7 @@
       "vent": 1
     },
     "packages/bim-kernel/src/routing/pipe/geometry.ts": {
-      "duct": 1,
+      "duct": 2,
       "conduit": 1,
       "gas": 2
     },
@@ -858,6 +850,7 @@
     },
     "packages/bim-kernel/src/routing/stretch-commands.ts": {
       "duct": 6,
+      "fixture": 1,
       "conduit": 1
     },
     "packages/bim-kernel/src/routing/system-graphics.ts": {
@@ -869,7 +862,7 @@
     },
     "packages/bim-kernel/src/routing/types.ts": {
       "duct": 14,
-      "conduit": 10,
+      "conduit": 8,
       "imc": 1,
       "drainage": 2,
       "gas": 1,
@@ -942,7 +935,7 @@
       "panel": 1
     },
     "packages/bim-kernel/src/schedules/records.ts": {
-      "duct": 10,
+      "duct": 11,
       "cfm": 20,
       "electrical": 1,
       "voltage": 2,
@@ -951,7 +944,7 @@
       "breaker": 2,
       "conductor": 2,
       "kva": 2,
-      "airflow": 10
+      "airflow": 13
     },
     "packages/bim-kernel/src/schedules/schedule.ts": {
       "duct": 5,
@@ -990,9 +983,9 @@
       "fixture": 1,
       "vent": 1,
       "dfu": 2,
-      "conduit": 1,
       "mechanical": 5,
-      "plumbing": 1
+      "plumbing": 1,
+      "conduit": 1
     },
     "packages/bim-kernel/src/services/types.ts": {
       "gas": 4,
@@ -1017,7 +1010,7 @@
       "electrical": 1
     },
     "packages/bim-kernel/src/spaces/derived-zones.ts": {
-      "nec": 3,
+      "nec": 2,
       "panel": 3,
       "sprinkler": 1,
       "electrical": 1

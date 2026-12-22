@@ -7,7 +7,7 @@ import type { EditorHostCapabilities } from '@permitzip/bim-editor-host'
  */
 export function unavailableWords(service: string, host?: EditorHostCapabilities | null): string {
   const where = host?.hostName ?? 'this app'
-  const next = host?.connectHint ? ` Connect it in ${host.connectHint}, or open this model where it is set up.` : ' Open this model in an app that has it set up.'
+  const next = host?.connectHint ? ` Connect it in ${host.connectHint}.` : ''
   return `${service}: not available here, because ${where} doesn't provide it.${next}`
 }
 

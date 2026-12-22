@@ -1,3 +1,4 @@
+import { roundVec } from "../geometry";
 import { areaHolesProblem } from "./area-holes";
 import { polygonAreaAndCentroid } from "./geometric-math";
 import type { BimElement, Vec2 } from "../types";
@@ -10,6 +11,18 @@ export interface PlanRings {
 
 const isPoint = (v: unknown): v is Vec2 =>
   typeof v === "object" && v !== null && Number.isFinite((v as Vec2).x) && Number.isFinite((v as Vec2).y);
+
+/** An area placement can keep more precision than its mirrored outline. Never
+ * combine a stale placement's openings or height with a different outline. */
+export function areaPlacementMatchesOutline(outline: readonly Vec2[], placement: { readonly outline: readonly Vec2[] }): boolean {
+  return Array.isArray(outline) && Array.isArray(placement.outline) && placement.outline.length === outline.length &&
+    placement.outline.every((v, i) => {
+      const flat: unknown = outline[i];
+      if (!isPoint(v) || !isPoint(flat)) return false;
+      const point = roundVec(v);
+      return point.x === flat.x && point.y === flat.y;
+    });
+}
 
 const ringOf = (v: unknown): readonly Vec2[] | null => (Array.isArray(v) && v.length >= 3 && v.every(isPoint) ? (v as readonly Vec2[]) : null);
 

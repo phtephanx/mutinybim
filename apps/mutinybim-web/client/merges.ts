@@ -1,4 +1,5 @@
-import type { PullRequestPort } from '@permitzip/bim-sync'
+import { applyModelChange } from '@permitzip/bim-kernel'
+import type { PullRequestPort, PullRequestResult } from '@permitzip/bim-sync'
 import { z } from 'zod'
 import type { EditorResponsibilitiesPort } from '@permitzip/bim-editor-host'
 import { jsonAnswer } from '@permitzip/bim-editor/host/local'
@@ -25,25 +26,49 @@ function mergeTransport(modelId: string, userId: string, send: typeof fetch) {
   }
 }
 
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const modelHeader = (value: unknown) => record(value) && typeof value.modelId === 'string' &&
+  Number.isSafeInteger(value.revision) && Array.isArray(value.connections) && record(value.settings)
+
+// Check the transfer envelope without cloning or scanning every unchanged element a second time.
+function isPullResult(body: unknown, viewerId: string): body is PullRequestResult {
+  if (!record(body) || body.viewerId !== viewerId || !Array.isArray(body.pulls) ||
+      !Array.isArray(body.candidates) || typeof body.canConfigure !== 'boolean') return false
+  const pair = body.comparison
+  if (pair === undefined) return true
+  if (!record(pair) || !record(pair.before) || !modelHeader(pair.before) || !record(pair.before.elements)) return false
+  if (pair.change === undefined) return record(pair.after) && modelHeader(pair.after) && record(pair.after.elements)
+  const delta = pair.change
+  return pair.after === undefined && record(delta) && modelHeader(delta.state) && record(delta.elements) &&
+    Array.isArray(delta.removed) && delta.removed.every((id: unknown) => typeof id === 'string')
+}
+
+const errorText = (body: unknown, fallback: string) =>
+  record(body) && typeof body.error === 'string' ? body.error : fallback
+
 export function hostedPullRequests(modelId: string, userId: string, send: typeof fetch = fetch): PullRequestPort {
   const post = mergeTransport(modelId, userId, send)
   return {
     live: true,
     async land(pin) {
       const response = await post(modelId, { action: 'landReview', ...pin })
-      const body = await response.json().catch(() => null)
-      if (!response.ok || body?.viewerId !== userId || body?.allLanded !== true) {
-        throw Object.assign(new Error(typeof body?.error === 'string' ? body.error :
-          'The merge may be incomplete. Reload the review before trying again.'), { status: response.status })
+      const body: unknown = await response.json().catch(() => null)
+      if (!response.ok || !record(body) || body.viewerId !== userId || body.allLanded !== true) {
+        throw Object.assign(new Error(errorText(body,
+          'The merge may be incomplete. Reload the review before trying again.')), { status: response.status })
       }
     },
     async request(action) {
-      const response = await post(modelId, action.action === 'pullGet' ? { ...action, live: true } : action)
-      const body = await response.json().catch(() => null)
-      if (!response.ok || !Array.isArray(body?.pulls) || body.viewerId !== userId) {
-        throw Object.assign(new Error(typeof body?.error === 'string' ? body.error : 'Reopen this model to load pull requests for your account.'), { status: response.ok ? 403 : response.status })
+      const response = await post(modelId, action.action === 'pullGet' ?
+        { ...action, live: true, ...(action.compare ? { compare: { ...action.compare, changesOnly: true } } : {}) } : action)
+      const body: unknown = await response.json().catch(() => null)
+      if (!response.ok || !isPullResult(body, userId)) {
+        throw Object.assign(new Error(errorText(body, 'Reopen this model to load pull requests for your account.')), { status: response.ok ? 403 : response.status })
       }
-      return body
+      const compared = body.comparison
+      return compared?.change ? { ...body, comparison: { before: compared.before, after: applyModelChange(compared.before, compared.change) } } : body
     },
   }
 }

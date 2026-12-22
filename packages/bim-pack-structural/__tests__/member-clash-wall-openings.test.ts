@@ -172,7 +172,7 @@ describe("struct.member_clash reads a wall's openings", () => {
       building.wallOpening(ctx, { wall: b.wall, along: mm(ALONG_MM + 10 * 304.8), sill: mm(sill), width: inch(17), height: mm(WALL_HEIGHT_MM - sill), mark: "BP-2" });
     });
     expect(await seated(4)).toEqual([]);
-    expect(await seated(4, true)).toEqual([expect.stringMatching(/^struct\.beam_end_unsupported: B-1 bears on nothing at its end/)]);
+    expect(await seated(4, true)).toEqual([expect.stringMatching(/^struct\.beam_end_unsupported: B-1 has no verified support at its end/)]);
     expect(await seated(1)).toEqual(["struct.bearing_length: B-1 bears 1\" on CMU-1 at its end; it needs 3\" (clear span/180, at least 3\")"]);
   });
 });

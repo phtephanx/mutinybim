@@ -5,7 +5,7 @@
  * fires and one near miss where it doesn't. Each fixture is the smallest
  * model that shows the case (LINT-CLASH-ENGINE.md § Proof).
  */
-import { executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Sheet, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
+import { buildViewScene, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Sheet, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
 import { LintEngine, lintEdit, type Finding } from "../src";
 import { DIFFUSER, FT, IN, linkedBuilding, Model, RETURN, ROOF_ELEVATION, rulesFired, SUPPLY, id, config, engineFor } from "./fixtures";
 import { Building, referenceDistribution, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
@@ -183,6 +183,16 @@ describe("placement (bug log #27)", () => {
     expect(fired(m.head, "outside-building")).toEqual([]);
     expect(fired(m.head, "floating-equipment")).toEqual([]);
     expect(fired(m.head, "buried-equipment")).toEqual([]);
+  });
+
+  it("flags only the diffuser outside the linked ceiling", () => {
+    const m = new Model();
+    m.placeDiffuser("inside", { x: 5 * FT, y: 5 * FT });
+    m.placeDiffuser("outside", { x: 20 * FT, y: 5 * FT });
+    const link = linkedBuilding();
+    const ceiling = { ...link.elements[0]!, kind: "covering" as const, ifcClass: "IFCCOVERING", box: [0, 0, 9 * FT, 10 * FT, 10 * FT, 10 * FT] as const };
+    const hits = engineFor(m.head, [{ ...link, elements: [ceiling] }]).check({ config: config() });
+    expect(hits.filter((f) => f.rule === "no-host").map((f) => f.elementIds)).toEqual([["outside"]]);
   });
 
   it("stays quiet with no building to compare with (no linked model, no slabs or rooms)", () => {
@@ -401,6 +411,28 @@ describe("documents", () => {
     const hits = fired(m.head, "view-shows-nothing", []);
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatch(/View v-far shows nothing/);
+  });
+
+  it("view-shows-nothing: the unresolved member still draws its stick, but only inside a visible crop", () => {
+    const m = new Model();
+    const crop = { cropMin: { x: 2000, y: -500 }, cropMax: { x: 4000, y: 500 } };
+    m.put(
+      {
+        ...meta, id: id("B1"), kind: "beam", classId: "struct.beam_steel", sectionName: "W16X26", values: { "struct.section": 42 },
+        start: { x: 0, y: 0 }, end: { x: 6000, y: 0 }, partition: { level: "Level 1", zone: "A", discipline: "structure" },
+      },
+      view("visible", crop),
+      view("hidden", { ...crop, props: { level: "Level 1", hiddenElementIds: ["B1"] } }),
+      view("setback", { cropMin: { x: 0, y: -500 }, cropMax: { x: 100, y: 500 } }),
+      view("other", { ...crop, props: { level: "ROOF" } }),
+    );
+    const lines = (key: string) => buildViewScene(m.head, key).scene.primitives.filter((p) => p.kind === "line");
+    expect(lines("visible")).toHaveLength(1);
+    for (const key of ["hidden", "setback", "other"]) expect(lines(key)).toEqual([]);
+    const findings = engineFor(m.head).check({ config: config({ ruleset: "issue" }) });
+    const ids = (rule: string) => findings.filter((f) => f.rule === rule).flatMap((f) => f.elementIds).sort();
+    expect(ids("struct.beam_section_unresolved")).toEqual(["B1"]);
+    expect(ids("view-shows-nothing")).toEqual(["hidden", "other", "setback"]);
   });
 
   it("empty-schedule-on-sheet: plumbing fixtures schedule on a sheet with none in the model (#10)", () => {

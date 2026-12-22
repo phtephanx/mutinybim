@@ -1,8 +1,15 @@
 /** @jest-environment node */
-import { measuredPlanRings, measuredValue, planRings, type BimElement } from "../src";
+import { areaPlacementMatchesOutline, measuredPlanRings, measuredValue, planRings, type BimElement } from "../src";
 
 const sq = (x0: number, y0: number, s: number) => [{ x: x0, y: y0 }, { x: x0 + s, y: y0 }, { x: x0 + s, y: y0 + s }, { x: x0, y: y0 + s }];
 const el = (record: Record<string, unknown>) => record as unknown as BimElement;
+
+it("compares area placements at the writer's precision and rejects stale outlines", () => {
+  const outline = sq(0, 0, 1000);
+  expect(areaPlacementMatchesOutline(outline, { outline: sq(0.0004, 0, 1000) })).toBe(true);
+  expect(areaPlacementMatchesOutline(outline, { outline: sq(0.0006, 0, 1000) })).toBe(false);
+  expect(areaPlacementMatchesOutline(outline, { outline: outline.slice(0, 3) })).toBe(false);
+});
 
 describe("planRings", () => {
   it("reads a slab's holes from its area placement, beside its flat outline", () => {

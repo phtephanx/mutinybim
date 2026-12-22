@@ -1,0 +1,5 @@
+{
+  "architecture.stair_landing": "Stair layout always draws the landing at least as deep as the stair is wide.",
+  "phantom-utility": "This guards against the one-line renderer drawing a utility for an unfed panel, fixed in #28.",
+  "stale-print-before-issue": "The host holds print records, so the model reports this rule as unavailable."
+}

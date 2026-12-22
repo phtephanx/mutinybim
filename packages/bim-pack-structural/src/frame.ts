@@ -1,10 +1,11 @@
 import { readFootingOutline } from "./footing-outline";
 import { elementsOfKind, kindsWrittenSince, paramValue } from "@permitzip/bim-kernel";
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
-import type { BimElement, ElementId, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
-import { fromCanonical, qty, type Quantity } from "@permitzip/bim-units";
-import { memberSectionById, sectionById, type MemberSection } from "./sections";
+import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "@permitzip/bim-kernel/types";
+import { fromCanonical, qty, STANDARD_GRAVITY, type Quantity } from "@permitzip/bim-units";
+import { memberSectionNamed, sectionById, steelSectionNamed, type MemberSection, type SteelSection } from "./sections";
 import { withFlangeWidth } from "./sections-precast";
+import { SECTION_DEFINITION_KEY } from "./sections-stated";
 
 /**
  * The structural frame as the pack reads it from a model: beams and columns
@@ -21,6 +22,11 @@ import { withFlangeWidth } from "./sections-precast";
 /** Parameter keys the pack reads and writes. */
 export const STRUCT_KEYS = {
   section: "struct.section",
+  /** The dimensions of a wide flange the catalogue lacks, beside its name (`sections-stated.ts`). */
+  sectionDefinition: SECTION_DEFINITION_KEY,
+  /** Instance-level explicit support references for the beam's two ends. */
+  startSupport: "struct.start_support",
+  endSupport: "struct.end_support",
   /** A double tee's flange width, mm, where it isn't its section's nominal width. */
   flangeWidth: "struct.flange_width",
   /** A precast beam's blockouts: compact JSON in mm on the beam itself (`blockouts.ts`). */
@@ -37,13 +43,21 @@ export const STRUCT_KEYS = {
 /** Where `struct.operating_weight` is stored on a part (the baseline set's storage name), and its stored unit. */
 export const OPERATING_WEIGHT_STORAGE = { name: "weight", unit: "lb" } as const;
 
+/** Effective operating mass from the same stored aliases and parameter rules
+ * for frame loads and equipment studies. Keep an invalid override unknown. */
+export function equipmentOperatingMass(part: PartInstance, type: PartTypeElement | undefined): Quantity<"mass"> | null {
+  const read = (key: string) => type ? paramValue(type.definition, part.values, key) : part.values[key];
+  const raw = read(OPERATING_WEIGHT_STORAGE.name) ?? read("operating_weight") ?? read(STRUCT_KEYS.operatingWeight);
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? qty("mass", raw, OPERATING_WEIGHT_STORAGE.unit) : null;
+}
+
 /** A member's section at its stored flange width (a double tee cut down or cast wider), else as catalogued. */
 function sectionAt(sec: MemberSection | null, flangeWidthMm: unknown): MemberSection | null {
   return sec ? withFlangeWidth(sec, flangeWidthMm) : null;
 }
 
-/** Standard gravity (ISO 80000-3; the lbf definition), turning a mass into its weight. */
-export const STANDARD_GRAVITY = 9.80665;
+/** Retain the structural pack's public export. */
+export { STANDARD_GRAVITY };
 
 export interface FrameBeam {
   readonly id: string;
@@ -58,6 +72,14 @@ export interface FrameBeam {
   readonly section: MemberSection | null;
   /** Explicit modulus of elasticity E read from the beam or its type (`struct.elastic_modulus`, ksi); null when absent (never defaulted). */
   readonly elasticModulus: Quantity<"stress"> | null;
+  /** True when E was explicitly supplied but was not a finite positive number. */
+  readonly invalidElasticModulus: boolean;
+  /** Explicit receiving member id, stored on the beam instance; absent means no named girder support. */
+  readonly startSupportId: string | null;
+  readonly endSupportId: string | null;
+  /** True when a present support reference is not a non-empty string. */
+  readonly invalidStartSupport: boolean;
+  readonly invalidEndSupport: boolean;
 }
 
 /** A column as a support: where it stands and what it reaches, without its section. */
@@ -167,6 +189,18 @@ export function sectionNameOf(elements: Elements, el: BimElement): string | null
   // Classified steel and validated outlines can retain their legacy section names.
   if (label && !el.sectionOutline && el.classId !== "struct.beam_steel" && sectionById(label)) return null;
   return label;
+}
+
+/** The steel section a member is, by its own or its type's name and definition; null when it names none anybody knows. */
+export function steelSectionOf(elements: Elements, el: BimElement): SteelSection | null {
+  const name = sectionNameOf(elements, el);
+  return name ? steelSectionNamed(name, elementTypeValue(elements, el, STRUCT_KEYS.sectionDefinition)) : null;
+}
+
+/** The steel or precast section a member is, before any flange width of its own. */
+export function memberSectionOf(elements: Elements, el: BimElement): MemberSection | null {
+  const name = sectionNameOf(elements, el);
+  return name ? memberSectionNamed(name, elementTypeValue(elements, el, STRUCT_KEYS.sectionDefinition)) : null;
 }
 
 const nameOf = (el: BimElement & { readonly values?: Readonly<Record<string, unknown>> }, fallback: string) => textValue(el, "mark") ?? fallback;
@@ -288,7 +322,27 @@ function read(elements: Elements): Frame {
     const sectionName = sectionNameOf(elements, b) ?? "";
     const rawE = elementTypeValue(elements, b, STRUCT_KEYS.elasticModulus);
     const elasticModulus = typeof rawE === "number" && Number.isFinite(rawE) && rawE > 0 ? qty("stress", rawE, "ksi") : null;
-    beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: sectionAt(memberSectionById(sectionName), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)), elasticModulus });
+    const invalidElasticModulus = rawE !== undefined && rawE !== null && elasticModulus === null;
+    const startRaw = b.values?.[STRUCT_KEYS.startSupport];
+    const endRaw = b.values?.[STRUCT_KEYS.endSupport];
+    const supportId = (v: unknown): string | null => typeof v === "string" && v.trim() ? v.trim() : null;
+    beams.push({
+      id: b.id,
+      label: nameOf(b, b.id),
+      levelId: p.levelId,
+      start: b.start,
+      end: b.end,
+      startZMm: at.z0 + p.startOffsetMm,
+      endZMm: at.z0 + p.endOffsetMm,
+      sectionName,
+      section: sectionAt(memberSectionOf(elements, b), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)),
+      elasticModulus,
+      invalidElasticModulus,
+      startSupportId: supportId(startRaw),
+      endSupportId: supportId(endRaw),
+      invalidStartSupport: startRaw !== undefined && startRaw !== null && typeof startRaw !== "string",
+      invalidEndSupport: endRaw !== undefined && endRaw !== null && typeof endRaw !== "string",
+    });
   }
 
   for (const c of elementsOfKind(elements, "column")) {
@@ -298,7 +352,7 @@ function read(elements: Elements): Frame {
       continue;
     }
     const sectionName = sectionNameOf(elements, c) ?? "";
-    columns.push({ ...column, sectionName, section: memberSectionById(sectionName) });
+    columns.push({ ...column, sectionName, section: memberSectionOf(elements, c) });
   }
 
   for (const k of elementsOfKind(elements, "component")) {
@@ -322,11 +376,9 @@ function read(elements: Elements): Frame {
 
   for (const part of elementsOfKind(elements, "part")) {
     const type = elements[part.typeId];
-    const readWeight = (key: string) => (type?.kind === "part_type" ? paramValue(type.definition, part.values, key) : part.values[key]);
-    const raw = readWeight(OPERATING_WEIGHT_STORAGE.name) ?? readWeight("operating_weight") ?? readWeight(STRUCT_KEYS.operatingWeight);
-    if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) continue;
-    // Mass in pounds times standard gravity: the weight in newtons.
-    const weight = fromCanonical("force", qty("mass", raw, OPERATING_WEIGHT_STORAGE.unit) * STANDARD_GRAVITY);
+    const mass = equipmentOperatingMass(part, type?.kind === "part_type" ? type : undefined);
+    if (mass === null) continue;
+    const weight = fromCanonical("force", mass * STANDARD_GRAVITY);
     const h = part.host;
     const host: EquipmentHost = h?.kind === "element" ? { kind: "line", elementId: h.elementId, stationMm: h.stationMm } : h?.kind === "slab" ? { kind: "slab", elementId: h.elementId } : null;
     equipment.push({ id: part.id, label: part.mark.trim() || part.id, levelId: part.levelId, position: part.position, host, weight });

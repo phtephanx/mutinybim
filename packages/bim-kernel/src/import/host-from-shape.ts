@@ -14,7 +14,7 @@ import type { ImportProduct } from "./types";
  * It has to look like a frame: a slim strip, or one that goes round the sized door or window (or stands in the same
  * place). A full-size door beside a window is neither, and is looked for in a wall like any other.
  *
- * The model draws a door or window on the middle of its wall's thickness; it has no place of its own across the wall.
+ * Without an explicit cut the importer has no proof of a fill's position across the wall.
  * One whose own middle is in the wall's thickness, on either side of the wall's, still fills its hole there. One whose
  * middle is just outside the wall's faces goes in the wall only when its body reaches the wall's middle, where it is drawn
  * (a door in a thin wall whose handle or trim takes its box out of it). Any other would be drawn beside where the file has
@@ -26,7 +26,7 @@ import type { ImportProduct } from "./types";
  * on the wall it stands in front of: one on its level, parallel to it, its back face within `CAVITY_MM` of the wall's face,
  * its width inside the wall's length (leaving some beside it) and its middle between the wall's bottom and top, with
  * another leaf (whole or in pieces) on its other side. Its depth and place are read in the wall's own direction (from its
- * extrusions or traced mesh, or its box only when the wall runs along x or y). Hosting waits on a place across the wall (#927).
+ * extrusions or traced mesh, or its box only when the wall runs along x or y). A cut in one known wall is still needed (#927).
  */
 
 /** How far the middle of a door or window may be outside a wall's faces and still be in it (frames stand proud). */
@@ -370,7 +370,7 @@ export function placeInWall(wall: Wall, opening: ImportProduct): "in" | "in_fron
  * Whether a door or window would be drawn beside where the file has it: its middle is outside the wall's faces and its
  * body doesn't reach the wall's middle. False when its depth can't be read (only a world box in a wall at an angle).
  */
-function besideWall(wall: Wall, opening: ImportProduct): boolean {
+export function besideWall(wall: Wall, opening: ImportProduct): boolean {
   const f = frameOfWall(wall);
   const span = f && bodySpan(f, opening);
   if (!span || Math.abs(span.cLo + span.cHi) / 2 <= f.thickness / 2 + TOUCH_MM) return false;

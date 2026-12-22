@@ -253,30 +253,82 @@ export function partSectionLinksIssues(
 
 const SECTION_FLOW_CACHE = new WeakMap<readonly PartSectionLink[], Map<string, readonly string[]>>();
 
+// Scope a section to its stream, including when an ID contains a separator.
+function flowVertex(ep: PartGraphEndpoint, stream?: string): string {
+  return ep.kind === "connector" ? `c:${ep.connectorId}` : `s:${ep.sectionId.length}:${ep.sectionId}:${stream ?? ""}`;
+}
+
+function addEdge<T>(adj: Map<string, T[]>, from: string, to: T): void {
+  const edges = adj.get(from);
+  if (edges) edges.push(to);
+  else adj.set(from, [to]);
+}
+
+/**
+ * Index directed flow and return links once per part. External connectors
+ * begin a path on any stream. At a section, pass the arriving link's stream
+ * to keep independent streams separate. Bypass branches are opt-in.
+ */
+export function sectionFlowSteps(links: readonly PartSectionLink[] | undefined, includeBypass = false): (from: PartGraphEndpoint, stream?: string) => readonly PartSectionLink[] {
+  const adj = new Map<string, PartSectionLink[]>();
+  for (const link of links ?? []) {
+    const kind = link.kind ?? "flow";
+    if (kind === "flow" || kind === "return" || (includeBypass && kind === "bypass")) {
+      addEdge(adj, flowVertex(link.from, link.stream), link);
+    }
+  }
+  return (from, stream) => adj.get(flowVertex(from, stream)) ?? [];
+}
+
+/**
+ * Trace the section IDs in normal flow order, stopping at a boundary
+ * (inclusive) or external connector. A starting section can have multiple
+ * streams. Downstream, follow only the stream on which each section is entered.
+ */
+export function sectionFlowTracer(links: readonly PartSectionLink[] | undefined): (starts: readonly PartGraphEndpoint[], stopAt?: string) => string[] {
+  const steps = sectionFlowSteps(links);
+  const streams = new Map<string, Set<string>>();
+  for (const { from, stream, kind = "flow" } of links ?? []) {
+    if (!stream || from.kind !== "section" || (kind !== "flow" && kind !== "return")) continue;
+    const set = streams.get(from.sectionId) ?? new Set<string>();
+    set.add(stream);
+    streams.set(from.sectionId, set);
+  }
+  return (starts, stopAt) => {
+    const seen = new Set<string>();
+    const result = new Set<string>();
+    const queue: { point: PartGraphEndpoint; stream?: string }[] = [];
+    const visit = (point: PartGraphEndpoint, stream?: string) => {
+      const key = flowVertex(point, stream);
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (point.kind === "section") {
+        result.add(point.sectionId);
+        if (point.sectionId === stopAt) return;
+      }
+      queue.push({ point, stream });
+    };
+    for (const start of starts) {
+      visit(start);
+      if (start.kind === "section") for (const stream of streams.get(start.sectionId) ?? []) visit(start, stream);
+    }
+    for (const { point, stream } of queue) {
+      for (const link of steps(point, stream)) if (link.to.kind === "section") visit(link.to, link.stream);
+    }
+    return [...result];
+  };
+}
+
 function computeSectionFlowIndex(sectionLinks: readonly PartSectionLink[]): Map<string, readonly string[]> {
   const adj = new Map<string, string[]>();
-  const keyOf = (ep: PartGraphEndpoint, stream: string | undefined): string =>
-    ep.kind === "connector"
-      ? `c:${ep.connectorId}`
-      : stream
-        ? `s:${ep.sectionId}#${stream}`
-        : `s:${ep.sectionId}`;
-  const addEdge = (a: string, b: string) => {
-    let list = adj.get(a);
-    if (!list) {
-      list = [];
-      adj.set(a, list);
-    }
-    list.push(b);
-  };
   const connectors = new Set<string>();
   for (const link of sectionLinks) {
     const kind = link.kind ?? "flow";
     if (kind !== "flow" && kind !== "return" && kind !== "bypass") continue;
-    const a = keyOf(link.from, link.stream);
-    const b = keyOf(link.to, link.stream);
-    addEdge(a, b);
-    addEdge(b, a);
+    const a = flowVertex(link.from, link.stream);
+    const b = flowVertex(link.to, link.stream);
+    addEdge(adj, a, b);
+    addEdge(adj, b, a);
     if (link.from.kind === "connector") connectors.add(link.from.connectorId);
     if (link.to.kind === "connector") connectors.add(link.to.connectorId);
   }

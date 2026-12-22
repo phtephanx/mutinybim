@@ -28,6 +28,7 @@ const num = (n: number): string => (Number.isInteger(n) ? `${n}.` : String(n));
 interface Box {
   /** Centre along the wall (x), mm. */
   readonly at: number;
+  readonly across?: number;
   readonly width: number;
   readonly bottom: number;
   readonly height: number;
@@ -47,7 +48,7 @@ function file(kind: "door" | "window", opening: Box, body: Box, stated: { readon
   f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${wall},#${hole}`);
   const shape = f.body([f.extrude(f.rect(body.width, 50), body.height)]);
   const rest = kind === "door" ? `${num(stated.height)},${num(stated.width)},.DOOR.,.SINGLE_SWING_LEFT.,$` : `${num(stated.height)},${num(stated.width)},.WINDOW.,.SINGLE_PANEL.,$`;
-  const product = f.product("Level 1", kind === "door" ? "IFCDOOR" : "IFCWINDOW", kind === "door" ? "Door" : "Window", [body.at, 0, body.bottom], shape, rest, { tag: "D1" });
+  const product = f.product("Level 1", kind === "door" ? "IFCDOOR" : "IFCWINDOW", kind === "door" ? "Door" : "Window", [body.at, body.across ?? 0, body.bottom], shape, rest, { tag: "D1" });
   f.add("IFCRELFILLSELEMENT", `${f.guid()},$,$,$,#${hole},#${product}`);
   return f.text();
 }
@@ -367,6 +368,15 @@ describe("the import score of a door or window in a larger hole", () => {
     const row = scored(text, "Window", box([2400, -25, 1000], [3600, 25, 2100]), box([2400, -200, 870], [3600, 200, 2100]), box([2400, -100, 1000], [3600, 100, 2100]));
     expect(row).toMatchObject({ outcome: "redrawn", fit: "within", openingOffMm: 0, openingHeightMm: 0 });
     expect(row?.bodyBeyondTrim).toBeUndefined();
+  });
+
+  it("checks a measured frame across the wall independently from the void", () => {
+    const text = file("window", { at: 3000, width: 1200, bottom: 900, height: 1200 }, { at: 3000, across: 230, width: 1200, bottom: 900, height: 1200 }, { width: 1200, height: 1200 });
+    const frame = box([2400, 205, 900], [3600, 255, 2100]);
+    const hole = box([2400, -200, 900], [3600, 200, 2100]);
+    expect(scored(text, "Window", frame, hole, frame)).toMatchObject({ fit: "within", ownBodyOffMm: 0, openingOffMm: 0 });
+    const wrong = box([2400, -25, 900], [3600, 25, 2100]);
+    expect(scored(text, "Window", frame, hole, wrong)).toMatchObject({ fit: "off", ownBodyOffMm: 230 });
   });
 
   it("a door drawn 300 mm beside its opening stays there, and the score says off", () => {

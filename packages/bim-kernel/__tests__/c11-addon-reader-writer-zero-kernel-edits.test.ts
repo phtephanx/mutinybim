@@ -31,6 +31,8 @@ import {
   exportTargetRowProblems,
   exportTo,
   importSourceRowProblems,
+  registerBuiltinImportSource,
+  registerBuiltinExportTarget,
   planImportFrom,
   type ExportTargetDef,
   type ImportSourceDef,
@@ -180,5 +182,34 @@ describe("c11 an outside reader and writer, no kernel edit", () => {
       expect(file.row.revision).toBe(model.revision);
     });
     expect(model.elements["private-case"]).toMatchObject({ determination: { privateNote } });
+  });
+});
+
+describe("lazy file formats in a model with contributed formats", () => {
+  it("finds a later writer after enumerating the installed writers", () => {
+    const before = WITH_BOTH.items(EXPORT_TARGET_POINT);
+    const late = { ...POINT_LIST, id: "late-csv" };
+    registerBuiltinExportTarget(late);
+    const active = WITH_BOTH.items(EXPORT_TARGET_POINT);
+    expect(active).toContain(late);
+    expect(active).toContain(POINT_LIST);
+    expect(before).not.toContain(late);
+    registerBuiltinExportTarget(late);
+    expect(WITH_BOTH.items(EXPORT_TARGET_POINT)).toBe(active);
+    expect(() => registerBuiltinExportTarget({ ...late })).toThrow(/already registered/);
+  });
+
+  it("finds a later reader without invalidating earlier snapshots", () => {
+    registerBuiltinImportSource({ ...SURVEY_READER, id: "first-reader", detect: () => false });
+    const before = WITH_BOTH.items(IMPORT_SOURCE_POINT);
+    const late = { ...SURVEY_READER, id: "late-reader", detect: () => false };
+    registerBuiltinImportSource(late);
+    const active = WITH_BOTH.items(IMPORT_SOURCE_POINT);
+    expect(active).toContain(late);
+    expect(active).toContain(SURVEY_READER);
+    expect(before).not.toContain(late);
+    registerBuiltinImportSource(late);
+    expect(WITH_BOTH.items(IMPORT_SOURCE_POINT)).toBe(active);
+    expect(() => registerBuiltinImportSource({ ...late })).toThrow(/already registered/);
   });
 });

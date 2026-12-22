@@ -44,6 +44,7 @@ export {
   materialCutGrey,
   instanceMaterial,
   instanceMaterialId,
+  assignedMaterialId,
   resolveElementMaterial,
   resolveElementFaceMaterials,
   resolveElementSurfaceMaterial,

@@ -226,6 +226,8 @@ export interface Check {
   readonly cite: readonly Citation[];
   /** One line saying what was compared, for the failure message and sheets. */
   readonly words: string;
+  /** The same line in SI units, for a metric model's sheets (absent: the calc gives US units only). */
+  readonly wordsMetric?: string;
 }
 
 export const passes = (c: Check): boolean => c.utilisation <= 1 + 1e-9;

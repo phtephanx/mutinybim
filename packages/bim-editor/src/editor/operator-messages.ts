@@ -31,7 +31,7 @@ export function operatorMessage(code: CommandError['code']): string {
 // Editors never get it: their first opening creates the model.
 const NO_SUCH_MODEL = 'No such model'
 
-export type ConnectionProblemKind = 'unreachable' | 'device_offline' | 'quiet' | 'signed_out' | 'sign_in_refused' | 'no_model' | 'no_access'
+export type ConnectionProblemKind = 'loading' | 'waiting' | 'unreachable' | 'device_offline' | 'quiet' | 'signed_out' | 'sign_in_refused' | 'no_model' | 'no_access'
 
 /** Why live editing isn't connected, in words a person can act on. */
 export interface ConnectionProblem {
@@ -44,6 +44,10 @@ export interface ConnectionProblem {
 
 export function connectionProblem(kind: ConnectionProblemKind, serverReason?: string): ConnectionProblem {
   switch (kind) {
+    case 'loading':
+      return { kind, title: 'Loading the model', message: 'A large model can take a while on a slow computer or connection.', retryable: false }
+    case 'waiting':
+      return { kind, title: 'Still waiting for the model', message: "The model server is connected but hasn't sent the model yet. Still trying in the background.", retryable: true }
     case 'unreachable':
       return { kind, title: "Can't reach the model server", message: "Check your connection or try again. Still trying in the background.", retryable: true }
     case 'device_offline':
@@ -59,6 +63,11 @@ export function connectionProblem(kind: ConnectionProblemKind, serverReason?: st
     case 'no_access':
       return { kind, title: 'No access to edit this model', message: serverReason ? `The model server said: ${serverReason}` : 'Ask a project lead to give you access.', retryable: false }
   }
+}
+
+/** Not a fault: the model is on its way, `share` of it (up to 1) is here. */
+export function modelArriving(share: number): ConnectionProblem {
+  return { ...connectionProblem('loading'), title: `Loading the model: ${Math.floor(share * 100)}%` }
 }
 
 /** Map the model server's refusal to a problem. */
@@ -108,6 +117,11 @@ export function statusBadge(
   if (status === 'read_only') return { label: 'View only — live editing not connected', tone: 'muted' }
   if (problem?.kind === 'no_model') return { label: "View only — live editing isn't set up yet", tone: 'muted' }
   if (status === 'denied' || (problem?.kind === 'no_access' && status !== 'live')) return { label: 'No access to edit this model', tone: 'warn' }
+  // An open socket may still be receiving its first snapshot. Keep any unsaved-edit warning first.
+  if ((status === 'connecting' || status === 'catching_up') && (problem?.kind === 'loading' || problem?.kind === 'waiting')) {
+    if (save.unconfirmed && save.message) return { label: save.message, tone: 'warn' }
+    return { label: save.pending > 0 ? `${problem.title} · ${edits(save.pending)} kept on this computer` : problem.title, tone: 'busy' }
+  }
   // Had the model and lost the line (offline), or got the line back and is replaying (catching_up).
   const lostLine = status === 'offline' || (status === 'catching_up' && problem !== null)
   if (lostLine) {

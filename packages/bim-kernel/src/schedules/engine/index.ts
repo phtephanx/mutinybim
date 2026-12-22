@@ -9,6 +9,7 @@ import {
   type ScheduleSession,
 } from "./session";
 import { isStaticScheduleDefinition, openStaticSchedule, validateStaticScheduleDefinition } from "./static-rows";
+import type { TypeEditDraft, ScheduleCellEdit, CellEditPlan } from "./edit";
 import type { RowSet, ScheduleProblem } from "./types";
 
 export type * from "./types";
@@ -59,6 +60,12 @@ export {
   staticScheduleRowSchema,
   staticScheduleSourceSchema,
 } from "../definition";
+/** Plan cells in paste order against the same private overlay, without touching the live model. */
+export function beginScheduleEdits(session: ScheduleSession): (cell: ScheduleCellEdit) => CellEditPlan {
+  const draft: TypeEditDraft = {};
+  return (cell) => session.planEdit(cell, draft);
+}
+
 export { partsAffectedByTypeEdit, planFieldEdit, type CellEditPlan, type ScheduleCellEdit } from "./edit";
 export { applyRowPatch, scheduleChangeFromChangeset } from "./patch";
 export { formScheduleToV2, scheduleV1ToV2, V1_SCHEDULE_PROFILE_ID } from "./v1";

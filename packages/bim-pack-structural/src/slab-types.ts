@@ -1,4 +1,4 @@
-import { instanceMaterialId, lengthText, MATERIAL_ID_KEY, paperLengthText, slabTop, type BimElement, type ElementId, type FieldProvider, type ScheduleDefinitionV2, type Slab, type UnitSystem } from "@permitzip/bim-kernel";
+import { assignedMaterialId, lengthText, paperLengthText, slabTop, type BimElement, type ElementId, type FieldProvider, type ScheduleDefinitionV2, type Slab, type UnitSystem } from "@permitzip/bim-kernel";
 import { elementTypeValue, type FieldResolverDef } from "@permitzip/bim-pack/runtime";
 
 /**
@@ -61,10 +61,10 @@ export function slabTypeMark(els: Elements, slab: BimElement): string | null {
  * known solid concrete material. A composite assembly needs a layer takeoff.
  * Do not infer material from a rendering pattern, reinforcement or thickness.
  */
-function concreteMaterial(els: Elements, slab: Slab): string | null {
+export function concreteMaterial(els: Elements, slab: Slab): string | null {
   if (text(value(els, slab, "material.layer_set"))) return null;
   // Even an unregistered instance material must override a concrete type default.
-  const id = text(instanceMaterialId(slab) ?? value(els, slab, MATERIAL_ID_KEY));
+  const id = text(assignedMaterialId(els, slab));
   return id === "architecture.concrete_slab" || id === "architecture.concrete" || id === text(value(els, slab, SLAB_TYPE_KEYS.concreteMaterialId)) ? id : null;
 }
 
@@ -202,6 +202,32 @@ export function slabLegendSchedule(scope: SlabScheduleScope = {}): ScheduleDefin
     filters: [{ path: "struct.slab_type", op: "present" }, ...(scope.groupId ? [{ path: "group_id", op: "equals" as const, value: scope.groupId }] : [])],
     groups: [{ path: "struct.slab_type", header: false, footer: false, totals: false }],
     grandTotals: false,
+  };
+}
+
+/**
+ * The takeoff and the itemized edge detail share quantities and exclusions.
+ * Group by the raw mark so an absent mark stays separate even if someone
+ * names a type "NO TYPE". Total volume already includes turned-down edges.
+ */
+export function slabQuantitySchedule(scope: SlabScheduleScope & { readonly itemize?: boolean } = {}): ScheduleDefinitionV2 {
+  const itemize = scope.itemize ?? false;
+  const defaults = base(itemize ? "SLAB EDGE CONCRETE TAKEOFF" : "SLAB CONCRETE BY TYPE", scope);
+  return {
+    ...defaults,
+    columns: [
+      ...(itemize ? [{ id: "mark", kind: "field" as const, path: "mark", heading: "MARK" }] : []),
+      { id: "slab_type", kind: "field", path: "struct.slab_type_label", heading: "SLAB TYPE" },
+      { id: "thickness", kind: "field", path: "thickness", heading: "SLAB THICKNESS" },
+      { id: "qto.area", kind: "field", path: "qto.area", heading: "AREA", total: true },
+      { id: "qto.volume_edge_thickening", kind: "field", path: "qto.volume_edge_thickening", heading: "EDGE CONCRETE", total: true },
+      { id: "qto.volume", kind: "field", path: "qto.volume", heading: "TOTAL CONCRETE", total: true },
+    ],
+    filters: [...(scope.groupId ? [{ path: "group_id", op: "equals" as const, value: scope.groupId }] : []), { path: "struct.slab_concrete_id", op: "present" }],
+    sort: itemize ? [{ path: "mark", direction: "asc" }] : defaults.sort,
+    groups: itemize ? [] : [{ path: "struct.slab_type", header: false, footer: false, totals: false }],
+    grandTotals: true,
+    itemize,
   };
 }
 

@@ -1,10 +1,11 @@
-import { catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
+import { rectangularTube } from "./hss-designation";
+import { catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, sectionProperties, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { footingButtReads, footingFootprintMm2, footingMeasuredAreaMm2, footingThicknessMm, footingVolumeMm3, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
 import { blockedOutVolumeMm3 } from "./blockouts";
-import { sectionNameOf, STANDARD_GRAVITY } from "./frame";
-import { sectionById } from "./sections";
+import { sectionNameOf, steelSectionOf, STANDARD_GRAVITY } from "./frame";
+import { wideFlangeOutline } from "./sections-stated";
 
 /**
  * The Structural add-on's measure rules (`kernel.measure_rule`): what a
@@ -12,8 +13,9 @@ import { sectionById } from "./sections";
  * own beam rule measures a plain beam as width × depth; these rules, chosen
  * by class before it, measure a sectioned member by its section.
  *
- * - Steel beams and columns: volume = AISC area × length, weight = section
- *   weight × length.
+ * - Steel beams and columns: volume = section area × length, weight = section
+ *   weight × length. A section given with its own dimensions but no published
+ *   area is measured by its plates, without fillets.
  * - A plain beam (no steel or precast class) whose section name, its own or
  *   its type's `struct.section`, is in either catalogue: measured by that
  *   section, as its class would be, not by its width × depth box. Any other
@@ -35,7 +37,7 @@ const MM2_PER_M2 = 1e6;
 const MM3_PER_M3 = 1e9;
 
 const COUNT: MeasureDef = { key: "qto.count", kind: "count", unit: "ea", from: "one per element", label: "Count" };
-const VOLUME_SECTION: MeasureDef = { key: "qto.volume", kind: "volume", unit: "m3", from: "section area × length (its own outline's area, else its catalogue section's; plan span for a plumb precast profile)", label: "Volume" };
+const VOLUME_SECTION: MeasureDef = { key: "qto.volume", kind: "volume", unit: "m3", from: "section area × length (its own outline's area, else its catalogue section's; a section given with its own dimensions and no area counts its plates without fillets; plan span for a plumb precast profile)", label: "Volume" };
 const MASS_SECTION: MeasureDef = { key: "qto.mass", kind: "mass", unit: "kg", from: `section weight × length (or the type's ${QTO_MASS_PER_LENGTH_KEY})`, label: "Weight" };
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -47,17 +49,18 @@ function sectionAreaAndMass(elements: Elements, el: BimElement): { readonly area
   // outline's size matches it); a precast or unnamed outline has no weight here.
   const ownMm2 = memberSectionAreaMm2(el);
   if (ownMm2 !== null) {
-    const name = sectionNameOf(elements, el);
-    const steel = name ? sectionById(name) : null;
+    const steel = steelSectionOf(elements, el);
     return { areaM2: ownMm2 / 1e6, kgPerM: steel ? to(steel.weight, "N/m") / STANDARD_GRAVITY : null, plumb: true };
   }
   const precast = precastSectionOf(elements, el);
   if (precast) return { areaM2: to(precast.area, "m2"), kgPerM: to(precast.area, "m2") * to(precast.density, "kg/m3"), plumb: true };
   // A free label on an unprofiled plain beam does not turn its rectangular body into a steel shape.
   // Use the same explicit instance/type selection as exchange. Classified steel retains its legacy name.
-  const name = el.kind === "beam" && el.classId !== "struct.beam_steel" ? catalogueSectionOf(el, elements)?.name : sectionNameOf(elements, el);
-  const steel = name ? sectionById(name) : null;
-  if (steel) return { areaM2: to(steel.area, "m2"), kgPerM: to(steel.weight, "N/m") / STANDARD_GRAVITY, plumb: false };
+  const tube = el.kind === "column" ? rectangularTube(sectionNameOf(elements, el)) : null;
+  if (tube) return { areaM2: tube.areaMm2 / MM2_PER_M2, kgPerM: null, plumb: true };
+  const steel = el.kind === "beam" && el.classId !== "struct.beam_steel" && !catalogueSectionOf(el, elements) ? null : steelSectionOf(elements, el);
+  // A section given without its published area is measured by its drawn plates, as a member with its own outline is.
+  if (steel) return { areaM2: steel.area === null ? sectionProperties(wideFlangeOutline(steel)).areaMm2 / MM2_PER_M2 : to(steel.area, "m2"), kgPerM: to(steel.weight, "N/m") / STANDARD_GRAVITY, plumb: false };
   return null;
 }
 

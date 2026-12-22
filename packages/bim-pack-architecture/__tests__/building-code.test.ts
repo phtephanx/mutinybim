@@ -60,6 +60,21 @@ describe("IBC 2021 1011 stairs", () => {
     stair("st", "L1", "L2", risers, form),
   ]);
 
+  const check = (model: ModelState, ...onlyRules: string[]) => withPackSet(packs, () => {
+    const engine = new LintEngine();
+    engine.build(model);
+    return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules });
+  });
+
+  it("reports steep risers and excessive flight rise on the stair itself", () => {
+    const rules = [STAIR_RISER_TREAD_RULE, STAIR_FLIGHT_RISE_RULE];
+    const steep = check(tower(22, 22 * 7.5, "straight"), ...rules);
+    for (const rule of rules) {
+      expect(steep).toContainEqual(expect.objectContaining({ rule, elementIds: ["st"], severity: "error" }));
+    }
+    expect(check(tower(22, 22 * 6.6, "u_shape"), ...rules)).toEqual([]);
+  });
+
   it("passes 6.6 in risers and 11 in treads, and flags 7.5 in risers", () => {
     const ok = review(tower(22, 22 * 6.6, "u_shape"), [STAIR_RISER_TREAD_RULE]);
     expect(pick(ok, "flight 1")).toMatchObject({ status: "pass", measured: 6.6, unit: "in" });
@@ -97,6 +112,7 @@ describe("IBC 2021 1011 stairs", () => {
   it("checks width against the occupant load a project sets", () => {
     const model = build([level("L1", 0), level("L2", 11), stair("st", "L1", "L2", 20, "u_shape")]);
     const narrow = { ...model, elements: { ...model.elements, st: { ...model.elements.st!, widthMm: 40 * IN } as never } };
+    expect(check(narrow, STAIR_WIDTH_RULE)).toMatchObject([{ rule: STAIR_WIDTH_RULE, elementIds: ["st"] }]);
     expect(review(narrow, [STAIR_WIDTH_RULE])[0]).toMatchObject({ status: "fail", measured: 40, required: 44 });
     expect(review(narrow, [STAIR_WIDTH_RULE], { [STAIR_WIDTH_RULE]: { occupant_load: 30 } })[0]).toMatchObject({ status: "pass", required: 36 });
   });
@@ -105,6 +121,7 @@ describe("IBC 2021 1011 stairs", () => {
     const open = review(tower(22, 22 * 6.6, "u_shape"), [STAIR_HEADROOM_RULE]);
     expect(open.every((i) => i.status === "pass")).toBe(true);
     const closed = build([level("L1", 0), level("L2", (22 * 6.6) / 12), slab("floor-2", "L2", rect(-6, -2, 20, 14), 8), stair("st", "L1", "L2", 22, "u_shape")]);
+    expect(check(closed, STAIR_HEADROOM_RULE)).toContainEqual(expect.objectContaining({ rule: STAIR_HEADROOM_RULE, elementIds: ["floor-2", "st"] }));
     const low = pick(review(closed, [STAIR_HEADROOM_RULE]), "flight 1")!;
     expect(low.status).toBe("fail");
     expect(low.elementIds).toEqual(["st", "floor-2"]);

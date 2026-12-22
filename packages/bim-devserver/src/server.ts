@@ -490,26 +490,20 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
         return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
       }
     }
-    if (action === "approve") {
-      const result = await proposalQueue.approve(id, typeof body.actor === "string" && body.actor.trim() ? body.actor.trim() : "Reviewer");
-      return send(res, result.ok ? 200 : 409, "application/json", JSON.stringify(result));
+    if (!body || typeof body.reviewVersion !== "string" || !body.reviewVersion) {
+      return send(res, 409, "application/json", JSON.stringify({ ok: false, message: "Reload the review queue to get the current proposal version." }));
     }
-    if (action === "rebase") {
-      const overrides = Array.isArray(body.overrideDeterminationIds)
-        ? body.overrideDeterminationIds.filter((v): v is string => typeof v === "string" && v.length > 0)
-        : undefined;
-      const result = await proposalQueue.rebase(id, { ...(overrides ? { overrideDeterminationIds: overrides } : {}) });
-      return send(res, result.ok ? 200 : 409, "application/json", JSON.stringify(result));
-    }
-    if (action === "return") {
-      const result = await proposalQueue.returnForChanges(
-        id,
-        typeof body.note === "string" ? body.note : "",
-        typeof body.elementId === "string" ? body.elementId : undefined,
-      );
-      return send(res, result.ok ? 200 : 400, "application/json", JSON.stringify(result));
-    }
-    const result = await proposalQueue.decline(id);
+    const result = await proposalQueue.decide(id, body.reviewVersion,
+      action === "approve" ? { action, actor: typeof body.actor === "string" && body.actor.trim() ? body.actor.trim() : "Reviewer" }
+      : action === "rebase" ? {
+        action, ...(Array.isArray(body.overrideDeterminationIds)
+          ? { overrideDeterminationIds: body.overrideDeterminationIds.filter((v): v is string => typeof v === "string" && v.length > 0) } : {}),
+      }
+      : action === "return" ? {
+        action, note: typeof body.note === "string" ? body.note : "",
+        ...(typeof body.elementId === "string" ? { elementId: body.elementId } : {}),
+      }
+      : { action: "decline" });
     return send(res, result.ok ? 200 : 409, "application/json", JSON.stringify(result));
   }
   if (req.method === "POST" && url.pathname === "/api/thermal/run") {

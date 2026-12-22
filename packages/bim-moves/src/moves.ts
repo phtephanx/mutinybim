@@ -2,7 +2,7 @@ import { slideContactInterval } from "./slide-contact";
 import type { MoveLink } from "./linked-bounds";
 import {
   copyPoint, copyVector, typicalOf, virtualCopyId, PART_MOUNTS, resolvedColumnSpan, resolvedModelBoxes, type TypicalCopy, type TypicalSpec,
-  activeClassRegistry, canonicalJson, classSolidsFace, classSolidsOf, elementTypeValue, elementValues, hostedIds, importedBodyGeometryKey, joinsChangeNothing, kindRowOf, lineJoinsOf, mountedGeometry, mountPoint,
+  memberSectionOutline, statedBeamDimensions, activeClassRegistry, canonicalJson, classSolidsFace, classSolidsOf, elementTypeValue, elementValues, hostedIds, importedBodyGeometryKey, joinsChangeNothing, kindRowOf, lineJoinsOf, mountedGeometry, mountPoint,
   partBaseMm, partToWorld, runOuterSize, sha256HexOf, wallBodyProfile, type BimElement, type ModelState, type PartInstance, type ResolvedSlider, type Vec3,
 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, boxConvex, p3, type Aabb, type Convex, type P3 } from "@permitzip/bim-lint";
@@ -87,6 +87,16 @@ function outerCylinder(p: Convex): Convex {
   }
   return {...p,points};
 }
+/** A beam or column the kernel draws itself. A plain rectangle of a stated size is exactly the drawn solid, so it may
+ * witness contact. An outlined section, a hosted cut or a top the viewer trims under a slab only rules contact out. */
+function kernelDrawnMember(els: ModelState["elements"], e: Extract<BimElement, {kind:"beam"|"column"}>, byName: (name:string)=>number|null, trimmed=false): Body {
+  // A class this build doesn't know may have a body we can't see.
+  if(e.classId && !activeClassRegistry().getClass(e.classId)) return unknown("member-class-not-known");
+  const s=elementShape(els,e,byName);
+  if(!s || s.layer !== undefined) return unknown("world-geometry-not-resolved");
+  const exact=!trimmed && !memberSectionOutline(e) && hostedIds(els,e.id).length===0;
+  return parts(s.pieces(),exact?"exact":"outer",exact?"plain-rectangular-"+e.kind:"own-section-or-trimmed-"+e.kind);
+}
 function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, obstacle:boolean, levels: readonly Extract<BimElement, {kind:"level"}>[]): Body {
   const els=m.elements;
   if (obstacle) {
@@ -134,8 +144,15 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
   }
   if (e.kind==="beam") {
     const z=placedFloor(els,e,byName); if(z.layer!==null) return unknown("beam-level-missing");
-    const s=classSolidsOf(e,{elements:els,floorMm:z.floorMm},activeClassRegistry());
-    if(!s?.length || !s.every(p=>p.resolvedSection && p.shape.form==="prisms"))
+    const s=classSolidsOf(e,{elements:els,floorMm:z.floorMm},activeClassRegistry(),"check");
+    // No class body: the kernel draws this beam itself, as its own outline or its stated width and depth.
+    // The 200 x 400 drawing default is a placeholder and stays unknown.
+    if(s===null) {
+      if(e.placement?.kind!=="line" || e.placement.lateral!=="center" || !memberSectionOutline(e) && !statedBeamDimensions(els,e))
+        return unknown("beam-size-or-placement-not-stated");
+      return kernelDrawnMember(els,e,byName);
+    }
+    if(!s.length || !s.every(p=>p.resolvedSection && p.shape.form==="prisms"))
       return unknown("beam-section-not-certified");
     // Only the envelope is certified in V1; never promote fallback or rounded profiles.
     const p=classSolidConvexes(s);
@@ -195,13 +212,17 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
     const floor = placedFloor(els, e, byName);
     const span = floor.layer === null && resolvedColumnSpan(els, e, floor.floorMm);
     if (!span || (span.topLevelId && span.heightMm < 300)) return unknown("column-span-not-bounded");
+    // A legacy concrete column can carry the same outline, cuts and top tie
+    // without a class. Resolve both through the same evidence check.
+    const drawn = e.classId
+      ? classSolidsOf(e,{elements:els,floorMm:floor.floorMm},activeClassRegistry(),"check")===null
+      : e.material==="concrete";
+    if (drawn) return kernelDrawnMember(els,e,byName,Boolean(span.topLevelId));
   }
-  if (e.kind==="column" && (e.material!=="concrete" || e.classId) ||
-    e.kind!=="wall" && e.kind!=="slab" && e.kind!=="column")
+  if (e.kind!=="wall" && e.kind!=="slab")
     return outerBox(moveClassEnvelope(m,e),"registered-whole-solid-envelope","unsupported-physical-record:"+e.kind);
   const s=elementShape(els,e,byName);
   if(!s || s.layer !== undefined) return unknown("world-geometry-not-resolved");
-  if(e.kind==="column") return parts(s.pieces(),"exact","rectangular-column");
   const cut=hostedIds(els, e.id).length > 0;
   return parts(s.pieces(),cut?"outer":"exact",cut?"uncut-host-envelope":e.kind==="slab"?"flat-slab-with-authored-holes":"plain-wall");
 }

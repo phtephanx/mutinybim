@@ -570,6 +570,17 @@ export interface PlacePlumbingAccessoryResult {
   readonly partTypeId?: string;
 }
 
+export interface MarkOpenEndSpec {
+  /** The pipe segment (its id, or `route.segment(n)`). */
+  readonly segment: string;
+  /** Which end of the segment. */
+  readonly end: "start" | "end";
+  /** Why it stays open ("Air gap over FS-1"). Kept with the mark; 200 characters at most. */
+  readonly reason?: string;
+  /** Take the mark off again, so the end is listed as open once more. */
+  readonly clear?: boolean;
+}
+
 export interface IndirectWasteReviewSpec {
   readonly segment: string;
   readonly end: "start" | "end";
@@ -588,7 +599,9 @@ export type IndirectWasteReview = {
   /** Elevation difference only for a vertical downward outlet without a listed OD. No edge or limit check. */
   readonly gap?: Measure;
 } | {
-  readonly status: "measured" | "review"; readonly reasons: readonly string[];
+  readonly status: "measured" | "review";
+  /** Why a review is not measured: outside_opening, at_or_below_rim, below_minimum, above_maximum, or verify_direction (the end is not a plumb drop, so its projection does not show where it discharges). Empty when measured. */
+  readonly reasons: readonly string[];
   readonly outsideDiameter: Measure; readonly diameterSource: "catalog" | "supplied";
   readonly gap: Measure; readonly edgeMargin: Measure; readonly offsetX: Measure; readonly offsetY: Measure;
 });
@@ -1363,6 +1376,26 @@ function readFallBasis(basis: FallBasis | undefined, field: string) {
 }
 
 export const plumbing = {
+  /**
+   * Mark one end of an indirect waste or condensate pipe as open on purpose, so `open-run-end` and
+   * `checks.openEnds` stop listing it with the ends left open by accident. The mark says the end is
+   * meant to stay open. It does not say the discharge is right: review the air gap and receptor with
+   * `plumbing.reviewIndirectWaste` and the `indirect-waste-no-air-gap` check.
+   */
+  markOpenEnd(ctx: ScriptContext, spec: MarkOpenEndSpec): { readonly segment: string; readonly end: "start" | "end"; readonly marked: boolean } {
+    const status = `kernel.open_end_${spec.end}`;
+    const reason = `${status}_reason`;
+    const clear = spec.clear === true;
+    ctx.edit({
+      type: "set_element_values",
+      elementIds: [spec.segment],
+      values: clear
+        ? { [status]: null, [reason]: null }
+        : { [status]: "open_as_designed", ...(spec.reason !== undefined ? { [reason]: spec.reason } : {}) },
+    });
+    return { segment: spec.segment, end: spec.end, marked: !clear };
+  },
+
   /** Compare a bare indirect waste or condensate outlet with an explicit opening. Projection alone cannot prove capture. */
   reviewIndirectWaste(ctx: ScriptContext, spec: IndirectWasteReviewSpec): IndirectWasteReview {
     return ctx.read<IndirectWasteReview>("plumbing.review_indirect_waste", spec);

@@ -67,6 +67,12 @@ export class SimpleBeamInputError extends Error {
 
 /** Reactions and the moment diagram's peak. Throws `SimpleBeamInputError` in plain words for an impossible beam. */
 export function simpleBeam(input: SimpleBeamInput): SimpleBeamResult {
+  return simpleBeamWithShear(input).result;
+}
+
+/** The frame uses the same diagram as the standalone calculation, including
+ * the peak internal shear. Keep the standalone calculation's published shape. */
+export function simpleBeamWithShear(input: SimpleBeamInput): { readonly result: SimpleBeamResult; readonly maxShear: Quantity<"force"> } {
   const L = input.span;
   const w = input.uniform;
   const loads = [...(input.pointLoads ?? [])].sort((a, b) => a.at - b.at);
@@ -100,14 +106,20 @@ export function simpleBeam(input: SimpleBeamInput): SimpleBeamResult {
     const m = momentAt(x);
     if (Math.abs(m) > Math.abs(best.m)) best = { m, x };
   };
+  let maxShear = 0;
+  let applied = 0;
   for (let i = 0; i < breaks.length - 1; i++) {
     const x0 = breaks[i] ?? 0;
     const x1 = breaks[i + 1] ?? L;
+    // Each breakpoint after zero is one sorted load. Combine coincident
+    // loads before measuring the shear inside the next nonempty interval.
+    if (i > 0) applied += loads[i - 1]?.load ?? 0;
+    if (!(x1 > x0)) continue;
     consider(x0);
-    // Shear just right of x0; the moment peaks where it crosses zero.
-    let applied = 0;
-    for (const p of loads) if (p.at <= x0) applied += p.load;
+    // Just right of x0 and just left of x1. Loads exactly on a support
+    // contribute to that reaction without creating shear in the span.
     const v0 = rStart - w * x0 - applied;
+    maxShear = Math.max(maxShear, Math.abs(v0), Math.abs(rStart - w * x1 - applied));
     if (w !== 0) {
       const xs = x0 + v0 / w;
       if (xs > x0 && xs < x1) consider(xs);
@@ -115,7 +127,7 @@ export function simpleBeam(input: SimpleBeamInput): SimpleBeamResult {
   }
   consider(L);
   const deflection = EI !== undefined ? peakDeflection(L, w, loads, EI, rStart) : null;
-  return {
+  const result = {
     startReaction: fromCanonical("force", rStart),
     endReaction: fromCanonical("force", rEnd),
     maxMoment: fromCanonical("moment", best.m),
@@ -123,6 +135,7 @@ export function simpleBeam(input: SimpleBeamInput): SimpleBeamResult {
     utilisation: input.allowableMoment !== undefined && input.allowableMoment > 0 ? Math.abs(best.m) / input.allowableMoment : null,
     ...(deflection ? { maxDeflection: fromCanonical("length", deflection.v), maxDeflectionAt: fromCanonical("length", deflection.x) } : {}),
   };
+  return { result, maxShear: fromCanonical("force", maxShear) };
 }
 
 /**

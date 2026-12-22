@@ -1,7 +1,7 @@
 {
   "comment": "Shrink-only. Lower only; see the test's header.",
   "files": {
-    "categories/registry.ts": 7,
+    "categories/registry.ts": 5,
     "ceilings/commands.ts": 1,
     "ceilings/feature.ts": 2,
     "commands.ts": 1,
@@ -9,7 +9,7 @@
     "connections/trades.ts": 2,
     "disciplines/types.ts": 3,
     "documents.ts": 2,
-    "drawing/solids.ts": 3,
+    "drawing/solids.ts": 2,
     "drawing/views.ts": 9,
     "elements/commands.ts": 2,
     "elements/read.ts": 1,

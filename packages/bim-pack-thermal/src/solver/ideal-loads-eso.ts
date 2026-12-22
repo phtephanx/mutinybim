@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { IDEAL_LOADS_REPORT_VARIABLES, type IdealLoadsReportVariable } from "../epjson/ideal-loads-report";
+import { esoTimestepLabel } from "./eso-series";
 
 /**
  * Reads the ideal-loads coil and outdoor-air rates EnergyPlus wrote to its
@@ -65,21 +66,6 @@ interface SystemState {
   cooling: IdealLoadsCoolingPeak | null;
   coolingTotalW: number;
   heating: IdealLoadsHeatingPeak | null;
-}
-
-function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
-
-/** "07/21 15:15" from an ESO time-stamp line: hour is 1 to 24, the minute is where the timestep ends. */
-function timestepLabel(fields: readonly string[]): string {
-  const month = Number(fields[2]);
-  const day = Number(fields[3]);
-  const hour = Number(fields[5]);
-  const endMinute = Math.round(Number(fields[7]));
-  if (![month, day, hour, endMinute].every(Number.isInteger) || month < 1 || month > 12 || day < 1 || day > 31 || hour < 1 || hour > 24 || endMinute < 1 || endMinute > 60) return "";
-  const minutes = (hour - 1) * 60 + endMinute;
-  return `${pad2(month)}/${pad2(day)} ${pad2(Math.floor(minutes / 60))}:${pad2(minutes % 60)}`;
 }
 
 /** Read every ideal-loads system's design-day peaks from `eplusout.eso` text. */
@@ -177,7 +163,7 @@ export function readIdealLoadsDesignDayPeaks(esoText: string): IdealLoadsEsoRead
       environment = fields.slice(1, Math.max(2, fields.length - 4)).join(",").trim();
     } else if (code === 2) {
       closeTimestep();
-      at = timestepLabel(line.split(","));
+      at = esoTimestepLabel(line.split(","));
       if (!at || !environment) return { systems: new Map(), problems: ["EnergyPlus reported an invalid timestep or unnamed design day."] };
     } else if (code >= FIRST_VARIABLE_CODE) {
       const target = codes.get(code);

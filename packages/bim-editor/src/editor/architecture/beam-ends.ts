@@ -56,8 +56,8 @@ function near(run: Run, p: Vec2, r: number): boolean {
 }
 
 /** Keep the original priority within the screen tolerance. A snap never establishes support. */
-export function snapBeamEnd(input: { readonly model: ModelState; readonly levelId: string; readonly beamId: string; readonly raw: Vec2; readonly toleranceMm: number }): BeamSnap {
-  const { model, levelId, beamId, raw, toleranceMm } = input
+export function snapBeamEnd(input: { readonly model: ModelState; readonly levelId: string; readonly beamId: string; readonly raw: Vec2; readonly toleranceMm: number; /** Elements moving with the dragged one: never snap targets. */ readonly exclude?: ReadonlySet<string> }): BeamSnap {
+  const { model, levelId, beamId, raw, toleranceMm, exclude } = input
   const els = model.elements
   const source = els[beamId]
   const eligible = (el: BimElement) => !source || phasesCoexist(organizationOf(model), source, el)
@@ -71,14 +71,14 @@ export function snapBeamEnd(input: { readonly model: ModelState; readonly levelI
     }
   }
   for (const column of elementsOfKind(els, 'column')) {
-    if (distance(column.position, raw) <= radius && elementLevel(els, column)?.id === levelId && eligible(column)) {
+    if (!exclude?.has(column.id) && distance(column.position, raw) <= radius && elementLevel(els, column)?.id === levelId && eligible(column)) {
       offer(column.position, 'column', 'Column centre')
     }
   }
   if (best) return best
   const beams: Run[] = []
   for (const el of elementsOfKind(els, 'beam')) {
-    if (el.id === beamId || !near(el, raw, toleranceMm)) continue
+    if (el.id === beamId || exclude?.has(el.id) || !near(el, raw, toleranceMm)) continue
     const line = beamLine(els, el.id, levelId)
     if (!line || !eligible(el)) continue
     beams.push(line)

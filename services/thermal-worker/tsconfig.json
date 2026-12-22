@@ -1,0 +1,4 @@
+{
+  "extends": "../../packages/tsconfig.bim.json",
+  "include": ["src/**/*.ts", "__tests__/**/*.ts", "examples/**/*.mts"]
+}

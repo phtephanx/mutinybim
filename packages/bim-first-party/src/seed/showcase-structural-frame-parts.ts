@@ -152,7 +152,7 @@ export function showcaseStructuralFrameParts(): readonly Command[] {
         { runs: [{ text: "SA-HIGH, A 16\" x 12\" SUPPLY DUCT THROUGH BRACE ROD BR-1: HARD CLASH." }] },
         { runs: [{ text: "SA-LOW, THE SAME DUCT 3'-0\" LOWER: CLEAR." }] },
         { runs: [{ text: "FC-5, THE SAME COLUMN TYPE LEFT UNCLASSED IN W-1: HARD CLASH WITH THE WALL, AS EVERY PIECE WAS BEFORE IT WAS CLASSED." }] },
-        { runs: [{ text: "UNCLASSED, THIS BAY REPORTS 22 HARD CLASHES, 12 OF THEM AGAINST ITS OWN WALLS. THE structural-frame-parts SCRIPT EXAMPLE RUNS BOTH CHECKS." }] },
+        { runs: [{ text: "UNCLASSED, THIS BAY REPORTS 23 HARD CLASHES, 13 OF THEM AGAINST ITS OWN WALLS. THE structural-frame-parts SCRIPT EXAMPLE OMITS FC-5." }] },
         { runs: [{ text: "NOT CHECKED: FRAME PIECE AGAINST FRAME PIECE. A PART HAS NO AXIS OR ENDS TO TELL A JOINT FROM A CLASH; REVIEW A PART FRAME'S CONNECTIONS AGAINST THE SUPPLIER'S DRAWINGS." }] },
       ],
     },

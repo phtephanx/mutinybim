@@ -1,4 +1,4 @@
-import type { BimElement } from "@permitzip/bim-kernel";
+import { convexHullCcw, cross, distanceToOutline, dot, length, pointInOutline, pointSegmentDistanceMm, previewRoomFromWalls, sub, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
 import { growAabb, measurePair, type PairMeasure } from "../../geometry/convex";
 import type { BodyRecord, Surface } from "../../index-state";
 import type { RuleContext } from "../registry";
@@ -121,4 +121,94 @@ export function bearsOnThisWall(ctx: RuleContext, part: BimElement, wall: BodyRe
   if (!isWallBody(ctx, wall) || !(m.kind === "gap" ? m.gapMm <= tol : m.depthMm <= tol)) return false;
   const body = ctx.body(part.id);
   return body !== undefined && freeOutside(ctx, part, body);
+}
+
+// ------------------------------------------------------------------ walls as the building's envelope
+
+/**
+ * Where the walls on a part's level put it, when the only surfaces near it are
+ * traced rooms and spaces (no slab or roof to give the building a footprint).
+ * A corridor nobody has traced as a room is not proof that a device in it is
+ * outside the building, nor is a gap in the walls proof that it is inside.
+ *
+ *   - `inside`: closed walls enclose it, and a modeled room shares one of those
+ *     walls: it is a space of that building the rooms don't cover yet.
+ *   - `unconfirmed`: it stands within the extent of the modeled rooms, but the
+ *     walls leave a gap near it (`gap`), or close round it away from every
+ *     modeled room (`unattached`). Neither says inside or outside.
+ *   - `outside`: no walls close round it and it is past the modeled rooms, or
+ *     the walls that close round it are past them too (a walled yard).
+ *
+ * Only our own walls on the part's own level are read, through the same room
+ * trace as "Room from walls". Disconnected pieces of wall enclose nothing.
+ */
+export type WallContainment = { readonly kind: "inside" } | { readonly kind: "outside" } | { readonly kind: "unconfirmed"; readonly why: "gap" | "unattached" };
+
+/** Tolerance for the gap between a drawn room edge and the wall face. */
+const ACROSS_WALL_SLACK_MM = 150;
+type WallEl = Extract<BimElement, { readonly kind: "wall" }>;
+
+/** A room along a wall shares a length of edge. A near corner alone cannot vouch for a detached enclosure. */
+function sharesEdge(rooms: readonly Surface[], start: Vec2, end: Vec2, reach: number): boolean {
+  const axis = sub(end, start);
+  const span = length(axis);
+  if (span === 0) return false;
+  return rooms.some(({ outline }) => outline.some((a, i) => {
+    const b = outline[(i + 1) % outline.length];
+    if (!b) return false;
+    const u = sub(a, start), v = sub(b, start);
+    if (Math.max(Math.abs(cross(axis, u)), Math.abs(cross(axis, v))) > reach * span) return false;
+    const x = dot(axis, u) / span, y = dot(axis, v) / span;
+    return Math.min(span, Math.max(x, y)) - Math.max(0, Math.min(x, y)) > ACROSS_WALL_SLACK_MM;
+  }));
+}
+
+/** Search adjacent bodies only. The total number of unrelated walls on the level cannot change the answer. */
+function wallsJoinedToRoom(ctx: RuleContext, first: WallEl, accepts: (wall: WallEl) => boolean, rooms: readonly Surface[]): boolean {
+  const seen = new Set<string>([first.id]);
+  const queue = [first];
+  for (const w of queue) {
+    if (sharesEdge(rooms, w.start, w.end, w.thickness / 2 + ACROSS_WALL_SLACK_MM)) return true;
+    const body = ctx.body(w.id);
+    if (!body) continue;
+    for (const other of ctx.bodiesNear(growAabb(body.box, ACROSS_WALL_SLACK_MM))) {
+      if (other.elementId === null || seen.has(other.elementId)) continue;
+      const o = ctx.model.elements[other.elementId];
+      if (o?.kind !== "wall" || !accepts(o)) continue;
+      const slack = (w.thickness + o.thickness) / 2 + ACROSS_WALL_SLACK_MM;
+      if (![w.start, w.end].some(p => pointSegmentDistanceMm(p, o.start, o.end) <= slack)
+        && ![o.start, o.end].some(p => pointSegmentDistanceMm(p, w.start, w.end) <= slack)) continue;
+      seen.add(o.id);
+      queue.push(o);
+    }
+  }
+  return false;
+}
+
+export function containmentByWalls(ctx: RuleContext, part: BimElement, x: number, y: number, band: readonly Surface[]): WallContainment {
+  if (part.kind !== "part") return { kind: "outside" };
+  const level = ctx.model.elements[part.levelId];
+  if (level?.kind !== "level") return { kind: "outside" };
+  const sameLevel = (name: string | undefined) => name === level.name || name === level.id;
+  const accepts = (w: WallEl) => sameLevel(w.partition?.level) && ctx.coexists(part.id, w.id);
+  const rooms = band.filter(r => (r.level === null || sameLevel(r.level)) && (r.elementId === null || ctx.coexists(part.id, r.elementId)));
+  if (!rooms.length) return { kind: "outside" };
+  const seed = { x, y };
+  const traced = previewRoomFromWalls(ctx.model.elements, level.id, seed, id => {
+    const w = ctx.model.elements[id];
+    return w?.kind === "wall" && accepts(w);
+  });
+  if (traced.ok) {
+    for (const edge of traced.boundary) {
+      const w = ctx.model.elements[edge.elementId];
+      if (w?.kind === "wall" && sharesEdge(rooms, edge.start, edge.end, w.thickness + ACROSS_WALL_SLACK_MM)) return { kind: "inside" };
+    }
+  } else if (!traced.gap) return { kind: "outside" };
+
+  const hull = convexHullCcw(rooms.flatMap(r => r.outline));
+  const within = hull.length >= 3 && (pointInOutline(seed, hull) || distanceToOutline(seed, hull) === 0);
+  if (traced.ok) return within ? { kind: "unconfirmed", why: "unattached" } : { kind: "outside" };
+  const loose = traced.gap && ctx.model.elements[traced.gap.elementId];
+  return within || (loose?.kind === "wall" && wallsJoinedToRoom(ctx, loose, accepts, rooms))
+    ? { kind: "unconfirmed", why: "gap" } : { kind: "outside" };
 }

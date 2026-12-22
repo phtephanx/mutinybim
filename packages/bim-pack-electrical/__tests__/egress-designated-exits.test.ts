@@ -6,7 +6,7 @@
  */
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision, type Space } from "@permitzip/bim-kernel";
 import { evaluateEgressPhotometrics } from "@permitzip/bim-pack-electrical";
 
 const FT = 304.8;
@@ -28,7 +28,7 @@ function runCmds(initial: ModelState, commands: readonly Command[]): ModelState 
 }
 
 /** A corridor with two exterior doors (D1, D2) in its south wall and one interior door (D3) in a partition. */
-function floor(): ModelState {
+function floor(projection = 0): ModelState {
   const base: ModelState = { modelId: "designated-exits", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   return runCmds(base, [
     { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
@@ -36,7 +36,7 @@ function floor(): ModelState {
       type: "add_architecture",
       levelId: "L1",
       walls: [
-        { wallId: "w-s", start: { x: 0, y: 0 }, end: { x: 40 * FT, y: 0 }, thicknessMm: 150, heightMm: 3000 },
+        { wallId: "w-s", start: { x: 0, y: -projection }, end: { x: 40 * FT, y: -projection }, thicknessMm: 150, heightMm: 3000 },
         { wallId: "w-e", start: { x: 40 * FT, y: 0 }, end: { x: 40 * FT, y: 8 * FT }, thicknessMm: 150, heightMm: 3000 },
         { wallId: "w-n", start: { x: 40 * FT, y: 8 * FT }, end: { x: 0, y: 8 * FT }, thicknessMm: 150, heightMm: 3000 },
         { wallId: "w-w", start: { x: 0, y: 8 * FT }, end: { x: 0, y: 0 }, thicknessMm: 150, heightMm: 3000 },
@@ -89,6 +89,71 @@ describe("egress lighting: designated exits (idea 68)", () => {
         expect(point.zMm).toBe(0);
       }
     }
+  });
+
+  // The south entrance projects 750 mm beyond both the room and the building slab.
+  function projected(distance = 750, external = ["d1", "w-s"]) {
+    return runCmds(floor(distance), [
+      { type: "create_element", kind: "slab", elementId: "floor", levelId: "L1", size: { thicknessMm: 150 },
+        placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 40 * FT, y: 0 }, { x: 40 * FT, y: 8 * FT }, { x: 0, y: 8 * FT }] } },
+      { type: "set_element_values", elementIds: external, values: { "architecture.is_external": true } },
+    ]);
+  }
+
+  it("samples the outdoor side of a designated projecting entrance without claiming emergency lighting evidence", () => {
+    const model = projected();
+    const wall = model.elements["w-s"];
+    if (wall?.kind !== "wall") throw new Error("Missing south wall");
+    expect(discharge(evaluateEgressPhotometrics(model))).toEqual([]);
+    for (const host of [wall, { ...wall, start: wall.end, end: wall.start }]) {
+      const r = evaluateEgressPhotometrics({ ...model, elements: { ...model.elements, [host.id]: host } }, { gridSpacingFt: 2, exitDoorIds: ["d1"] });
+      expect(r.coverage.exitDoors.sampled).toEqual(["d1"]);
+      const pad = r.paths.find((p) => p.pathId === "egress_discharge:d1");
+      expect(pad?.areaSqFt).toBe(36);
+      expect(pad?.gridPoints).toHaveLength(9);
+      for (const point of pad!.gridPoints) expect(point.yMm).toBeLessThan(-750 - 150 / 2);
+      expect(pad?.evidence.status).toBe("not_checked");
+      expect(r.coverage.status).toBe("not_checked");
+    }
+  });
+
+  it("keeps isolated, ambiguous, interior and incompletely marked entrances unchecked", () => {
+    const conflict = runCmds(projected(), [{
+      type: "create_element", kind: "slab", elementId: "opposite", levelId: "L1", size: { thicknessMm: 150 },
+      placement: { kind: "area", outline: [{ x: 0, y: -2500 }, { x: 5000, y: -2500 }, { x: 5000, y: -1500 }, { x: 0, y: -1500 }] },
+    }]);
+    const interior = runCmds(m, [{ type: "set_element_values", elementIds: ["d3", "w-mid"], values: { "architecture.is_external": true } }]);
+    for (const model of [projected(1800), conflict, projected(750, ["d1"]), projected(750, ["w-s"]), interior]) {
+      const door = model === interior ? "d3" : "d1";
+      const r = evaluateEgressPhotometrics(model, { exitDoorIds: [door] });
+      expect(r.coverage.exitDoors.sampled).toEqual([]);
+      expect(r.coverage.uncheckedRoutes).toEqual([{ pathId: `egress_discharge:${door}`, reason: "exit_door_not_exterior" }]);
+    }
+  });
+
+  it("does not turn the pad back into the corridor when a detached slab touches the outside probe", () => {
+    const model = runCmds(projected(), [{
+      type: "create_element", kind: "slab", elementId: "opposite", levelId: "L1", size: { thicknessMm: 150 },
+      placement: { kind: "area", outline: [{ x: 0, y: -1500 }, { x: 5000, y: -1500 }, { x: 5000, y: -1200 }, { x: 0, y: -1200 }] },
+    }]);
+    const r = evaluateEgressPhotometrics(model, { exitDoorIds: ["d1"] });
+    expect(r.coverage.exitDoors.sampled).toEqual([]);
+    expect(r.coverage.uncheckedRoutes).toEqual([{ pathId: "egress_discharge:d1", reason: "exit_door_not_exterior" }]);
+  });
+
+  it("uses every room in a grouped space for orientation and rejects partial overlap with a later room", () => {
+    const model = projected();
+    const second = model.elements["corr-b"];
+    if (second?.kind !== "room") throw new Error("Missing second room");
+    const base: Space = {
+      id: asElementId("suite"), kind: "space", version: 1, authoredRev: {}, name: "Suite", number: "1", levelId: asElementId("L1"),
+      origin: { kind: "drawn" }, bounds: { kind: "rooms", roomIds: [asElementId("corr-b"), asElementId("corr-a")] },
+    };
+    const sample = (m: ModelState) => evaluateEgressPhotometrics(m, { exitDoorIds: ["d1"] }).coverage.exitDoors.sampled;
+    expect(sample({ ...model, elements: { ...model.elements, suite: base } })).toEqual(["d1"]);
+    const conflict = { ...second, outline: [{ x: 3100, y: -1700 }, { x: 6000, y: -1700 }, { x: 6000, y: -1300 }, { x: 3100, y: -1300 }] };
+    const suite = { ...base, bounds: { kind: "rooms" as const, roomIds: [asElementId("corr-a"), second.id] } };
+    expect(sample({ ...model, elements: { ...model.elements, suite, "corr-b": conflict } })).toEqual([]);
   });
 
   it("reports a requested discharge suppressed by explicit-only sampling", () => {

@@ -23,6 +23,7 @@ import {
   extractSpaceAnalyticalBoundaries,
   isOutlineConvex,
   opposingFaceOverlap,
+  partitionOpposingFaces,
   parseThermalTextValue,
   resolveSpaceVerticalBounds,
 } from "../src/spaces/analytical-boundaries";
@@ -217,10 +218,27 @@ describe("opposing face projections", () => {
     expect(opposingFaceOverlap(a, [[0, 0, 0], [0, 1, 0], [1, 0, 0]])).toBeNull();
   });
 
+  it("conserves each opposing plane and the area of a rotated common patch", () => {
+    const points = (offset: number, shift: number) => [[0, 0], [3000, 0], [3000, 3000], [0, 3000]].map(
+      ([t = 0, h = 0]) => [10000 - (shift + t) * 0.6 + offset * 0.8, 20000 + (shift + t) * 0.8 + offset * 0.6, h] as const,
+    );
+    const first = points(0, 0), second = points(200, 300).reverse();
+    const split = partitionOpposingFaces(first, second);
+    expect(split?.separationMm).toBeCloseTo(200, 7);
+    expect(split?.areaM2).toBeCloseTo(8.1, 7);
+    expect(split?.first.remainder.map(r => r.areaM2)).toEqual([expect.closeTo(0.9, 7)]);
+    expect(split?.second.remainder.map(r => r.areaM2)).toEqual([expect.closeTo(0.9, 7)]);
+    expect(opposingFaceOverlap(split?.first.common ?? [], split?.second.common ?? [])?.coversSmaller).toBe(true);
+    for (const [x, y] of split?.second.common ?? []) expect((x - 10000) * 0.8 + (y - 20000) * 0.6).toBeCloseTo(200, 7);
+    expect(partitionOpposingFaces(first, points(0, 0))).toBeNull();
+    expect(partitionOpposingFaces(first, points(0, 3000).reverse())).toBeNull();
+  });
+
   it("uses a concave footprint rather than its bounding rectangle", () => {
     const a = [[0, 0, 0], [3000, 0, 0], [3000, 1000, 0], [1000, 1000, 0], [1000, 3000, 0], [0, 3000, 0]] as const;
     const b = a.map(([x, y]) => [3000 - x, 3000 - y, 250] as const).reverse();
     expect(opposingFaceOverlap(a, b)).toEqual({ areaM2: expect.closeTo(2), coversSmaller: false });
+    expect(partitionOpposingFaces(a, b)).toBeNull();
   });
 });
 

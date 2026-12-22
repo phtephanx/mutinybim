@@ -19,7 +19,7 @@ import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 
 const model = createShowcaseDemoModel("showcase-1226");
 
-const free = (mark: string) => [`${mark} bears on nothing at its end: no seat, no member it frames into, no column under it`, `${mark} bears on nothing at its start: no seat, no member it frames into, no column under it`];
+const free = (mark: string) => [`${mark} has no verified support at its end. Check for a missing seat, connection or cantilever.`, `${mark} has no verified support at its start. Check for a missing seat, connection or cantilever.`];
 /**
  * Beam ends the free-end check reports elsewhere on the Showcase, each a warning under its own rule id:
  * S-202's ramp (#1208) draws sloped framing only, its tees and spandrels alike, and S-501's face-hung
@@ -30,7 +30,7 @@ const free = (mark: string) => [`${mark} bears on nothing at its end: no seat, n
 // On S-522 both joist ends meet the girder geometrically. The starts and the two
 // girder ends are free. This check can see the crossing, unlike the gravity load path.
 const S522_IDS = new Set<string>(Object.values(BEAM_END_STRETCH_IDS));
-const S522_WARNINGS = [...free("EN-G1"), ...["EN-J1", "EN-J2"].map((mark) => `${mark} bears on nothing at its start: no seat, no member it frames into, no column under it`)];
+const S522_WARNINGS = [...free("EN-G1"), ...["EN-J1", "EN-J2"].map((mark) => `${mark} has no verified support at its start. Check for a missing seat, connection or cantilever.`)];
 const FREE_END_WARNINGS = [...S522_WARNINGS, ...free("SP-1"), ...free("SP-2"), ...free("SP-N"), ...free("SP-S"), ...free("DT-R1"), ...free("DT-R2"), ...free("SO-L1"), ...free("SO-B1")].sort();
 /**
  * S-501 (#1223) starts its three 62 ft 12DT30s at LB-1's web face, so each sits the whole 6 in. ledge. The check
@@ -54,6 +54,7 @@ describe("Showcase S-601: precast bearing and member coordination (#1226)", () =
   it("S-601 and the campus report no structural member clash and no short or missing seat", () => {
     const found = structure();
     expect(found.filter((f) => !elsewhere(f)).map((f) => f.message)).toEqual([]);
+    expect(model.elements[SHOWCASE_PRECAST_BAY_IDS.edge]).toMatchObject({ kind: "beam", placement: { startOffsetMm: 0, endOffsetMm: -305 } });
     expect(found.filter(inBay)).toEqual([]);
     expect(found.filter((f) => f.rule === "struct.member_clash")).toEqual([]);
   });
@@ -92,7 +93,7 @@ describe("Showcase S-601: precast bearing and member coordination (#1226)", () =
     expect(sheetProof(metric, id, { projectName: "Showcase" }).counts.unit_leak).toBe(0);
   });
 
-  it("the existing wall EW-1 demolished in New Construction never clashes with the tees; kept, it clashes with both", () => {
+  it("keeping EW-1 through New Construction clashes with both tees and the sloped edge beam at midspan", () => {
     const wall = model.elements[SHOWCASE_PRECAST_BAY_IDS.existingWall];
     expect(wall).toMatchObject({ kind: "wall", phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
     // struct.member_clash is what checks.clashes runs for types ["structure"] and ["hard"].
@@ -109,6 +110,7 @@ describe("Showcase S-601: precast bearing and member coordination (#1226)", () =
     expect(clashes).toEqual([
       expect.stringMatching(/^DT-1 and EW-1 overlap .*not a joint$/),
       expect.stringMatching(/^DT-2 and EW-1 overlap .*not a joint$/),
+      'E-1 and EW-1 overlap 8", away from either one\'s end: not a joint',
     ]);
   });
 

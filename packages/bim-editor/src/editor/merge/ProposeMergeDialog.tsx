@@ -309,6 +309,7 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
             {model && !liveMoved ? (
               <MergeChecksPanel
                 model={model}
+                removedOpeningHostIds={load.preview.removedOpeningHostIds}
                 baseRevision={load.preview.baseRevision}
                 mainHead={load.preview.mainHead}
                 changedIds={load.preview.parts.filter((p) => p.discipline !== MODEL_SETTINGS_DISCIPLINE).flatMap((p) => p.elementIds)}

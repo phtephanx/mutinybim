@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import {
-  DEFAULT_SETTINGS, SERVICES_REGISTRY_FEATURE, builtinPartTypes, executeCommand, materialOf,
+  DEFAULT_SETTINGS, PARTS_CONNECTOR_VALUES_FEATURE, SERVICES_REGISTRY_FEATURE, builtinPartTypes, executeCommand, materialOf,
   partTypeDefinitionSchema, partTypeImportReport, partTypeIssues, resolveConnectors,
   resolveGeometry, serviceById, validateModel, withUpgradePolicy, type ModelState,
 } from "@permitzip/bim-kernel";
@@ -49,7 +49,7 @@ test.each(products)("resolves and places $id with its registered services", ({ i
     const model: ModelState = { modelId: "catalog", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     const level = executeCommand(model, { type: "create_level", levelId: "l1", name: "Ground", elevationMm: 0 });
     if (!level.ok) throw new Error(level.error.message);
-    const result = withUpgradePolicy(f => f === SERVICES_REGISTRY_FEATURE, () => executeCommand(level.model, {
+    const result = withUpgradePolicy(f => f === SERVICES_REGISTRY_FEATURE || (f === PARTS_CONNECTOR_VALUES_FEATURE && d.connectors.some(c => c.values !== undefined)), () => executeCommand(level.model, {
       type: "place_part", levelId: "l1", typeId: id, partId: "item", partType: d, position: { x: 0, y: 0 }, offsetMm: 0,
     }));
     if (!result.ok) throw new Error(result.error.message);
@@ -127,4 +127,21 @@ test("every starter has a documented product choice and explicit connector flow"
   expect([...AWAITING_PRODUCT].filter(id => covered.has(id) || !starters.some(row => row.id === id))).toEqual([]);
   expect(starters.flatMap(row => resolveConnectors(row.definition)
     .filter(port => !port.flowDirection).map(port => row.id + "/" + port.id))).toEqual([]);
+});
+
+test("fire alarm options retain starter roles and only advertise their wired circuit types", () => {
+  for (const [model, role, circuits, ports] of [
+    ["AFC-50", "panel", undefined, ["slc", "nac1", "nac2"]],
+    ["PAD300-PD", "smoke_detector", "SLC", ["in"]],
+    ["PAD100-PSDA", "pull_station", "SLC", ["in"]],
+    ["PE-HSR", "horn_strobe", "NAC", ["in"]],
+  ] as const) {
+    const d = products.find(row => row.definition.typeValues.model_number === model)!.definition;
+    const base = entries.find(row => row.id === d.typeValues.reference_type)!.definition;
+    expect(d.typeValues.fire_alarm_role).toBe(role);
+    expect(base.typeValues.fire_alarm_role).toBe(role);
+    expect(base.typeValues.manufacturer).toBeUndefined();
+    expect(d.typeValues.fire_alarm_circuit_types).toBe(circuits);
+    expect(resolveConnectors(d).map(c => [c.systemKind, c.id])).toEqual(ports.map(id => ["fire_alarm", id]));
+  }
 });

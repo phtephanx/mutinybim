@@ -5,7 +5,10 @@ import {
   loadAnchorOf,
   loadPointQuantities,
   pinnedUse,
+  registeredPressureTargets,
   registeredVentilationReader,
+  spaceLabel,
+  spaceRoleOf,
   type ElementId,
   type ModelState,
   type Space,
@@ -53,7 +56,37 @@ export const SPACE_THERMAL_PARAM = {
   coolingSetpointC: "mechanical.cooling_setpoint_c",
   /** Heating design thermostat setpoint on `gen.space`, stored in °C. */
   heatingSetpointC: "mechanical.heating_setpoint_c",
+  /** Share of the room's lighting heat its return air carries off at the lights, percent. Blank: none, all of it is a room load. */
+  lightingToReturnPct: "mechanical.lighting_to_return_pct",
 } as const;
+
+/**
+ * Flag a modeled shared return serving a room with a negative-pressure
+ * target or exhaust requirement. Neither establishes a measured exhaust
+ * rate or permission to recirculate. Leave the actual air balance open.
+ */
+export function sharedReturnReview(elements: ModelState["elements"], ids: readonly ElementId[]): string | null {
+  const rooms = new Set(ids);
+  if (rooms.size < 2) return null;
+  const pressure = registeredPressureTargets();
+  const reader = registeredVentilationReader();
+  const labels: string[] = [];
+  for (const id of rooms) {
+    const room = elements[id];
+    if (room?.kind !== "space") continue;
+    const ventilation = reader?.space(elements, id);
+    const exhaust = ventilation?.standards[ventilation.governing.standard].exhaust;
+    if (pressure?.(room)?.target === "negative" || (exhaust && to(exhaust, "cfm") > 0)) labels.push(spaceLabel(room));
+  }
+  if (labels.length === 0) return null;
+  const names = labels.length > 5 ? [...labels.slice(0, 5), `${labels.length - 5} more`] : labels;
+  return `Check exhaust and make-up air for ${names.join(", ")}. The model assumes a shared return. Verify separation and recirculation before using the unit load. No exhaust flow is inferred.`;
+}
+
+/** How a room under a return plenum returns its air: through the plenum (blank or `"plenum"`), or in duct (`"ducted"`). */
+export const RETURN_AIR_PATH_PARAM = "mechanical.return_air_path";
+export const RETURN_AIR_PATHS = ["plenum", "ducted"] as const;
+export type ReturnAirPath = (typeof RETURN_AIR_PATHS)[number];
 
 /**
  * Pack parameter set contributed on `PARAMETER_SET_POINT` (`kernel.parameter_set`)
@@ -121,6 +154,28 @@ export const MECHANICAL_THERMAL_PARAMETER_SET: PackParameterSet = {
       group: "Thermal",
       description: "Zone heating design thermostat setpoint compiled to EnergyPlus ThermostatSetpoint:DualSetpoint.",
       ifc: { pset: "Pset_SpaceThermalDesign", property: "HeatingDesignTemperature" },
+    },
+    {
+      key: SPACE_THERMAL_PARAM.lightingToReturnPct,
+      label: "Lighting heat to return air",
+      classes: ["gen.space"],
+      valueType: "quantity",
+      kind: "ratio",
+      unit: "%",
+      group: "Thermal",
+      description:
+        "Share of the lighting heat that recessed lights give to the return air instead of the room. Take it from the light's data. Blank counts all of it in the room. Read by the EnergyPlus model; the design-day calculation counts all of it in the room.",
+      ifc: { pset: "Pset_SpaceThermalDesign", property: "LightingHeatToReturnAir" },
+    },
+    {
+      key: RETURN_AIR_PATH_PARAM,
+      label: "Return air path",
+      classes: ["gen.space"],
+      valueType: "choice",
+      choices: RETURN_AIR_PATHS,
+      group: "Thermal",
+      description: "How a room under a return plenum returns its air in the energy model: through the plenum (blank or plenum) or in duct (ducted).",
+      ifc: { pset: "Pset_SpaceThermalDesign", property: "ReturnAirPath" },
     },
   ],
 };
@@ -406,6 +461,8 @@ export interface ResolvedSpaceInternalLoads {
   readonly totalOutdoorAirM3PerS: number;
   /** Design-day outdoor air infiltration rate (air changes per hour). */
   readonly infiltrationAch: number;
+  /** Share of the lighting heat the return air carries off at the lights, 0 to 1. */
+  readonly lightingToReturnFraction: number;
   /** Optional per-space cooling setpoint override (°C). */
   readonly coolingSetpointC?: number;
   /** Optional per-space heating setpoint override (°C). */
@@ -447,6 +504,9 @@ function firstFiniteNumber(vals: Readonly<Record<string, unknown>> | undefined, 
  *     or live pack-set lookup (`SPACE_USE_POINT` / `SPACE_USE_RATE_VALUE_POINT` — ASHRAE 90.1-2019 Table 9.6.1 + plug load)
  *  3. Explicit non-calc equipment `load_point`s anchored on the space (plug/equipment fallback when not authored)
  *  4. ASHRAE 90.1 / 62.1 / 183 baseline defaults (never splitting NEC 220.12 VA service loads)
+ *
+ * A space with the role `"plenum"` is no room: it has no people, no outdoor
+ * air, and only the lights and equipment written on it.
  */
 export function resolveSpaceInternalLoads(
   model: ModelState,
@@ -456,11 +516,15 @@ export function resolveSpaceInternalLoads(
 ): ResolvedSpaceInternalLoads {
   const safeArea = Math.max(0.1, floorAreaM2);
   const pinned = pinnedUse(space);
+  const isPlenum = spaceRoleOf(space) === "plenum";
 
   // 1. Occupants
   let occupants: number;
   let occupantSource: LoadAssumptionSource;
-  if (typeof space.occupants === "number" && Number.isFinite(space.occupants) && space.occupants >= 0) {
+  if (isPlenum) {
+    occupants = 0;
+    occupantSource = "authored";
+  } else if (typeof space.occupants === "number" && Number.isFinite(space.occupants) && space.occupants >= 0) {
     occupants = space.occupants;
     occupantSource = "authored";
   } else if (typeof space.use?.occupantsPerM2 === "number" && Number.isFinite(space.use.occupantsPerM2) && space.use.occupantsPerM2 >= 0) {
@@ -533,6 +597,13 @@ export function resolveSpaceInternalLoads(
   ]);
   if (authoredHtg !== undefined) heatingSetpointC = roundN(authoredHtg, 2);
 
+  const lightingToReturnPct = Math.max(0, Math.min(100, firstFiniteNumber(vals, [SPACE_THERMAL_PARAM.lightingToReturnPct]) ?? 0));
+
+  if (isPlenum) {
+    lightingW ??= 0;
+    lightingSource = "authored";
+  }
+
   // 3. Space-use OA rates (IMC / ASHRAE 62.1) & thermal LPD / plug-load rates (ASHRAE 90.1 / COMNET)
   if (space.use?.rates) {
     let hasOaPerson = false;
@@ -591,6 +662,9 @@ export function resolveSpaceInternalLoads(
     if (anchoredEquipVa > 0) {
       equipmentW = anchoredEquipVa * 0.85; // ~0.85 power factor W/VA for authored equipment load_point
       equipmentSource = "load_point";
+    } else if (isPlenum) {
+      equipmentW = 0;
+      equipmentSource = "authored";
     } else {
       const pinnedPlug = pinnedParamRates.find((r) => r.key === SPACE_USE_THERMAL_RATE_KEYS.plugLoadDensity && r.per === "area");
       if (pinnedPlug !== undefined && Number.isFinite(pinnedPlug.value) && pinnedPlug.value >= 0) {
@@ -607,6 +681,11 @@ export function resolveSpaceInternalLoads(
 
   const finalLightingW = lightingW ?? DEFAULT_LIGHTING_W_PER_M2 * safeArea;
   const finalEquipmentW = equipmentW ?? DEFAULT_EQUIPMENT_W_PER_M2 * safeArea;
+  if (isPlenum) {
+    oaPerPersonM3PerS = 0;
+    oaPerAreaM3PerSM2 = 0;
+    oaSource = "authored";
+  }
   const baseOaM3PerS = occupants * oaPerPersonM3PerS + safeArea * oaPerAreaM3PerSM2;
   const totalOutdoorAirM3PerS = anchoredOaCfm > 0 ? Math.max(baseOaM3PerS, convert(anchoredOaCfm, "cfm", "m3/s")) : baseOaM3PerS;
   if (anchoredOaCfm > 0 && convert(anchoredOaCfm, "cfm", "m3/s") > baseOaM3PerS) {
@@ -634,6 +713,7 @@ export function resolveSpaceInternalLoads(
     oaPerPersonM3PerS: roundN(oaPerPersonM3PerS, 6),
     oaPerAreaM3PerSM2: roundN(oaPerAreaM3PerSM2, 6),
     totalOutdoorAirM3PerS: roundN(totalOutdoorAirM3PerS, 6),
+    lightingToReturnFraction: roundN(lightingToReturnPct / 100, 4),
     infiltrationAch: infiltrationSource === "run_override" ? finalInfiltrationAch : roundN(finalInfiltrationAch, 3),
     ...(coolingSetpointC !== undefined ? { coolingSetpointC } : {}),
     ...(heatingSetpointC !== undefined ? { heatingSetpointC } : {}),

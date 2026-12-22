@@ -6,7 +6,7 @@
  * only `props.schedule`, so a builder-saved schedule reopened as "This view
  * has no schedule yet".
  */
-import { commandSchema, executeCommand, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { builtinRegistryBuilder, commandSchema, executeCommand, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { kernelScheduleEvaluator } from "../src/schedules/kernel-evaluator";
@@ -52,6 +52,38 @@ describe("kernelScheduleEvaluator on a v2 schedule view", () => {
       expect(instance.apply(metric, [])).toEqual({ kind: "unchanged" });
       expect(instance.apply(m, [])).toEqual({ kind: "reset" });
       expect(cells()).toEqual(["Rise 1'-0\""]);
+    }
+  });
+
+  it("refreshes computed terminal labels when only connector tolerance changes", () => {
+    const registry = builtinRegistryBuilder().addProvider({
+      id: "test-terminal-label",
+      fields: [{
+        path: "mark", label: "Connection", classes: ["mep.air_terminal"], valueType: "text",
+        writer: { kind: "none", reason: "Checked against the project tolerance" },
+        read: (_, ctx) => (ctx.connectorToleranceMm ?? 0) >= 20 ? "Within tolerance" : "Outside tolerance",
+      }],
+    }).build();
+    const definition: ScheduleDefinitionV2 = {
+      ...scheduleV1ToV2(TERMINALS), name: "Connection",
+      source: { kind: "classes", classes: ["mep.air_terminal"], includeSubclasses: true },
+      filters: [], sort: [], groups: [], itemize: true, display: { textSizeMm: 2.5, emptyText: "NONE" },
+      columns: [{ id: "connection", kind: "field", path: "mark" }],
+    };
+    const m = run(createDemoModel(), { type: "create_view", viewId: "connection", name: "Connection", viewType: "schedule", props: { scheduleV2: definition } });
+    const loose = { ...m, settings: { ...m.settings, connectorToleranceMm: 25 } };
+    const tight = { ...m, settings: { ...m.settings, connectorToleranceMm: 10 } };
+    for (const target of [{ viewId: "connection" }, { definition: { ...definition } }]) {
+      const opened = kernelScheduleEvaluator({ registry }).open(loose, target);
+      if (!opened.ok) throw new Error(opened.message);
+      const { instance } = opened;
+      const first = () => instance.rows().values.get("connection")?.values[0];
+      expect(first()).toBe("Within tolerance");
+      expect(instance.apply(tight, [])).toEqual({ kind: "reset" });
+      expect(first()).toBe("Outside tolerance");
+      expect(instance.apply(tight, [])).toEqual({ kind: "unchanged" });
+      expect(instance.apply(loose, [])).toEqual({ kind: "reset" });
+      expect(first()).toBe("Within tolerance");
     }
   });
 

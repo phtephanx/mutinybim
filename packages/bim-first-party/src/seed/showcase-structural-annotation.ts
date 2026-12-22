@@ -26,6 +26,7 @@ const Y0 = 470_000;
 const at = (x: number, y: number) => ({ x: X0 + x * FT, y: Y0 + y * FT });
 
 export const STRUCTURAL_ANNOTATION_GROUP = "group-s509-annotation";
+export const EXCLUDE_STRUCTURAL_ANNOTATION = { path: "group_id", op: "not_equals", value: STRUCTURAL_ANNOTATION_GROUP } as const;
 export const STRUCTURAL_ANNOTATION_SHEET = "sheet-s509";
 export const STRUCTURAL_ANNOTATION_PLAN_VIEW = "view-s509-plan";
 export const STRUCTURAL_ANNOTATION_REFERENCE_ID = "tos-s509";

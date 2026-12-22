@@ -32,7 +32,7 @@ export interface ExampleRun {
   readonly kinds: Readonly<Record<string, number>>;
   /** Results reported by the example during preview. */
   readonly report?: readonly ScriptReport[];
-  /** Files the approved apply exported (`ctx.export`): the local host writes each one and names its path. */
+  /** Files the approved apply, or an export-only run, exported (`ctx.export`): the local host writes each one and names its path. */
   readonly exported?: readonly ExampleExportedFile[];
 }
 
@@ -150,7 +150,9 @@ export async function runExample(source: string, options: { readonly repoRoot: s
   const savedPartIds = run.stage === "bim_save_part_type"
     ? z.array(z.object({ type_id: z.string() })).min(1).parse(run.applied?.parts).map(part => part.type_id)
     : undefined;
-  const exported = run.applied?.exported_files === undefined ? [] : exportedFiles.parse(run.applied.exported_files);
+  // An export-only script writes the saved revision in its run: its files come in the preview, with nothing to apply.
+  const files = run.applied?.exported_files ?? run.preview?.exported_files;
+  const exported = files === undefined ? [] : exportedFiles.parse(files);
   return {
     ...(savedPartIds ? { savedPartIds } : {}),
     label: String(run.preview?.label ?? (savedPartIds ? "Saved to temporary example library" : "")),

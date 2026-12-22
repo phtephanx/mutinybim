@@ -55,10 +55,13 @@ export function postgresLibrary(db: WebRest): LibraryCatalog {
     entry: T, previous: T | null): Promise<T> {
     const body = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "downloadCount").map(([key, value]) =>
       [key === "metadata" ? "metadata_json" : key.replace(/[A-Z]/g, c => "_" + c.toLowerCase()), value]));
-    const query = previous ? "?" + new URLSearchParams({ id: "eq." + previous.id, updated_at: "eq." + previous.updatedAt,
+    // The name too: a rename in the same millisecond leaves updated_at as it was.
+    const query = previous ? "?" + new URLSearchParams({ id: "eq." + previous.id, updated_at: "eq." + previous.updatedAt, name: "eq." + previous.name,
       owner_user_id: previous.ownerUserId ? "eq." + previous.ownerUserId : "is.null", scope: "eq." + previous.scope }) : "";
     const { data } = await db.request("/rest/v1/" + table + query, {
-      method: previous ? "PATCH" : "POST", body, prefer: "return=representation",
+      method: previous ? "PATCH" : "POST", body,
+      // A row that already exists answers with no rows, so it is reported below like any other change.
+      prefer: previous ? "return=representation" : "resolution=ignore-duplicates,return=representation",
     });
     if (!Array.isArray(data) || data.length !== 1) throw new LibraryValidationError("Library entry changed. Reload and retry.", 409);
     return schema.parse(decode(data[0]));

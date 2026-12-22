@@ -105,7 +105,9 @@ function merged(old: unknown, value: unknown, key: string): unknown {
 }
 
 const FINISH: Readonly<Record<string, FinishReason>> = {
-  stop: "stop", length: "length", tool_calls: "tool-calls", function_call: "tool-calls", content_filter: "content-filter",
+  // Some compatible endpoints pass through the upstream token-limit reason.
+  stop: "stop", length: "length", max_tokens: "length", max_output_tokens: "length",
+  tool_calls: "tool-calls", function_call: "tool-calls", content_filter: "content-filter",
 };
 
 /** Usage from a Chat Completions `usage` object (OpenAI, OpenRouter, LiteLLM and compatible servers). */

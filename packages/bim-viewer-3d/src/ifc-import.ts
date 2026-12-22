@@ -10,7 +10,8 @@
  * meaning is in its ports and systems, so those are added here. So is the
  * opening a door or window fills and the wall that opening voids: the rows and
  * the two relations, with no opening geometry, so a reader can say which wall
- * hosts a door or window.
+ * hosts a door or window. And the file's IfcApplication rows, which name the
+ * program that wrote it.
  */
 import * as WEBIFC from "web-ifc";
 
@@ -51,6 +52,8 @@ export const EXTRA_IFC_CLASSES: readonly number[] = [
   WEBIFC.IFCCLASSIFICATIONREFERENCE,
   WEBIFC.IFCOPENINGELEMENT,
   WEBIFC.IFCOPENINGSTANDARDCASE,
+  // The program that wrote the file, so advice can name it (`readAuthoringTool`).
+  WEBIFC.IFCAPPLICATION,
 ];
 
 /**

@@ -1,6 +1,6 @@
 import type { ValidationIssue } from "../validate";
 import type { BimElement, ElementId } from "../types";
-import { linksFedFrom, serviceLinkName, tradeAdapter } from "./model";
+import { serviceHasMember, linksFedFrom, serviceLinkName, tradeAdapter } from "./model";
 import { SERVICE_ROLES, linkAdapterId } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -21,7 +21,7 @@ export function serviceIssues(elements: Elements, el: BimElement, issues: Valida
   if (el.kind !== "part") return;
   for (const [connector, linkId] of Object.entries(el.served ?? {})) {
     const link = elements[linkId];
-    if (link?.kind !== "service_link" || !link.members.some((m) => m.elementId === el.id && m.connector === connector)) {
+    if (link?.kind !== "service_link" || !serviceHasMember(link, el.id, connector)) {
       issues.push({ code: "disconnected", message: `${el.mark || el.id} says it is served by ${linkId} on ${connector}, but that circuit doesn't list it`, elementIds: [el.id] });
     }
   }

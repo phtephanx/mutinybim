@@ -15,7 +15,7 @@
  */
 import { buildViewScene, cameraWindow, DEFAULT_SETTINGS, isKind, modelToPaper, viewCropBox3d, viewWindowIn, type ModelState, type Primitive, type Vec2, type ViewElement } from "../src";
 import { elementSolid, viewSolid3d } from "../src/drawing/solids";
-import { cellFor, FaceIndex, splitHidden, type Face } from "../src/drawing/projection";
+import { FaceIndex, splitHidden, type Face } from "../src/drawing/projection";
 import { cameraFrame, type CropBox3d, type View3dCamera } from "../src/view3d";
 import { extractExportScene } from "../src/export/mesh-scene";
 import { Log } from "./a13a-fixtures";
@@ -245,7 +245,7 @@ describe("hidden lines under a seam", () => {
   };
 
   test("a shallow face ending beside a real opening leaves that opening visible in either direction", () => {
-    const index = new FaceIndex(cellFor(0, 0, 10_000, 1000));
+    const index = new FaceIndex();
     // At v=500 the first face ends at u=4000. Its 0.5 mm inset ends about
     // 250 mm earlier, so testing only the gap midpoint mistakes it for a seam.
     index.add(flat("a", [[0, 0], [4100, 0], [4100, 499.8], [0, 508]], 100));
@@ -261,14 +261,14 @@ describe("hidden lines under a seam", () => {
 
   test("a line under two faces that share an edge stays hidden where it crosses the edge at a shallow angle", () => {
     // Two triangles of one floor meet along the diagonal (0, 0)-(10 000, 1000), 10 m long and 1 m across.
-    const index = new FaceIndex(cellFor(0, 0, 10_000, 1000));
+    const index = new FaceIndex();
     index.add(flat("floor", [[0, 0], [10_000, 0], [10_000, 1000]], 100));
     index.add(flat("floor", [[0, 0], [10_000, 1000], [0, 1000]], 100));
     // A line below the floor along v = 500 crosses the diagonal at about 6 degrees: covered on both sides of it.
     const under = splitHidden({ u: 1000, v: 500, near: 0 }, { u: 9000, v: 500, near: 0 }, index);
     expect(under.visible).toEqual([]);
     // A line that crosses a real gap between two faces still shows in it.
-    const apart = new FaceIndex(cellFor(0, 0, 10_000, 1000));
+    const apart = new FaceIndex();
     apart.add(flat("a", [[0, 0], [4000, 0], [4000, 1000], [0, 1000]], 100));
     apart.add(flat("b", [[6000, 0], [10_000, 0], [10_000, 1000], [6000, 1000]], 100));
     const gap = splitHidden({ u: 1000, v: 500, near: 0 }, { u: 9000, v: 500, near: 0 }, apart).visible;

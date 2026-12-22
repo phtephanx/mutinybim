@@ -8,7 +8,7 @@
  * a link reads as its trade, a sheet as the discipline its number names.
  * Stored partitions are unchanged, so existing models need no migration.
  */
-import { partitionKey, partitionOf, type BimElement } from "@permitzip/bim-kernel";
+import { freezeElements, partitionKey, partitionOf, type BimElement } from "@permitzip/bim-kernel";
 import { elementDiscipline, queryElements, sheetNumberDiscipline, summarizeModel } from "../src";
 import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
@@ -47,6 +47,15 @@ describe("discipline computed on read", () => {
     expect(mech).not.toContain("s-e");
     expect(elementDiscipline(m.elements["s-x"] as BimElement)).toBe(partitionOf(m.elements["s-x"] as BimElement).discipline);
     expect(queryElements(m, { kinds: ["sheet"], discipline: "fire_protection" }).rows.map((r) => r.id)).toEqual(["s-fp"]);
+  });
+
+  it("honors model order, scope, unique totals and limits when reading specific ids", () => {
+    const head = model();
+    const m = { ...head, elements: freezeElements(head.elements) };
+    const ids = ["s-fp", "missing", "s-m", "s-e", "s-m", "constructor"];
+    expect(queryElements(m, { ids, limit: 1 })).toMatchObject({ total: 3, rows: [{ id: "s-e" }] });
+    expect(queryElements(m, { ids, discipline: "mechanical" })).toMatchObject({ total: 1, rows: [{ id: "s-m" }] });
+    expect(queryElements(m, { ids: [] })).toMatchObject({ total: 0, rows: [] });
   });
 
   it("uses the same electrical areas for filters, rows and summary counts", () => {

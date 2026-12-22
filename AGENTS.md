@@ -3,8 +3,10 @@
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first: sign-off, setup, tests and the
 bedrock rule apply to agents exactly as to people.
 
-After changing TypeScript, run `npm run typecheck:fast` (see
-[Test](CONTRIBUTING.md#test)). It is much faster than the TypeScript 5.9 checks.
+After changing TypeScript, run `npm run typecheck` (see
+[Test](CONTRIBUTING.md#test)). It checks everything and is quick enough to run
+after every change. If the model server reports missing modules, run
+`npm ci --prefix services/bim-authority`.
 
 ## Developer workflows
 

@@ -11,6 +11,9 @@
       "@permitzip/bim-kernel/geometry": [
         "./bim-kernel/src/geometry.ts"
       ],
+      "@permitzip/bim-kernel/linked-authoring-tool": [
+        "./bim-kernel/src/linked-authoring-tool.ts"
+      ],
       "@permitzip/bim-kernel/registry": [
         "./bim-kernel/src/registry/index.ts"
       ],
@@ -115,6 +118,7 @@
     "./bim-kernel/src/index.ts",
     "./bim-kernel/src/lifecycle/index.ts",
     "./bim-kernel/src/lineages/index.ts",
+    "./bim-kernel/src/linked-authoring-tool.ts",
     "./bim-kernel/src/organization/typicals-extras.ts",
     "./bim-kernel/src/packs/index.ts",
     "./bim-kernel/src/placement/index.ts",

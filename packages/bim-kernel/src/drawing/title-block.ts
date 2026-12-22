@@ -579,19 +579,31 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
   const borderTop = def.marginsMm.top;
   const borderRight = def.paperMm.x - def.marginsMm.right;
   const borderBottom = def.paperMm.y - def.marginsMm.bottom;
-  prims.push({
-    kind: "rect",
-    at: { x: borderLeft, y: borderTop },
-    size: { x: borderRight - borderLeft, y: borderBottom - borderTop },
-    pen: "heavy",
-    widthMm: def.lines.borderMm,
-    color: ink,
-  });
-  if (orientation === "bottom") {
-    rule({ x: strip.left, y: strip.top }, { x: strip.right, y: strip.top }, def.lines.borderMm);
+  const edges = def.borderStyles;
+  const edge = (a: Vec2, b: Vec2, style = "solid") => {
+    if (style === "hidden") return;
+    prims.push({ kind: "line", a, b, pen: "heavy", widthMm: def.lines.borderMm, color: ink, ...(style === "dashed" ? { dash: [2, 1.5] } : {}) });
+  };
+  const tl = { x: borderLeft, y: borderTop };
+  const tr = { x: borderRight, y: borderTop };
+  const bl = { x: borderLeft, y: borderBottom };
+  const br = { x: borderRight, y: borderBottom };
+  if ([edges?.top, edges?.right, edges?.bottom, edges?.left].every((style) => !style || style === "solid")) {
+    // Preserve the closed path and joined corners of existing frames.
+    prims.push({
+      kind: "rect", at: tl, size: { x: borderRight - borderLeft, y: borderBottom - borderTop },
+      pen: "heavy", widthMm: def.lines.borderMm, color: ink,
+    });
   } else {
-    rule({ x: strip.left, y: strip.top }, { x: strip.left, y: strip.bottom }, def.lines.borderMm);
+    edge(tl, tr, edges?.top);
+    edge(tr, br, edges?.right);
+    edge(bl, br, edges?.bottom);
+    edge(tl, bl, edges?.left);
   }
+  const start = { x: strip.left, y: strip.top };
+  const stop = orientation === "bottom" ? { x: strip.right, y: strip.top } : { x: strip.left, y: strip.bottom };
+  if (!edges?.strip || edges.strip === "solid") rule(start, stop, def.lines.borderMm);
+  else edge(start, stop, edges.strip);
 
   // Compute slot frames along the primary strip axis.
   const frames: DrawnTitleBlockSlotFrame[] = [];

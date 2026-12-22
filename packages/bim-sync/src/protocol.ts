@@ -109,6 +109,8 @@ export type SessionReport = z.infer<typeof sessionReportSchema>;
  * rather than validated; clients still check revision continuity.
  */
 export type ServerMessage =
+  /** One piece of a large welcome, in order and with nothing between them: `text` of all `count` joined is the welcome message itself. */
+  | { readonly type: "welcome_part"; readonly index: number; readonly count: number; readonly text: string }
   /** The model sliced to the connection's interest (whole model when it has none). */
   /**
    * `durableRevision`: everything up to it is in the database. With group

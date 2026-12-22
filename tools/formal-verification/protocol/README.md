@@ -79,5 +79,5 @@ Related implementation tests can be rerun independently:
 
 ```sh
 npx jest --runInBand --runTestsByPath packages/bim-sync/__tests__/r8-key-reuse.test.ts packages/bim-mcp/__tests__/apply-names-differing-field.test.ts packages/bim-mcp/__tests__/script-sent-once.test.ts packages/bim-mcp/__tests__/oss-local-end-to-end.test.ts
-node node_modules/typescript/bin/tsc -p tools/formal-verification/protocol/tsconfig.json
+npx tsc -p tools/formal-verification/protocol/tsconfig.json
 ```

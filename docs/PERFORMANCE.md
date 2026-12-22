@@ -59,3 +59,20 @@ success without measuring, so it can be a required check.
 
 The run summary shows the gate's full report; the results are uploaded as the
 `perf-gate-results` artifact.
+
+## Branch and pull request review
+
+The hosted app's review flows have their own benchmark. It builds a synthetic
+project (the Showcase with extra parts, branches with their own revisions and
+pull requests in every state), serves it with the real app and measures each
+flow: server CPU, the longest time the server answered nobody, and bytes.
+
+```sh
+node --import tsx scripts/perf/branch-review/server-flows.ts <folder> \
+  '[{"pulls":5},{"pulls":20},{"pulls":80}]' 3
+```
+
+Each entry changes only what it names (`pulls`, `branches`, `revisions`,
+`parts`, `sheets`, `edits`); the last number is how often to repeat it. Timings
+are not a gate. The tests count the work instead: how often checks run, how many
+records an index moves.

@@ -1,4 +1,4 @@
-import { LintEngine, activeLintRules, effectiveLintConfig, inspectLintRules, readLintConfig, type Finding, type RuleDef, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { LintEngine, activeLintRules, effectiveLintConfig, inspectLintRules, isNotChecked, readLintConfig, type Finding, type RuleDef, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { jsonBytes } from "./output";
 
@@ -71,7 +71,8 @@ function groupFindings(findings: readonly Finding[]) {
     rule: string; level: string; count: number; bySeverity: Record<Severity, number>; sample?: LintFindingSample;
   }>();
   for (const f of findings) {
-    const key = JSON.stringify([f.rule, f.at.level]);
+    // A failed check gets its own group: its count is not a count of problems.
+    const key = JSON.stringify([f.rule, f.at.level, isNotChecked(f)]);
     let group = groups.get(key);
     if (!group) {
       const sample = { id: f.id, severity: f.severity, elements: f.elementIds, message: f.message };
@@ -122,7 +123,10 @@ export function evaluateGroupedLint(model: ModelState, options: GroupedLintOptio
   }));
   const engine = new LintEngine(tracked);
   engine.build(model);
-  const summary = groupFindings(engine.check({ config }));
+  const findings = engine.check({ config });
+  const summary = groupFindings(findings);
+  const failed = new Map<string, number>();
+  for (const f of findings) if (isNotChecked(f)) failed.set(f.rule, (failed.get(f.rule) ?? 0) + 1);
 
   const checked: LintRuleCheck[] = [], skipped: LintRuleCheck[] = [], disabledChecks: LintRuleCheck[] = [], unsupported: LintRuleCheck[] = [];
   const disabled = new Set(config.disabled_rules);
@@ -130,8 +134,10 @@ export function evaluateGroupedLint(model: ModelState, options: GroupedLintOptio
   for (const { id, inRuleset, enabled } of inspectLintRules(sourceRules, effectiveLintConfig(model, config))) {
     const reason = unavailable.get(id);
     const subjects = ran.get(id);
+    const failures = failed.get(id) ?? 0;
     if (reason !== undefined) unsupported.push({ rule: id, status: "unsupported", reason });
-    else if (subjects) checked.push({ rule: id, status: "checked", subjects });
+    else if (subjects && subjects === failures) unsupported.push({ rule: id, status: "unsupported", reason: "The check failed on everything it read" });
+    else if (subjects) checked.push({ rule: id, status: "checked", subjects: subjects - failures });
     else if (!enabled && (inRuleset || disabled.has(id))) disabledChecks.push({ rule: id, status: "skipped", reason: "disabled" });
     else skipped.push({ rule: id, status: "skipped", reason: enabled ? "no_targets" : "outside_ruleset" });
   }

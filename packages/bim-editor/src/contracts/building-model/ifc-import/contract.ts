@@ -118,6 +118,7 @@ export const PROPOSE_WORDS = {
   openBranch: "Open the branch",
   done: "Your branch is ready.",
   stopped: "Stopped.",
+  noService: (hostName: string) => `Not available here: ${hostName} doesn't convert linked models yet. The linked model still shows for reference.`,
   notConfigured: "Live editing isn't set up for this project yet, so a linked model can't open as a branch here.",
   notReady: "This linked model's current version isn't ready yet. Wait for it to finish converting.",
   fixture: "The project's test model can't be opened as a branch.",

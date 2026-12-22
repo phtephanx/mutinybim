@@ -39,19 +39,22 @@ describe("the Mechanical add-on", () => {
 
   it("contributes the trade's network adapter, fields, tag presets, commands, tables, outdoor-air engine, pressure targets, calcs and lint rules", () => {
     expect(count(NETWORK_ADAPTER_POINT)).toBe(1);
-    expect(count(FIELD_PROVIDER_POINT)).toBe(2);
+    // The third: what a control point's row reads from its device and control link.
+    expect(count(FIELD_PROVIDER_POINT)).toBe(3);
     expect(count(TAG_STYLE_PRESET_POINT)).toBe(5);
     // Round 9 A9: `set_terminal_cfm` came with the terminal kind (its stored name unchanged). Round 11 K11: the three
     // round-1 commands' cases for its kinds (`claims`), which are never parsed under their own type.
-    expect(count(COMMAND_POINT)).toBe(6);
-    expect(count(BLOCK_TABLE_POINT)).toBe(6);
+    // The seventh: `mechanical.create_control_points`.
+    expect(count(COMMAND_POINT)).toBe(7);
+    expect(count(BLOCK_TABLE_POINT)).toBe(7);
     expect(count(OUTDOOR_AIR_READER_POINT)).toBe(1);
     expect(count(PRESSURE_TARGET_POINT)).toBe(1);
     expect(count(CALC_POINT)).toBeGreaterThanOrEqual(4);
     // Round 14 M14: the rated-crossing and ceiling-clearance route checks join the four balance rules.
     // #1247: the opposed-takeoff advice on a level duct.
     const lint = MECHANICAL_PACK.contributions.filter((c) => c.pointId === LINT_RULE_POINT.id).flatMap((c) => c.items);
-    expect(lint).toHaveLength(8);
+    // Six control point checks: no device, no controller, a terminal used twice, a network object used twice, a missing interlock source, a device with no point.
+    expect(lint).toHaveLength(14);
     expect(lint).toContainEqual(expect.objectContaining({ id: "duct-tap-overhang", version: 1, severity: "error" }));
     // Round 14 M14: air schematic; Wave 3: composable hydronic_schematic and hvac_system_schematic diagrams.
     expect(count(DIAGRAM_GRAPH_POINT)).toBe(3);
@@ -65,6 +68,9 @@ describe("the Mechanical add-on", () => {
       "run_performance",
       "mechanical.duct_size",
       "mechanical.thermal_design_day_basis",
+      "mechanical.control_points",
+      "mechanical.control_starter_points",
+      "mechanical.control_points_list",
     ]);
   });
 
@@ -72,7 +78,7 @@ describe("the Mechanical add-on", () => {
     const rows = MECHANICAL_PACK.contributions.filter((c) => c.pointId === COMMAND_POINT.id).flatMap((c) => c.items);
     const typeOf = (r: unknown) => (typeof r === "object" && r !== null && "type" in r ? r.type : null);
     const claimOf = (r: unknown) => (typeof r === "object" && r !== null && "claims" in r ? r.claims : undefined);
-    expect(rows.filter((r) => claimOf(r) === undefined).map(typeOf)).toEqual(["set_run_insulation", "set_pipe_insulation", "set_terminal_cfm"]);
+    expect(rows.filter((r) => claimOf(r) === undefined).map(typeOf)).toEqual(["set_run_insulation", "set_pipe_insulation", "set_terminal_cfm", "mechanical.create_control_points"]);
     // The kernel's stored command names stay the kernel's; the add-on claims their cases for its kinds.
     expect(rows.flatMap((r) => (claimOf(r) === undefined ? [] : [claimOf(r)]))).toEqual([
       { command: "slide_branch", kinds: ["tap"] },
@@ -87,6 +93,7 @@ describe("the Mechanical add-on", () => {
       "mech.psychrometric_coil_table",
       "mech.building_envelope_table",
       "mech.load_assumptions_table",
+      "mech.load_report_table",
     ]);
   });
 

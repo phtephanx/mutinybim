@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from 'react'
 import type { PullRequestView } from '@permitzip/bim-sync'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { EditorServiceUnavailableError } from '@permitzip/bim-editor/host/unavailable'
-import { proposalReview, type ProposalEvidence, type ProposalReview } from '../../contracts/bim/merge/model'
-import { fetchMergesFrom } from '../../contracts/bim/responsibilities/client'
+import { proposalReview, type ProposalReview, type StoredProposal } from '../../contracts/bim/merge/model'
+import { fetchBranchProposalsFrom } from '../../contracts/bim/responsibilities/client'
 
 /** What the branch list and banner say of a branch whose merge waits for people. */
 export const MERGE_PROPOSED_WORDS = 'Merge proposed, awaiting approval'
@@ -41,13 +41,6 @@ export function proposalWords(proposal?: BranchProposal): string {
 /** Pending proposal states: the branch's work is not (all) on its parent yet. */
 function proposalPending(status: string): boolean {
   return status === 'open' || status === 'partly_merged'
-}
-
-type StoredProposal = ProposalEvidence & {
-  readonly id: string
-  readonly branchId: string
-  readonly status: string
-  readonly createdAt?: string
 }
 
 /** The newest pending proposal per branch. Only project review state for the retained rows. */
@@ -95,7 +88,7 @@ export function useBranchProposals(projectId: string | undefined, enabled: boole
     const controller = new AbortController()
     const load = 'request' in port
       ? port.request({ action: 'pullList' }).then(answer => pullProposalsByBranch(answer.pulls))
-      : fetchMergesFrom(port, projectId, controller.signal).then(merges => pendingProposalsByBranch(merges.proposals))
+      : fetchBranchProposalsFrom(port, projectId, controller.signal).then(pendingProposalsByBranch)
     load.then(
       (proposals) => {
         if (!controller.signal.aborted) setAnswer({ projectId, port, channel, proposals })

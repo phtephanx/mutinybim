@@ -286,7 +286,7 @@ describe("the two schedules read the same assemblies live", () => {
     expect(cell(rods, "anchor.rod_length")).toBe(`1'-5 11/16"`);
     expect(cell(rods, "anchor.rod_embedment")).toBe(`0'-11 13/16"`);
     expect(cell(rods, "anchor.rod_projection")).toBe(`0'-5 7/8"`);
-    expect(cell(rods, "anchor.check")).toBe("OK");
+    expect(cell(rods, "anchor.check")).toBe("Geometry OK");
     const plates = rowsOf(m.head, BASE_PLATE_SCHEDULE);
     expect(cell(plates, "mark")).toBe("BP1");
     expect(cell(plates, "plate.width")).toBe(`1'-3 3/4"`);
@@ -314,7 +314,7 @@ describe("the two schedules read the same assemblies live", () => {
   it("shows a live check status that follows the geometry", () => {
     const m = model();
     m.ok({ type: "set_element_values", elementIds: ["ab1"], values: { [ANCHOR_KEYS.rodEmbedment]: 900 } });
-    expect(cell(rowsOf(m.head, ANCHOR_ROD_SCHEDULE), "anchor.check")).toBe("1 error");
+    expect(cell(rowsOf(m.head, ANCHOR_ROD_SCHEDULE), "anchor.check")).toBe("Geometry: 1 error");
   });
 });
 
@@ -347,7 +347,7 @@ describe("references are plain ids of any class", () => {
     const plate = m.head.elements["ab1"]!;
     const findings = allAnchorFindings(plate, m.head.elements);
     expect(findings).toMatchObject([{ code: "plate-exceeds-support", severity: "warning", message: expect.stringContaining("25 mm") }]);
-    expect(cell(rowsOf(m.head, ANCHOR_ROD_SCHEDULE), "anchor.check")).toBe("1 warning");
+    expect(cell(rowsOf(m.head, ANCHOR_ROD_SCHEDULE), "anchor.check")).toBe("Geometry: 1 warning");
     expect(ANCHOR_REVIEW_RULE.dependencyIds!(m.head, plate)).toContain("pier-type");
     m.ok({ type: "set_element_values", elementIds: ["ped1"], values: { "struct.pedestal_shape": "rectangular" } });
     expect(allAnchorFindings(plate, m.head.elements)).toEqual([]);

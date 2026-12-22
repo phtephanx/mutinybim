@@ -2,8 +2,9 @@
 import type { SectionParameterRow } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { blockoutsProblem, parseBlockouts } from "./blockouts";
+import { parseHssDesignation } from "./hss-designation";
 import { STRUCT_KEYS } from "./frame";
-import { isPrecastSection, memberSectionById, sectionProblem, WIDE_FLANGE_SECTIONS } from "./sections";
+import { isPrecastSection, memberSectionNamed, sectionProblem, WIDE_FLANGE_SECTIONS } from "./sections";
 import { doubleTeeOfWidth, precastFamiliesText } from "./sections-precast";
 
 /**
@@ -14,17 +15,28 @@ import { doubleTeeOfWidth, precastFamiliesText } from "./sections-precast";
  * steel member as its flange width by its depth. A precast class takes only
  * a precast section and a steel class only a wide flange; a section the
  * catalogue lacks, or one for the other member, is refused in words listing
- * the families the member can take. A double tee keeps a flange width set
- * with it (`struct.flange_width`, checked against the tee).
+ * the families the member can take. A wide flange the catalogue lacks is taken
+ * with its own dimensions beside it (`struct.section_definition`). A double tee keeps a flange width set
+ * with it (`struct.flange_width`, checked against the tee). A steel column
+ * also takes a rectangular or square HSS ("HSS8X8X1/2"), drawn as its
+ * outside B by Ht box; a round HSS is refused.
  */
 export const STRUCT_SECTION_PARAMETER: SectionParameterRow = {
   key: STRUCT_KEYS.section,
   label: "Member section",
+  detailKeys: [STRUCT_KEYS.sectionDefinition],
   resolve({ kind, classId, value, values, name }) {
     if (typeof value !== "string" || value.trim() === "") return `${name}: a section is a designation such as "W16X26", "PC24X36" or "12DT30".`;
-    const problem = sectionProblem(value, kind);
+    const hss = parseHssDesignation(value);
+    if (hss) {
+      if (kind !== "column" || classId === `struct.${kind}_precast`) return `${name}: ${hss.designation} is a steel tube; only a steel column takes an HSS section.`;
+      if (hss.shape !== "HSS_RECT") return `${name}: ${hss.designation} is a round HSS; a column takes a rectangular or square HSS (HSS8X8X1/2) or a wide flange.`;
+      return { name: hss.designation, widthMm: hss.bf * 25.4, depthMm: hss.d * 25.4 };
+    }
+    const definition = values[STRUCT_KEYS.sectionDefinition];
+    const problem = sectionProblem(value, kind, definition);
     if (problem) return `${name}: ${problem}`;
-    const sec = memberSectionById(value);
+    const sec = memberSectionNamed(value, definition);
     if (!sec) return `${name}: "${value}" isn't a section in the Structural catalogue.`;
     if (classId === `struct.${kind}_precast` && !isPrecastSection(sec)) {
       return `${name} is a precast concrete ${kind}, and ${sec.id} is a steel section. A precast ${kind} takes ${precastFamiliesText(kind)}.`;

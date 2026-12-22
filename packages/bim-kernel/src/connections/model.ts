@@ -13,7 +13,7 @@ import { networkTotals } from "./network";
 import { SERVICE_TRADES, linkAdapterId, type ServiceLink, type ServiceTrade } from "./types";
 import { partOf } from "./links";
 
-export { linksFedFrom, linkServing, occupiedPositions, serviceNeighbours, serviceFingerprint } from "./links";
+export { serviceHasMember, linksFedFrom, linkServing, occupiedPositions, serviceNeighbours, serviceFingerprint } from "./links";
 
 type Elements = Readonly<Record<string, BimElement>>;
 

@@ -46,7 +46,7 @@ function open(model: ModelState, changed: readonly string[], mainHead = 1) {
   const part = { discipline: 'mechanical', elementIds: changed, responsibilityIds: [], approvers: ['Rao'], lastChangedRevision: model.revision, deltaDigest: 'd'.repeat(64) }
   const preview = { branchId: 'b', branchName: 'Option', baseRevision: 1, branchHead: model.revision, mainHead, parts: [part], conflicts: [], alreadyOnMain: 0 }
   const host = { ...local, data: { ...local.data, responsibilities: { ...local.data.responsibilities!,
-    merges: async () => jsonAnswer({ proposals: [], viewerId: 'u' }),
+    merges: async () => jsonAnswer({ modelId: 'site', viewerId: 'u', powers: { canName: false, canApprove: true, canPropose: true }, proposals: [] }),
   } } }
   render(
     <EditorHostProvider host={host}>

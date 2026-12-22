@@ -92,6 +92,7 @@ function readIssue(elements: Elements, el: BimElement | undefined, holdsAll: Hol
         const opening = row.voidOf(attachment, el, elements);
         if (opening !== null) return opening ? `Select an uncut solid in place of ${el.id}.` : unknown;
       } catch {
+        // not skipped: the message says it couldn't be determined
         return unknown;
       }
     }

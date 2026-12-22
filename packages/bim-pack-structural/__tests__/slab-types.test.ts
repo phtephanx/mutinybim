@@ -14,7 +14,7 @@ import { ARCHITECTURE_PACK } from "@permitzip/bim-pack-architecture";
 import { STRUCTURAL_PACK } from "../src/pack";
 import { evaluateScheduleV2, fieldProviderRegistry, instanceMaterialId, resolveElementMaterial, tagLines, type ModelState, type ScheduleDefinitionV2, type Slab, type TagSpec } from "@permitzip/bim-kernel";
 import { Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { slabLegendSchedule, slabNoteText, slabReinforcementText, slabToscText, SLAB_TAG_LINES, SLAB_TYPE_KEYS as K } from "../src/slab-types";
+import { slabQuantitySchedule, slabLegendSchedule, slabNoteText, slabReinforcementText, slabToscText, SLAB_TAG_LINES, SLAB_TYPE_KEYS as K } from "../src/slab-types";
 
 installFirstPartyAddOns();
 
@@ -163,25 +163,31 @@ describe("slab legend and the existing concrete schedule", () => {
     expect(rows(m, slabLegendSchedule({ groupId: "g" })).result.elementIds).toEqual([["c"]]);
   });
 
-  // The existing slab concrete schedule (Showcase S-514) with and without the slab type column.
-  const concrete = (withType: boolean): ScheduleDefinitionV2 => ({
-    name: "SLAB EDGE CONCRETE TAKEOFF",
-    source: { kind: "classes", classes: ["arch.slab"], includeSubclasses: true },
-    columns: [
-      { id: "mark", kind: "field", path: "mark", heading: "MARK" },
-      ...(withType ? [{ id: "slab_type", kind: "field" as const, path: "struct.slab_type_label", heading: "SLAB TYPE" }] : []),
-      { id: "thickness", kind: "field", path: "thickness", heading: "SLAB THICKNESS" },
-      { id: "qto.area", kind: "field", path: "qto.area", heading: "AREA", total: true },
-      { id: "qto.volume", kind: "field", path: "qto.volume", heading: "TOTAL CONCRETE", total: true },
-    ],
-    filters: [{ path: "struct.slab_concrete_id", op: "present" }],
-    sort: [{ path: "mark", direction: "asc" }],
-    groups: [],
-    grandTotals: true,
-    itemize: true,
-    presentation: { kind: "list" },
-    display: { textSizeMm: 2.3, emptyText: "NONE" },
+  const concrete = (withType: boolean): ScheduleDefinitionV2 => {
+    const def = slabQuantitySchedule({ itemize: true });
+    return withType ? def : { ...def, columns: def.columns.filter((c) => c.id !== "slab_type") };
+  };
+
+  it("totals each type and unmarked slabs once, regardless of annotation style", () => {
+    const m = fixture();
+    slab(m, "e", rect(80 * FT, 0, 10 * FT, 10 * FT));
+    const grouped = rows(m, slabQuantitySchedule());
+    expect(grouped.result.elementIds.map((ids) => [...ids].sort())).toEqual([["d", "e"], ["a", "b"], ["c"], []]);
+    const area = col(grouped, "qto.area");
+    const volume = col(grouped, "qto.volume");
+    if (area?.type !== "quantity" || volume?.type !== "quantity") throw new Error("Missing quantity columns");
+    const sqm = 200 * (FT / 1000) ** 2;
+    for (const [index, inches] of [6, 5, 8].entries()) {
+      expect(area.values[index]).toBeCloseTo(sqm);
+      expect(volume.values[index]).toBeCloseTo(sqm * inches * IN / 1000);
+    }
+    expect(grouped.set.totals?.get("qto.area")?.value).toBeCloseTo(3 * sqm);
+    expect(grouped.set.totals?.get("qto.volume")?.value).toBeCloseTo(sqm * 19 * IN / 1000);
+    expect(grouped.result.rows[0]).toContain("NO TYPE");
+    m.ok({ type: "set_element_values", elementIds: ["t-s1", "t-s2"], values: { [K.annotation]: "mark" } });
+    expect(rows(m, slabQuantitySchedule()).result).toEqual(grouped.result);
   });
+
   const cells = (r: ReturnType<typeof rows>, id: string) => {
     const c = col(r, id);
     return c ? JSON.stringify(c) : null;
@@ -208,6 +214,7 @@ describe("slab legend and the existing concrete schedule", () => {
     expect(note(m, "a")).not.toContain("CONC");
     expect(slabToscText(m.head.elements, get(m.head, "a"), "imperial")).toBeNull();
     expect(rows(m, concrete(true)).result.elementIds.flat().sort()).toEqual(["b", "d"]);
+    expect(rows(m, slabQuantitySchedule()).result.elementIds.flat().sort()).toEqual(["b", "d"]);
   });
 
   it("uses the same instance material as the kernel before inheriting a concrete type", () => {

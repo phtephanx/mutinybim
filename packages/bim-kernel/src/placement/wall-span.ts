@@ -19,18 +19,52 @@ export function wallBodyProfile(el: BimElement): readonly WallBodyPoint[] | null
   ];
 }
 
-/** Height at a station, clamped to the wall ends for a join just beyond a corner. */
-export function wallProfileAt(profile: readonly WallBodyPoint[], s: number): { readonly baseMm: number; readonly topMm: number } {
-  let a = profile[0] as WallBodyPoint;
+/**
+ * Joins and head gaps stop at the wall ends. Openings and analytical boundaries
+ * extend the first or last sloping segment to the requested station.
+ */
+export function wallProfileAt(profile: readonly WallBodyPoint[], s: number, ends: "clamp" | "extend" = "clamp"): { readonly baseMm: number; readonly topMm: number } {
+  let segment = -1;
   for (let i = 1; i < profile.length; i++) {
+    const a = profile[i - 1] as WallBodyPoint;
     const b = profile[i] as WallBodyPoint;
-    if (b.atMm - a.atMm > 1e-6 && s <= b.atMm) {
-      const t = Math.min(1, Math.max(0, (s - a.atMm) / (b.atMm - a.atMm)));
-      return { baseMm: a.baseMm + (b.baseMm - a.baseMm) * t, topMm: a.topMm + (b.topMm - a.topMm) * t };
+    const run = b.atMm - a.atMm;
+    if (ends === "clamp" ? run <= 1e-6 : run < 1e-6) continue;
+    if (s <= b.atMm) {
+      segment = i;
+      break;
     }
-    a = b;
+    if (ends === "extend") segment = i;
   }
-  return { baseMm: a.baseMm, topMm: a.topMm };
+  if (segment === -1) {
+    const end = profile[ends === "clamp" ? profile.length - 1 : 0] as WallBodyPoint;
+    return { baseMm: end.baseMm, topMm: end.topMm };
+  }
+  const a = profile[segment - 1] as WallBodyPoint;
+  const b = profile[segment] as WallBodyPoint;
+  const u = (s - a.atMm) / (b.atMm - a.atMm);
+  const t = ends === "clamp" ? Math.min(1, Math.max(0, u)) : u;
+  return { baseMm: a.baseMm + (b.baseMm - a.baseMm) * t, topMm: a.topMm + (b.topMm - a.topMm) * t };
+}
+
+/** Sample a wall's `bodyProfile` (or flat height) at distance `sMm` from wall start, returning mm above wall's level. */
+export function sampleWallProfileMm(el: BimElement, sMm: number, defaultHeightMm: number): { readonly baseMm: number; readonly topMm: number } {
+  const profile = wallBodyProfile(el);
+  if (!profile || profile.length < 2) {
+    const h = el.kind === "wall" && Number.isFinite(el.height) && el.height > 0 ? el.height : defaultHeightMm;
+    return { baseMm: 0, topMm: h };
+  }
+  return wallProfileAt(profile, sMm, "extend");
+}
+
+/**
+ * The base elevation (mm above the wall's own level) at distance `sMm` along
+ * the wall from its start. Matches the base surface `hostSolidBlocks` cuts
+ * voids against (`bodyProfile`, `startOffsetMm`, and `endOffsetMm`), or `0`
+ * when the wall stands flat on its level.
+ */
+export function wallBaseAtMm(el: BimElement, sMm: number): number {
+  return sampleWallProfileMm(el, sMm, 0).baseMm;
 }
 
 /**

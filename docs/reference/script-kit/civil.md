@@ -38,7 +38,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.siteStatistics`](#civilsitestatistics): Live Site Statistics, zoning/FAR/open-space, metes-and-bounds, parking/ADA §208.2 & ITE trips (`civil.site_statistics`).
 - [`civil.escTakeoff`](#civilesctakeoff): Phased E&SC BMP takeoffs (SF, SSF, CE, IP, LOD, seeding), soils & inlet checks (`civil.esc_quantities`).
 - [`civil.landscapeCompliance`](#civillandscapecompliance): Live Plant Schedule & interior/peripheral parking lot landscaping compliance (`civil.landscape_compliance`).
-- [`civil.sweptPath`](#civilsweptpath): Check a vehicle swept path in plan or on terrain.
+- [`civil.sweptPath`](#civilsweptpath): Check a preset or custom vehicle swept path in plan or on terrain.
 - [`civil.setZoningRequirements`](#civilsetzoningrequirements): Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, setbacks, parking ratio, ITE code) on a parcel zone.
 - [`civil.siteEvidencePins`](#civilsiteevidencepins): Capture SHA-256 pins of the precise native records in the script's model slice.
 - [`civil.siteConstraints`](#civilsiteconstraints): Compare exact site evidence to authored criteria.
@@ -913,15 +913,15 @@ export default defineScript({
 
 ## civil.sweptPath
 
-Check a vehicle swept path in plan or on terrain. Supply terrain.surfaceId and project limits for grade, cross-slope, break-over or overhang strikes. Missing ground cannot pass. See civil-swept-terrain on C-107 and C-108.
+Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass.
 
 ```ts
 sweptPath(ctx: ScriptContext, spec?: CivilSweptPathSpec): RunResult
 ```
 
-Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30, truck ramp, grade limit, cross slope, ground clearance, break over, high centre, approach angle, departure angle, overhang strike
+Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30, truck ramp, grade limit, cross slope, ground clearance, break over, high centre, approach angle, departure angle, overhang strike, custom vehicle, design vehicle dimensions
 
-Search phrases: swept path terrain, truck ramp grade, vehicle ground clearance, fire truck access grade, truck cross slope, trailer break over, front overhang strike, vehicle swept path
+Search phrases: swept path terrain, truck ramp grade, vehicle ground clearance, fire truck access grade, truck cross slope, trailer break over, front overhang strike, vehicle swept path, custom vehicle swept path, custom design vehicle, custom truck on grade
 
 <details><summary>Example script</summary>
 
@@ -939,7 +939,7 @@ export default defineScript({
   },
   parameters: {},
   run(ctx) {
-    ctx.label("Check SU-30 terrain on C-107 and C-108");
+    ctx.label("Check preset and custom vehicle terrain on C-107 and C-108");
     const ramp = { surfaceId: "gs-c107-ramp", maxGradePct: 10 };
     const routes = [
       ["fl-c107-a", ramp],
@@ -959,6 +959,25 @@ export default defineScript({
       const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
       ctx.report(featureLineId, {
         ...terrain, status: value("status"), peakGradePct: value("terrain_peak_grade_pct"),
+        firstConflictMm: value("terrain_first_conflict_mm"),
+        findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
+      });
+    }
+
+    // One read-time custom vehicle on the same 12% ramp (C-107 route B).
+    // This does not change the saved line or assign an engineering design limit.
+    if (ctx.model.find("fl-c107-b")) {
+      const vehicle = {
+        id: "yard-18", name: "Synthetic yard truck", widthFt: 8, wheelbaseFt: 18,
+        frontOverhangFt: 5, rearOverhangFt: 5, maxSteerAngleDeg: 33,
+      };
+      const result = civil.sweptPath(ctx, { vehicle, featureLineId: "fl-c107-b", terrain: ramp });
+      if (!result.ok) throw new Error(result.reason);
+      const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
+      // Identify the supplied vehicle here. The public CalcRun exposes values and issues.
+      ctx.report("C-107 route B · custom yard truck", {
+        vehicleId: vehicle.id, vehicleSource: "custom", surfaceId: ramp.surfaceId,
+        maxGradePct: ramp.maxGradePct, status: value("status"), peakGradePct: value("terrain_peak_grade_pct"),
         firstConflictMm: value("terrain_first_conflict_mm"),
         findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
       });

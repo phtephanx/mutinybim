@@ -1,6 +1,6 @@
 /** Wire contract for the model's own merge records. The host supplies identity,
  * effective permissions, checks and the exact reviewed revisions. */
-import type { ModelState, HistoryCommitSummary, MergeConflictSummary, PullRules } from "@permitzip/bim-kernel";
+import type { ModelChange, ModelState, HistoryCommitSummary, MergeConflictSummary, PullRules } from "@permitzip/bim-kernel";
 export type { PullRule, PullRules } from "@permitzip/bim-kernel";
 
 export interface PullPerson { id: string; name: string }
@@ -108,7 +108,8 @@ export interface PullRequestView {
   canComment: boolean;
 }
 export interface PullRequestResult {
-  comparison?: { before: ModelState; after: ModelState };
+  /** `change` in place of `after` only when the reader asked for `changesOnly`: `applyModelChange(before, change)` is `after`. */
+  comparison?: { before: ModelState; after: ModelState; change?: undefined } | { before: ModelState; after?: undefined; change: ModelChange };
   viewerId: string;
   canConfigure: boolean;
   rules?: PullRules;
@@ -119,7 +120,7 @@ export interface PullRequestResult {
 interface Versioned { id: string; version: number }
 export type PullRequestAction =
   | { action: "pullList" }
-  | { action: "pullGet"; id: string; live?: boolean; compare?: PullHeads }
+  | { action: "pullGet"; id: string; live?: boolean; compare?: PullHeads & { changesOnly?: true } }
   | (Versioned & { action: "pullReact"; commentId: string; kind: PullReaction; active: boolean })
   | { action: "pullRules"; rules: PullRules }
   | { action: "pullCreate"; branchId: string; title: string; body: string; draft: boolean; reviewerIds: string[]; branchHead: number; mainHead: number }

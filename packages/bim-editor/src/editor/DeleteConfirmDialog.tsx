@@ -36,7 +36,7 @@ export function DeleteConfirmDialog({ pending, onClose, onConfirm }: { readonly 
                   )}
                   {pending.plan.dependents.length === 0 && pending.plan.unlinked && pending.plan.unlinked.length > 0 && (
                     <>
-                      <p>These stay but would stop naming it:</p>
+                      <p>{pending.plan.canTakeAll ? 'These belong to it. Delete them too, or keep them to give to something else:' : 'These stay but would stop naming it:'}</p>
                       <ul className="list-disc pl-5" data-testid="delete-unlinked">
                         {pending.plan.unlinked.slice(0, 8).map((d) => (
                           <li key={d.id}>{d.label}</li>
@@ -66,9 +66,14 @@ export function DeleteConfirmDialog({ pending, onClose, onConfirm }: { readonly 
               Delete
             </AlertDialogAction>
           )}
+          {pending?.plan.kind === 'dependents' && pending.plan.canTakeAll && (
+            <AlertDialogAction variant="destructive" onClick={() => onConfirm('cascade')} data-testid="delete-take-all">
+              Delete all of these
+            </AlertDialogAction>
+          )}
           {pending?.plan.kind === 'dependents' && (
-            <AlertDialogAction variant="destructive" onClick={() => onConfirm(pending.plan.kind === 'dependents' && pending.plan.dependents.length > 0 ? 'cascade' : 'disconnect')}>
-              {pending.plan.dependents.length > 0 ? 'Delete all of these' : 'Delete and cut connections'}
+            <AlertDialogAction variant={pending.plan.canTakeAll ? 'outline' : 'destructive'} onClick={() => onConfirm(pending.plan.kind === 'dependents' && pending.plan.dependents.length > 0 ? 'cascade' : 'disconnect')}>
+              {pending.plan.dependents.length > 0 ? 'Delete all of these' : pending.plan.canTakeAll ? 'Delete it, keep these' : 'Delete and cut connections'}
             </AlertDialogAction>
           )}
         </AlertDialogFooter>

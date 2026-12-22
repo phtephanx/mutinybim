@@ -6,9 +6,9 @@
  * OPENINGS_CLEAN_ROOM_TERMS (kept outside the repo) and reports hits by file, line and the term's line number in
  * that list, never the term itself. With the env unset, the private part is skipped with a warning.
  */
-import ts from "typescript";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { moduleSpecifiers } from "./helpers/module-specifiers";
 import { norm, termHits } from "./helpers/term-match";
 
 const ROOT = join(__dirname, "..");
@@ -50,15 +50,28 @@ describe("clean room: public checks", () => {
     expect(peers).toEqual([`@${OWNER}/bim-kernel`, `@${OWNER}/bim-pack`, `@${OWNER}/bim-units`, "zod"]);
   });
 
+  it("sees ES, CommonJS and AMD dependencies without counting comments or the AMD module name", () => {
+    const text = `
+      import type { A } from "static";
+      export * from "reexport";
+      type T = import("type").B;
+      import("dynamic");
+      require("common");
+      module.require("qualified");
+      define(["first"], () => {});
+      define("name", ["second", "third"], () => {});
+      // require("comment")
+    `;
+    const names = moduleSpecifiers([{ path: "example.ts", text }]).map(({ spec }) => spec).sort();
+    expect(names).toEqual(["common", "dynamic", "first", "qualified", "reexport", "second", "static", "third", "type"]);
+  });
+
   it("src imports only the runtime entry, the kernel, rated routes, units, zod and its own files", () => {
     const bad: string[] = [];
-    for (const f of SRC_FILES) {
-      for (const imp of ts.preProcessFile(f.text, true, true).importedFiles) {
-        const spec = imp.fileName;
-        if (spec.startsWith(".")) {
-          if (!join(ROOT, f.path, "..", spec).startsWith(SRC)) bad.push(`${f.path}: ${spec}`);
-        } else if (!ALLOWED.has(spec)) bad.push(`${f.path}: ${spec}`);
-      }
+    for (const { path, spec } of moduleSpecifiers(SRC_FILES)) {
+      if (spec.startsWith(".")) {
+        if (!join(ROOT, path, "..", spec).startsWith(SRC)) bad.push(`${path}: ${spec}`);
+      } else if (!ALLOWED.has(spec)) bad.push(`${path}: ${spec}`);
     }
     expect(bad).toEqual([]);
   });

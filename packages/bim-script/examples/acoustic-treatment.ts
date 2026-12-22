@@ -3,7 +3,7 @@ import { acoustics, building, defineScript, documents, equipment, units } from "
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["wall", "part_type", "part", "mounting_plane", "view"] },
+  reads: { levels: true, kinds: ["wall", "part_type", "part", "mounting_plane", "opening", "element_type", "view"] },
   parameters: {},
   run(ctx) {
     ctx.note({ publicNote: "Compare an acoustic panel remount with a stock change." });

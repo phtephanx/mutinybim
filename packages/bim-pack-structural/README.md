@@ -26,10 +26,11 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   dependency signature, and a `struct.tributary` zone purpose.
 - **The gravity load path**: a `struct.gravity_load` service row and a
   network-to-total adapter (`struct.load_path`); the kernel walks and totals
-  reactions down deck → beam → column → footing (`serviceNetworkTotals`), by
-  load case (dead, live, equipment). Beams expose separate live-load and
-  combined service-load elastic deflections and calculated span-to-deflection
-  ratios when explicit E and catalogue strong-axis Ix are available.
+  reactions down deck → secondary beam → girder → column → footing
+  (`serviceNetworkTotals`), by load case (dead, live, equipment). Beams expose
+  separate live-load and combined service-load elastic deflections and
+  calculated span-to-deflection ratios when explicit E and catalogue
+  strong-axis Ix are available.
 - **Project Structural Load Criteria (#79)**: one catalog-backed `Project`
   record stores explicit floor/roof classification and superimposed dead,
   floor live, roof live, snow, and equipment-allowance criteria by stable
@@ -62,6 +63,59 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   24.2.2). The same check is a live calculation sheet block
   (`CALC_SHEET_POINT`) that reads the span from a beam subject and, unless
   given, the live load from the gravity load path. Needs licensed review.
+
+## Secondary beams framing into girders
+
+The Structural pack keeps the existing simply-supported beam solver and
+`struct.gravity_load` network. A beam end may name a receiving girder through
+the beam instance's values:
+
+```ts
+ctx.edit({
+  type: "set_element_values",
+  elementIds: [secondaryBeamId],
+  values: { "struct.start_support": girderId },
+});
+```
+
+Use `struct.start_support` or `struct.end_support` only for an explicit
+beam-to-girder support. The referenced record must be a placed beam on the
+same level. The model's connector tolerance (0.5 mm by default) applies to
+the combined 3D gap at the projected station, including any distance beyond
+the girder's end. A 20 mm lateral gap and 20 mm vertical gap together exceed
+a 25 mm tolerance.
+The geometric lint can measure the gap to the closest eligible column.
+Gravity analysis requires one unambiguous support for each reaction. A crossing
+beam without a named end support is reported as unsupported; it is never
+promoted to a support from geometry alone. Invalid ids, self-support, multiple
+candidate supports and elevation mismatches are reported and excluded.
+
+The pack analyzes secondary beams before receiving girders. It transfers each
+supported end reaction as an individual girder point load at the projected
+station, preserving the source beam, end and dead/live/equipment case. The
+network adds that child reaction once: a girder's own quantity contains only
+its direct loads, while its analysis includes both direct and incoming loads.
+Girder reactions then reach its supports through the same kernel aggregation.
+Dependency cycles and members that depend on them are refused and omitted from
+the supported load path. The `max_shear` beam field is the largest absolute
+internal shear from the same simple-span equilibrium used for reactions and
+moment.
+
+The implementation remains limited to gravity and simply supported members.
+It does not infer end fixity, run continuous-beam or frame analysis, resolve
+connections from a plan crossing, distribute two-way deck loads or apply load
+combinations. The support ids are add-on-owned instance values; the host's
+generic `Connection` record has no beam-to-interior-girder station, so the pack
+does not claim an authored kernel connection for this relationship.
+
+Scripts can read the same network with the registered
+`struct.gravity_load_path` model-aware calc. Its `detail` is the full
+`LoadPathResult`; the values summarize member and footing counts and unfactored
+service load totals. The runnable `secondary-beam-girder-load-path` example
+creates two supported secondary beams, a girder, a one-way office deck and
+their columns and footings, then reports the transferred point reactions.
+This calc is a read of the existing Structural load path; it does not apply
+load combinations or perform a design check.
 
 ## Steel shapes catalogue
 

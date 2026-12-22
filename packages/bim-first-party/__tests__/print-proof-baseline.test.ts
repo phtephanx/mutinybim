@@ -6,15 +6,14 @@
  * to metric. Title-block fields set but not printed come from the existing
  * `title-field-not-printing` lint rule and count as value mismatches.
  *
- * The headline numbers are collisions (labels that can't be read, not the
- * tight pairs that only touch) and generated unit leaks (lengths the kernel
- * formatted, not words a person typed or trade sizes like 4" PVC). Dense views,
- * where the view's scale can't hold its labels, are counted apart too.
+ * Collisions are pairs of labels that can't be read, not the tight pairs that
+ * only touch. Crowded labels counts each label in a collision once. Unit leaks
+ * are lengths the kernel formatted, not words a person typed or trade sizes
+ * like 4" PVC.
  *
- * A ratchet of ceilings, not exact counts: a change may lower any number
- * without touching this file, and should lower the ceiling when it does. A
- * number over its ceiling is a sheet that prints a new lie; fix the sheet,
- * not the number. Writes nothing to disk.
+ * These are ceilings, not exact counts: a change may lower any number without
+ * touching this file. A number over its ceiling is a sheet that prints a new
+ * lie; fix the sheet, not the number. Writes nothing to disk.
  */
 import { ALL_RULES, type RuleContext } from "@permitzip/bim-lint";
 import { commandSchema, executeCommand, sheetProof, type ModelState } from "@permitzip/bim-kernel";
@@ -22,96 +21,93 @@ import { createShowcaseDemoModel } from "../src/seed/showcase";
 
 const PROJECT = "MutinyBIM Showcase";
 
-interface Headline {
-  readonly collisions: number;
-  readonly collisionsOutsideDenseViews: number;
-  readonly crowdedLabels: number;
-  readonly crowdedLabelsOutsideDenseViews: number;
-  readonly labelsOffHost: number;
-  readonly valueMismatches: number;
-  readonly generatedUnitLeaks: number;
-}
+const COUNTS = ["collisions", "crowdedLabels", "labelsOffHost", "valueMismatches", "generatedUnitLeaks", "titleBlockOverflows", "viewportOverhangs", "viewportOverlaps"] as const;
+type PrintCounts = Record<(typeof COUNTS)[number], number>;
 
-// Both unit systems share these limits. The full schedule frames stay clear
-// of one another and inside the drawing area, and all title values fit.
-const LAYOUT_LIMITS = {
-  titleBlockOverflows: 0,
-  viewportOverhangs: 0,
-  viewportOverlaps: 0,
-};
-
-type PrintCounts = Headline & typeof LAYOUT_LIMITS;
-
-function headline(model: ModelState): PrintCounts {
-  const h = { collisions: 0, collisionsOutsideDenseViews: 0, crowdedLabels: 0, crowdedLabelsOutsideDenseViews: 0, labelsOffHost: 0, valueMismatches: 0, generatedUnitLeaks: 0, titleBlockOverflows: 0, viewportOverhangs: 0, viewportOverlaps: 0 };
+/** Every sheet's counts, by sheet number. */
+function countBySheet(model: ModelState): Map<string, PrintCounts> {
+  const sheets = new Map<string, PrintCounts>();
   const titleRule = ALL_RULES.find((r) => r.id === "title-field-not-printing");
   if (!titleRule) throw new Error("title-field-not-printing rule is gone");
   for (const el of Object.values(model.elements)) {
     if (el.kind !== "sheet" || el.deleted) continue;
     const r = sheetProof(model, el.id, { projectName: PROJECT });
-    for (const f of r.findings) {
-      if (f.kind === "collision") {
-        h.collisions += 1;
-        if (!f.dense) h.collisionsOutsideDenseViews += 1;
-      }
-      if (f.kind === "unit_leak" && f.source === "generated") h.generatedUnitLeaks += 1;
-    }
-    h.crowdedLabels += r.crowdedLabels;
-    h.crowdedLabelsOutsideDenseViews += r.views.filter((v) => !v.dense).reduce((n, v) => n + v.crowded, 0);
-    h.labelsOffHost += r.counts.label_off_host;
-    h.valueMismatches += r.counts.value_mismatch;
-    h.titleBlockOverflows += r.counts.title_block_overflow;
-    h.viewportOverhangs += r.counts.viewport_overhang;
-    h.viewportOverlaps += r.counts.viewport_overlap;
+    const n = sheets.get(r.sheetNumber) ?? { collisions: 0, crowdedLabels: 0, labelsOffHost: 0, valueMismatches: 0, generatedUnitLeaks: 0, titleBlockOverflows: 0, viewportOverhangs: 0, viewportOverlaps: 0 };
+    sheets.set(r.sheetNumber, n);
+    n.collisions += r.counts.collision;
+    n.crowdedLabels += r.crowdedLabels;
+    n.labelsOffHost += r.counts.label_off_host;
+    n.valueMismatches += r.counts.value_mismatch;
+    n.generatedUnitLeaks += r.findings.filter((f) => f.kind === "unit_leak" && f.source === "generated").length;
+    n.titleBlockOverflows += r.counts.title_block_overflow;
+    n.viewportOverhangs += r.counts.viewport_overhang;
+    n.viewportOverlaps += r.counts.viewport_overlap;
     // The lint rule already proves title-block fields print; reuse it rather than check twice.
-    const ctx = { model, projectName: PROJECT, emit: () => (h.valueMismatches += 1) } as unknown as RuleContext;
+    const ctx = { model, projectName: PROJECT, emit: () => (n.valueMismatches += 1) } as unknown as RuleContext;
     titleRule.run(ctx, el);
   }
-  return h;
+  return sheets;
 }
 
+interface Limit {
+  readonly max: number;
+  /** Each sheet's count when `max` was set. A failure uses it to name the sheets that got worse; it limits nothing. */
+  readonly sheets: Readonly<Record<string, number>>;
+}
+
+const NONE: Limit = { max: 0, sheets: {} };
+
 /**
- * Ceilings, recorded 2026-12-09 on upstream/main ebf5f29f; collisions and crowded labels
- * lowered 2026-12-10 on upstream/main 61698cf5. Only ever lower these.
+ * Set 2026-12-22 on main c02601549, where the counts were 60 collisions and 113 crowded labels
+ * (metric: 61 and 116, with 78 unit leaks).
+ * Headroom: three times what the last 40 merges to the Showcase added (5 collisions, 9 crowded labels),
+ * and for unit leaks twice the most one sheet added (3). The rest stayed put, so they have none.
+ * Lower a limit, and its sheets, when a fix brings the count more than that headroom below it.
  * valueMismatches is 1 on purpose: sheet G-024 shows a title block with a
  * field it has no room to print (#716).
- * generatedUnitLeaks was 946 in drawn text plus 71 sizes and lengths the live
- * diagrams lay out in text boxes (air schematic, one-line, plumbing risers
- * and isometric). Feet and inches a person typed into a note are not in it.
- * Lowered 2026-12-11 from 1017 to 566: sheet and view dimensions, ceiling
- * height tags and duct/pipe schedule cells now print a metric model in mm.
- * Lowered 2026-12-12 from 566 to 555: drafted dimensions and tag styles that
- * name no units, and the sheet scale bar, follow the model too.
- * Lowered 2026-12-17 from 555 to the measured 477, as viewport titles and the
- * title block print a metric model's scale as a ratio (1:48), not 1/4" = 1'-0".
- * Lowered 2026-12-17 to the measured numbers (#1301-#1306): P-112 adds a cleanout plan that prints clean, and the
- * P-101 fixture schedule lists the building's fixtures (each in a room), not the sheet details' (P-001, P-112).
- * Metric pipe sizes use the shared DN formatter (#1362); live diagrams print the model's units (#1368).
- * Lowered from 356 to the measured 141: a unit a schedule column or dimension style pins from the other
- * system reads as its pair (civil, mechanical and structural templates pin feet), text fields read the
- * model's units, contours, site forms and profiles follow the model, and DMS bearings aren't feet.
- * Lowered from 141 to the measured 85: block tables read the model's settings, so the mechanical loads,
- * ventilation, envelope and load-assumption tables on M-301 and M-303 print m², kW, L/s and °C.
  */
-const IMPERIAL: Headline = { collisions: 1324, collisionsOutsideDenseViews: 120, crowdedLabels: 950, crowdedLabelsOutsideDenseViews: 220, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 0 };
-const METRIC: Headline = { collisions: 1399, collisionsOutsideDenseViews: 125, crowdedLabels: 973, crowdedLabelsOutsideDenseViews: 225, labelsOffHost: 0, valueMismatches: 1, generatedUnitLeaks: 85 };
+const IMPERIAL: Record<keyof PrintCounts, Limit> = {
+  collisions: { max: 75, sheets: { "A-101": 1, "A-104": 2, "A-151": 1, "A-302": 3, "C-100": 2, "C-102": 5, "C-104": 6, "C-105": 2, "E-101": 2, "E-102": 3, "E-104": 17, "G-901": 1, "G-903": 1, "M-152": 10, "P-101": 3, "P-103": 1 } },
+  crowdedLabels: { max: 140, sheets: { "A-101": 2, "A-104": 4, "A-151": 2, "A-302": 6, "C-100": 4, "C-102": 9, "C-104": 12, "C-105": 4, "E-101": 4, "E-102": 6, "E-104": 32, "G-901": 2, "G-903": 2, "M-152": 16, "P-101": 6, "P-103": 2 } },
+  labelsOffHost: NONE,
+  valueMismatches: { max: 1, sheets: { "G-024": 1 } },
+  generatedUnitLeaks: NONE,
+  titleBlockOverflows: NONE,
+  viewportOverhangs: NONE,
+  viewportOverlaps: NONE,
+};
+const METRIC: Record<keyof PrintCounts, Limit> = {
+  ...IMPERIAL,
+  collisions: { max: 76, sheets: { ...IMPERIAL.collisions.sheets, "C-103": 1, "C-106": 1, "E-104": 16 } },
+  crowdedLabels: { max: 143, sheets: { ...IMPERIAL.crowdedLabels.sheets, "C-103": 2, "C-106": 2, "E-104": 31 } },
+  generatedUnitLeaks: { max: 84, sheets: { "A-201": 3, "A-301": 3, "A-302": 3, "C-301": 11, "C-302": 1, "E-201": 6, "G-026": 1, "M-101": 2, "P-101": 38, "P-103": 6, "P-501": 1, "S-509": 3 } },
+};
 
-/** Every number over its ceiling, as "name: got > ceiling". Empty when the sheets print no new lie. */
-function over(got: PrintCounts, baseline: Headline): string[] {
-  const ceiling = { ...baseline, ...LAYOUT_LIMITS };
-  return (Object.keys(ceiling) as (keyof PrintCounts)[]).filter((k) => got[k] > ceiling[k]).map((k) => `${k}: ${got[k]} > ${ceiling[k]}`);
+/** Every count over its limit, with the sheets that got worse. Empty when the sheets print no new lie. */
+function over(sheets: ReadonlyMap<string, PrintCounts>, limits: Record<keyof PrintCounts, Limit>): string[] {
+  return COUNTS.flatMap((name) => {
+    const { max, sheets: before } = limits[name];
+    const total = [...sheets.values()].reduce((sum, n) => sum + n[name], 0);
+    if (total <= max) return [];
+    const worse = [...sheets]
+      .map(([sheet, n]) => ({ sheet, now: n[name], was: before[sheet] ?? 0 }))
+      .filter((s) => s.now > s.was)
+      .sort((a, b) => b.now - b.was - (a.now - a.was))
+      .map((s) => `${s.sheet} ${s.now} (was ${s.was})`);
+    return [`${name}: ${total}, limit ${max}. Fix these sheets, not the limit: ${worse.slice(0, 10).join(", ")}${worse.length > 10 ? ` and ${worse.length - 10} more` : ""}`];
+  });
 }
 
 describe("Print Proof on the Showcase", () => {
   const model = createShowcaseDemoModel("print-proof");
 
   it("imperial Showcase: printed sheets agree with the model at the recorded baseline", () => {
-    expect(over(headline(model), IMPERIAL)).toEqual([]);
+    expect(over(countBySheet(model), IMPERIAL)).toEqual([]);
   });
 
   it("metric Showcase: the same sheets, with the lengths a metric model still prints in feet and inches", () => {
     const r = executeCommand(model, commandSchema.parse({ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" }));
     if (!r.ok) throw new Error(r.error.message);
-    expect(over(headline(r.model), METRIC)).toEqual([]);
+    expect(over(countBySheet(r.model), METRIC)).toEqual([]);
   });
 });

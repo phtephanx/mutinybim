@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { convert } from "@permitzip/bim-units";
+import { convert, STANDARD_GRAVITY } from "@permitzip/bim-units";
 import type { SteelPropertyDef } from "./properties";
-
-const STANDARD_GRAVITY = 9.80665;
 
 /** One comparison for the importer, the reviewer and a reloaded lookup table.
  * Agreement within the source's printing precision never confers verification. */

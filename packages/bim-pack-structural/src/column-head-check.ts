@@ -6,8 +6,7 @@ import {
 import { activePackSet, HOST_VOID_POINT, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { qty, to } from "@permitzip/bim-units";
 import { acceptsUnderside, COLUMN_HEAD_CONTACT, readColumnHeadContact, type ColumnHeadContact } from "./column-head-contact";
-import { sectionNameOf } from "./frame";
-import { sectionById } from "./sections";
+import { steelSectionOf } from "./frame";
 
 type Model = Pick<ModelState, "elements">;
 
@@ -41,7 +40,7 @@ function hasKnownSection(model: Model, member: Beam | Column): boolean {
     if (member.classId === undefined || member.classId === "struct.column") return member.material === "concrete";
     if (member.classId !== "struct.column_steel") return false;
   }
-  return sectionById(sectionNameOf(model.elements, member) ?? "") !== null;
+  return steelSectionOf(model.elements, member) !== null;
 }
 
 function hasKnownHead(model: Model, column: Column): boolean {

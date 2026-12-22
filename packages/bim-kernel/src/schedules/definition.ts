@@ -190,13 +190,26 @@ export type ScheduleSource =
   | { readonly kind: "catalog"; readonly catalog: string }
   | StaticScheduleSource;
 
-export type FilterOp = "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
+/** The conditions that take one value, or none (`present`, `absent`). */
+export const SCHEDULE_VALUE_FILTER_OPS = ["equals", "not_equals", "contains", "greater_than", "less_than", "present", "absent"] as const;
+/** The conditions that take a list of values. */
+export const SCHEDULE_LIST_FILTER_OPS = ["in", "not_in"] as const;
+export type FilterOp = (typeof SCHEDULE_VALUE_FILTER_OPS)[number] | (typeof SCHEDULE_LIST_FILTER_OPS)[number];
 
-export interface ScheduleFilter {
+export interface ScheduleValueFilter {
   readonly path: string;
-  readonly op: FilterOp;
+  readonly op: (typeof SCHEDULE_VALUE_FILTER_OPS)[number];
   readonly value?: string;
 }
+
+/** `in`: the field is any of the values. `not_in`: it is none of them (a blank field is none of them, as with `not_equals`). */
+export interface ScheduleListFilter {
+  readonly path: string;
+  readonly op: (typeof SCHEDULE_LIST_FILTER_OPS)[number];
+  readonly value: readonly string[];
+}
+
+export type ScheduleFilter = ScheduleValueFilter | ScheduleListFilter;
 
 export interface ScheduleSort {
   readonly path: string;
@@ -238,6 +251,14 @@ const FILTER_OP_ALIASES: Readonly<Record<string, FilterOp>> = {
   ">": "greater_than",
   lt: "less_than",
   "<": "less_than",
+  one_of: "in",
+  any_of: "in",
+  is_one_of: "in",
+  "not in": "not_in",
+  nin: "not_in",
+  none_of: "not_in",
+  not_one_of: "not_in",
+  is_not_one_of: "not_in",
   exists: "present",
   not_empty: "present",
   is_not_empty: "present",

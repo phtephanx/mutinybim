@@ -86,9 +86,16 @@ export function DesignLimitEditor({ initial, fallback, onCancel, onSave }: { rea
   const submit = async () => {
     const limit = withoutUndefined(limitOf(draft, initial))
     const bad = [limit.band.min, limit.band.max, limit.band.target].some((v) => v !== undefined && !Number.isFinite(v))
-    const { designLimitSchema } = await import('@permitzip/bim-kernel/policy')
-    const parsed = designLimitSchema.safeParse(limit)
-    const found = [...(bad ? ['Minimum, maximum and target must be numbers.'] : []), ...(parsed.success ? [] : parsed.error.issues.map((i) => `${i.path.join(' ') || 'Limit'}: ${i.message}`))]
+    let found: readonly string[]
+    try {
+      const { designLimitSchema } = await import('@permitzip/bim-kernel/policy')
+      const parsed = designLimitSchema.safeParse(limit)
+      found = [...(bad ? ['Minimum, maximum and target must be numbers.'] : []), ...(parsed.success ? [] : parsed.error.issues.map((i) => `${i.path.join(' ') || 'Limit'}: ${i.message}`))]
+    } catch (err) {
+      console.error('[DesignLimitEditor] checking the limit failed', err)
+      setProblems(["The limit couldn't be checked, so it wasn't saved. Check your connection and try again; if it keeps happening, reload the page."])
+      return
+    }
     setProblems(found)
     if (found.length > 0) return
     setSaving(true)

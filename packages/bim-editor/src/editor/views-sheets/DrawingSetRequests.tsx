@@ -148,7 +148,7 @@ export function DrawingSetRequests({
         <IssueSetDialog projectId={projectId} modelId={modelId} model={model} save={save} canIssue={canEdit} blockedReason={blockedReason} onCancel={onDone} onPrintAgain={() => onRequest({ kind: 'print_set' })} />
       ) : null
     case 'export_ifc':
-      return <IfcExportDialog projectId={projectId} modelId={modelId} pendingEdits={save.pending} onClose={onDone} />
+      return <IfcExportDialog projectId={projectId} modelId={modelId} pendingEdits={save.pending} readSavedModel={() => readSavedExportModel(model.modelId)} projectName={projectName} projectNumber={projectNumber} onClose={onDone} />
     default:
       return null
   }

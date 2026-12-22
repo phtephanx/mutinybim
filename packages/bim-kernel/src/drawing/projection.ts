@@ -678,63 +678,165 @@ function projectMesh(owner: string, mesh: WorldMesh, proj: Projector, faces: Fac
   return { nearest, farthest };
 }
 
-/** Faces bucketed on a uniform grid over (u, v), for the per-edge occluder lookup. */
-export class FaceIndex {
-  private readonly cells = new Map<number, number[]>();
-  private readonly faces: Face[] = [];
-  /** Per face, the last query that returned it (so a face in several cells comes back once, without a Set per query). */
-  private seen = new Uint32Array(64);
-  private stamp = 0;
-  constructor(private readonly cell: number) {}
+/** Most faces a leaf of the index holds. */
+const LEAF_FACES = 6;
+/** Numbers per node: its box (u and v), the nearest any of its faces comes, and its first child (inner) or minus its first face slot minus 1 (leaf). */
+const NODE = 7;
 
-  private key(ix: number, iy: number): number {
-    return ix * 1_000_003 + iy;
-  }
+/**
+ * Faces in a tree of boxes over (u, v), for the per-edge occluder lookup.
+ * Each node also knows how near its faces come, so an edge skips everything
+ * behind it without looking at one face. A drawing mixes faces a kilometre
+ * wide (a site's ground) with faces a few millimetres wide (a pipe fitting);
+ * a tree splits where the faces are, so the cost of a lookup follows what is
+ * near the edge and not how far the drawing reaches.
+ *
+ * Faces are added first and looked up after; one added between lookups
+ * rebuilds the tree at the next one.
+ */
+export class FaceIndex {
+  private readonly faces: Face[] = [];
+  private nodes: Float64Array | null = null;
+  private slots = new Uint32Array(0);
 
   add(face: Face): void {
-    const id = this.faces.length;
+    // A face with no real extent covers nothing.
+    if (!(Number.isFinite(face.minU) && Number.isFinite(face.maxU) && Number.isFinite(face.minV) && Number.isFinite(face.maxV))) return;
     this.faces.push(face);
-    if (id >= this.seen.length) {
-      const grown = new Uint32Array(this.seen.length * 2);
-      grown.set(this.seen);
-      this.seen = grown;
-    }
-    const x0 = Math.floor(face.minU / this.cell);
-    const x1 = Math.floor(face.maxU / this.cell);
-    const y0 = Math.floor(face.minV / this.cell);
-    const y1 = Math.floor(face.maxV / this.cell);
-    for (let ix = x0; ix <= x1; ix++) {
-      for (let iy = y0; iy <= y1; iy++) {
-        const k = this.key(ix, iy);
-        const list = this.cells.get(k);
-        if (list) list.push(id);
-        else this.cells.set(k, [id]);
+    this.nodes = null;
+  }
+
+  private build(): Float64Array {
+    const n = this.faces.length;
+    const slots = new Uint32Array(n);
+    const midU = new Float64Array(n);
+    const midV = new Float64Array(n);
+    const nearest = new Float64Array(n);
+    this.faces.forEach((f, i) => {
+      slots[i] = i;
+      midU[i] = (f.minU + f.maxU) / 2;
+      midV[i] = (f.minV + f.maxV) / 2;
+      // The nearest its plane comes over its own outline, which is what an edge is compared with.
+      let near = -Infinity;
+      for (const q of f.poly) {
+        const d = f.a * q.u + f.b * q.v + f.c;
+        if (!(d <= near)) near = d;
+      }
+      nearest[i] = Number.isNaN(near) ? Infinity : near;
+    });
+    const out: number[] = [];
+    const fill = (node: number, from: number, to: number): void => {
+      let minU = Infinity;
+      let minV = Infinity;
+      let maxU = -Infinity;
+      let maxV = -Infinity;
+      let near = -Infinity;
+      let loU = Infinity;
+      let hiU = -Infinity;
+      let loV = Infinity;
+      let hiV = -Infinity;
+      for (let k = from; k < to; k++) {
+        const id = slots[k] as number;
+        const f = this.faces[id] as Face;
+        if (f.minU < minU) minU = f.minU;
+        if (f.minV < minV) minV = f.minV;
+        if (f.maxU > maxU) maxU = f.maxU;
+        if (f.maxV > maxV) maxV = f.maxV;
+        near = Math.max(near, nearest[id] as number);
+        loU = Math.min(loU, midU[id] as number);
+        hiU = Math.max(hiU, midU[id] as number);
+        loV = Math.min(loV, midV[id] as number);
+        hiV = Math.max(hiV, midV[id] as number);
+      }
+      const at = node * NODE;
+      out[at] = minU;
+      out[at + 1] = minV;
+      out[at + 2] = maxU;
+      out[at + 3] = maxV;
+      out[at + 4] = near;
+      out[at + 6] = to - from;
+      if (to - from <= LEAF_FACES) {
+        out[at + 5] = -from - 1;
+        return;
+      }
+      // Halve the faces across the wider spread of their centres: always balanced, so never deep.
+      const mid = (from + to) >> 1;
+      selectNth(slots, hiU - loU >= hiV - loV ? midU : midV, from, to - 1, mid);
+      const child = out.length / NODE;
+      out[at + 5] = child;
+      for (let k = 0; k < 2 * NODE; k++) out.push(0);
+      fill(child, from, mid);
+      fill(child + 1, mid, to);
+    };
+    for (let k = 0; k < NODE; k++) out.push(0);
+    fill(0, 0, n);
+    this.slots = slots;
+    return (this.nodes = Float64Array.from(out));
+  }
+
+  /**
+   * Calls `visit` with each face whose box the segment a→b crosses and whose
+   * plane comes nearer than `behind` somewhere on its outline, nearer groups
+   * first. Stops when `visit` returns true.
+   */
+  along(a: { readonly u: number; readonly v: number }, b: { readonly u: number; readonly v: number }, behind: number, visit: (f: Face) => boolean): void {
+    if (this.faces.length === 0) return;
+    const nodes = this.nodes ?? this.build();
+    const minU = Math.min(a.u, b.u);
+    const maxU = Math.max(a.u, b.u);
+    const minV = Math.min(a.v, b.v);
+    const maxV = Math.max(a.v, b.v);
+    const du = b.u - a.u;
+    const dv = b.v - a.v;
+    const reachU = Math.abs(du);
+    const reachV = Math.abs(dv);
+    const slack = 1e-6 * (reachU + reachV);
+    /** The segment's line passes the box by: its corners are all on one side. */
+    const passes = (u0: number, v0: number, u1: number, v1: number) =>
+      Math.abs(du * ((v0 + v1) / 2 - a.v) - dv * ((u0 + u1) / 2 - a.u)) > (reachU * (v1 - v0) + reachV * (u1 - u0)) / 2 + slack;
+    const misses = (at: number) =>
+      (nodes[at + 4] as number) <= behind || (nodes[at + 2] as number) < minU || (nodes[at] as number) > maxU || (nodes[at + 3] as number) < minV || (nodes[at + 1] as number) > maxV ||
+      passes(nodes[at] as number, nodes[at + 1] as number, nodes[at + 2] as number, nodes[at + 3] as number);
+    const stack = [0];
+    while (stack.length > 0) {
+      const at = (stack.pop() as number) * NODE;
+      if (misses(at)) continue;
+      const child = nodes[at + 5] as number;
+      if (child >= 0) {
+        const nearerFirst = (nodes[child * NODE + 4] as number) >= (nodes[(child + 1) * NODE + 4] as number);
+        stack.push(nearerFirst ? child + 1 : child, nearerFirst ? child : child + 1);
+        continue;
+      }
+      const from = -child - 1;
+      for (let k = from; k < from + (nodes[at + 6] as number); k++) {
+        const f = this.faces[this.slots[k] as number] as Face;
+        if (f.maxU < minU || f.minU > maxU || f.maxV < minV || f.minV > maxV || passes(f.minU, f.minV, f.maxU, f.maxV)) continue;
+        if (visit(f)) return;
       }
     }
   }
+}
 
-  query(minU: number, minV: number, maxU: number, maxV: number): Face[] {
-    const out: Face[] = [];
-    this.stamp += 1;
-    const stamp = this.stamp;
-    const x0 = Math.floor(minU / this.cell);
-    const x1 = Math.floor(maxU / this.cell);
-    const y0 = Math.floor(minV / this.cell);
-    const y1 = Math.floor(maxV / this.cell);
-    for (let ix = x0; ix <= x1; ix++) {
-      for (let iy = y0; iy <= y1; iy++) {
-        const list = this.cells.get(this.key(ix, iy));
-        if (!list) continue;
-        for (const id of list) {
-          if (this.seen[id] === stamp) continue;
-          this.seen[id] = stamp;
-          const f = this.faces[id] as Face;
-          if (f.maxU < minU || f.minU > maxU || f.maxV < minV || f.minV > maxV) continue;
-          out.push(f);
-        }
+/** Reorder ids[lo..hi] so ids[n] is the one a full sort by `key` puts there, with none greater before it and none less after (Hoare's selection). */
+function selectNth(ids: Uint32Array, key: Float64Array, lo: number, hi: number, n: number): void {
+  while (lo < hi) {
+    const pivot = key[ids[(lo + hi) >> 1] as number] as number;
+    let i = lo;
+    let j = hi;
+    while (i <= j) {
+      while ((key[ids[i] as number] as number) < pivot) i++;
+      while ((key[ids[j] as number] as number) > pivot) j--;
+      if (i <= j) {
+        const swap = ids[i] as number;
+        ids[i] = ids[j] as number;
+        ids[j] = swap;
+        i++;
+        j--;
       }
     }
-    return out;
+    if (n <= j) hi = j;
+    else if (n >= i) lo = i;
+    else return;
   }
 }
 
@@ -750,10 +852,6 @@ const DEPTH_EPS_MM = 1;
  * faces that cannot hide this edge (its own convex piece, for a front edge).
  */
 export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNear?: (t: number) => number, ignore?: (f: Face) => boolean): { visible: Array<[ProjPoint, ProjPoint]>; hidden: Array<[ProjPoint, ProjPoint]> } {
-  const minU = Math.min(a.u, b.u);
-  const maxU = Math.max(a.u, b.u);
-  const minV = Math.min(a.v, b.v);
-  const maxV = Math.max(a.v, b.v);
   const du = b.u - a.u;
   const dv = b.v - a.v;
   const nearAt = edgeNear ?? ((t: number) => a.near + (b.near - a.near) * t);
@@ -762,12 +860,13 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
   // An inset keeps an object's own silhouette. Retain the true coverage as
   // well, so we can tell an inset seam from a real gap even at grazing angles.
   const intervals: Array<[start: number, end: number, insetStart: number, insetEnd: number]> = [];
-  for (const f of index.query(minU, minV, maxU, maxV)) {
-    if (ignore?.(f)) continue;
+  // Returns true once a face covers the whole edge: no other face can change the answer.
+  index.along(a, b, Math.min(near0, near1), (f) => {
+    if (ignore?.(f)) return false;
     // A face hides a stretch only where its plane is nearer than the edge by DEPTH_EPS. That margin is linear along the edge: not nearer at either end, never nearer.
     const e0 = f.a * a.u + f.b * a.v + f.c - near0 - DEPTH_EPS_MM;
     const e1 = f.a * b.u + f.b * b.v + f.c - near1 - DEPTH_EPS_MM;
-    if (e0 <= 0 && e1 <= 0) continue;
+    if (e0 <= 0 && e1 <= 0) return false;
     // Trim both intervals to the same depth crossing.
     let t0 = e0 > 0 ? 0 : e0 / (e0 - e1);
     let t1 = e1 > 0 ? 1 : e0 / (e0 - e1);
@@ -800,10 +899,10 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
       }
       if (t1 - t0 < 1e-9) empty = true;
     }
-    if (empty) continue;
+    if (empty) return false;
     intervals.push([start, end, t0, t1]);
-    if (t0 <= 1e-9 && t1 >= 1 - 1e-9) break;
-  }
+    return t0 <= 1e-9 && t1 >= 1 - 1e-9;
+  });
   const visible: Array<[ProjPoint, ProjPoint]> = [];
   const hidden: Array<[ProjPoint, ProjPoint]> = [];
   const at = (t: number): ProjPoint => ({ u: a.u + du * t, v: a.v + dv * t, near: a.near + (b.near - a.near) * t });
@@ -836,9 +935,3 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
   if (1 - cursor > minT) visible.push([at(cursor), at(1)]);
   return { visible, hidden };
 }
-
-/** Grid cell for a face index over a window: about 64 cells across the larger side. */
-export function cellFor(minU: number, minV: number, maxU: number, maxV: number): number {
-  return Math.max(50, Math.max(maxU - minU, maxV - minV) / 64);
-}
-

@@ -21,6 +21,19 @@ export const ifcExportCountsSchema = z.object({
 });
 export type IfcExportSummaryCounts = z.infer<typeof ifcExportCountsSchema>;
 
+/** One kind of record the file left out: how many, and why, in words. */
+export const ifcExportSkippedSchema = z.object({ kind: z.string(), label: z.string(), count: z.number(), reason: z.string() });
+export type IfcExportSkipped = z.infer<typeof ifcExportSkippedSchema>;
+
+/** What the writer put in the file and left out, for the review before the download. Optional: hosts that don't send it show the row alone. */
+export const ifcExportReviewSchema = z.object({
+  schema: z.string(),
+  skipped: z.array(ifcExportSkippedSchema),
+  /** The writer's notes in words: elements written as generic proxies and why, adjusted types. */
+  warnings: z.array(z.string()),
+});
+export type IfcExportReview = z.infer<typeof ifcExportReviewSchema>;
+
 export const ifcExportViewSchema = z.object({
   jobId: z.string(),
   status: z.enum(IFC_EXPORT_STATUSES),
@@ -37,6 +50,7 @@ export const ifcExportViewSchema = z.object({
   byName: z.string().nullable(),
   /** Where the file also shows in the project's Files, or why it couldn't be added there (the download still works). Null for exports made before 5c. */
   workspace: z.union([z.object({ status: z.literal("filed"), folder: z.string(), name: z.string() }), z.object({ status: z.literal("not_filed"), reason: z.string() })]).nullable(),
+  review: ifcExportReviewSchema.optional(),
 });
 export type IfcExportView = z.infer<typeof ifcExportViewSchema>;
 

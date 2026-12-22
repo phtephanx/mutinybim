@@ -1,14 +1,18 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { BookOpen, Layers, LayoutList, Puzzle, Search } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { BookOpen, Eye, Layers, LayoutList, Puzzle, Search } from 'lucide-react'
 import {
   BLOCK_MAX_LINES,
   DEFAULT_DETAIL_SCALE,
+  DETAIL_SOURCE_FEATURE,
   buildSheetSceneFor,
   detailAssemblies,
   detailAssemblyById,
   detailAssemblyCommands,
+  detailAssemblyPreview,
+  scaleLabel,
+  MAX_EDIT_BATCH_STEPS,
   detailItemBounds,
   unitSystemOf,
   disciplineLabel,
@@ -22,6 +26,7 @@ import {
   textBlockCorners,
   viewportHasTitle,
   viewportTitleLayout,
+  withUpgradePolicy,
   type Command,
   type DetailAssemblyDef,
   type ModelState,
@@ -33,6 +38,9 @@ import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
 import {
   builtinLibraryBundle,
   detailAssemblyItemSchema,
+  detailAssemblyOf,
+  detailSourceOf,
+  mergeDetailEntries,
   specSheetItemSchema,
   standardLegendItemSchema,
   type DetailAssemblyItem,
@@ -47,6 +55,7 @@ import { FieldDescription } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { newId, type SubmitCommand } from './types'
+import { loadDetailLibrary, type DetailLibraryAccess, type LoadedDetailLibrary } from './detail-library-client'
 
 export type SheetContentKind = 'spec_sheet' | 'standard_legend' | 'detail_assembly'
 
@@ -75,6 +84,8 @@ export type SheetContentLibraryEntry =
       readonly subtitle: string
       readonly assembly: DetailAssemblyDef
       readonly libraryItem?: DetailAssemblyItem
+      /** Where a firm or project detail lives, as a person sees it ("Project", "My library"). Absent for built-in and add-on details. */
+      readonly source?: { readonly kind: 'firm' | 'project' | 'file'; readonly scopeName: string; readonly scopeId?: string }
     }
 
 export interface SheetContentLibraryDialogProps {
@@ -83,6 +94,10 @@ export interface SheetContentLibraryDialogProps {
   readonly submit: SubmitCommand
   readonly onClose: () => void
   readonly onPlaced: (placedIds: readonly string[]) => void
+  /** The host's library port and open project, so firm and project details are listed too. */
+  readonly detailLibrary?: DetailLibraryAccess
+  /** Read at placement time, including after a reconnect while the dialog is open. */
+  readonly getServerFeatures?: () => readonly string[] | undefined
 }
 
 type BatchStep = Extract<Command, { readonly type: 'batch_edits' }>['commands'][number]
@@ -147,20 +162,6 @@ export function flattenSpecSheetToTemplate(name: string, definition: Readonly<Re
   return lines.slice(0, BLOCK_MAX_LINES).join('\n')
 }
 
-function isInlineAssemblyDef(value: unknown): value is DetailAssemblyDef {
-  if (typeof value !== 'object' || value === null) return false
-  const r = value as Readonly<Record<string, unknown>>
-  return (
-    typeof r.id === 'string' &&
-    typeof r.name === 'string' &&
-    typeof r.discipline === 'string' &&
-    typeof r.category === 'string' &&
-    typeof r.widthMm === 'number' &&
-    typeof r.heightMm === 'number' &&
-    Array.isArray(r.items)
-  )
-}
-
 /** Collect every built-in, add-on, and registered sheet-content item for `model`. */
 export function collectSheetContentEntries(model: ModelState): readonly SheetContentLibraryEntry[] {
   return withModelStatePacks(model, () => {
@@ -200,9 +201,7 @@ export function collectSheetContentEntries(model: ModelState): readonly SheetCon
       const parsed = detailAssemblyItemSchema.safeParse(raw)
       if (!parsed.success || parsed.data.deprecated) continue
       const item = parsed.data
-      const assembly =
-        (item.assemblyId ? detailAssemblyById(item.assemblyId) : undefined) ??
-        (isInlineAssemblyDef(item.definition) ? item.definition : undefined)
+      const assembly = detailAssemblyOf(item, detailAssemblyById)
       if (!assembly) continue
       seenAssemblyIds.add(assembly.id)
       entries.push({
@@ -211,7 +210,7 @@ export function collectSheetContentEntries(model: ModelState): readonly SheetCon
         name: item.name,
         discipline: item.discipline ?? assembly.discipline,
         subtitle: assembly.standardRef ?? item.description ?? assembly.description ?? assembly.category,
-        assembly: item.defaultScale !== undefined ? { ...assembly, defaultScale: item.defaultScale } : assembly,
+        assembly,
         libraryItem: item,
       })
     }
@@ -297,6 +296,7 @@ export function buildSheetContentPlacementBatch(
   model: ModelState,
   entries: readonly SheetContentLibraryEntry[],
   makeId: (prefix: string) => string = newId,
+  serverFeatures: readonly string[] = [],
 ): { readonly command: Extract<Command, { readonly type: 'batch_edits' }>; readonly placedIds: readonly string[] } | null {
   if (entries.length === 0) return null
   const area = sheetDrawingArea(sheet)
@@ -371,6 +371,12 @@ export function buildSheetContentPlacementBatch(
       viewId,
       fit: true,
     })
+    // A detail from the firm or project library remembers which item and revision it was
+    // copied from, so a newer revision can be offered later. The copy itself stays independent.
+    if (serverFeatures.includes(DETAIL_SOURCE_FEATURE) && entry.libraryItem && entry.source?.scopeId) {
+      const placed = withModelStatePacks(model, () => detailSourceOf(entry.libraryItem as DetailAssemblyItem, { id: entry.source?.scopeId ?? '', name: entry.source?.scopeName ?? '' }, assembly))
+      steps.push({ type: 'set_view_properties', viewId, props: { detailSource: placed } })
+    }
     steps.push({
       type: 'place_viewport',
       viewportId,
@@ -382,10 +388,14 @@ export function buildSheetContentPlacementBatch(
     placedIds.push(viewportId)
   }
 
+  if (steps.length > MAX_EDIT_BATCH_STEPS) throw new Error(`These details require ${steps.length} edits. Select fewer items or split the drawing to fit the ${MAX_EDIT_BATCH_STEPS}-edit limit.`)
   // Preview on an immutable model. Only the final positions are submitted,
   // and a failed fit leaves the sheet untouched.
   const measure = (commands: BatchStep[]) => {
-    const preview = executeCommand(model, { type: 'batch_edits', commands })
+    const preview = withUpgradePolicy(
+      (feature) => serverFeatures.includes(feature),
+      () => executeCommand(model, { type: 'batch_edits', commands }),
+    )
     if (!preview.ok) throw new Error(preview.error.message)
     return withModelStatePacks(preview.model, () => contentBoxes(preview.model, sheet))
   }
@@ -444,8 +454,53 @@ const KIND_META: Readonly<Record<SheetContentKind, { readonly label: string; rea
  * checked item inside `sheetDrawingArea(sheet)` as a single atomic
  * `batch_edits` command so one Ctrl+Z removes the entire placement cleanly.
  */
-export function SheetContentLibraryDialog({ sheet, model, submit, onClose, onPlaced }: SheetContentLibraryDialogProps) {
-  const entries = useMemo(() => collectSheetContentEntries(model), [model])
+/** The firm and project details a host's library holds, as dialog entries (a detail the built-in or add-on list already has is not repeated). */
+export function libraryDetailEntries(
+  layers: readonly import('@permitzip/bim-library').DetailLibraryLayer[],
+  model: ModelState,
+  already: ReadonlySet<string>,
+): readonly SheetContentLibraryEntry[] {
+  return withModelStatePacks(model, () => {
+    const out: SheetContentLibraryEntry[] = []
+    const { entries } = mergeDetailEntries(layers, [], detailAssemblyById)
+    for (const entry of entries) {
+      const { source, item, assembly } = entry
+      if (!item || source.kind === 'builtin' || source.kind === 'pack' || already.has(entry.id)) continue
+      out.push({
+        kind: 'detail_assembly',
+        id: entry.id,
+        name: entry.name,
+        discipline: entry.discipline,
+        subtitle: entry.description ?? entry.category,
+        assembly,
+        libraryItem: item,
+        source: { kind: source.kind, scopeName: source.scopeName, scopeId: source.scope },
+      })
+    }
+    return out
+  })
+}
+
+export function SheetContentLibraryDialog({ sheet, model, submit, onClose, onPlaced, detailLibrary, getServerFeatures }: SheetContentLibraryDialogProps) {
+  const baseEntries = useMemo(() => collectSheetContentEntries(model), [model])
+  const [resolved, setResolved] = useState<{ access: DetailLibraryAccess; data: LoadedDetailLibrary } | null>(null)
+  const library = resolved && resolved.access === detailLibrary ? resolved.data : null
+  const libraryNotes = library?.notes ?? []
+  useEffect(() => {
+    if (!detailLibrary?.port) return
+    let live = true
+    void loadDetailLibrary(detailLibrary).then((loaded) => {
+      if (!live) return
+      setResolved({ access: detailLibrary, data: loaded })
+    })
+    return () => {
+      live = false
+    }
+  }, [detailLibrary])
+  const entries = useMemo(
+    () => [...baseEntries, ...libraryDetailEntries(library?.layers ?? [], model, new Set(baseEntries.map((e) => e.id)))],
+    [baseEntries, library, model],
+  )
   const [search, setSearch] = useState('')
   const [discipline, setDiscipline] = useState<string>(ALL_DISCIPLINES)
   const [kindFilter, setKindFilter] = useState<SheetContentKind | 'all'>('all')
@@ -469,6 +524,14 @@ export function SheetContentLibraryDialog({ sheet, model, submit, onClose, onPla
   }, [entries, discipline, kindFilter, search])
 
   const selectedEntries = useMemo(() => entries.filter((e) => selectedIds.has(e.id)), [entries, selectedIds])
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  const previewEntry = previewId ? entries.find((e) => e.id === previewId) : undefined
+  // Drawn only for the one detail being looked at, by the renderer sheets and PDFs use.
+  const preview = useMemo(() => {
+    if (previewEntry?.kind !== 'detail_assembly') return null
+    return withModelStatePacks(model, () => detailAssemblyPreview(previewEntry.assembly, unitSystemOf(model)))
+  }, [model, previewEntry])
+  const previewSrc = preview?.ok ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(preview.svg)}` : null
 
   const toggleItem = (id: string) => {
     setError(null)
@@ -484,9 +547,9 @@ export function SheetContentLibraryDialog({ sheet, model, submit, onClose, onPla
     e.preventDefault()
     if (selectedEntries.length === 0) return
     setError(null)
-    let built
+    let built: ReturnType<typeof buildSheetContentPlacementBatch>
     try {
-      built = buildSheetContentPlacementBatch(sheet, model, selectedEntries)
+      built = buildSheetContentPlacementBatch(sheet, model, selectedEntries, newId, getServerFeatures?.())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not measure the selected items.')
       return
@@ -573,8 +636,34 @@ export function SheetContentLibraryDialog({ sheet, model, submit, onClose, onPla
             </div>
           </div>
 
+          {previewEntry?.kind === 'detail_assembly' && (
+            <div className="shrink-0 border-b border-border bg-muted/30 px-6 py-3" data-testid="sheet-content-preview">
+              <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  {previewEntry.name} · {scaleLabel(previewEntry.assembly.defaultScale ?? DEFAULT_DETAIL_SCALE, unitSystemOf(model))}
+                </span>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setPreviewId(null)} data-testid="sheet-content-preview-close">
+                  Close preview
+                </Button>
+              </div>
+              {previewSrc ? (
+                // Paper is white whatever the screen theme: this is the drawing as it prints.
+                <img src={previewSrc} alt={`Preview of ${previewEntry.name}`} className="mx-auto max-h-56 w-full rounded-md border border-border bg-white object-contain" data-testid="sheet-content-preview-image" />
+              ) : (
+                <p className="text-sm text-destructive" role="alert" data-testid="sheet-content-preview-error">
+                  {preview && !preview.ok ? preview.message : 'No preview.'}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Scrollable body */}
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3" data-testid="sheet-content-library-list">
+            {libraryNotes.length > 0 && (
+              <FieldDescription className="mb-2" role="status" data-testid="sheet-content-library-notes">
+                {libraryNotes.join(' ')}
+              </FieldDescription>
+            )}
             {filtered.length === 0 ? (
               <div
                 className="flex flex-col items-center justify-center rounded-md border border-dashed border-border py-10 text-center text-sm text-muted-foreground"
@@ -610,9 +699,31 @@ export function SheetContentLibraryDialog({ sheet, model, submit, onClose, onPla
                           <Badge variant="secondary" className="text-[11px]">
                             {disciplineLabel(entry.discipline)}
                           </Badge>
+                          {entry.kind === 'detail_assembly' && entry.source && (
+                            <Badge variant="outline" className="text-[11px]" data-testid={`sheet-content-source-${entry.id}`}>
+                              {entry.source.kind === 'project' ? 'Project' : entry.source.kind === 'file' ? 'File' : 'Firm'} · {entry.source.scopeName}
+                            </Badge>
+                          )}
                         </div>
                         <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{entry.subtitle}</p>
                       </div>
+                      {entry.kind === 'detail_assembly' && (
+                        <Button
+                          type="button"
+                          variant={previewId === entry.id ? 'secondary' : 'ghost'}
+                          size="sm"
+                          aria-label={`Preview ${entry.name}`}
+                          onClick={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setPreviewId((cur) => (cur === entry.id ? null : entry.id))
+                          }}
+                          data-testid={`sheet-content-preview-${entry.id}`}
+                        >
+                          <Eye className="size-3.5" />
+                          Preview
+                        </Button>
+                      )}
                     </label>
                   )
                 })}

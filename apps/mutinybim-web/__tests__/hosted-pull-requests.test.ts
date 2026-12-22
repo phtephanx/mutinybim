@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { applyModelChange } from "@permitzip/bim-kernel";
 import { SyncClient, type PullRequestAction, type PullRequestResult } from "@permitzip/bim-sync";
 import { openDb } from "../src/db";
 import { mergeLogin, mergeRequest, type AgentMergeLogin } from "../src/hosted-merges";
@@ -127,6 +128,13 @@ test.each(["socket","review"])("the proposal, discussion, required reviewers and
     const pair = (await send(compare, reviewer)).comparison!;
     expect(pair.before?.elements.roof).toBeUndefined();
     expect(pair.after?.elements.roof?.kind).toBe("level");
+    // A page that asks for changes gets the new element, not the model a second time, under the same access checks.
+    const changesOnly = { ...live, compare: { ...compare.compare, changesOnly: true as const } };
+    const short = (await send(changesOnly, reviewer)).comparison!;
+    expect(short.after).toBeUndefined();
+    expect(Object.keys(short.change!.elements)).toEqual(["mezzanine", "roof"]);
+    expect(applyModelChange(short.before, short.change!)).toEqual(pair.after);
+    await expect(send(changesOnly, stranger)).rejects.toMatchObject({ status: 404 });
     expect((await send({ action: "pullGet", id: pull.id })).pull?.branchHead).toBe(1);
     // A live discussion must stay on the submitted pair until a person
     // confirms the exact refresh. Reviewer access alone cannot submit it.

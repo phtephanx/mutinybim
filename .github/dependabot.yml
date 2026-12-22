@@ -3,11 +3,13 @@ version: 2
 # Security updates are on separately and are not counted here.
 #
 # Majors that need a planned change are ignored here, not merged one package at a time:
-# - typescript 7: typescript-eslint has no peer range for it yet, so `npm ci` fails.
 # - @types/node and the node image: they follow the runtime CI tests (.nvmrc). Move CI,
 #   .nvmrc, `engines` and both Dockerfiles together.
 # - postgres 4: breaking upgrade; needs a real-database run of the model server first
 #   (CI does not run it against Postgres).
+#
+# Dependabot skips npm aliases, so the root's TypeScript (`@typescript/native`) is bumped by
+# hand. Do it when the model server's TypeScript update arrives, so both stay on one version.
 updates:
   - package-ecosystem: npm
     directory: /
@@ -16,7 +18,7 @@ updates:
     open-pull-requests-limit: 5
     groups:
       dev-tooling:
-        patterns: ["@types/*", "@typescript-eslint/*", "eslint", "jest", "jest-*", "typescript", "tsx", "esbuild"]
+        patterns: ["@types/*", "@typescript-eslint/*", "eslint", "oxlint", "oxlint-tsgolint", "jest", "jest-*", "tsx", "esbuild"]
       # Packages released in lockstep: one bump alone leaves incompatible peers or duplicate cores.
       babel:
         patterns: ["@babel/*"]
@@ -27,8 +29,6 @@ updates:
       radix:
         patterns: ["@radix-ui/*", "radix-ui"]
     ignore:
-      - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
@@ -40,8 +40,6 @@ updates:
       bim-authority:
         patterns: ["*"]
     ignore:
-      - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       - dependency-name: postgres

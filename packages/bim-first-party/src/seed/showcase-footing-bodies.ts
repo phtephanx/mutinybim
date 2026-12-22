@@ -45,7 +45,7 @@ import { FOOTING_BUTTS_KEY, FOOTING_JOINED_KEY, FOOTING_OUTLINE_KEY, FOOTING_STE
  * PEDESTAL SCHEDULE lists them with elevations, the footing under each and
  * concrete volume.
  *
- * Sheet S-505 holds a plan, a section through all three, a section across
+ * Sheet S-505 holds a plan, a section through the footings, a section across
  * the strip footing and a FOOTING
  * CONCRETE TAKEOFF schedule (thickness and volume, with a grand total).
  *
@@ -61,6 +61,7 @@ const Y0 = 380_000;
 const at = (x: number, y: number) => ({ x: X0 + x * FT, y: Y0 + y * FT });
 
 export const FOOTING_BODIES_GROUP = "group-s505-footings";
+export const EXCLUDE_FOOTING_BODIES = { path: "group_id", op: "not_equals", value: FOOTING_BODIES_GROUP } as const;
 export const FOOTING_BODIES_SHEET = "sheet-s505";
 export const FOOTING_BODIES_PLAN_VIEW = "view-s505-plan";
 export const FOOTING_BODIES_SECTION_VIEW = "view-s505-section";
@@ -86,7 +87,8 @@ export const PEDESTAL_SCHEDULE_DEFINITION: ScheduleDefinitionV2 = {
     { id: "footing_below", kind: "field", path: "footing_below", heading: "FOOTING" },
     { id: "qto.volume", kind: "field", path: "qto.volume", heading: "CONCRETE", total: true },
   ],
-  filters: [],
+  // Only this sheet's pedestals: other Showcase sheets draw pedestals of their own.
+  filters: [{ path: "group_id", op: "equals", value: FOOTING_BODIES_GROUP }],
   sort: [{ path: "mark", direction: "asc" }],
   groups: [],
   grandTotals: true,
@@ -102,7 +104,7 @@ const padBars = straightBarMat("L1", {
   spacing: mm(14 * IN), diameter: mm(IN / 2), lower: "x", bottomCenter: mm(-28 * IN), clearGap: mm(0), mark: "FB-R",
 }, suffix => "s505-rebar-" + suffix);
 
-/** The three footings, by mark. */
+/** The study footings, by mark. */
 export const FOOTING_CONCRETE_SCHEDULE: ScheduleDefinitionV2 = {
   name: "FOOTING CONCRETE TAKEOFF",
   source: { kind: "classes", classes: ["struct.footing"], includeSubclasses: true },

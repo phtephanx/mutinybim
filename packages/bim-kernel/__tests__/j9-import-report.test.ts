@@ -32,7 +32,7 @@ describe("j9-import-report", () => {
     expect(rows).toEqual(
       expect.arrayContaining([
         ["In", "no_service", "In carries no system", "Choose the system In carries"],
-        ["In", "no_end_type", "In has no end type", "Choose In's end type (mechanical.slip (slip), mechanical.flanged (flanged), mechanical.formed_flange (formed flange (TDC / TDF)), mechanical.threaded_flue (threaded flue (NPT)) or mechanical.atmosphere (open to atmosphere))"],
+        ["In", "no_end_type", "In has no end type", "Choose In's end type (mechanical.slip (slip), mechanical.flanged (flanged), mechanical.formed_flange (formed flange (TDC / TDF)), mechanical.threaded_flue (threaded flue (NPT)), mechanical.atmosphere (open to atmosphere) or mechanical.plenum (open to a ceiling plenum))"],
         ["Out", "wrong_facing", "Out points nowhere (its direction is zero)", "Set Out's direction to point out of the part"],
         ["Out", "end_type_wrong_domain", "Out takes pipe, but a slip end (mechanical.slip) is made for duct", expect.stringMatching(/^Choose an end type made for pipe \(.*plumbing_gas\.sweat.*plumbing_gas\.flare.*mechanical\.brazed.*\)$/)],
       ]),

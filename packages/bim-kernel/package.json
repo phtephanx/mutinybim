@@ -16,6 +16,7 @@
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
     "./geometry": "./src/geometry.ts",
+    "./linked-authoring-tool": "./src/linked-authoring-tool.ts",
     "./registry": "./src/registry/index.ts",
     "./spaces": "./src/spaces/index.ts",
     "./services": "./src/services/index.ts",
@@ -45,7 +46,7 @@
     "type-check": "tsc -p ../tsconfig.bim.json"
   },
   "dependencies": {
-    "@noble/hashes": "1.8.2"
+    "@noble/hashes": "2.5.1"
   },
   "peerDependencies": {
     "zod": "^4.0.0",

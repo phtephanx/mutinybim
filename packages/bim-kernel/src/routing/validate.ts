@@ -359,7 +359,7 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
         issues.push({ code: "unsupported_geometry", message: `${el.label} has to be straight; turn with an elbow next to it`, elementIds: [el.id] });
       }
       if (sameSize(a.size, b.size)) issues.push({ code: "profile_incompatible", message: `${el.label} would join two runs of the same size; delete it instead`, elementIds: [el.id] });
-      const why = transitionReason(a.size, b.size);
+      const why = transitionReason(a.size, b.size, el.family ? fittingFamily(el.family) : null);
       if (why) issues.push({ code: "profile_incompatible", message: why, elementIds: [el.id] });
       const unseated = transitionSeatIssue(elements, el, settings);
       if (unseated) issues.push({ code: "disconnected", message: unseated, elementIds: [el.id] });

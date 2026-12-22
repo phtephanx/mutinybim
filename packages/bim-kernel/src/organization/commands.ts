@@ -4,7 +4,7 @@ import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { documentIndex } from "../commands/views";
 import { TrackedReader } from "../model";
-import { draftElements, elementOrder, elementValues, isFrozenElements } from "../store";
+import { draftElements, elementsById, elementValues, isFrozenElements } from "../store";
 import { organizationMembersOf } from "./members";
 import { laterPhaseWork, laterPhaseWorkWarning, phaseName, phaseOrderProblem } from "./phase-order";
 import { isLockableCategory, LOCKABLE_CATEGORIES, nearestLockableCategory } from "../categories/locks";
@@ -542,22 +542,15 @@ function checkPhaseOrder(org: Organization, el: BimElement, created: string, dem
   if (message) refuse("invalid_value", message, [el.id]);
 }
 
-/** `ids` as elements in model order; null when the record can't be ordered without sealing it (an unconfirmed prediction). */
-function inModelOrder(model: ModelState, ids: Iterable<ElementId>): BimElement[] | null {
-  if (!isFrozenElements(model.elements)) return null;
-  const order = elementOrder(model.elements);
-  const out: BimElement[] = [];
-  for (const id of ids) {
-    const el = model.elements[id];
-    if (el) out.push(el);
-  }
-  return out.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+/** Unconfirmed edits still need the full membership check. */
+function inModelOrder(model: ModelState, ids: ReadonlySet<ElementId>): BimElement[] | null {
+  return isFrozenElements(model.elements) ? elementsById(model.elements, ids) : null;
 }
 
 function membersOfGroup(model: ModelState, org: Organization, groupId: string): BimElement[] {
   const member = (el: BimElement) => isOrganized(el) && !("deleted" in el && el.deleted) && groupIdOf(org, el) === groupId;
   // Elements in a named group store its id; the default group also holds everything that names none.
-  const candidates = groupId === DEFAULT_GROUP_ID ? null : inModelOrder(model, organizationMembersOf(model.elements).byGroup.get(groupId) ?? []);
+  const candidates = groupId === DEFAULT_GROUP_ID ? null : inModelOrder(model, organizationMembersOf(model.elements).byGroup.get(groupId) ?? new Set<ElementId>());
   if (candidates) return candidates.filter(member);
   const out: BimElement[] = [];
   for (const el of elementValues(model.elements)) if (member(el)) out.push(el);

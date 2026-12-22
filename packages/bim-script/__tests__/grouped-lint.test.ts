@@ -2,7 +2,7 @@
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import type { RuleDef } from "@permitzip/bim-lint";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { building, checkScriptOutput, checks, defineScript, evaluateClashes, jsonBytes, routes, runScript, sliceModel, units, type GroupedLintOptions, type GroupedLintReport, type ScriptDefinition } from "../src";
+import { building, checkScriptOutput, checks, defineScript, evaluateClashes, evaluateClashReport, jsonBytes, routes, runScript, sliceModel, units, type GroupedLintOptions, type GroupedLintReport, type ScriptDefinition } from "../src";
 import { evaluateGroupedLint } from "../src/grouped-lint";
 
 const execute = (model: ModelState, script: ScriptDefinition) =>
@@ -138,4 +138,53 @@ it("keeps exact counts when detailed groups and rule evidence do not fit", () =>
   expect(report.coverage).toMatchObject({ checked: 60, unsupported: 1, skipped: 0 });
   expect(report.coverage.rules.length + report.coverage.omittedRules).toBe(61);
   expect(jsonBytes([{ label: "Grouped lint findings", value: report }])).toBeLessThan(16 * 1024);
+});
+
+describe("a document check that crashes (#1465)", () => {
+  const doc = { version: 0, authoredRev: {}, partition: { level: "project", zone: "documents", discipline: "mechanical" } };
+  const schedule = (id: string, props: object) => ({ ...doc, id, kind: "view", name: id, viewType: "schedule", cropMin: { x: 0, y: 0 }, cropMax: { x: 1, y: 1 }, props: { schedule: props } });
+  const placed = (viewId: string, x: number) => ({ ...doc, id: `vp-${viewId}`, kind: "viewport", sheetId: "s-1", viewId, center: { x, y: 150 }, size: { x: 100, y: 100 }, scale: 48 });
+  const RULE = "empty-schedule-on-sheet";
+  const withSchedules = (...ids: ("empty" | "broken")[]): ModelState => {
+    const records = [
+      { ...doc, id: "s-1", kind: "sheet", number: "M-601", title: "Schedules", viewIds: [], props: {} },
+      ...ids.flatMap((id, i) => [schedule(id, id === "empty" ? { category: "plumbing_fixture", columns: [{ field: "mark" }] } : { category: "plumbing_fixture" }), placed(id, 150 + i * 200)]),
+    ];
+    return { ...model, elements: { ...model.elements, ...Object.fromEntries(records.map((r) => [r.id, r])) } } as ModelState;
+  };
+  let logged: jest.SpyInstance;
+  beforeEach(() => { logged = jest.spyOn(console, "error").mockImplementation(() => undefined); });
+  afterEach(() => logged.mockRestore());
+
+  it("is counted apart from the real findings of its rule, and not as something checked", () => {
+    const report = evaluateGroupedLint(withSchedules("empty", "broken"), { ruleset: "documents" }, true);
+    expect(report.groups.filter((g) => g.rule === RULE)).toEqual([
+      expect.objectContaining({ count: 1, sample: expect.objectContaining({ elements: ["broken"], message: expect.stringMatching(/^Schedule broken not checked for rows\. The check failed/) }) }),
+      expect.objectContaining({ count: 1, sample: expect.objectContaining({ elements: ["empty"], message: expect.stringMatching(/with no rows/) }) }),
+    ]);
+    expect(report.coverage.rules.find((r) => r.rule === RULE)).toEqual({ rule: RULE, status: "checked", subjects: 1 });
+
+    const only = evaluateGroupedLint(withSchedules("broken"), { ruleset: "documents" }, true);
+    expect(only.coverage.rules.find((r) => r.rule === RULE)).toEqual({ rule: RULE, status: "unsupported", reason: "The check failed on everything it read" });
+  });
+
+  it("does not count plans, unplaced schedules or forms as successful row checks", () => {
+    const base = withSchedules("broken");
+    const unrelated = [
+      { ...schedule("plan", {}), viewType: "floor_plan", props: {} },
+      schedule("unplaced", { category: "plumbing_fixture", columns: [{ field: "mark" }] }),
+      { ...schedule("form", {}), props: { scheduleV2: { presentation: { kind: "form" } } } },
+      placed("form", 350),
+    ];
+    const mixed = { ...base, elements: { ...base.elements, ...Object.fromEntries(unrelated.map((r) => [r.id, r])) } } as ModelState;
+    const report = evaluateGroupedLint(mixed, { ruleset: "documents" }, true);
+    expect(report.coverage.rules.find((r) => r.rule === RULE)).toMatchObject({ status: "unsupported" });
+    expect(report.groups.filter((g) => g.rule === RULE)).toMatchObject([{ count: 1, sample: { elements: ["broken"] } }]);
+  });
+
+  it("is named in the warning of a clash report that lists no findings", () => {
+    const options = { onlyRules: [RULE], detail: "summary" } as const;
+    expect(evaluateClashReport(withSchedules("empty", "broken"), options)).toMatchObject({ total: 2, shown: 0, warning: expect.stringMatching(/^Schedule broken not checked for rows\. The check failed: .+\.$/) });
+    expect(evaluateClashReport(withSchedules("empty"), options).warning).toBeUndefined();
+  });
 });

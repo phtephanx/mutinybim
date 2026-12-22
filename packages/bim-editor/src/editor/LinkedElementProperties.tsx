@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { CircleAlert, ListX, MapPin } from 'lucide-react'
+import { linkedPropertiesAdvice } from '@permitzip/bim-library/ifc-authoring-tools'
 import type { PropertyRow, ReferenceItemProperties } from '@permitzip/bim-viewer-3d'
 import type { RevitElementParameters, UnplacedElementView } from '../contracts/building-model/revit-parameters-contract'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ui/accordion'
@@ -130,6 +131,7 @@ export function LinkedElementProperties({
   problem,
   revit = null,
   unplaced = null,
+  authoringTool = null,
 }: {
   referenceLabel: string
   properties: ReferenceItemProperties | null
@@ -138,6 +140,8 @@ export function LinkedElementProperties({
   revit?: RevitState | null
   /** Set when the element isn't in the IFC and was picked from its symbol. */
   unplaced?: UnplacedElementView | null
+  /** The program that wrote the linked file (null: the file doesn't say), so the advice names it. A symbol Revit placed is Revit's. */
+  authoringTool?: string | null
 }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string[]>(['element', 'group-0', 'revit-instance-0'])
@@ -153,6 +157,7 @@ export function LinkedElementProperties({
   const canFilter = properties !== null || revitData !== null
   const name = revitData?.element.name ?? properties?.name ?? unplaced?.name ?? 'Linked element'
   const noRevitAnywhere = !revitData && revit?.status !== 'loading' && revit?.status !== 'error'
+  const advice = linkedPropertiesAdvice(unplaced ? 'Revit' : authoringTool)
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="linked-element-properties">
@@ -203,11 +208,11 @@ export function LinkedElementProperties({
             <EmptyMedia variant="icon">
               <ListX />
             </EmptyMedia>
-            <EmptyTitle className="w-full min-w-0 break-words whitespace-normal text-sm">No Revit parameters on this element</EmptyTitle>
+            <EmptyTitle className="w-full min-w-0 break-words whitespace-normal text-sm">{advice.title}</EmptyTitle>
             <EmptyDescription className="w-full min-w-0 break-words whitespace-normal text-xs" data-testid="revit-unavailable-message">
               {revit?.status === 'unavailable'
                 ? revit.message
-                : 'This linked model was exported without its Revit parameters. Export it again from Revit to see type and instance values here.'}
+                : advice.body}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

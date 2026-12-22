@@ -99,7 +99,7 @@ describe("determinism and versioning", () => {
 describe("the catalogue", () => {
   const list = registry.list();
 
-  it("lists electrical, mechanical and plumbing calcs with a version, a JSON schema and an example", () => {
+  it("lists electrical, mechanical, plumbing and structural calcs with a version, a JSON schema and an example", () => {
     expect(list.map((c) => c.id)).toEqual([
       "civil.detention_routing",
       "civil.earthwork_balance",
@@ -125,6 +125,7 @@ describe("the catalogue", () => {
       "mech.duct_friction",
       "mech.duct_system_pressure",
       "mech.heat_pump_electrical",
+      "mech.load_calculation_report",
       "mech.makeup_air_heat",
       "mech.pressurization",
       "mech.psychrometric_coil",
@@ -134,6 +135,7 @@ describe("the catalogue", () => {
       "mech.room_crosstalk",
       "mech.space_heating_load",
       "mech.thermal_design_day_loads",
+      "mech.unit_selection",
       "mech.ventilation_multi_zone",
       "mech.ventilation_outdoor_air",
       "nec.conductor_ampacity",
@@ -161,6 +163,8 @@ describe("the catalogue", () => {
       "plumbing.water_heater",
       "plumbing.water_meter",
       // Round 14: Structural is first-party.
+      "struct.gravity_load_path",
+      "struct.pad_footing_assembly",
       "struct.prestressed_member",
       "struct.rc_column",
       "struct.simple_beam",

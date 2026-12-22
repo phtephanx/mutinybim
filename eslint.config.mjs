@@ -6,6 +6,7 @@ import * as tsParser from "@typescript-eslint/parser";
 import mutinybimOssBoundaryPlugin from "./eslint/plugins/mutinybim-oss-boundary.mjs";
 import mutinybimNoProprietaryPlugin from "./eslint/plugins/mutinybim-no-proprietary.mjs";
 import mutinybimOutsideDataPlugin from "./eslint/plugins/mutinybim-outside-data.mjs";
+import mutinybimLintRulesPlugin from "./eslint/plugins/mutinybim-lint-rules.mjs";
 
 const nonProductFiles = ["**/{__tests__,__mocks__,__fixtures__}/**", "**/*.{test,spec,generated,d}.{ts,tsx,mts,cts}"];
 
@@ -39,6 +40,13 @@ export default [
         },
       ],
     },
+  },
+  {
+    // A model check that crashes says so, in bim-lint and in the add-ons' rules.
+    files: ["packages/bim-{lint,pack-*}/src/**/*.{ts,tsx}"],
+    ignores: nonProductFiles,
+    plugins: { "permitzip-mutinybim-lint-rules": mutinybimLintRulesPlugin },
+    rules: { "permitzip-mutinybim-lint-rules/no-silent-catch": "error" },
   },
   {
     // Include custom hooks in .ts files in UI code. Domain helpers such as useOf in

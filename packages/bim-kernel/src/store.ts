@@ -761,6 +761,39 @@ function draftValues(draft: Draft): BimElement[] | null {
   return out;
 }
 
+/**
+ * The selected elements in record order, including tombstones. A committed
+ * revision already has a slot for each id. Read only those slots, ignoring
+ * holes and keys from other revisions. Preserve plain and draft key order
+ * without sealing the draft or caching a mutable record.
+ */
+export function elementsById(record: Readonly<Elements>, ids: ReadonlySet<string>): BimElement[] {
+  if (!ids.size) return [];
+  const store = iterableStore(record);
+  const out: BimElement[] = [];
+  if (!store) {
+    // A fresh snapshot has no index. One id needs no ordering. For more,
+    // walk the keys in order without loading any unrelated elements.
+    for (const key of ids.size === 1 ? ids : elementKeys(record)) {
+      if (!ids.has(key) || !Object.prototype.propertyIsEnumerable.call(record, key)) continue;
+      const el = record[key];
+      if (el !== undefined) out.push(el);
+    }
+    return out;
+  }
+  const slots: number[] = [];
+  for (const id of ids) {
+    const slot = store.slot(id);
+    if (slot !== undefined) slots.push(slot);
+  }
+  slots.sort((a, b) => a - b);
+  for (const slot of slots) {
+    const el = store.at(slot);
+    if (el !== undefined) out.push(el);
+  }
+  return out;
+}
+
 /** The record's values in key order; identical to `Object.values(record)`, without per-key proxy traps. */
 export function elementValues(record: Readonly<Elements>): BimElement[] {
   const asStore = iterableStore(record);

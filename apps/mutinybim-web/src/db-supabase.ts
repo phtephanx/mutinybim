@@ -666,8 +666,9 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         },
       });
     },
-    async updateAssistantApproval(row, expected) {
+    async updateAssistantApproval(row, expected, expectedOutcome) {
       const params = new URLSearchParams({ id: eq(row.id), user_id: eq(row.user_id), state: eq(expected), select: "id" });
+      if (expectedOutcome !== undefined) params.set("outcome", eq(expectedOutcome));
       const { data } = await request(`/rest/v1/assistant_approvals?${params}`, {
         method: "PATCH", prefer: "return=representation", body: { state: row.state, outcome: row.outcome, landing: row.landing ?? null },
       });

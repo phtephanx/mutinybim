@@ -3,16 +3,20 @@
 
   python3 benchmarks/station-9/test-mutations.py        (from the repository root, after npm ci)
 
-The runner is copied, with answers.json and a link to the model folder, into a temporary folder for each case, so
-the committed files are never touched. The engine runs once (--write-output); the cases then check edited copies of
-that result with --output, plus a few engine-mode and setup cases. Exit 0 when every case behaves as expected.
+The runner is bundled into one JavaScript file, so a case doesn't compile the packages again. Each case gets its own
+temporary folder with a copy of that file, answers.json and a link to the model folder, so the committed files are
+never touched and up to four cases run at once. The engine runs once (--write-output); the cases then check edited
+copies of that result with --output, plus a few engine-mode and setup cases. Results print in the order the cases are
+written here. Exit 0 when every case behaves as expected.
 After the method of the external review of this folder (synthetic probes, one change at a time).
 """
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -20,34 +24,38 @@ import sys
 
 ROOT = Path.cwd()
 SRC = ROOT / "benchmarks/station-9"
-CLI = ROOT / "node_modules/tsx/dist/cli.mjs"
-if not CLI.exists():
+if not (SRC / "run.mts").exists() or not (ROOT / "node_modules/esbuild").exists():
     sys.exit("run from the repository root after npm ci")
+# The banner gives bundled CommonJS packages the require() they expect.
+BUNDLE = """
+import { build } from "esbuild";
+await build({ entryPoints: [process.argv[1]], outfile: process.argv[2], bundle: true, platform: "node", format: "esm", logLevel: "error",
+  banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' } });
+"""
 ROW = re.compile(r"^\s*(PASS|FAIL|XPASS|XFAIL|TODO|SKIP)\s+(\S+)", re.M)
-failures = 0
+pending = []
 
-with TemporaryDirectory() as tmp:
+with TemporaryDirectory() as tmp, ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
     tmp = Path(tmp)
+    runner = tmp / "run.mjs"
+    subprocess.run(["node", "--input-type=module", "-e", BUNDLE, str(SRC / "run.mts"), str(runner)], cwd=ROOT, check=True)
     base_answers = json.loads((SRC / "answers.json").read_text())
 
     def run(args, answers=None, output=None, keep_answers=False):
-        work = Path(tmp) / "w"
-        if work.exists():
-            shutil.rmtree(work)
-        work.mkdir()
-        shutil.copy(SRC / "run.mts", work)
-        shutil.copy(SRC / "opening-fragments.mts", work)
-        (work / "model").symlink_to(SRC / "model", target_is_directory=True)
-        (work / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
-        text_in = answers if isinstance(answers, str) else json.dumps(answers or base_answers)
-        (work / "answers.json").write_text(text_in)
-        extra = []
-        if output is not None:
-            (work / "out.json").write_text(json.dumps(output))
-            extra = ["--output", str(work / "out.json")]
-        p = subprocess.run(["node", str(CLI), str(work / "run.mts"), *args, *extra], capture_output=True, text=True, cwd=work)
-        note = "" if not keep_answers or (work / "answers.json").read_text() == text_in else "ANSWERS-OVERWRITTEN"
-        return p.returncode, {c: o for o, c in ROW.findall(p.stdout)}, p.stdout + p.stderr + note
+        with TemporaryDirectory(dir=tmp) as work:
+            work = Path(work)
+            shutil.copy(runner, work)
+            shutil.copy(SRC / "opening-fragments.mts", work)  # bundled too; a case aims --json at this file
+            (work / "model").symlink_to(SRC / "model", target_is_directory=True)
+            text_in = answers if isinstance(answers, str) else json.dumps(answers or base_answers)
+            (work / "answers.json").write_text(text_in)
+            extra = []
+            if output is not None:
+                (work / "out.json").write_text(json.dumps(output))
+                extra = ["--output", str(work / "out.json")]
+            p = subprocess.run(["node", str(work / "run.mjs"), *args, *extra], capture_output=True, text=True, cwd=work)
+            note = "" if not keep_answers or (work / "answers.json").read_text() == text_in else "ANSWERS-OVERWRITTEN"
+            return p.returncode, {c: o for o, c in ROW.findall(p.stdout)}, p.stdout + p.stderr + note
 
     # The engine's own result, once.
     env_file = tmp / "engine-output.json"
@@ -57,8 +65,10 @@ with TemporaryDirectory() as tmp:
     bay_no = base_answers["answers"]["bay.space"]["value"]["number"]
     bay_i = next(i for i, s in enumerate(ENV["boundaries"]["spaces"]) if str(s["spaceNumber"]) == bay_no)
 
-    def case(name, want_rc, want=None, args=(), answers=None, output=None, absent=None, keep_answers=False, has=None):
-        global failures
+    def case(name, *args, **kwargs):
+        pending.append((name, pool.submit(problems, *args, **kwargs)))
+
+    def problems(want_rc, want=None, args=(), answers=None, output=None, absent=None, keep_answers=False, has=None):
         rc, rows, text = run(list(args), answers, output, keep_answers)
         if keep_answers and "ANSWERS-OVERWRITTEN" in text:
             absent = "ANSWERS-OVERWRITTEN"
@@ -72,8 +82,7 @@ with TemporaryDirectory() as tmp:
             bad.append("output shows a value it should not")
         if has and has not in text:
             bad.append(f"no '{has}' in the output: the exit came from something else")
-        failures += bool(bad)
-        print(f"{'ok  ' if not bad else 'FAIL'} {name}" + (f": {'; '.join(bad)}" if bad else ""))
+        return bad
 
     import gzip
     MODEL = json.loads(gzip.decompress((SRC / base_answers["export"]["file"]).read_bytes()))
@@ -318,5 +327,20 @@ with TemporaryDirectory() as tmp:
     case("tier with no executable check", 3, has="no check executed", args=["--tier", "heavy"])
     case("--ci prints no door marks", 0, args=["--ci"], output=ENV, absent=base_answers["answers"]["bay.doors"]["value"][0]["mark"])
 
-print("\nall mutation cases behave as expected" if not failures else f"\n{failures} mutation case(s) misbehaved")
-sys.exit(1 if failures else 0)
+    failures = []
+    for name, result in pending:
+        try:
+            bad = result.result()
+        except Exception as error:
+            bad = [f"the case could not be checked: {error!r}"]
+        line = name + (f": {'; '.join(bad)}" if bad else "")
+        print(f"{'FAIL' if bad else 'ok  '} {line}", flush=True)
+        if bad:
+            failures.append(line)
+
+if failures:
+    # ci-report.cjs shows the indented lines under "problem(s):" on the pull request.
+    print(f"\n{len(failures)} of {len(pending)} mutation cases misbehaved, problem(s):")
+    print("\n".join(f"  {line}" for line in failures))
+    sys.exit(1)
+print(f"\nall {len(pending)} mutation cases behave as expected")

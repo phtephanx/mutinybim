@@ -81,6 +81,29 @@ preview with your user permissions. Approval controls saving an edit.
 For a bearer token, set the environment variable and use
 `"auth": { "scheme": "bearer", "secretRef": "env:MUTINYBIM_AI_KEY" }`.
 
+To limit what a run can spend, put the endpoint in a list and add a budget
+and prices (USD per million tokens). The run stops before a call it
+estimates would pass the limit, counting the usage the AI service reports at
+the prices you give. A name it doesn't know is refused, so a misspelled limit
+is never ignored. If a successful reply leaves out usage needed to check a
+limit, you still get that reply. The router stops before the next request.
+Check the provider’s usage before continuing.
+
+```json
+{
+  "endpoints": [{
+    "id": "vendor",
+    "stack": "openai-compatible",
+    "dialects": ["openai-chat"],
+    "baseUrl": "https://ai.example.com/v1",
+    "auth": { "scheme": "bearer", "secretRef": "env:MUTINYBIM_AI_KEY" },
+    "models": { "main": { "upstreamId": "my-model" } }
+  }],
+  "budget": { "maxCostUsd": 5, "maxTotalTokens": 2000000 },
+  "prices": { "vendor/my-model": { "input": 3, "output": 15, "asOf": "2026-12-01" } }
+}
+```
+
 Without an endpoint file, `MUTINYBIM_AI_BASE_URL` and `MUTINYBIM_AI_MODEL`
 name one OpenAI-compatible address (a firm proxy or a local server), with
 the key in `MUTINYBIM_AI_KEY` if it needs one. Every call goes there and

@@ -159,3 +159,19 @@ it.each([[50, 7], [120, 9], [300, 21], [900, 61], [25000, 61]])("uses the inject
   expect(bundle.demGrid?.cols).toBe(dim);
   expect(fetchImpl).not.toHaveBeenCalled();
 });
+
+it.each([null, "text", 7, [], {}, { results: null }, { results: {} }])("reads no elevations from a reply of %j", async (reply) => {
+  const { demCoverage } = await fetchSiteDem(async () => Response.json(reply), origin, 120);
+  expect(demCoverage).toMatchObject({ received: 0 });
+});
+
+it("skips malformed elevations and keeps the valid ones beside them", async () => {
+  const { demCoverage } = await fetchSiteDem(async (_, init) => {
+    const good = batch(init).map((point) => ({ ...point, elevation: 5, dataset: "srtm-250m" }));
+    const [a, b, c] = good;
+    const malformed = [null, "text", { ...a, elevation: "5" }, { ...b, latitude: String(b?.latitude) }, { ...c, dataset: null }];
+    return Response.json({ results: [...malformed, ...good.slice(malformed.length)] });
+  }, origin, 120);
+  // Two batches, each with five malformed entries.
+  expect(demCoverage).toMatchObject({ requested: 49, received: 39 });
+});

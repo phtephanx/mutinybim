@@ -9,7 +9,7 @@
  *
  * Fails on the old code: `create_element` refused `sectionOutline`, and every beam and column was a box.
  */
-import { beamSectionMesh, beamSectionPieces, columnSectionPieces, columnSectionPlan, convexSections, extrudeSection, memberSectionOutline, sectionOutlineProblem, sectionProperties, type Beam, type Column, type SectionPoint } from "../src";
+import { beamSectionMesh, beamSectionPieces, columnSectionPieces, columnSectionPlan, convexSections, extrudeSection, memberSectionOutline, sectionOutlineProblem, sectionProperties, symmetricISectionOutline, type Beam, type Column, type SectionPoint } from "../src";
 import { elementSolid } from "../src/drawing/solids";
 import { measureElement } from "../src/qto/measure";
 import { element, twoLevels, type Log } from "./a13a-fixtures";
@@ -169,6 +169,15 @@ describe("a member's own section outline", () => {
     m.ok({ type: "undo", revision: pick.revision });
     expect(beam(m, "s").sectionOutline).toHaveLength(I_SHAPE.length);
     expect(memberSectionOutline(beam(m, "s"))).not.toBeNull();
+  });
+
+  it("does not give a pierced W profile the catalogue weight of an unpierced member", () => {
+    const m = twoLevels("member-outline-web-hole");
+    const sectionHole = [{ x: 81, y: -40 }, { x: 84, y: -40 }, { x: 84, y: -100 }, { x: 81, y: -100 }];
+    const make = { type: "create_element", elementId: "b", levelId: "L1", kind: "beam", sectionOutline: W12, sectionHole, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: LEN, y: 0 } } };
+    expect(m.refused({ ...make, values: { "struct.section": "W12X26" } })).toMatch(/outline does not match/i);
+    m.ok(make);
+    expect(measureElement(m.head.elements, beam(m))?.values["qto.mass"]).toBeUndefined();
   });
 
   it("refuses a solid block named for the steel I of the same size before it can yield a catalogue weight", () => {
@@ -352,4 +361,17 @@ describe("a member's own section outline", () => {
     expect(memberSectionOutline(broken)).toBeNull();
     expect(elementSolid({ ...m.head, elements: { ...m.head.elements, b: broken } }, broken, 0)?.pieces).toHaveLength(1);
   });
+});
+
+it("forms each I profile from its requested datum without cancelling thin flange dimensions", () => {
+  const dims = { widthMm: 139.7, depthMm: 398.78, webMm: 6.35, flangeMm: 8.763 };
+  const centered = symmetricISectionOutline(dims)!;
+  const top = symmetricISectionOutline({ ...dims, verticalDatum: "top" })!;
+  expect(centered).toEqual(symmetricISectionOutline({ ...dims, verticalDatum: "center" }));
+  expect(centered[0]!.y).toBe(199.39);
+  expect(centered[5]!.y).toBe(-199.39);
+  expect(top[0]!.y).toBe(0);
+  expect(top[1]!.y).toBe(-dims.flangeMm);
+  expect(top[5]!.y).toBe(-dims.depthMm);
+  expect(sectionProperties(top).areaMm2).toBeCloseTo(sectionProperties(centered).areaMm2, 8);
 });

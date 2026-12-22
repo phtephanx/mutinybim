@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.setSystemDesign`](#plumbingsetsystemdesign): Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR (`dhwr` loop settings), storm (`rainfallInPerHr`), and drainage slopes/rules.
 - [`plumbing.sizeSystem`](#plumbingsizesystem): Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings.
 - [`plumbing.placeAccessory`](#plumbingplaceaccessory): Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`.
+- [`plumbing.markOpenEnd`](#plumbingmarkopenend): Marks one end of an indirect waste or condensate pipe as open on purpose (an air gap over a floor sink or a condensate receptor), with an optional reason, so the `open-run-end` check and `checks.openEnds` stop listing it with the ends left open by accident (`clear: true` takes the mark off).
 - [`plumbing.reviewIndirectWaste`](#plumbingreviewindirectwaste): Compare an open indirect waste or condensate pipe end with the clear rectangular opening centred on a selected receptor.
 - [`plumbing.proposeCleanouts`](#plumbingproposecleanouts): Proposes the cleanouts the project's code asks for on sanitary and grease waste drains, and inserts them in line when `apply: true`.
 - [`plumbing.moveStack`](#plumbingmovestack): Moves a whole sanitary, vent, storm or condensate stack in plan in one undo step, without a delete and re-lay. `stack` is any one of its pipes, a takeoff or stub on it, the route that drew it, or a named stack's id, number or name.
@@ -111,9 +112,59 @@ export default defineScript({
 
 </details>
 
+## plumbing.markOpenEnd
+
+Marks one end of an indirect waste or condensate pipe as open on purpose (an air gap over a floor sink or a condensate receptor), with an optional reason, so the `open-run-end` check and `checks.openEnds` stop listing it with the ends left open by accident (`clear: true` takes the mark off). Only a pipe segment on an indirect waste or condensate system takes the mark, and only an end that joins nothing; anything else is refused with the reason. The mark is not a finding that the discharge is right: `plumbing.reviewIndirectWaste` and the `indirect-waste-no-air-gap` check still judge the air gap, receptor, opening and direction, and `checks.openEnds({ includeIntentional: true })` lists the marked ends with their reasons.
+
+```ts
+markOpenEnd(ctx: ScriptContext, spec: MarkOpenEndSpec): { segment: string; end: "start" | "end"; marked: boolean }
+```
+
+Topics: indirect waste, condensate, open end, open as designed, intentional, air gap, open-run-end, discharge, unconnected, dispositions, mark open, receptor
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// An indirect waste line stops 100 mm above a floor sink on purpose. Marking that
+// end open as designed takes it off the open-run-end list. The mark is not a
+// verdict: the review below still measures the air gap and the opening, and an
+// end that is open by accident stays listed. The dimensions are study inputs.
+import { building, checks, defineScript, equipment, plumbing, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "mep_system", "load_point"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Mark the discharge end that is meant to stay open, then check what is still open and what the air gap measures." });
+    const inch = units.in;
+    const level = building.level(ctx, { name: "Discharge study", elevation: inch(0) });
+    const at = (x: number) => ({ x: inch(x), y: inch(0) });
+    const sink = equipment.place(ctx, { level, mark: "FS-1", type: "builtin:plumbing-floor-sink@1", at: at(0), height: inch(-8) }).id;
+    const pipe = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(inch(1.5), "pvc"),
+      system: { id: "study-iw", name: "Indirect waste", kind: "indirect_waste" },
+      height: inch(36), points: [at(0), { ...at(0), height: inch(6) }],
+    });
+    // The pipe's top end is a stub left open by accident; its lower end is the air gap.
+    plumbing.markOpenEnd(ctx, { segment: pipe.segment(1), end: "end", reason: "Air gap over FS-1" });
+    ctx.report("Still open", checks.openEnds(ctx, { domains: ["pipe"] }));
+    ctx.report("Open on purpose", checks.openEnds(ctx, { domains: ["pipe"], includeIntentional: true }));
+    ctx.report("Air gap", plumbing.reviewIndirectWaste(ctx, {
+      segment: pipe.segment(1), end: "end", receptor: sink,
+      opening: { width: inch(10), depth: inch(10), rimOffset: inch(8) }, minimumGap: inch(3), maximumGap: inch(9),
+    }));
+    ctx.label("Mark an indirect discharge end open on purpose");
+  },
+});
+```
+
+</details>
+
 ## plumbing.reviewIndirectWaste
 
-Compare an open indirect waste or condensate pipe end with the clear rectangular opening centred on a selected receptor. Width and depth follow local axes. Supply rimOffset above the part insertion point. Reports the bare outlet’s lowest edge above the rim and projected edge margin (negative outside), both as lengths. Optional minimumGap and maximumGap are project limits. Missing receptor or dimensions are unverified. For unlisted pipe, supply the bare outlet outsideDiameter as a positive length for this review only. Otherwise a downward vertical outlet gives only the elevation gap, without a margin or limit check. Omit outsideDiameter for listed sizes. A full projection reports outsideDiameter and diameterSource (catalog or supplied). Check angled discharge, capture, splashing and applicable rules separately. Include levels, run_segment, mep_system, part, part_type and all load_point rows. See indirect-waste-review.
+Compare an open indirect waste or condensate pipe end with the clear rectangular opening centred on a selected receptor. Width and depth follow local axes. Supply rimOffset above the part insertion point. Reports the bare outlet’s lowest edge above the rim and projected edge margin (negative outside), both as lengths. Optional minimumGap and maximumGap are project limits. Missing receptor or dimensions are unverified. For unlisted pipe, supply the bare outlet outsideDiameter as a positive length for this review only. Otherwise a downward vertical outlet gives only the elevation gap, without a margin or limit check. Omit outsideDiameter for listed sizes. A full projection reports outsideDiameter and diameterSource (catalog or supplied). A review (not measured) lists its reasons: outside_opening (the pipe’s outer edge crosses the opening), at_or_below_rim (the lowest edge is not above the rim), below_minimum and above_maximum (the gap is outside your limits), and verify_direction (the selected end is not a plumb drop: it is level, rises or leans, so the end face is not at one elevation and the projection does not show where it discharges; check that outlet by hand or redraw it as a vertical drop). verify_direction never clears a review and no option waives it. Check angled discharge, capture, splashing and applicable rules separately. Include levels, run_segment, mep_system, part, part_type and all load_point rows. See indirect-waste-review.
 
 ```ts
 reviewIndirectWaste(ctx: ScriptContext, spec: IndirectWasteReviewSpec): IndirectWasteReview

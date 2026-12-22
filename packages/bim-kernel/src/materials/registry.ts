@@ -166,6 +166,16 @@ export function instanceMaterialId(el: BimElement): string | null {
   return typeof id === "string" ? id : null;
 }
 
+/**
+ * A stated material reference, including a type assignment. Preserve an
+ * unresolved instance ID, even on a legacy model, so a diagnostic or quantity
+ * cannot silently substitute the type's material or a display default.
+ */
+export function assignedMaterialId(elements: Elements, el: BimElement): string | null {
+  const id = instanceMaterialId(el) ?? elementTypeValue(elements, el, MATERIAL_ID_KEY);
+  return typeof id === "string" ? id : null;
+}
+
 /** An explicit material on this instance overrides its part's individual finishes. */
 export function instanceMaterial(
   model: Pick<ModelState, "elements">,

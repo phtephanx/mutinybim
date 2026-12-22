@@ -14,6 +14,7 @@ const STAND_INS: Readonly<Record<string, string>> = {
   "Δ": "DELTA",
   "∆": "DELTA",
   "Ω": "OHM",
+  "μ": "µ", // Greek mu (U+03BC) has the same glyph as the WinAnsi micro sign (U+00B5).
   "−": "-",
   "‐": "-",
   "‑": "-",
@@ -48,7 +49,7 @@ export function winAnsiText(text: string, supported: ReadonlySet<number>): strin
       if (fraction !== undefined) out += fraction;
       else {
         const sub = STAND_INS[ch] ?? (code < 0x20 ? " " : "?");
-        // A stand-in is itself plain ASCII except Ø (Latin-1); a font without it gets "?".
+        // A stand-in is itself plain ASCII except Ø and µ (Latin-1); a font without it gets "?".
         out += [...sub].every((c) => supported.has(c.codePointAt(0) ?? 0)) ? sub : "?";
       }
     }

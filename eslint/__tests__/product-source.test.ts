@@ -1,8 +1,18 @@
 /** @jest-environment node */
 // @mutinybim-bare-kernel
+import { readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { Linter } from "eslint";
-import ts from "typescript";
+import { API } from "@typescript/native/sync";
 import config from "../../eslint.config.mjs";
+
+const typescript = new API();
+afterAll(() => typescript.close());
+const compilerOptions = (project: string) => {
+  const { options, errors } = typescript.parseConfigFile(project);
+  expect(errors).toEqual([]);
+  return options;
+};
 
 const linter = new Linter();
 const lint = (filename: string, source: string) =>
@@ -46,10 +56,7 @@ it("leaves test doubles outside product lint", () => {
 
 it.each(["packages/tsconfig.bim.json", "apps/mutinybim-web/tsconfig.json", "services/bim-authority/tsconfig.json"])(
   "requires explicit overrides in %s", (file) => {
-    const project = ts.getParsedCommandLineOfConfigFile(file, {}, {
-      ...ts.sys, onUnRecoverableConfigFileDiagnostic: (diagnostic) => { throw Error(String(diagnostic.messageText)); },
-    });
-    expect(project?.options.noImplicitOverride).toBe(true);
+    expect(compilerOptions(file).noImplicitOverride).toBe(true);
   },
 );
 
@@ -77,15 +84,41 @@ it("checks plumbing fixtures but excludes test data", () => {
 });
 
 it("checks side-effect imports and resolves the viewer's stylesheets by name", () => {
-  const project = ts.getParsedCommandLineOfConfigFile("packages/tsconfig.bim.json", {}, {
-    ...ts.sys, onUnRecoverableConfigFileDiagnostic: (diagnostic) => { throw Error(String(diagnostic.messageText)); },
-  });
-  if (!project) throw Error("Missing packages project");
-  expect(project.options.noUncheckedSideEffectImports).toBe(true);
-  expect(project.options.allowArbitraryExtensions).toBe(true);
-  const viewer = "packages/bim-viewer/src/schedules-demo.ts";
-  const resolve = (name: string) => ts.resolveModuleName(name, viewer, project.options, ts.sys).resolvedModule;
+  const options = compilerOptions("packages/tsconfig.bim.json");
+  expect(options.noUncheckedSideEffectImports).toBe(true);
+  expect(options.allowArbitraryExtensions).toBe(true);
+  const resolver = typescript.createModuleResolver(options);
+  const resolve = (name: string) => resolver.resolveModuleName(name, "packages/bim-viewer/src").resolvedModule;
   expect(resolve("@permitzip/bim-grid/grid.css")).toBeDefined();
   expect(resolve("@permitzip/bim-schedules-ui/schedules.css")).toBeDefined();
   expect(resolve("@permitzip/bim-grid/gird.css")).toBeUndefined();
+});
+
+it("keeps host code out of the kernel and closed packages out of add-ons", () => {
+  const kernel = resolve("packages/bim-kernel/src/model.ts");
+  const civil = resolve("packages/bim-pack-civil/src/site.ts");
+  expect(lint(kernel, 'import "./types";')).toEqual([]);
+  expect(lint(civil, 'import "@permitzip/bim-kernel";')).toEqual([]);
+  expect(lint(kernel, 'import "@/lib/code-study";'))
+    .toContainEqual(["permitzip-mutinybim-proprietary/no-proprietary-in-kernel", 2]);
+  expect(lint(civil, 'import "@permitzip/private";'))
+    .toContainEqual(["permitzip-mutinybim-oss/no-closed-or-copyleft-import", 2]);
+});
+
+it("triggers every local ESLint rule on an invalid source file", () => {
+  const directory = resolve(__dirname, "../plugins");
+  const local = new Set(readdirSync(directory).filter(file => file.endsWith(".mjs"))
+    .map(file => require(resolve(directory, file)).default).filter(plugin => plugin?.rules));
+  const rules = config.flatMap(({ plugins }) => Object.entries(plugins ?? {})
+    .filter(([, plugin]) => local.has(plugin))
+    .flatMap(([name, plugin]) => Object.keys(plugin.rules ?? {}).map(rule => `${name}/${rule}`)));
+  expect(rules.length).toBeGreaterThan(0);
+  const findings = lint(resolve("packages/bim-lint/src/rules/packs/example.ts"), `
+    import "@/lib/code-study";
+    import "@permitzip/private";
+    async function read(res: Response) { return (await res.json()) as Thing; }
+    function run(ctx, el) { try { ctx.emit(check(el)); } catch { return; } }
+  `);
+  const missing = rules.filter(rule => !findings.some(([id]) => id === rule));
+  if (missing.length) throw new Error(`Add invalid source to this test that triggers ${missing.join(", ")}.`);
 });

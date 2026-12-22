@@ -13,7 +13,7 @@ import { elementClass } from "../categories/element";
 import { resolveField } from "../fields/resolver";
 import { partitionOf } from "../partition";
 import { disciplineOfStoredCategory } from "../parts";
-import type { ScheduleFilter } from "../schedules/definition";
+import type { ScheduleValueFilter } from "../schedules/definition";
 import type { BimElement, ModelState, Partition } from "../types";
 import type { CoverageContext } from "./types";
 
@@ -23,7 +23,7 @@ function stringField(el: BimElement, key: string): string | null {
   return typeof v === "string" && v !== "" ? v : null;
 }
 
-function filterHolds(value: string | number | boolean | null, text: string, f: ScheduleFilter): boolean {
+function filterHolds(value: string | number | boolean | null, text: string, f: ScheduleValueFilter): boolean {
   const want = f.value ?? "";
   switch (f.op) {
     case "present":

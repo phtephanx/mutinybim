@@ -220,6 +220,12 @@ export const titleBlockSlotSchema = z.discriminatedUnion("kind", [
     .strict(),
 ]);
 
+export const TITLE_BLOCK_BORDERS_FEATURE = "documents:title_block_borders";
+const borderStyle = z.enum(["solid", "dashed", "hidden"]).optional();
+const borderStyles = z.object({
+  left: borderStyle, top: borderStyle, right: borderStyle, bottom: borderStyle, strip: borderStyle,
+}).strict();
+
 export const ALIGNMENT_GUIDES_FEATURE = "documents:alignment_guides";
 export const alignmentGuidesSchema = z.object({
   columns: z.number().int().min(1).max(24),
@@ -233,6 +239,8 @@ export const DEFAULT_ALIGNMENT_GUIDES: z.infer<typeof alignmentGuidesSchema> = {
 export const titleBlockDefinitionSchema = z
   .object({
     schema: z.literal(1),
+    /** The four frame edges and the rule separating the title strip. Omitted edges print solid. */
+    borderStyles: borderStyles.optional(),
     alignmentGuides: alignmentGuidesSchema.optional(),
     /** As sheets name it (`ARCH E1`, `ARCH D`). */
     paperName: z.string().trim().min(1).max(40),

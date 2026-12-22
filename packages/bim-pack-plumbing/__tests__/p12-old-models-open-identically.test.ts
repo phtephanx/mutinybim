@@ -69,11 +69,14 @@ const r9 = JSON.parse(readFileSync(path.join(STORED, "pipe-catalogue-r9.json"), 
 /** The double fittings (#1176): new rows after the frozen ones. */
 const DOUBLE_FAMILIES_1176 = ["dwv.double_sanitary_tee", "dwv.double_fixture_fitting", "dwv.double_wye", "dwv.double_combo_wye_eighth", "dwv.double_vent_tee", "pipe.water.cross"];
 
+/** Material-change transitions: new rows after the double fittings; routing never picks one by default. */
+const MATERIAL_TRANSITIONS = ["dwv.transition_coupling"];
+
 describe("p12-old-models-open-identically", () => {
   beforeAll(() => installFirstPartyPacks([PLUMBING_GAS_PACK]));
 
   // Families and system kinds added after round 11 (new rows; every round 11 row stays byte for byte, in order).
-  const ADDED_AFTER_R11 = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", ...DOUBLE_FAMILIES_1176]);
+  const ADDED_AFTER_R11 = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", ...DOUBLE_FAMILIES_1176, ...MATERIAL_TRANSITIONS]);
   const ADDED_KINDS_AFTER_R11 = new Set(["compressed_air", "vacuum", "process_water"]);
   const pipeFamilies = (): FittingFamily[] => fittingFamilies().filter((f) => f.domain === "pipe" && !ADDED_AFTER_R11.has(f.id));
   const r11Kinds = SYSTEM_KINDS.filter((k) => !ADDED_KINDS_AFTER_R11.has(k));

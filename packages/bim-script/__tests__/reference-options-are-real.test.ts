@@ -9,9 +9,11 @@
  * from kitDeclarations(), so Omit, Pick, Extract, intersections and
  * `extends` resolve the way a script author's editor resolves them.
  */
-import ts from "typescript";
+import { isModuleDeclaration } from "@typescript/native/ast";
+import { isUnionType, TypeFlags, type Symbol, type Type } from "@typescript/native/sync";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { KIT_ENTRIES, kitDeclarations, kitOptions, nearCommandNames, searchReference, type ReferenceHit } from "../src/reference";
+import { withProgram } from "./support/type-check";
 
 const optionsOf = (hits: readonly ReferenceHit[], name: string) => {
   const hit = hits.find((h) => h.name === name);
@@ -25,41 +27,35 @@ const optionsOf = (hits: readonly ReferenceHit[], name: string) => {
  */
 function realParameterFields(): Map<string, Set<string> | null> {
   const file = "/kit/bim-script.d.ts";
-  const options: ts.CompilerOptions = { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, lib: ["lib.es2022.d.ts"], types: [], skipLibCheck: true };
-  const host = ts.createCompilerHost(options);
-  const read = host.getSourceFile.bind(host);
-  const text = kitDeclarations();
-  host.getSourceFile = (name, version) => (name === file ? ts.createSourceFile(name, text, version) : read(name, version));
-  const program = ts.createProgram([file], options, host);
-  const checker = program.getTypeChecker();
-  const source = program.getSourceFile(file);
-  const decl = source?.statements.find(ts.isModuleDeclaration);
-  const moduleSymbol = decl ? checker.getSymbolAtLocation(decl.name) : undefined;
-  if (!moduleSymbol) throw new Error("kitDeclarations() declares no module");
-  const exports = new Map(checker.getExportsOfModule(moduleSymbol).map((s) => [s.name, s]));
-  const out = new Map<string, Set<string> | null>();
-  for (const entry of KIT_ENTRIES) {
-    const [head = "", ...rest] = entry.name.split(".");
-    // ctx.* and PartBuilder.* are members of the ScriptContext and PartBuilder interfaces; the rest are exports.
-    const iface = head === "ctx" ? exports.get("ScriptContext") : head === "PartBuilder" ? exports.get("PartBuilder") : undefined;
-    const headSymbol = exports.get(head);
-    let type: ts.Type | undefined = iface ? checker.getDeclaredTypeOfSymbol(iface) : headSymbol ? checker.getTypeOfSymbol(headSymbol) : undefined;
-    for (const part of rest) {
-      const prop: ts.Symbol | undefined = type?.getProperty(part);
-      type = prop ? checker.getTypeOfSymbol(prop) : undefined;
-    }
-    if (!type) continue;
-    let fields: Set<string> | null = new Set<string>();
-    for (const sig of type.getCallSignatures()) {
-      for (const param of sig.getParameters()) {
-        const t = checker.getNonNullableType(checker.getTypeOfSymbol(param));
-        if (t.flags & ts.TypeFlags.Any) fields = null;
-        for (const member of t.isUnion() ? t.types : [t]) for (const p of checker.getPropertiesOfType(member)) fields?.add(p.name);
+  return withProgram(new Map([[file, kitDeclarations()]]), (program, checker) => {
+    const decl = program.getSourceFile(file)?.statements.find(isModuleDeclaration);
+    const moduleSymbol = decl ? checker.getSymbolAtLocation(decl.name) : undefined;
+    if (!moduleSymbol) throw new Error("kitDeclarations() declares no module");
+    const exports = new Map(checker.getExportsOfModule(moduleSymbol).map((s) => [s.name, s]));
+    const out = new Map<string, Set<string> | null>();
+    for (const entry of KIT_ENTRIES) {
+      const [head = "", ...rest] = entry.name.split(".");
+      // ctx.* and PartBuilder.* are members of the ScriptContext and PartBuilder interfaces; the rest are exports.
+      const iface = head === "ctx" ? exports.get("ScriptContext") : head === "PartBuilder" ? exports.get("PartBuilder") : undefined;
+      const headSymbol = exports.get(head);
+      let type: Type | undefined = iface ? checker.getDeclaredTypeOfSymbol(iface) : headSymbol ? checker.getTypeOfSymbol(headSymbol) : undefined;
+      for (const part of rest) {
+        const prop: Symbol | undefined = type ? checker.getPropertyOfType(type, part) : undefined;
+        type = prop ? checker.getTypeOfSymbol(prop) : undefined;
       }
+      if (!type) continue;
+      let fields: Set<string> | null = new Set<string>();
+      for (const sig of type.getCallSignatures()) {
+        for (const param of sig.getParameters()) {
+          const t = checker.getNonNullableType(checker.getTypeOfSymbol(param));
+          if (t.flags & TypeFlags.Any) fields = null;
+          for (const member of isUnionType(t) ? t.getTypes() : [t]) for (const p of checker.getPropertiesOfType(member)) fields?.add(p.name);
+        }
+      }
+      out.set(entry.name, fields);
     }
-    out.set(entry.name, fields);
-  }
-  return out;
+    return out;
+  });
 }
 
 describe("reference-options-are-real", () => {

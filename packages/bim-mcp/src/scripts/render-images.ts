@@ -238,7 +238,7 @@ function highlightBoxesForSheet(model: ModelState, sheetId: string, ids: readonl
   return boxes;
 }
 
-type ResvgModule = {
+export type ResvgModule = {
   Resvg: new (
     svg: string,
     options?: {
@@ -316,7 +316,7 @@ export function resolveRenderFontFiles(opts: {
   return [...cachedDefaultFontFiles];
 }
 
-async function loadResvg(): Promise<ResvgModule | null> {
+export async function loadResvg(): Promise<ResvgModule | null> {
   if (!resvgLoader) {
     // Dynamic runtime import so @permitzip/bim-mcp keeps zero mandatory native deps in edge/lightweight builds.
     const pkgName = "@resvg/resvg-js";
@@ -384,8 +384,9 @@ export interface RenderScriptRequestsOptions {
    * Optional lazy loader for linked-model backgrounds. Invoked once per
    * `renderScriptRequests` call with the deduplicated list of views touched by
    * the requests (standalone views and every viewport's view on requested sheets).
+   * When drawing apart, the signal stops further reads on timeout or cancellation.
    */
-  readonly loadBackgrounds?: (views: readonly ViewElement[]) => Promise<ViewBackgrounds>;
+  readonly loadBackgrounds?: (views: readonly ViewElement[], signal?: AbortSignal) => Promise<ViewBackgrounds>;
   /**
    * Linked models (the host's linked index) drawn as halftone context in saved
    * 3D views, inside each view's crop box (`linked-3d.ts` in the kernel). A
@@ -417,10 +418,19 @@ function collectTargetViews(model: ModelState, requests: readonly ScriptRenderRe
   return [...seen.values()];
 }
 
+/** The linked-plan backgrounds these requests draw: the ones given, and the ones the host loads for their views. */
+export async function renderBackgrounds(model: ModelState, requests: readonly ScriptRenderRequest[], opts: Pick<RenderScriptRequestsOptions, "backgrounds" | "loadBackgrounds">): Promise<ViewBackgrounds> {
+  const targetViews = opts.loadBackgrounds ? collectTargetViews(model, requests.filter(r => r.linkedModels !== false)) : [];
+  const loaded = opts.loadBackgrounds && targetViews.length > 0 ? await opts.loadBackgrounds(targetViews) : undefined;
+  return { ...loaded, ...opts.backgrounds };
+}
+
 /**
  * Default host-side image renderer for `bim_run_script` (`ctx.render` / `markups.renderSheet`).
  * Renders each requested sheet or view at the requested region/DPI using `@permitzip/bim-kernel`
- * SVG output + `@resvg/resvg-js` when available.
+ * SVG output + `@resvg/resvg-js` when available. It draws on the calling
+ * thread: a server calls `renderViewsApart` (`../render/views`) instead, which
+ * runs this in a process with limits.
  */
 export async function renderScriptRequests(
   model: ModelState,
@@ -430,11 +440,7 @@ export async function renderScriptRequests(
   if (requests.length === 0) return [];
   const fontDirs = opts.fontDirs ?? [];
   const fontFiles = resolveRenderFontFiles({ fontFiles: opts.fontFiles, fontDirs });
-  const targetViews = opts.loadBackgrounds ? collectTargetViews(model, requests.filter(r => r.linkedModels !== false)) : [];
-  const loadedBackgrounds = opts.loadBackgrounds && targetViews.length > 0 ? await opts.loadBackgrounds(targetViews) : undefined;
-  const backgrounds: ViewBackgrounds = loadedBackgrounds
-    ? { ...loadedBackgrounds, ...(opts.backgrounds ?? {}) }
-    : (opts.backgrounds ?? {});
+  const backgrounds = await renderBackgrounds(model, requests, opts);
   const hasBackgrounds = Object.keys(backgrounds).length > 0;
   const linked3d = opts.linked3d ?? [];
   const out: ScriptRenderedImage[] = [];

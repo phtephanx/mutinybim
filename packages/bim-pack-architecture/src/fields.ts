@@ -78,7 +78,7 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
     {
       path: "treatment_basis", label: "Absorption evidence", classes: ["gen.generic_model"], valueType: "text",
       writer: locked("Check the report revision, mounting, backing and air gap."), group: "Ratings",
-      deps: { elementKinds: ["part_type", "wall", "mounting_plane"] },
+      deps: { elementKinds: ["part_type", "wall", "mounting_plane", "opening", "element_type"] },
       read: (el, ctx) => treatmentRow(el, ctx.elements)?.basis ?? null,
     },
     {

@@ -7,7 +7,7 @@ const babel = require("@babel/core");
 const esbuild = require("esbuild");
 
 const LOADERS = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".jsx": "jsx", ".js": "js", ".mjs": "js", ".cjs": "js" };
-const VERSION = `${esbuild.version}/${babel.version}/3`;
+const VERSION = `${esbuild.version}/${babel.version}/4`;
 
 // Jest without --experimental-vm-modules cannot run import(). This is all
 // @babel/plugin-transform-dynamic-import does: it switches on the CommonJS
@@ -27,8 +27,8 @@ module.exports = {
       jsx: "automatic",
       sourcemap: "inline",
       sourcefile: filename,
-      // Jest runs CommonJS: import.meta.url becomes this file's URL.
-      define: usesImportMeta ? { "import.meta.url": "__jestImportMetaUrl", "import.meta.dirname": "__dirname", "import.meta.filename": "__filename" } : undefined,
+      // Jest runs CommonJS: import.meta.url becomes this file's URL, and there is no import.meta.resolve.
+      define: usesImportMeta ? { "import.meta.url": "__jestImportMetaUrl", "import.meta.resolve": "undefined", "import.meta.dirname": "__dirname", "import.meta.filename": "__filename" } : undefined,
     });
     const out = babel.transformSync(stripped.code, {
       filename,

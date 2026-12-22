@@ -1,4 +1,4 @@
-import { executeCommand, serviceLinkName, type BimElement, type Command, type ModelState } from '@permitzip/bim-kernel'
+import { executeCommand, recordsDescribing, serviceLinkName, type BimElement, type Command, type ModelState } from '@permitzip/bim-kernel'
 import { describeElement } from '../placement'
 
 type DeletePolicy = Extract<Command, { type: 'delete_elements' }>['policy']
@@ -31,7 +31,7 @@ function words(model: ModelState, el: BimElement): string {
 /**
  * Plan removing planned parts through the normal delete (`delete_elements`):
  * nothing else depends on them → refuse policy; on a circuit → disconnect (they
- * come off it); a panel feeding circuits, or tagged → cascade (those go too).
+ * come off it); a panel feeding circuits, tagged, or with records about it → cascade (those go too).
  * Nothing is sent; the person confirms first.
  */
 export function planPlannedRemoval(model: ModelState, ids: readonly string[]): PlannedRemoval {
@@ -45,10 +45,12 @@ export function planPlannedRemoval(model: ModelState, ids: readonly string[]): P
   let chosen: { policy: DeletePolicy; result: ReturnType<typeof executeCommand> } | null = null
   for (const policy of ['refuse', 'disconnect', 'cascade'] as const) {
     const result = executeCommand(model, { type: 'delete_elements', ids: [...ids], policy })
-    if (result.ok) {
+    // Nothing is left to give a planned part's records to, so they go with it and are listed.
+    if (result.ok && (policy === 'cascade' || recordsDescribing(model.elements, new Set(ids)).length === 0)) {
       chosen = { policy, result }
       break
     }
+    if (result.ok) continue
     if (result.error.code !== 'has_dependents') return { kind: 'refused', message: result.error.message }
     chosen = { policy, result }
   }

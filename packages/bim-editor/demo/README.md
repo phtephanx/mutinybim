@@ -4,7 +4,7 @@ The full Building Model editor in your browser, editing a model held in
 memory on your computer. No account, no database, no cloud.
 
 ```bash
-npm install
+npm ci
 npm run demo
 ```
 

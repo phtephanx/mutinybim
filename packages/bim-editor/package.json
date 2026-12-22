@@ -619,6 +619,7 @@
     "@permitzip/bim-formula": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-library": "*",
+    "@permitzip/bim-pack-architecture": "*",
     "@permitzip/bim-pack-thermal": "*",
     "@permitzip/bim-sheets": "*",
     "@permitzip/bim-units": "*",

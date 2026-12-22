@@ -361,13 +361,13 @@ export default defineScript({
 
 ## electrical.runEgressLightingCheck
 
-Check modeled egress routes against the configured lighting limits at the start and after 90 minutes. For exit discharge, pass door IDs in exitDoors or use "designated" with opening reads to select doors marked Yes. An empty selection leaves the aggregate unchecked. Omit exitDoors to sample every exterior ground-floor door. This check does not certify compliance.
+Check modeled egress routes against the configured lighting limits at the start and after 90 minutes. For exit discharge, pass door IDs in exitDoors or use "designated" with opening reads to select doors marked Yes. An empty selection leaves the aggregate unchecked. Omit exitDoors for standard exterior ground-floor doors. For a projecting exit missed by both 600 mm probes, designate it and mark the door and wall external. A room must back it at 900 and 1200 mm on one side with the opposite pad clear of rooms and slabs. This check does not certify compliance.
 
 ```ts
 runEgressLightingCheck<T = unknown>(ctx: ScriptContext, spec?: EgressLightingCheckSpec): T
 ```
 
-Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs, designated exit
+Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs, designated exit, projecting exit, door setback, exit_door_not_exterior
 
 <details><summary>Example script</summary>
 

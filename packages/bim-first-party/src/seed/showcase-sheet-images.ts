@@ -37,6 +37,7 @@ export function showcaseSheetImagesTitleBlock(): TitleBlockRow {
     name: "Sample Studio ANSI B",
     definition: {
       schema: 1,
+      borderStyles: { left: "dashed", strip: "dashed" },
       alignmentGuides: { columns: 4, rows: 2, centerlines: true },
       paperName: "ANSI B",
       paperMm: { x: 17 * 25.4, y: 11 * 25.4 },

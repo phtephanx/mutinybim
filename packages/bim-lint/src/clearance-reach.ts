@@ -118,7 +118,7 @@ export function clearanceReach(elements: ModelState["elements"], part: PartInsta
   try {
     zones = unshiftedZones(model, part, travels.length > 0);
   } catch {
-    // A part whose zones can't be worked out here is rechecked on every obstacle edit, as the rule decides.
+    // not skipped: a part whose zones can't be worked out here is rechecked on every obstacle edit, as the rule decides.
     return { box: null, unbounded: true };
   }
   let box: Aabb | null = null;

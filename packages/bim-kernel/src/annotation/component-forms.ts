@@ -41,7 +41,7 @@ export type ComponentOptionDef =
   | (OptionBase & { readonly kind: "count"; readonly min: number; readonly max: number; readonly default: number })
   | (OptionBase & { readonly kind: "length"; readonly minMm: number; readonly maxMm: number; readonly default: number })
   | (OptionBase & { readonly kind: "flag"; readonly default: boolean })
-  | (OptionBase & { readonly kind: "text"; readonly maxLength: number; readonly default: string });
+  | (OptionBase & { readonly kind: "text"; readonly maxLength: number; readonly default: string; readonly modelReference?: boolean });
 
 /** A short label drawn with a component, level on paper by default. `at` is in the unit box; `sizeMm` is the paper cap height. */
 export interface ComponentLabel {
@@ -103,6 +103,20 @@ function formIndex(): ReadonlyMap<string, ComponentFormDef> {
 /** The parametric form of a detail component, if a pack in force gives it one. */
 export function componentFormOf(symbolId: string): ComponentFormDef | null {
   return formIndex().get(symbolId) ?? null;
+}
+
+/** A reusable drawing cannot point into its source model. A pack marks the
+ * text options that store record IDs. Empty links are ordinary manual symbols. */
+export function componentReuseProblem(component: ComponentPlacement): string | null {
+  const { options, symbolId } = component;
+  const form = componentFormOf(symbolId);
+  for (const field of form?.options ?? []) {
+    if (field.kind !== "text" || !field.modelReference) continue;
+    if (options?.[field.name] ?? field.default) {
+      return `"${field.label}" refers to the source model. Use a manual symbol or leave it out of the reusable detail`;
+    }
+  }
+  return null;
 }
 
 function describeValue(def: ComponentOptionDef, value: ComponentOptionValue | undefined, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {

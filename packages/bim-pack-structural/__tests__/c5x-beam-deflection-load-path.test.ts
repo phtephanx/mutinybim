@@ -30,7 +30,7 @@ function readStructuralField(m: ModelState, elementId: string, path: string) {
   if (!el) throw new Error(`missing ${elementId}`);
   const f = (STRUCTURAL_FIELD_PROVIDER.fields ?? []).find((item) => item.path === path);
   if (!f?.read) throw new Error(`missing field ${path}`);
-  return f.read(el, { elements: m.elements });
+  return f.read(el, { elements: m.elements, connectorToleranceMm: m.settings.connectorToleranceMm });
 }
 
 describe("structural load-path elastic deflection integration", () => {
@@ -108,6 +108,29 @@ describe("structural load-path elastic deflection integration", () => {
     expect(readStructuralField(m, "B2", "deflection_ratio")).toBeNull();
     expect(readStructuralField(m, "B2", "max_live_deflection")).toBeNull();
     expect(readStructuralField(m, "B2", "live_deflection_ratio")).toBeNull();
+  });
+
+  it("distinguishes absent E from an explicitly invalid modulus and reports the invalid input", () => {
+    const baseline = structuralLoadPath(twoBayFrame());
+    expect(baseline.problems.some((problem) => problem.includes("modulus of elasticity"))).toBe(false);
+    const baselineBeam = baseline.beams.find((item) => item.id === "B2");
+    if (!baselineBeam) throw new Error("missing baseline B2");
+
+    for (const invalidE of [-1, "bad"] as const) {
+      const result = structuralLoadPath(frameWithBeamValues({ "struct.elastic_modulus": invalidE }));
+      const beam = result.beams.find((item) => item.id === "B2");
+      if (!beam) throw new Error("Missing B2 after invalid modulus");
+      expect(beam.startReaction).toEqual(baselineBeam.startReaction);
+      expect(beam.endReaction).toEqual(baselineBeam.endReaction);
+      expect(beam.maxMoment).toEqual(baselineBeam.maxMoment);
+      expect(beam.maxDeflection).toBeUndefined();
+      expect(beam.maxLiveDeflection).toBeUndefined();
+      expect(result.columns.map((column) => [column.id, column.load])).toEqual(baseline.columns.map((column) => [column.id, column.load]));
+      expect(result.footings.map((footing) => [footing.id, footing.load])).toEqual(baseline.footings.map((footing) => [footing.id, footing.load]));
+      const diagnostics = result.problems.filter((problem) => problem.startsWith("B2:") && problem.includes("deflection omitted"));
+      expect(diagnostics).toHaveLength(1);
+      expect(diagnostics[0]).toContain("explicitly supplied modulus of elasticity (E) must be a finite number greater than zero");
+    }
   });
 
   it("omits deflection cleanly without errors when the beam section is unknown (no catalog Ix)", () => {

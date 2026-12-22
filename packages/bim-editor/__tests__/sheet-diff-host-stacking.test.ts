@@ -17,40 +17,47 @@
  */
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import ts from 'typescript'
+import {
+  isCallExpression, isJsxAttribute, isJsxOpeningElement, isJsxSelfClosingElement, isJsxSpreadAttribute,
+  type JsxAttribute, type JsxOpeningElement, type JsxSelfClosingElement, type Node, type SourceFile,
+} from '@typescript/native/ast'
+import { API } from '@typescript/native/sync'
 
-type JsxTag = ts.JsxOpeningElement | ts.JsxSelfClosingElement
+const api = new API()
+afterAll(() => api.close())
 
-function parseEditorFile(rel: string): ts.SourceFile {
+type JsxTag = JsxOpeningElement | JsxSelfClosingElement
+
+function parseEditorFile(rel: string): SourceFile {
   const fullPath = path.resolve(__dirname, '../src/editor', rel)
-  return ts.createSourceFile(fullPath, readFileSync(fullPath, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  return api.createSourceFile(fullPath, readFileSync(fullPath, 'utf8')).sourceFile
 }
 
-function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
+function walk(node: Node, visit: (node: Node) => void): void {
   visit(node)
-  ts.forEachChild(node, (child) => walk(child, visit))
+  node.forEachChild((child) => walk(child, visit))
 }
 
-function findJsxTags(sf: ts.SourceFile, predicate: (tag: JsxTag) => boolean): JsxTag[] {
+function findJsxTags(sf: SourceFile, predicate: (tag: JsxTag) => boolean): JsxTag[] {
   const found: JsxTag[] = []
   walk(sf, (node) => {
-    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && predicate(node)) {
+    if ((isJsxOpeningElement(node) || isJsxSelfClosingElement(node)) && predicate(node)) {
       found.push(node)
     }
   })
   return found
 }
 
-function findAttr(tag: JsxTag, name: string): ts.JsxAttribute | undefined {
+function findAttr(tag: JsxTag, name: string): JsxAttribute | undefined {
   for (const prop of tag.attributes.properties) {
-    if (ts.isJsxAttribute(prop) && prop.name.getText() === name) return prop
+    if (isJsxAttribute(prop) && prop.name.getText() === name) return prop
   }
   return undefined
 }
 
 function hasSpreadAttr(tag: JsxTag, name: string): boolean {
   for (const prop of tag.attributes.properties) {
-    if (ts.isJsxSpreadAttribute(prop) && prop.expression.getText() === name) return true
+    if (isJsxSpreadAttribute(prop) && prop.expression.getText() === name) return true
   }
   return false
 }
@@ -76,10 +83,10 @@ function zIndexOfClassName(tag: JsxTag, label: string): number {
   return Number(match[1])
 }
 
-function callsCreatePortalWith(sf: ts.SourceFile, firstArg: string, secondArg: string): boolean {
+function callsCreatePortalWith(sf: SourceFile, firstArg: string, secondArg: string): boolean {
   let matched = false
   walk(sf, (node) => {
-    if (!ts.isCallExpression(node)) return
+    if (!isCallExpression(node)) return
     if (node.expression.getText(sf) !== 'createPortal') return
     if (node.arguments.length < 2) return
     if (node.arguments[0]!.getText(sf) === firstArg && node.arguments[1]!.getText(sf) === secondArg) {

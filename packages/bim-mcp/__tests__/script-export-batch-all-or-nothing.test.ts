@@ -38,7 +38,7 @@ it("writes no file when a later export in the batch is refused", async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), "mutinybim-export-batch-"));
   try {
     const exporter = localScriptFileExporter(outDir);
-    await expect(exporter(null, { project_id: "local", model_id: model.modelId }, model, requests)).rejects.toThrow(/IFC writes model, not one level\. Nothing was written/);
+    await expect(exporter(null, { project_id: "local", model_id: model.modelId }, model, requests)).rejects.toThrow(/IFC writes the whole model, not one level\. Nothing was written/);
     const written = await readdir(path.join(outDir, model.modelId));
     expect(written).toEqual([]);
   } finally {

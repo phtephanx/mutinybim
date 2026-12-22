@@ -3,10 +3,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  branchModelId, canonicalJson, projectModelForAudience, type PullRule, type PullRules, pullRuleFor, hasPullMergeRole, evaluateBranchProtection,
+  branchModelId, canonicalJson, projectModelForAudience, type ModelState, type PullRule, type PullRules, pullRuleFor, hasPullMergeRole, evaluateBranchProtection,
   MODEL_SETTINGS_MERGE_ID, summarizeMergeConflicts, type MergeConflictSummary,
 } from "@permitzip/bim-kernel";
-import { mergeProposalChecksAsync } from "@permitzip/bim-lint";
+import { ProposalCheckReuse, mergeProposalChecksAsync } from "@permitzip/bim-lint";
 import { returnPolicyAllows } from "@permitzip/bim-kernel/lineages";
 import {
   type PullPerson, type PullRequestAction, type PullRequestView, type PullRequestResult, type PullChecks,
@@ -186,6 +186,19 @@ function previewPin({ branchId, branchName, baseRevision, branchHead, mainHead, 
   return { branchId, branchName, baseRevision, branchHead, mainHead, ...(targetId ? { targetId } : {}), digests: parts.map(p => p.deltaDigest) };
 }
 
+/** Models whose clash index stays in memory for the next check, over the whole process. The others index again when asked. */
+export const CHECK_INDEXES_KEPT = 4;
+const indexed: ProposalCheckReuse[] = [];
+function keepIndexOf(reuse: ProposalCheckReuse): void {
+  const at = indexed.indexOf(reuse);
+  if (at >= 0) indexed.splice(at, 1);
+  indexed.push(reuse);
+  while (indexed.length > CHECK_INDEXES_KEPT) indexed.shift()?.releaseIndex();
+}
+
+/** Main or the branch can move while the checks run. Read again this often before asking the person to. */
+const PREVIEW_READS = 3;
+
 /** One per served model. HTTP reviews and sync applies share the same
  * serialized decisions. File writes use the model's existing save queue. */
 export class HostedMerges {
@@ -194,6 +207,10 @@ export class HostedMerges {
   // One recent preview per served model. Polling a discussion never reruns
   // validation for the same revisions, and previews never mutate approvals.
   private livePreview?: { preview: Preview; checks: PullChecks; targetId: string | null };
+  // The checks read a branch head and what it changed. Saves on its target and
+  // reads of other proposals leave both alone, so neither runs them again.
+  private readonly checkReuse = new ProposalCheckReuse();
+  private readonly sharedHeads = new WeakMap<ModelState, ModelState>();
   // The stored review keeps each conflict's id and words. Its fields come from
   // the comparison last computed for the branch, so a detail read at the same
   // revisions never reruns it.
@@ -257,12 +274,17 @@ export class HostedMerges {
   }
 
   private async preview(branchId: string, snapshot: ApprovalSnapshot): Promise<Preview> {
+    return (await this.comparison(branchId, snapshot)).preview;
+  }
+
+  // Keep derived check inputs server-side, outside the approval payload.
+  private async comparison(branchId: string, snapshot: ApprovalSnapshot) {
     const id = branchModelId(this.modelId, branchId);
     await (await this.models.host(this.modelId)).open(id);
     const session = this.sessions.get(id);
     if (!session) throw unavailable();
     const sides = await session.sides();
-    const { branchName, baseRevision, branchHead, mainHead, parts, conflicts } = (await computeMerge(sides, snapshot)).preview;
+    const { branchName, baseRevision, branchHead, mainHead, parts, conflicts, removedOpeningHostIds } = (await computeMerge(sides, snapshot)).preview;
     const parsed = (sides.fork ? forkProposalSchema : proposeSchema).safeParse({ branchId, branchName, baseRevision, branchHead, mainHead, parts, conflicts });
     if (!parsed.success) throw previewRefusal(parsed.error);
     this.conflictDetails.delete(branchId);
@@ -272,7 +294,7 @@ export class HostedMerges {
       const oldest = this.conflictDetails.size > CONFLICT_DETAILS_KEPT ? this.conflictDetails.keys().next().value : undefined;
       if (oldest !== undefined) this.conflictDetails.delete(oldest);
     }
-    return parsed.data;
+    return { preview: parsed.data, removedOpeningHostIds };
   }
 
   /** What conflicts in a comparison, for a detail read: the elements, their
@@ -327,7 +349,7 @@ export class HostedMerges {
       const current = this.read().reviews.find(r => r.preview.branchId === branchId);
       const previous = current?.pull ? current : await this.replaceable(branchId, person.id);
       if (previous?.pull) await this.checkRefresh(previous, person.id, owner, scope);
-      const { preview, checks } = await this.checkedPreview(branchId, owner);
+      const { preview, checks } = await this.checkedProposal(login, branchId, owner, scope.targetId);
       if (!preview.parts.length) throw new MergeRefusal(409, `“${preview.branchName}” has no changes to merge into ${scope.targetName}. Make a change on the branch first.`);
       return {
         pin: { ...previewPin(preview, scope.targetId), ...(previous?.pull ? { pull: { id: previous.pull.id, version: previous.pull.version } } : {}) },
@@ -352,19 +374,16 @@ export class HostedMerges {
       const { person, owner } = await this.access(login);
       const { pull, ...expected } = body.data;
       const agent = { id: login.actorId, name: login.actorName.slice(0, 120) };
-      if (!pull) return this.propose(person.id, owner, expected, { agent, ...(summary ? { summary: summary.slice(0, 400) } : {}) });
+      if (!pull) return this.propose(login, owner, expected, { agent, ...(summary ? { summary: summary.slice(0, 400) } : {}) });
 
       const scope = await this.scope(expected.branchId, person.id);
       if (!scope?.editable) throw unavailable();
       const r = this.read().reviews.find(row => row.preview.branchId === expected.branchId);
       if (!r?.pull || r.pull.id !== pull.id || r.pull.version !== pull.version) throw stale();
       await this.checkRefresh(r, person.id, owner, scope);
-      const { preview, checks } = await this.checkedPreview(expected.branchId, owner);
+      const { preview, checks } = await this.checkedProposal(login, expected.branchId, owner, scope.targetId);
       if (!preview.parts.length || !same(expected, previewPin(preview, scope.targetId))) throw stale();
       const next = refreshedReview(r, r.pull, { author: { id: person.id, name: person.display_name }, agent }, preview, checks, scope.targetId, targetMoved(r, scope), summary?.slice(0, 400));
-      const latest = await this.scope(expected.branchId, person.id);
-      if (!latest?.editable || latest.targetId !== scope.targetId || (await this.access(login)).owner !== owner) throw unavailable();
-      if (!await this.currentHeads(preview, scope.targetId)) throw stale();
       await this.save(this.updated(next));
       return { id: next.id, refreshed: true };
     });
@@ -407,12 +426,13 @@ export class HostedMerges {
   }
 
   /** The editor's propose and an approved assistant proposal both save here. */
-  private async propose(viewerId: string, owner: string, b: Pin | Preview, via?: Pick<Review, "agent" | "summary">) {
+  private async propose(login: MergeLogin | AgentMergeLogin, owner: string, b: Pin | Preview, via?: Pick<Review, "agent" | "summary">) {
+    const viewerId = login.userId;
     const scope = await this.scope(b.branchId, viewerId);
     if (!scope?.editable) throw unavailable();
     const previous = await this.replaceable(b.branchId, viewerId);
     const receipts = this.read().reviews.find(r => r.preview.branchId === b.branchId)?.receipts ?? [];
-    const { preview, checks } = await this.checkedPreview(b.branchId, owner);
+    const { preview, checks } = await this.checkedProposal(login, b.branchId, owner, scope.targetId);
     if (!preview.parts.length || !same("digests" in b ? previewPin(preview, scope.targetId) : preview, b)) throw stale();
     const moved = previous && targetMoved(previous, scope);
     const id = previous && !moved && same(previous.preview, preview) ? previous.id : randomUUID();
@@ -422,16 +442,50 @@ export class HostedMerges {
     return { id, refreshed: !!previous };
   }
 
+  /** A cached result carries no permission to read a plan or submit it. Check the
+   * session, branch and destination again after the comparison has yielded. */
+  private async checkedProposal(login: MergeLogin | AgentMergeLogin, branchId: string, owner: string, targetId: string | null) {
+    const result = await this.checkedPreview(branchId, owner);
+    const latest = await this.scope(branchId, login.userId);
+    if (!latest?.editable || latest.targetId !== targetId || (await this.access(login)).owner !== owner) throw unavailable();
+    if (!await this.currentHeads(result.preview, targetId)) throw stale();
+    return result;
+  }
+
+  /** The comparison and checks of the heads that stand when this returns. */
   private async checkedPreview(branchId: string, owner: string) {
-    const preview = await this.preview(branchId, {
+    const read = () => this.comparison(branchId, {
       responsibilities: [], approvals: [], rules: {}, leads: [{ ref: owner, label: "Model owner" }],
     });
-    const head = await this.sourceHead(preview);
-    const checks = await mergeProposalChecksAsync(projectModelForAudience(head), preview.parts.flatMap(p => p.elementIds), { comparison: preview });
-    // The checker can yield. Never attach checks to a superseded branch head.
-    await this.sourceHead(preview);
-    return { preview, checks };
+    let current = await read();
+    for (let reads = 1; ; reads += 1) {
+      const checks = await this.checksOf(current.preview, current.removedOpeningHostIds);
+      // The checks pause for other work, saves included. Never show an older target's conflicts, or checks of a
+      // superseded branch head, as current. A second read is short: the checks of an unchanged branch are kept.
+      const latest = await read();
+      if (headsKey(latest.preview) === headsKey(current.preview)) return { preview: latest.preview, checks };
+      if (reads === PREVIEW_READS) throw stale();
+      current = latest;
+    }
   }
+
+  private async checksOf(preview: Preview, removedOpeningHostIds?: readonly string[]) {
+    const head = await this.sourceHead(preview);
+    const checks = await mergeProposalChecksAsync(this.sharedHead(head), preview.parts.flatMap(p => p.elementIds), { comparison: preview, removedOpeningHostIds, reuse: this.checkReuse });
+    keepIndexOf(this.checkReuse);
+    return checks;
+  }
+
+  /** A head without anyone's private notes: what every reader's checks run on. */
+  private sharedHead(head: ModelState) {
+    let shared = this.sharedHeads.get(head);
+    if (!shared) this.sharedHeads.set(head, shared = projectModelForAudience(head));
+    return shared;
+  }
+
+  /** What the checks have done since this model opened, for tests and measurements. */
+  get checkWork(): Readonly<ProposalCheckReuse["work"]> { return this.checkReuse.work; }
+  get holdsCheckIndex(): boolean { return this.checkReuse.holdsIndex; }
 
   private async sourceHead(p: Preview) {
     const head = await this.models.headFor(this.modelId, branchModelId(this.modelId, p.branchId));
@@ -666,7 +720,8 @@ export class HostedMerges {
           const cached = this.livePreview;
           const latest = cached?.targetId === row.targetId && cached.preview.branchId === row.branchId && await this.currentHeads(cached.preview, row.targetId)
             ? cached : await this.checkedPreview(row.branchId, owner);
-          this.livePreview = { ...latest, targetId: row.targetId };
+          // Do not let the last-preview shortcut turn a failed check into a permanent answer.
+          this.livePreview = latest.checks.complete ? { ...latest, targetId: row.targetId } : undefined;
           const { preview, checks } = latest;
           // The conflicts are the latest revisions' own, as the checks are.
           const { conflicts: _submitted, conflictsCount: _count, ...shown } = row;
@@ -819,7 +874,7 @@ export class HostedMerges {
         }
         return { ...common, proposals };
       }
-      if (request.action === "propose") return this.propose(viewerId, owner, request.body);
+      if (request.action === "propose") return this.propose(login, owner, request.body);
       const r = reviews.find(item => item.id === request.proposalId);
       const scope = r && await this.scope(r.preview.branchId, viewerId, request.action === "record", undefined, r.targetId);
       if (!r || !scope) throw unavailable();

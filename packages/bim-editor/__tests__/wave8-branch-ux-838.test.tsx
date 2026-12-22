@@ -161,7 +161,7 @@ describe('Wave 8 (#838.3): "Update from Main" terminology & clear Propose merge 
     }
 
     const conflictProposal: QueuedAgentProposal = {
-      id: 'prop-conflict',
+      id: 'prop-conflict', reviewVersion: 'test-review',
       title: 'Move diffuser layout',
       summary: 'Adjusts diffuser positions.',
       agent: 'Design Assistant',

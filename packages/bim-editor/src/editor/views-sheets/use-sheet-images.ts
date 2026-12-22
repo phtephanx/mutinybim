@@ -1,6 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { z } from 'zod'
+import { readAnswer } from '../../contracts/read-answer'
 import { elementsOfKind, type ModelState } from '@permitzip/bim-kernel'
 import type { SheetImageSource } from '@permitzip/bim-sheets/pdf-core'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
@@ -21,21 +23,35 @@ export interface SheetImages {
   readonly upload: (file: File) => Promise<{ readonly fileId: string } | { readonly error: string }>
 }
 
-interface WorkspaceFileResponse {
-  readonly download_url?: string | null
-  readonly download_error?: string
-  readonly error?: string
+/** An upload can finish after the user switches project, sheet or selection, or loses edit access. */
+export function usePictureTarget(images: SheetImages | null, id: string, canEdit: boolean) {
+  const upload = images?.upload
+  const target = useMemo(() => ({ id, upload, canEdit }), [id, upload, canEdit])
+  const current = useRef<typeof target | null>(null)
+  useLayoutEffect(() => {
+    current.current = target
+    return () => { current.current = null }
+  }, [target])
+  return () => target.canEdit && current.current === target
 }
+
+const NO_LINKS: ReadonlyMap<string, string> = new Map()
+
+const linkReply = z.looseObject({ download_url: z.string().trim().min(1).nullish(), download_error: z.string().nullish() })
+const uploadReply = z.looseObject({
+  results: z.tuple([z.discriminatedUnion('ok', [
+    z.looseObject({ ok: z.literal(true), id: z.string().trim().min(1) }),
+    z.looseObject({ ok: z.literal(false), error: z.string().optional() }),
+  ])]),
+  error: z.string().optional(),
+})
 
 /** A picture's short-lived download link, read through the workspace file route (the person's own access decides). */
 async function signedUrl(port: SheetImagesPort, projectId: string, fileId: string): Promise<string> {
   if (!port) throw new EditorServiceUnavailableError(PICTURES)
   const res = await port.link({ projectId, fileId })
-  const body = (await res.json().catch((err: unknown) => {
-    console.error('[use-sheet-images] reading the workspace file reply failed', { fileId, err })
-    return {}
-  })) as WorkspaceFileResponse
-  if (!res.ok) throw new Error(res.status === 404 ? 'The picture is no longer in the workspace' : (body.error ?? `HTTP ${res.status}`))
+  if (res.status === 404) throw new Error('The picture is no longer in the workspace')
+  const body = await readAnswer(res, linkReply, 'load the sheet picture')
   if (!body.download_url) throw new Error(body.download_error ?? 'The picture has no file to show')
   return body.download_url
 }
@@ -72,53 +88,78 @@ export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, mod
     else check([])
     return () => controller.abort()
   }, [files, projectId, pdfFiles])
-  const [urls, setUrls] = useState<ReadonlyMap<string, string>>(new Map())
-  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map())
-  const requested = useRef(new Set<string>())
+  // A file id is meaningful only for the project and host that issued its signed link.
+  const scope = useMemo(() => ({ port, projectId, modelId: model?.modelId, requested: new Set<string>() }), [port, projectId, model?.modelId])
+  const active = useRef<typeof scope | null>(null)
+  useLayoutEffect(() => {
+    active.current = scope
+    return () => { active.current = null }
+  }, [scope])
+  const [links, setLinks] = useState({ scope, urls: NO_LINKS, errors: NO_LINKS })
+  const urls = links.scope === scope ? links.urls : NO_LINKS
+  const errors = links.scope === scope ? links.errors : NO_LINKS
 
   useEffect(() => {
+    function record(id: string, key: 'urls' | 'errors', value: string) {
+      if (active.current !== scope) return
+      setLinks((last) => {
+        const base = last.scope === scope ? last : { scope, urls: NO_LINKS, errors: NO_LINKS }
+        return { ...base, [key]: new Map(base[key]).set(id, value) }
+      })
+    }
     for (const id of fileIds) {
-      if (requested.current.has(id)) continue
-      requested.current.add(id)
-      signedUrl(port, projectId, id)
-        .then((url) => setUrls((m) => new Map(m).set(id, url)))
+      if (scope.requested.has(id)) continue
+      scope.requested.add(id)
+      signedUrl(scope.port, scope.projectId, id)
+        .then((url) => record(id, 'urls', url))
         .catch((err: unknown) => {
-          console.error('[use-sheet-images] loading a sheet picture failed', { projectId, fileId: id, err })
-          setErrors((m) => new Map(m).set(id, err instanceof Error ? err.message : String(err)))
+          console.error('[use-sheet-images] loading a sheet picture failed', { projectId: scope.projectId, fileId: id, err })
+          record(id, 'errors', err instanceof Error ? err.message : String(err))
         })
     }
-  }, [port, projectId, fileIds])
+  }, [scope, fileIds])
 
   const url = useCallback((fileId: string) => urls.get(fileId) ?? null, [urls])
   const source = useMemo<SheetImageSource>(
     () => ({
       load: async (fileId) => {
         if (!port) throw new EditorServiceUnavailableError(PICTURES)
+        const requireCurrent = () => {
+          if (active.current !== scope) throw new Error('The open model changed. Reopen the sheet before printing.')
+        }
+        requireCurrent()
         const link = urls.get(fileId) ?? (await signedUrl(port, projectId, fileId))
+        requireCurrent()
         const res = await port.bytes({ url: link })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return new Uint8Array(await res.arrayBuffer())
+        const bytes = new Uint8Array(await res.arrayBuffer())
+        requireCurrent()
+        return bytes
       },
     }),
-    [port, projectId, urls],
+    [port, projectId, urls, scope],
   )
   const upload = useCallback(
     async (file: File) => {
+      if (active.current !== scope) return { error: 'The open model changed. Choose the picture again.' }
       if (!port) return { error: unavailableWords('Adding pictures to the project') }
-      const res = await port.upload({ projectId, file })
-      const body = (await res.json().catch((err: unknown) => {
-        console.error('[use-sheet-images] reading the upload reply failed', { err })
-        return {}
-      })) as { results?: Array<{ ok: boolean; id?: string; error?: string }>; error?: string }
-      const first = body.results?.[0]
-      if (!res.ok || !first?.ok || !first.id) {
-        const error = first?.error ?? body.error ?? `The upload failed (HTTP ${res.status})`
-        console.error('[use-sheet-images] uploading a sheet picture failed', { projectId, status: res.status, error })
-        return { error: res.status === 403 ? "You can't add files to this project's workspace; ask a project lead." : error }
+      let res: Awaited<ReturnType<typeof port.upload>>
+      try {
+        res = await port.upload({ projectId, file })
+      } catch (err) {
+        console.error('[use-sheet-images] uploading a sheet picture failed', { projectId, err })
+        return { error: "Couldn't reach the app to upload the picture. Check your connection and try again." }
       }
-      return { fileId: first.id }
+      if (res.status === 403) return { error: "You can't add files to this project's workspace; ask a project lead." }
+      try {
+        const body = await readAnswer(res, uploadReply, 'upload the picture')
+        const [first] = body.results
+        return first.ok ? { fileId: first.id } : { error: first.error ?? body.error ?? 'The picture upload failed.' }
+      } catch (err) {
+        return { error: !res.ok && err instanceof Error ? err.message : "Couldn't confirm the upload. Check the project's files before trying again." }
+      }
     },
-    [port, projectId],
+    [port, projectId, scope],
   )
   return { url, errors: missing.size ? new Map([...errors, ...missing]) : errors, source, upload }
 }

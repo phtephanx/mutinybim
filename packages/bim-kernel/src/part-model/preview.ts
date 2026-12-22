@@ -1,4 +1,4 @@
-import { FaceIndex, cellFor, planProjector, projectSolid, splitHidden, type Projector } from "../drawing/projection";
+import { FaceIndex, planProjector, projectSolid, splitHidden, type Projector } from "../drawing/projection";
 import { meshEdges } from "../drawing/mesh-projection";
 import type { ElementSolid } from "../drawing/solids";
 import { p3 } from "../routing/geometry";
@@ -82,7 +82,7 @@ export function partViewLinework(def: PartTypeDefinition, view: PartView, values
     maxU = 100;
     maxV = 100;
   }
-  const index = new FaceIndex(cellFor(minU, minV, maxU, maxV));
+  const index = new FaceIndex();
   for (const f of projected.faces) index.add(f);
   const visible: Seg[] = [];
   const hidden: Seg[] = [];

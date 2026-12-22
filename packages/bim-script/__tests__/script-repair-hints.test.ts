@@ -54,6 +54,7 @@ describe("script-repair-hints: one fixed next step for a known refusal, only whe
         element_ids: ["L1"],
         revision: model.revision,
         text: `This edit reused an ID in what the script can see. This run started from saved revision ${model.revision}. If you mean to create a separate item, use ctx.id().`,
+        next: 'ctx.id("<prefix>") as the id of a new element',
       },
     });
   });
@@ -66,6 +67,7 @@ describe("script-repair-hints: one fixed next step for a known refusal, only whe
     expect(hint).toEqual({
       action: "add_to_reads", element_ids: ["w-1"], revision: 7,
       text: "This run did not request that ID explicitly. This run started from saved revision 7. If you have access, add the ID to reads.ids to check it. It may still be unavailable.",
+      next: 'reads: { ids: ["w-1"] }',
     });
     expect(scriptRefusalOf(await caught(move, { levels: true }, absent), { repairHint: true })?.repair_hint).toEqual(hint);
     expect(scriptRefusalOf(await caught(move, { levels: true, ids: ["w-1"] }, absent), { repairHint: true })?.repair_hint?.action).toBe("check_id");
@@ -86,6 +88,19 @@ describe("script-repair-hints: one fixed next step for a known refusal, only whe
       element_ids: ["w-9"],
       revision: 7,
       text: "The edit could not find a record in what this script can see. This run started from saved revision 7. Check the requested ID without guessing a replacement.",
+      next: 'ctx.model.find("w-9")',
+    });
+  });
+
+  it("identifies the missing tag target without treating the live annotation as missing", async () => {
+    const err = await caught((ctx) => {
+      ctx.edit({ type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", props: { level: "L1", scale: 48 } });
+      ctx.edit({ type: "add_drawing_item", itemId: "tag", ownerId: "plan", shape: "tag", points: [{ x: 600, y: 700 }], tag: { elementId: "w-1", template: "mark", leader: true } });
+      ctx.edit({ type: "update_drawing_item", itemId: "tag", tag: { elementId: "gone", template: "mark", leader: true } });
+    }, { all: true });
+    expect(scriptRefusalOf(err, { repairHint: true })).toMatchObject({
+      kernel_code: "element_not_found", element_ids: ["tag", "gone"],
+      repair_hint: { action: "check_id", element_ids: ["gone"], next: 'ctx.model.find("gone")' },
     });
   });
 

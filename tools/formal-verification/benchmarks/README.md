@@ -60,5 +60,5 @@ envelope and net wall area. This pilot leaves that answer-key decision and the
 existing gate unchanged.
 
 ```bash
-node node_modules/typescript/bin/tsc -p tools/formal-verification/benchmarks/tsconfig.json
+npx tsc -p tools/formal-verification/benchmarks/tsconfig.json
 ```

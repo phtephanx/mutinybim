@@ -1,4 +1,4 @@
-import { fieldProviderRegistry, libraryRowsOf, type AddonLibraryRows, type Command, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel"
+import { fieldProviderRegistry, libraryRowsOf, scheduleTemplatesOf, type AddonLibraryRows, type AddonScheduleTemplate, type Command, type ModelState } from "@permitzip/bim-kernel"
 import { validateScheduleDefinition } from "@permitzip/bim-kernel/schedules"
 
 /**
@@ -17,32 +17,16 @@ export interface AddonScheduleOffer {
 }
 
 export type AddonScheduleChoice =
-  | { readonly kind: "available"; readonly id: string; readonly key: string; readonly name: string; readonly description: string | null; readonly addon: string; readonly definition: ScheduleDefinitionV2 }
+  | (AddonScheduleTemplate & { readonly kind: "available" })
   | { readonly kind: "off"; readonly key: string; readonly name: string; readonly addon: string; readonly why: string }
-
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v)
-
-/** The row engine checks the rest when the schedule is made (`addonScheduleBlocked`). */
-function isDefinition(v: unknown): v is ScheduleDefinitionV2 {
-  return isRecord(v) && typeof v.name === "string" && isRecord(v.source) && Array.isArray(v.columns) && Array.isArray(v.filters) && Array.isArray(v.sort) && Array.isArray(v.groups) && isRecord(v.presentation) && isRecord(v.display)
-}
 
 /** Templates by add-on, available first in add-on order; then those named by an add-on that is off. */
 export function addonScheduleTemplateChoices(groups: readonly AddonLibraryRows[] = libraryRowsOf(), offers: readonly AddonScheduleOffer[] = []): AddonScheduleChoice[] {
-  const out: AddonScheduleChoice[] = []
-  const on = new Set<string>()
-  for (const group of groups) {
-    on.add(group.packId)
-    for (const row of group.rows) {
-      if (row.section !== "scheduleTemplates") continue
-      const { id, key, name, description, definition } = row.item
-      if (typeof key !== "string" || typeof name !== "string" || !isDefinition(definition)) {
-        console.error("[addon-schedule-templates] a schedule template row isn't a template; it is left out of New schedule", { addon: group.packId, id })
-        continue
-      }
-      out.push({ kind: "available", id, key, name, description: typeof description === "string" ? description : null, addon: group.packId, definition })
-    }
-  }
+  const templates = scheduleTemplatesOf(groups, (addon, id) => {
+    console.error("[addon-schedule-templates] a schedule template row isn't a template; it is left out of New schedule", { addon, id })
+  })
+  const out: AddonScheduleChoice[] = templates.map((template) => ({ ...template, kind: "available" }))
+  const on = new Set(groups.map((group) => group.packId))
   for (const offer of offers) {
     if (on.has(offer.addon)) continue
     for (const t of offer.scheduleTemplates ?? []) out.push({ kind: "off", key: t.key, name: t.name, addon: offer.addon, why: `Comes with the ${offer.name} add-on` })

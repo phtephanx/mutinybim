@@ -14,8 +14,9 @@
  * wall, a wall's body was always a flat box from its level, and there was no
  * command to change a floor's thickness.
  */
+import { wallProfileAt } from "../src/placement/wall-span";
 import { elementSolid } from "../src/drawing/solids";
-import { followSurfaceEdits, resolveBoundBody, type BimElement, type ModelState } from "../src";
+import { followSurfaceEdits, resolveBoundBody, sampleWallProfileMm, wallBaseAtMm, type BimElement, type ModelState } from "../src";
 import { element, twoLevels, type Log } from "./a13a-fixtures";
 
 const LINE = { kind: "line", start: { x: 1000, y: 1000 }, end: { x: 7000, y: 1000 } } as const;
@@ -40,6 +41,18 @@ function withFloorAbove(): Log {
 }
 
 describe("arch wall top and base bound to surfaces", () => {
+  it("keeps the stated height and fractional base when only the base is bound to a flat floor", () => {
+    const m = withFloorAbove();
+    m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L2", placement: LINE, size: { heightMm: 914.4 },
+      baseSurface: { to: "floor", elementId: "f2", face: "top", offsetMm: 3.3 } });
+    const w = wall(m, "w");
+    expect(w.height).toBeCloseTo(914.4, 8);
+    if (w.placement?.kind !== "line") throw new Error("Missing wall line");
+    expect(w.placement.startOffsetMm).toBeCloseTo(3.3, 8);
+    expect(w.placement.endOffsetMm).toBeCloseTo(3.3, 8);
+    expect(w.bodyProfile).toBeUndefined();
+  });
+
   it("a wall run to the structure above stops at Level 2 less the floor's thickness, and follows when the thickness changes", () => {
     const m = withFloorAbove();
     m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", placement: LINE, topSurface: { to: "structure" } });
@@ -180,4 +193,23 @@ describe("arch wall top and base bound to surfaces", () => {
     const body = resolveBoundBody(m.head as ModelState, wall(m, "w"));
     expect(body?.ok && body.sourceIds).toEqual(["f2"]);
   });
+});
+
+it("samples both limits of a wall at the same station relative to its level", () => {
+  const m = withFloorAbove();
+  m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", placement: LINE, topSurface: { to: "structure" } });
+  const flat = wall(m, "w");
+  expect(sampleWallProfileMm(flat, 1500, 0)).toEqual({ baseMm: 0, topMm: 3800 });
+  const sloped = { ...flat, bodyProfile: [
+    { atMm: 0, baseMm: 0, topMm: 3100 }, { atMm: 3000, baseMm: 300, topMm: 2800 },
+    { atMm: 6000, baseMm: 300, topMm: 3800 },
+  ] };
+  expect(sampleWallProfileMm(sloped, 1500, 0)).toEqual({ baseMm: 150, topMm: 2950 });
+  expect(sampleWallProfileMm(sloped, 4500, 0)).toEqual({ baseMm: 300, topMm: 3300 });
+  expect(wallBaseAtMm(sloped, 1500)).toBe(150);
+  // A nearby join uses the end height. A cut on an extended profile follows its slope.
+  expect(wallProfileAt(sloped.bodyProfile, -1000)).toEqual({ baseMm: 0, topMm: 3100 });
+  expect(wallProfileAt(sloped.bodyProfile, 7500)).toEqual({ baseMm: 300, topMm: 3800 });
+  expect(wallBaseAtMm(sloped, -1000)).toBe(-100);
+  expect(sampleWallProfileMm(sloped, 7500, 0)).toEqual({ baseMm: 300, topMm: 4300 });
 });

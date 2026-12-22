@@ -85,6 +85,7 @@ describe("beam widthMm / depthMm kernel primitive", () => {
     expect(bm.widthMm).toBe(300);
     expect(bm.depthMm).toBe(600);
     expect(beamDimensions(m.elements, bm)).toEqual({ widthMm: 300, depthMm: 600 });
+    expect(elementSolid(m, bm, 3000, "check")).toEqual(elementSolid(m, bm, 3000));
     expect(solidExtent(m, "bm-custom")).toEqual({ widthMm: 300, depthMm: 600 });
   });
 
@@ -119,6 +120,7 @@ describe("beam widthMm / depthMm kernel primitive", () => {
     const bm2 = m2.elements["bm-typed"] as Beam;
     expect(bm2.widthMm).toBe(350);
     expect(bm2.depthMm).toBe(700);
+    expect(elementSolid(m2, bm2, 3000, "check")).toEqual(elementSolid(m2, bm2, 3000));
     expect(solidExtent(m2, "bm-typed")).toEqual({ widthMm: 350, depthMm: 700 });
   });
 
@@ -134,6 +136,9 @@ describe("beam widthMm / depthMm kernel primitive", () => {
     ]);
     const bm = m.elements["bm-default"] as Beam;
     expect(beamDimensions(m.elements, bm)).toEqual({ widthMm: DEFAULT_BEAM_WIDTH_MM, depthMm: DEFAULT_BEAM_DEPTH_MM });
+    expect(elementSolid(m, bm, 3000, "check")).toBeNull();
+    expect(elementSolid(m, { ...bm, widthMm: 200 }, 3000, "check")).toBeNull();
+    expect(elementSolid(m, { ...bm, widthMm: 200, depthMm: 400 }, 3000, "check")).toEqual(elementSolid(m, bm, 3000));
     expect(solidExtent(m, "bm-default")).toEqual({ widthMm: 200, depthMm: 400 });
   });
 });

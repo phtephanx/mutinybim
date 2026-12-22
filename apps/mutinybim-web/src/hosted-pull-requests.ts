@@ -28,7 +28,7 @@ const anchor = z.object({
 export const pullActions = [
   z.object({ action: z.literal("pullList") }).strict(),
   z.object({ action: z.literal("pullGet"), id, live: z.boolean().optional(),
-    compare: z.object({ branchHead: revision, mainHead: revision }).strict().optional(),
+    compare: z.object({ branchHead: revision, mainHead: revision, changesOnly: z.literal(true).optional() }).strict().optional(),
   }).strict(),
   z.object({ action: z.literal("pullReact"), ...versioned, commentId: id,
     kind: z.enum(["thumbs_up", "heart", "celebrate", "eyes"]), active: z.boolean() }).strict(),

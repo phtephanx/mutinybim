@@ -1,5 +1,5 @@
 import type { BimElement } from "@permitzip/bim-kernel";
-import { checkRouteLegs, type RouteConstraintHit, type RouteLegCheck } from "@permitzip/bim-kernel/rated-routes";
+import { checkRouteLegs, routeSpanFrame, type RouteConstraintHit, type RouteLegCheck } from "@permitzip/bim-kernel/rated-routes";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { MECHANICAL_ROUTE_RULES } from "../constraints/rated-crossings";
 
@@ -25,7 +25,7 @@ function legOf(ctx: RuleContext, el: BimElement): RouteLegCheck | undefined {
 }
 
 function at(ctx: RuleContext, el: BimElement, leg: RouteLegCheck, hit: RouteConstraintHit) {
-  return { level: ctx.levelNameOf(el), x_ft: feet(hit.at.x), y_ft: feet(hit.at.y), z_ft: feet((leg.span.bottomMm + leg.span.topMm) / 2) };
+  return { level: ctx.levelNameOf(el), x_ft: feet(hit.at.x), y_ft: feet(hit.at.y), z_ft: feet(routeSpanFrame(leg.span).station(hit.at).centreMm) };
 }
 
 export const DUCT_RATED_CROSSING_RULE_ID = "duct-rated-crossing";
@@ -34,7 +34,7 @@ export const DUCT_CEILING_CLEARANCE_RULE_ID = "duct-ceiling-clearance";
 export const routeCrossingRules: readonly RuleDef[] = [
   {
     id: DUCT_RATED_CROSSING_RULE_ID,
-    version: 1,
+    version: 2,
     pack: "systems",
     severity: "warning",
     title: "A duct crosses a rated wall or smoke barrier with no damper there",

@@ -209,3 +209,208 @@ test("feature line axes follow surface edits, close loops and never export fallb
   expect(points(0)).toEqual([{ x: 0, y: 0, z: 20 }, { x: 1000, y: 0, z: 20 }, { x: 1000, y: 1000, z: 20 }, { x: 0, y: 0, z: 20 }]);
   expect(points(-0.1)?.[1]?.z).toBeCloseTo(-80);
 });
+
+test.each(["su_30", "wb_50"] as const)("a custom copy of %s keeps the plan and sampled terrain", id => {
+  const vehicle = DESIGN_VEHICLES[id];
+  const model: ModelState = {
+    modelId: "custom-copy", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, connections: [],
+    elements: { drive: tin(x => x * 0.12) },
+  };
+  const centerlineFt = [{ xFt: 0, yFt: 0 }, { xFt: 6, yFt: 0 }, { xFt: 12, yFt: 2 }];
+  const specs = {
+    centerlineFt, clearanceBufferFt: 0.75, terrain: { ...limits, surfaceId },
+  };
+  const run = (choice: string | DesignVehicleSpec) => {
+    const r = runPackCalc(set, { calc: "civil.swept_path", model, inputs: { ...specs, vehicle: choice } });
+    if (!r.ok) throw new Error(r.reason);
+    return r.run;
+  };
+  const stock = run(id);
+  const custom = run({ ...vehicle });
+  // Deliberately copy the preset id AND name; the input path identifies the source, not those labels.
+  expect(custom.detail).toEqual({ ...(stock.detail as object), vehicleSource: "custom" });
+  expect(custom.values).toEqual(stock.values);
+  expect(custom.detail).toMatchObject({ terrain: {
+    status: "CONFLICT", conflicts: expect.arrayContaining([expect.objectContaining({ kind: "grade_exceeded" })]),
+    stations: expect.arrayContaining([expect.objectContaining({ tractor: expect.objectContaining({ breakOverMarginMm: expect.closeTo(250) }) })]),
+  } });
+  expect(custom.steps?.[0]?.detail).toMatch(/^Custom vehicle: /);
+
+  const planOptions = { centerlineFt, clearanceBufferFt: 0.75 };
+  expect(withPackSet(set, () => evaluateSweptPath(model, { ...planOptions, vehicle: { ...vehicle } })))
+    .toEqual({ ...withPackSet(set, () => evaluateSweptPath(model, { ...planOptions, vehicle: id })), vehicleSource: "custom" });
+});
+
+test("a longer custom nose clips a fixed curb and does not change the preset", () => {
+  const base: ModelState = {
+    modelId: "custom-overhang", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, connections: [],
+    elements: {},
+  };
+  const created = withPackSet(set, () => withUpgradePolicy(() => true, () => CREATE_FEATURE_LINE_COMMAND.execute(base, {
+    type: CREATE_FEATURE_LINE, id: "curb", name: "Fixed end curb", role: "curb_top", closed: false,
+    vertices: [{ xMm: 2000, yMm: -2000 }, { xMm: 2000, yMm: 2000 }],
+  }, {})));
+  if (!created.ok) throw new Error(created.error.message);
+  const centerlineFt = [{ xFt: 0, yFt: 0 }, { xFt: 2, yFt: 0 }];
+  const options = { centerlineFt, clearanceBufferFt: 0 };
+  const stock = withPackSet(set, () => evaluateSweptPath(created.model, { ...options, vehicle: "su_30" }));
+  const custom = withPackSet(set, () => evaluateSweptPath(created.model, {
+    ...options, vehicle: { ...su, frontOverhangFt: 8 },
+  }));
+  expect(stock.pass).toBe(true);
+  expect(custom.pass).toBe(false);
+  expect(custom.conflicts[0]).toMatchObject({ obstacleId: "curb", obstacleKind: "curb" });
+  expect(withPackSet(set, () => evaluateSweptPath(created.model, { ...options, vehicle: "su_30" }))).toEqual(stock);
+});
+
+test("custom terrain never substitutes an unrelated TIN for missing selected ground", () => {
+  const model: ModelState = {
+    modelId: "custom-off-surface", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, connections: [],
+    elements: { drive: tin(() => 100, [-3150, -2950], 1), other: tin(() => 0, [], undefined, "other") },
+  };
+  const r = runPackCalc(set, { calc: "civil.swept_path", model, inputs: {
+    vehicle: { ...su }, terrain: { surfaceId, maxGradePct: 10 },
+    centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 2, yFt: 0 }],
+  } });
+  if (!r.ok) throw new Error(r.reason);
+  expect(r.run.values.find(v => v.key === "status")?.value).toBe("NOT_EVALUATED");
+  expect(r.run.detail).toMatchObject({ vehicleSource: "custom", pass: false, terrain: {
+    status: "NOT_EVALUATED", conflicts: expect.arrayContaining([
+      expect.objectContaining({ kind: "off_surface", surfaceId, marginMm: null }),
+    ]),
+  } });
+});
+
+test("custom vehicle limits survive unset project fields and accept an explicit zero", () => {
+  const drive = tin(x => x * 0.12);
+  const plan = solveVehicleSweptPath(route, { ...su, maxGradePct: 10 });
+  const screen = (maxGradePct: number | undefined) => withPackSet(set, () =>
+    evaluateSweptPathTerrain(plan, { drive }, { surfaceId, maxCrossSlopePct: 3, maxGradePct }));
+  expect(screen(undefined)).toMatchObject({ status: "CONFLICT", limits: { maxGradePct: 10 } });
+  expect(screen(15)).toMatchObject({ status: "PASS", limits: { maxGradePct: 15 } });
+  expect(screen(0)).toMatchObject({ status: "CONFLICT", limits: { maxGradePct: 0 } });
+});
+
+test("a missing or degenerate custom truck route cannot pass against another route", () => {
+  const start: ModelState = {
+    modelId: "route-selection", revision: 0 as ModelState["revision"], connections: [], settings: DEFAULT_SETTINGS, elements: {},
+  };
+  const created = withPackSet(set, () => withUpgradePolicy(() => true, () => CREATE_FEATURE_LINE_COMMAND.execute(start, {
+    type: CREATE_FEATURE_LINE, id: "path", name: "Path", role: "swept_path", closed: false,
+    vertices: route.map(p => ({ xMm: p.x, yMm: p.y })),
+  }, {})));
+  if (!created.ok) throw new Error(created.error.message);
+  const other = withPackSet(set, () => withUpgradePolicy(() => true, () => CREATE_FEATURE_LINE_COMMAND.execute(created.model, {
+    type: CREATE_FEATURE_LINE, id: "edge", name: "Curb", role: "curb_top", closed: false,
+    vertices: route.map(p => ({ xMm: p.x + 100_000, yMm: p.y })),
+  }, {})));
+  if (!other.ok) throw new Error(other.error.message);
+  const model = other.model;
+  const vehicle = { ...su, id: "yard-truck" };
+  expect(withPackSet(set, () => evaluateSweptPath(model, { vehicle }))).toMatchObject({ pass: true });
+  for (const option of [
+    { featureLineId: "missing" },
+    { featureLineId: "edge" },
+    { featureLineId: "path", centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 5, yFt: 0 }] },
+    { centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 0, yFt: 0 }] },
+  ]) {
+    const inputs = { vehicle, ...option };
+    expect(withPackSet(set, () => evaluateSweptPath(model, inputs))).toMatchObject({ pass: false, poses: [] });
+    expect(runPackCalc(set, { calc: "civil.swept_path", model, inputs }).ok).toBe(false);
+  }
+});
+
+test("a custom truck's measured turn is distinct from a tangent, even at the legacy 999 ft marker", () => {
+  const sweep = (wheelbaseFt: number, angleDeg: number) => {
+    const angle = angleDeg * Math.PI / 180;
+    const r = runPackCalc(set, { calc: "civil.swept_path", inputs: {
+      vehicle: { ...su, wheelbaseFt, maxSteerAngleDeg: 3 },
+      stepFt: 1,
+      centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 1, yFt: 0 }, { xFt: 1 + Math.cos(angle), yFt: Math.sin(angle) }],
+    } });
+    if (!r.ok) throw new Error(r.reason);
+    return r.run;
+  };
+  const radius = (result: ReturnType<typeof sweep>) => result.values.find(v => v.key === "min_turning_radius_ft")?.value;
+  const wide = sweep(100, 3);
+  expect(radius(wide)).toBe(1908.1);
+  expect(wide.steps?.[1]?.detail).toContain("not checked");
+  expect(wide.steps?.[0]?.detail).toContain("min achieved R=1908.1'");
+  const marker = sweep(999 * Math.tan(2 * Math.PI / 180), 2);
+  expect(radius(marker)).toBe(999);
+  expect(marker.detail).toMatchObject({ hasTurn: true });
+  const straight = sweep(100, 0);
+  expect(radius(straight)).toBe(0);
+  expect(straight.detail).toMatchObject({ hasTurn: false });
+  expect(straight.steps?.[0]?.detail).toContain("min achieved R=tangent");
+});
+
+test("custom steer stays within the solver's supported radius range", () => {
+  const model: ModelState = {
+    modelId: "custom-steer-boundary", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS,
+    elements: {}, connections: [],
+  };
+  const centerlineFt = [{ xFt: 0, yFt: 0 }, { xFt: 2, yFt: 0 }];
+  const sweep = (maxSteerAngleDeg: number) => withPackSet(set, () => evaluateSweptPath(model, {
+    centerlineFt, vehicle: { ...su, wheelbaseFt: 20, maxSteerAngleDeg },
+  }));
+  expect(() => sweep(2.86)).toThrow(/maxSteerAngleDeg/);
+  expect(sweep(3).theoreticalMinRadiusFt).toBe(381.6);
+});
+
+test.each([
+  { ...su, widthFt: Infinity }, { ...su, wheelbaseFt: 0 }, { ...su, wheelbaseFt: Number.MIN_VALUE },
+  { ...su, frontOverhangFt: 101 }, { ...su, rearOverhangFt: -1 }, { ...su, maxSteerAngleDeg: 80.01 },
+  { ...su, maxSteerAngleDeg: 0 }, { ...su, maxSteerAngleDeg: 2.86 }, { ...su, trailer: { wheelbaseFt: 20 } }, { ...su, mysteryFt: 17 },
+  { ...su, approachAngleDeg: NaN }, { ...su, id: " " },
+])("invalid custom geometry is refused by the registered calc: %j", vehicle => {
+  const r = runPackCalc(set, { calc: "civil.swept_path", inputs: {
+    vehicle, centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 2, yFt: 0 }],
+  } });
+  expect(r.ok).toBe(false);
+});
+
+test.each([-30, 30])("a one-foot front axle chord at %i degrees keeps the rear axle on its wheel circle", steer => {
+  const ft = 304.8;
+  const angle = steer * Math.PI / 180;
+  const path = [{ x: 0, y: 0 }, { x: ft, y: 0 }, { x: ft * (1 + Math.cos(angle)), y: ft * Math.sin(angle) }];
+  const vehicle = { ...su, wheelbaseFt: 20, maxSteerAngleDeg: 40 };
+  const poses = solveVehicleSweptPath(path, vehicle, { stepMm: ft }).poses;
+  const a = poses[1]!, b = poses[2]!;
+  expect(Math.hypot(b.frontAxle.x - a.frontAxle.x, b.frontAxle.y - a.frontAxle.y)).toBeCloseTo(ft, 7);
+  expect(b.headingRad * 180 / Math.PI).toBeCloseTo(Math.sign(steer) * 1.43243179239, 8);
+  // The instantaneous centre lies on the original rear axle line.
+  const radius = 20 * ft / Math.tan(angle);
+  expect(Math.hypot(b.rearAxle.x - a.rearAxle.x, b.rearAxle.y - radius)).toBeCloseTo(Math.abs(radius), 7);
+  expect(Math.hypot(b.frontAxle.x - b.rearAxle.x, b.frontAxle.y - b.rearAxle.y)).toBeCloseTo(20 * ft, 7);
+});
+
+test.each([-2, 0, 2])("a kingpin %i ft ahead of the axle steers the trailer without lateral axle drift", kingpinOffsetFt => {
+  const ft = 304.8;
+  const trailer = { widthFt: 8, wheelbaseFt: 24, frontOverhangFt: 0, rearOverhangFt: 0, kingpinOffsetFt };
+  const path = [{ x: 0, y: 0 }, { x: ft, y: 0 }, { x: 5 * ft, y: 2 * ft }];
+  const poses = solveVehicleSweptPath(path, { ...su, trailer }, { stepMm: ft }).poses;
+  let previous = { x: 0, y: 0, yaw: 0 };
+  for (const [i, pose] of poses.entries()) {
+    const [a, b, c, d] = pose.trailerCorners!;
+    const x = (c.x + d.x) / 2, y = (c.y + d.y) / 2;
+    const hitchX = (a.x + b.x) / 2, hitchY = (a.y + b.y) / 2;
+    expect(hitchX).toBeCloseTo(pose.rearAxle.x + kingpinOffsetFt * ft * Math.cos(pose.headingRad), 6);
+    expect(hitchY).toBeCloseTo(pose.rearAxle.y + kingpinOffsetFt * ft * Math.sin(pose.headingRad), 6);
+    const yaw = Math.atan2(hitchY - y, hitchX - x);
+    if (i > 0) {
+      const mid = (yaw + previous.yaw) / 2;
+      expect((y - previous.y) * Math.cos(mid) - (x - previous.x) * Math.sin(mid)).toBeCloseTo(0, 6);
+    }
+    previous = { x, y, yaw };
+  }
+});
+
+test("a short custom wheelbase subdivides a turn without losing the requested stations", () => {
+  const r = solveVehicleSweptPath([{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 300 }], {
+    ...su, wheelbaseFt: 0.1, maxSteerAngleDeg: 80,
+  });
+  expect(r.poses.map(p => p.stationMm)).toEqual([0, 300, 600]);
+  expect(r.poses.every(p => Number.isFinite(p.headingRad))).toBe(true);
+  expect(r.pass).toBe(false);
+});

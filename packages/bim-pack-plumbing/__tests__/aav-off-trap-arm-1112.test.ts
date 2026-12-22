@@ -141,6 +141,16 @@ describe("an air admittance valve joins the trap arm it vents (#1112)", () => {
     expect(vent.proposals).toEqual([expect.objectContaining({ segmentId: "aav-s1", role: "branch_vent", carries: expect.stringMatching(/^2 DFU vented/) })]);
   });
 
+  // An indirect drain ends over its receptor with an air gap and has no trap of its own to vent,
+  // so an unvented one is not an unvented trap. A sanitary sink with the same fixture and arm is.
+  it("does not call an unvented indirect waste outlet an unvented trap", () => {
+    expect(unventedTraps(sinkAndValve("sanitary"))).toEqual(["sink-1"]);
+    expect(unventedTraps(sinkAndValve("grease_waste"))).toEqual(["sink-1"]);
+    const indirect = sinkAndValve("indirect_waste");
+    expect(checkTrapVenting(indirect)).toEqual([]);
+    expect(lint(indirect).filter((f) => /vent/.test(f.rule))).toEqual([]);
+  });
+
   it("still refuses a vent takeoff on a storm pipe", () => {
     const m = sinkAndValve("storm");
     expect(run(m, ventRiser(m, VENT))).toMatchObject({ ok: false, error: { code: "profile_incompatible", message: expect.stringMatching(/branch it on that system/) } });

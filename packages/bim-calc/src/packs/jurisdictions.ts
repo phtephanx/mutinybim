@@ -108,6 +108,16 @@ export interface ProjectCodeAdoption {
   readonly status: "confirmed" | "unconfirmed";
 }
 
+/** Show a recorded edition once. A year embedded in an ordinance number is not the edition. */
+export function recordedCodeWords(a: Pick<ProjectCodeAdoption, "codeName" | "edition">): string {
+  const name = a.codeName.trim();
+  const edition = a.edition.trim();
+  const included = /^(?:19|20)\d{2}$/.test(edition)
+    ? name.match(/\b(?:19|20)\d{2}\b/g)?.includes(edition)
+    : name.includes(edition);
+  return included ? name : `${name} ${edition}`.trim();
+}
+
 /** The model-code year an adopted code names ("2021 IPC", "Virginia Plumbing Code 2021"), or null. */
 export function modelYearFromAdoption(adoption: ProjectCodeAdoption): string | null {
   return `${adoption.edition} ${adoption.codeName}`.match(/\b(?:19|20)\d{2}\b/)?.[0] ?? null;
@@ -185,7 +195,7 @@ export function recordedCodeOutsideNec(adoption: ProjectElectricalAdoption): str
   }
   const label = other(name) || !NAMES_NEC.test(name) ? name : other(instrument) ? instrument : edition;
   const withInstrument = instrument && !label.includes(instrument) && !NAMES_NEC.test(instrument) ? `${label} (${instrument})` : label;
-  return edition && !withInstrument.includes(edition) ? `${withInstrument} ${edition}` : withInstrument;
+  return recordedCodeWords({ codeName: withInstrument, edition });
 }
 
 /** What every surface says about a recorded code MutinyBIM has no tables for (`recordedCodeOutsideNec`). */

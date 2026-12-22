@@ -13,7 +13,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { materialRowProblems, visualAssetRowProblems } from "@permitzip/bim-kernel";
+import { libraryMaterialBody, materialRowProblems, visualAssetRowProblems } from "@permitzip/bim-kernel";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import {
   MAX_GLB_UPLOAD_BYTES,
@@ -28,6 +28,7 @@ import {
   type StoredLibraryMaterial,
   type StoredLibraryVisualAsset,
 } from "../src/library-asset-store";
+import { postgresLibrary } from "../src/library-postgres";
 
 function makeGlbBytes(payloadText = "mutiny-test-mesh"): Uint8Array {
   const payload = new TextEncoder().encode(payloadText);
@@ -577,7 +578,7 @@ test("HTTP authorization is mandatory, and a firm grant is checked on every requ
     expect((await post("materials", { ...row, id: material.id })).status).toBe(403);
     expect((await post("materials/" + material.id + "/download", {})).status).toBe(404);
     expect(await (await fetch(base + "materials?teamId=firm-a")).json()).toEqual({ materials: [] });
-    expect(await library.listMaterials()).toEqual([material]);
+    expect([material]).toMatchObject(await library.listMaterials());
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -624,4 +625,175 @@ test("blob admission enforces account and global quotas before storage, includin
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+/** The Supabase REST calls the hosted catalog makes, over rows in memory. A create for an ID that exists adds nothing and returns no rows. */
+function postgresCatalog() {
+  const tables = new Map<string, Map<string, Record<string, unknown>>>();
+  const rowsOf = (table: string) => tables.get(table) ?? tables.set(table, new Map()).get(table)!;
+  const matching = (table: string, where: Record<string, string>) => [...rowsOf(table).values()].filter((row) =>
+    Object.entries(where).every(([key, value]) => !value.startsWith("eq.") || row[key] === value.slice(3)));
+  return postgresLibrary({
+    async request(pathAndQuery, init = {}) {
+      const url = new URL(pathAndQuery, "http://db");
+      const table = url.pathname.split("/").at(-1)!;
+      const body = init.body as Record<string, unknown>;
+      if (init.method === "PATCH") {
+        const found = matching(table, Object.fromEntries(url.searchParams));
+        for (const row of found) Object.assign(row, body);
+        return { data: found.map((row) => ({ ...row })), contentRange: null };
+      }
+      const id = String(body.id);
+      if (rowsOf(table).has(id)) {
+        if (!init.prefer?.includes("resolution=ignore-duplicates")) throw new Error("duplicate key value (409)");
+        return { data: [], contentRange: null };
+      }
+      rowsOf(table).set(id, { download_count: 0, ...body });
+      return { data: [{ ...rowsOf(table).get(id) }], contentRange: null };
+    },
+    selectRows: async (table, where) => matching(table, where).map((row) => ({ ...row })),
+    selectOne: async (table, where) => matching(table, where).map((row) => ({ ...row }))[0] ?? null,
+    countRows: async () => 0,
+    rpc: async () => null,
+  });
+}
+
+const catalogs = [
+  ["on disk or in memory", createInMemoryLibraryAssetRepository],
+  ["in Postgres", () => ({ ...createInMemoryLibraryAssetRepository(), ...postgresCatalog() })],
+] as const;
+
+// The save reads the row once to choose it and once to check it. The rename keeps `updatedAt`, as one in the same millisecond does.
+test.each(catalogs.flatMap(([where, makeRepo]) => [1, 2].map((read) => [where, read, makeRepo] as const)))(
+  "%s, a save that meets a rename after read %i makes its own row instead of undoing it", async (_, renameAfter, makeRepo) => {
+    const repo = makeRepo();
+    const library = createLibraryAssetStore({ store: memoryObjectStore(), repo });
+    const server = createServer((req, res) => void library.handleNodeRequest(req, res, { actorUserId: "ann", authorizeWrite: async () => ({ ok: true }) }));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const save = async () => expect((await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/library/materials`, {
+      method: "POST", body: JSON.stringify({ scope: "personal", material: { id: "custom.oak", name: "Oak", color: "#8b5a2b" } }),
+    })).status).toBe(201);
+    try {
+      await save();
+      const { getMaterial } = repo;
+      let reads = 0;
+      jest.spyOn(repo, "getMaterial").mockImplementation(async (id) => {
+        const row = await getMaterial(id);
+        if (row && ++reads === renameAfter) await repo.saveMaterial({ ...row, name: "Dark Oak" }, row);
+        return row;
+      });
+      await save();
+      expect((await library.listMaterials()).map((row) => row.name).sort()).toEqual(["Dark Oak", "Oak"]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+describe.each(catalogs)("saving the editor's { scope, material } and { scope, asset } bodies %s", (_, makeRepo) => {
+  let library: ReturnType<typeof createLibraryAssetStore>;
+  let server: Server;
+  let base: string;
+
+  beforeEach(async () => {
+    library = createLibraryAssetStore({ store: memoryObjectStore(), repo: makeRepo() });
+    server = createServer((req, res) => void library.handleNodeRequest(req, res, {
+      actorUserId: String(req.headers["x-user"]), actorTeamId: req.headers["x-team"] ? String(req.headers["x-team"]) : null,
+      authorizeWrite: async () => ({ ok: true }),
+    }));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/library/`;
+  });
+  afterEach(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  type Person = { readonly user: string; readonly team?: string };
+  const ann: Person = { user: "ann", team: "firm-a" };
+  const ben: Person = { user: "ben", team: "firm-a" };
+  const cat: Person = { user: "cat", team: "firm-b" };
+  const save = async ({ user, team }: Person, kind: "asset" | "material", body: object) => {
+    const res = await fetch(`${base}${kind}s`, { method: "POST", headers: { "x-user": user, ...(team ? { "x-team": team } : {}) }, body: JSON.stringify(body) });
+    const answer = await res.json() as Record<string, StoredLibraryMaterial & { color?: string }> & { error?: string };
+    return { status: res.status, row: answer[kind]!, error: answer.error };
+  };
+  const stored = (kind: "asset" | "material") => kind === "asset" ? library.listVisualAssets() : library.listMaterials();
+  const input = (kind: "asset" | "material", name: string, id: string) =>
+    kind === "asset" ? { id, name, uri: "/light.glb", format: "glb" } : { id, name, color: "#8b5a2b" };
+
+  test.each(["asset", "material"] as const)("sending the same %s again keeps one row, also when both arrive at once", async (kind) => {
+    const body = { scope: "personal", [kind]: input(kind, "Oak", "custom.oak") };
+    const both = await Promise.all([save(ann, kind, body), save(ann, kind, body)]);
+    expect(both.map((r) => r.status)).toEqual([201, 201]);
+    const again = await save(ann, kind, body);
+    expect(new Set([...both, again].map((r) => r.row.id)).size).toBe(1);
+    expect(await stored(kind)).toHaveLength(1);
+  });
+
+  test.each(["asset", "material"] as const)("nobody can overwrite another account's or team's %s by sending its ID", async (kind) => {
+    for (const scope of ["personal", "firm"]) {
+      const mine = await save(ann, kind, { scope, [kind]: input(kind, "Oak", "custom.oak") });
+      const before = (await stored(kind)).find((row) => row.id === mine.row.id);
+      for (const other of [ben, cat]) {
+        // The same name gives everyone the same ID in the editor, and a row's own ID can be read from a list.
+        const same = await save(other, kind, { scope, [kind]: input(kind, "Oak", "custom.oak") });
+        const taken = await save(other, kind, { scope, [kind]: input(kind, "Mine now", mine.row.id) });
+        expect([same.status, taken.status]).toEqual([201, 201]);
+        expect([same.row, taken.row]).toMatchObject([{ ownerUserId: other.user }, { ownerUserId: other.user }]);
+        expect(new Set([mine.row.id, same.row.id, taken.row.id]).size).toBe(3);
+        expect((await save(other, kind, { ...input(kind, "Mine now", mine.row.id), scope })).status).toBe(404);
+        expect((await save(other, kind, { id: mine.row.id, scope, [kind]: input(kind, "Mine now", "custom.oak") })).status).toBe(404);
+      }
+      expect((await stored(kind)).find((row) => row.id === mine.row.id)).toEqual(before);
+    }
+  });
+
+  test("a row's own ID at the top of the body changes that row", async () => {
+    const { row } = await save(ann, "material", { scope: "personal", material: input("material", "Oak", "custom.oak") });
+    const edited = await save(ann, "material", { id: row.id, scope: "personal", material: { ...row, name: "Dark Oak", color: "#442200" } });
+    expect(edited.row).toMatchObject({ id: row.id, name: "Dark Oak", color: "#442200", baseColor: "#442200" });
+    expect(await stored("material")).toHaveLength(1);
+
+    // Its old name is free again: a new Oak is a new row, and adding it twice is still one.
+    const oak = { scope: "personal", material: input("material", "Oak", "custom.oak") };
+    expect((await save(ann, "material", oak)).row.id).toBe((await save(ann, "material", oak)).row.id);
+    expect((await stored("material")).map((r) => r.name).sort()).toEqual(["Dark Oak", "Oak"]);
+  });
+
+  test("the ID inside a definition never picks one of the person's other rows", async () => {
+    const { row } = await save(ann, "material", { scope: "personal", material: input("material", "Oak", "custom.oak") });
+    await save(ann, "material", { scope: "personal", material: input("material", "Pine", row.id) });
+    expect((await stored("material")).map((r) => r.name).sort()).toEqual(["Oak", "Pine"]);
+
+    // Not after a rename either, when it still has the old name beside it.
+    await save(ann, "material", { ...input("material", "Dark Oak", row.id), scope: "personal" });
+    await save(ann, "material", { scope: "personal", material: input("material", "Oak", row.id) });
+    expect((await stored("material")).map((r) => r.name).sort()).toEqual(["Dark Oak", "Oak", "Pine"]);
+  });
+
+  test("two names the editor gives the same ID stay two rows", async () => {
+    // Its IDs keep only Latin letters and digits, so both of these are `custom.material`.
+    await save(ann, "material", { scope: "personal", material: input("material", "木", "custom.material") });
+    await save(ann, "material", { scope: "personal", material: input("material", "石", "custom.material") });
+    expect((await stored("material")).map((row) => row.name).sort()).toEqual(["木", "石"]);
+  });
+
+  test("keeps the parts of a definition that have no column", async () => {
+    const surface = { opacity: 0.5, textures: { tileWidthMm: 600, tileHeightMm: 300 }, displayColorOnly: true,
+      supportsPlacement: false, ripples: "gentle", planarReflection: true, planarReflectionOpacity: 0.2 };
+    const material = { ...input("material", "Oak", "custom.oak"), ...surface };
+    const asset = { ...input("asset", "Stool", "custom.stool"), catalogKind: "item", boundsMm: { widthMm: 400, depthMm: 400, heightMm: 650 } };
+    expect((await save(ann, "material", { scope: "personal", material })).row).toMatchObject(surface);
+    expect((await save(ann, "asset", { scope: "personal", asset })).row).toMatchObject({ catalogKind: "item", format: "glb", boundsMm: asset.boundsMm });
+  });
+
+  test("refuses a definition it can't keep, in words", async () => {
+    expect(await save(ann, "material", { scope: "personal", material: { id: "a", name: " ", color: "#123456" } })).toMatchObject({ status: 400, error: "Material name is required." });
+    expect(await save(ann, "material", { scope: "personal", material: { name: "Oak", color: "#123456" } })).toMatchObject({ status: 400, error: "Invalid library ID." });
+    expect((await save(ann, "material", { scope: "personal", material: { id: "a", name: "Oak", color: "brown" } })).status).toBe(400);
+    expect((await save(ann, "material", { scope: "personal", ownerUserId: "ben", material: input("material", "Oak", "custom.oak") })).status).toBe(403);
+    expect(await stored("material")).toEqual([]);
+  });
+
+  test("a body with both forms is read from its top fields, as \"Save to my library\" expects", async () => {
+    const body = { ...libraryMaterialBody({ id: "project.oak", name: "Oak", color: "#8b5a2b", opacity: 0.5 }, { scope: "personal", license: "CC0-1.0", tags: ["wood"] }) };
+    expect(await save(ann, "material", body)).toMatchObject({ status: 201, row: { license: "CC0-1.0", tags: ["wood"], color: "#8b5a2b", opacity: 0.5 } });
+  });
 });

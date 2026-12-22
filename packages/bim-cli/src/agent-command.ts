@@ -19,6 +19,7 @@ import { endpointProblems } from "@permitzip/bim-ai";
 import type { AiClientOptions, AiEndpoint, AiPriceTable, AiRouterConfig, Receipt } from "@permitzip/bim-ai";
 import type { AgentResult } from "@permitzip/bim-agent";
 import type { MutinyIo } from "./cli";
+import { readEndpointSettings } from "./agent-endpoint-schema";
 
 export const AGENT_USAGE =
   'mutiny agent "<task>" --model-server ws://host:port/sync --model <model id> [--endpoint <ai-endpoint.json>] [--approve ask|checks] [--max-steps n] [--json]';
@@ -30,6 +31,7 @@ export class AgentRefusal extends Error {}
 
 const KEY_FLAGS = new Set(["key", "api-key", "apikey", "token", "secret", "password", "auth"]);
 const KEY_FIELD = /^((x-)?api[_-]?key|key|token|secret|password|authorization)$/i;
+const KEY_VALUE = /^(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S{8,})/;
 
 /** What an endpoint file holds: endpoints, and optionally routes by task class, budgets and prices. */
 export interface AgentEndpointFile {
@@ -64,10 +66,12 @@ function keysIn(value: unknown, path: string, out: string[]): string[] {
   if (Array.isArray(value)) value.forEach((v, i) => keysIn(v, `${path}[${i}]`, out));
   else if (typeof value === "object" && value !== null) {
     for (const [k, v] of Object.entries(value)) {
-      if (KEY_FIELD.test(k) && typeof v === "string" && v.length > 0) out.push(`${path}.${k}`);
+      // A key pasted where a name belongs: say where, never repeat it.
+      if (KEY_VALUE.test(k)) out.push(path || "the top level");
+      else if (KEY_FIELD.test(k) && typeof v === "string" && v.length > 0) out.push(`${path}.${k}`);
       else keysIn(v, `${path}.${k}`, out);
     }
-  } else if (typeof value === "string" && /^(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S{8,})/.test(value)) out.push(path);
+  } else if (typeof value === "string" && KEY_VALUE.test(value)) out.push(path);
   return out;
 }
 
@@ -83,15 +87,11 @@ export function parseEndpointFile(text: string, where: string): AgentEndpointFil
   if (leaks.length) {
     throw new AgentRefusal(`${where} seems to hold a key (${leaks.slice(0, 3).join(", ")}). Keys never go in the endpoint file: put the key in an environment variable and point to it with "secretRef": "env:NAME".`);
   }
-  const file = (typeof raw === "object" && raw !== null && "endpoints" in raw ? raw : { endpoints: [raw] }) as AgentEndpointFile;
-  if (!Array.isArray(file.endpoints) || file.endpoints.length === 0) throw new AgentRefusal(`${where} names no AI endpoint.`);
+  const read = readEndpointSettings(raw);
+  if ("problem" in read) throw new AgentRefusal(`${where}: ${read.problem}. Nothing was sent to the AI.`);
+  const { file } = read;
+  if (file.endpoints.length === 0) throw new AgentRefusal(`${where} names no AI endpoint.`);
   for (const e of file.endpoints) {
-    if (typeof e !== "object" || e === null || typeof e.id !== "string" || typeof e.baseUrl !== "string" || typeof e.auth !== "object" || !e.auth ||
-        !["none", "header", "x-api-key", "bearer"].includes(e.auth.scheme) || typeof e.stack !== "string" ||
-        !Array.isArray(e.dialects) || !e.models || typeof e.models !== "object" || Array.isArray(e.models) ||
-        Object.values(e.models).some((m) => !m || typeof (m as { upstreamId?: unknown }).upstreamId !== "string")) {
-      throw new AgentRefusal(`${where}: each endpoint needs at least "id", "stack", "dialects", "baseUrl", "auth" and "models".`);
-    }
     const url = URL.canParse(e.baseUrl) ? new URL(e.baseUrl) : null;
     if (!url || url.username || url.password || url.search || url.hash) {
       throw new AgentRefusal("Use a plain AI endpoint address without credentials, query parameters or fragments.");

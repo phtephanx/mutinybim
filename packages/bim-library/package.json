@@ -14,6 +14,7 @@
   "description": "MutinyBIM firm library: the mutinybim-library v1 bundle format (display profiles, object classes, demand profiles, shared fields, named calculations, relationships, schedule and tag templates), layering, pinning, validation, the LibraryProvider extension point with its conformance suite, and the file-backed provider standalone MutinyBIM runs on. Must not import any host app's code.",
   "exports": {
     ".": "./src/index.ts",
+    "./ifc-authoring-tools": "./src/builtin/ifc-authoring-tools.ts",
     "./editor": "./src/editor.ts",
     "./node": "./src/node-fs.ts",
     "./bim-formula": "./src/bim-formula.ts",

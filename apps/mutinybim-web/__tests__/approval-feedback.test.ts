@@ -56,4 +56,7 @@ test("the PostgREST adapter updates only the owner's row at its expected state",
   expect(calls[0]).toMatchObject({ method: "PATCH", body: { state: "declined", outcome: "Returned", landing: null }, prefer: "return=representation" });
   expect(calls[0]?.url.pathname).toBe("/rest/v1/assistant_approvals");
   expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ id: "eq.approval-example", user_id: `eq.${person}`, state: "eq.waiting", select: "id" });
+  const ready = "Approved. Tell your assistant to send it again; it lands then.";
+  expect(await store.updateAssistantApproval({ ...row, state: "approved", outcome: "Applying" }, "approved", ready)).toBe(false);
+  expect(calls[2]!.url.searchParams.get("outcome")).toBe(`eq.${ready}`);
 });

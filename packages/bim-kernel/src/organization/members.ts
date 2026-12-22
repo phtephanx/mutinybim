@@ -115,6 +115,15 @@ export function organizationMembersOf(elements: Elements): OrganizationMembers {
   return built;
 }
 
+/**
+ * Organized elements that explicitly store this group id, carried across revisions.
+ * Unassigned elements and fallback membership in General are not included.
+ * Return an iterator so callers cannot modify the shared membership index.
+ */
+export function explicitGroupMemberIds(elements: Elements, groupId: string): Iterable<ElementId> {
+  return organizationMembersOf(elements).byGroup.get(groupId)?.values() ?? [];
+}
+
 registerRevisionCarry("organization.members", (from, to, changedIds) => {
   const index = cache.get(from);
   if (!index || cache.has(to)) return;

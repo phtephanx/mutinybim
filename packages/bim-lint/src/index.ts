@@ -35,6 +35,7 @@ export {
   type RuleScope,
 } from "./rules/registry";
 export * from "./rules/format";
+export { emitNotChecked, isNotChecked, notCheckedWords } from "./rules/not-checked";
 export { isSiteSlabName, mountingOf, type Mounting } from "./rules/packs/placement";
 export { solidInWallOpening, type MissedWallOpening, type WallOpeningMatch } from "./rules/packs/coordination";
 export { measurePair, penetration, distance, loftConvex, prismConvex, boxConvex, growAabb, verticalSpan, type Aabb, type Convex, type P3, type PairMeasure } from "./geometry/convex";
@@ -47,5 +48,5 @@ export { classSolidConvexes, partPieces, partPrimitives, placedFloor } from "./s
 export { elementShape, elementName, convexHull2 } from "./shapes";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";
-export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, SHEET_PROOF_SEVERITY, changedSheets, mergeProposalChecks, mergeProposalChecksAsync, mergeCheckScopeWords, mergeCheckRemovalWords, onlyMergeRemovals, type MergeCheckScope, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "./proposal-checks";
+export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, ProposalCheckReuse, SHEET_PROOF_SEVERITY, changedSheets, mergeProposalChecks, mergeProposalChecksAsync, mergeCheckScopeWords, mergeCheckRemovalWords, onlyMergeRemovals, type MergeCheckScope, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "./proposal-checks";
 export { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE } from "./rules/packs/duplicate-proximity";

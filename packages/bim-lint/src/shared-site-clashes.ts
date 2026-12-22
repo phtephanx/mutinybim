@@ -98,7 +98,7 @@ function bodies(model: ModelState, ids: readonly string[], transform: ReturnType
         return { coverage: { ...payload, precision: "bounds_only", reason: "approximate_shape", boundsMm: box }, bounds: box, pieces: [] };
       }
     } catch {
-      // Geometry the provider could not read is never a measured result.
+      // not skipped: the body is listed as unreadable below, never as a measured result
     }
     return unavailable("unreadable_body");
   });

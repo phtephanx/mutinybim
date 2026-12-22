@@ -4,6 +4,7 @@ import { scriptCodeAtSourceOffsets, scriptDefaultExport, scriptSourceFindings, t
 import { KIT_NAMESPACES, ctxFirstCallWords, ctxFirstKitCalls } from "./kit-ctx";
 import { scriptCommands, searchCommands } from "./reference";
 import { sheetNameWarnings, sheetReadsWarnings } from "./sheet-check";
+import { NEXT_STEP, ctxFirstNext, readKindNext, referenceSearch } from "./next-step";
 export { nativeFirstOutputWarnings, nativeFirstSourceWarnings, type NativeFirstWarning, type NativeFirstWarningCode } from "./native-first-check";
 
 /**
@@ -13,7 +14,8 @@ export { nativeFirstOutputWarnings, nativeFirstSourceWarnings, type NativeFirstW
  * `defineScript`, a kind). Each finding names its line. Runs no script code.
  */
 
-export type ScriptLintFinding = ScriptSourceFinding & { readonly rule: "source" | "shape" };
+/** `next`: the fix, written as the script writes it (the `next` convention in next-step.ts). */
+export type ScriptLintFinding = ScriptSourceFinding & { readonly rule: "source" | "shape"; readonly next?: string };
 
 const KINDS = ["part", "layout", "route"] as const;
 
@@ -21,11 +23,11 @@ export function lintScript(source: string): ScriptLintFinding[] {
   const out: ScriptLintFinding[] = scriptSourceFindings(source).map((f) => ({ ...f, rule: "source" }));
   const binding = scriptDefaultExport(source);
   const line = binding ? source.slice(0, binding.exportAt).split("\n").length : 0;
-  if (!binding) out.push({ line: 0, rule: "shape", message: "The script has no `export default defineScript({ ... })`." });
-  else if (!binding.definesScript) out.push({ line, rule: "shape", message: "The default export isn't defineScript({ ... })." });
-  if (!/\bimport\s*\{[^}]*\bdefineScript\b[^}]*\}\s*from\s*["']@permitzip\/bim-script["']/.test(source)) out.push({ line: 1, rule: "shape", message: 'The script doesn\'t import defineScript: import { defineScript } from "@permitzip/bim-script".' });
+  if (!binding) out.push({ line: 0, rule: "shape", message: "The script has no `export default defineScript({ ... })`.", next: NEXT_STEP.defineScript });
+  else if (!binding.definesScript) out.push({ line, rule: "shape", message: "The default export isn't defineScript({ ... }).", next: NEXT_STEP.defineScript });
+  if (!/\bimport\s*\{[^}]*\bdefineScript\b[^}]*\}\s*from\s*["']@permitzip\/bim-script["']/.test(source)) out.push({ line: 1, rule: "shape", message: 'The script doesn\'t import defineScript: import { defineScript } from "@permitzip/bim-script".', next: NEXT_STEP.importDefineScript });
   const kind = /\bkind\s*:\s*["']([a-z_]+)["']/.exec(source);
-  if (!kind) out.push({ line, rule: "shape", message: `The script doesn't say its kind: kind: "${KINDS.join('" | "')}".` });
+  if (!kind) out.push({ line, rule: "shape", message: `The script doesn't say its kind: kind: "${KINDS.join('" | "')}".`, next: NEXT_STEP.kind });
   return out.sort((a, b) => a.line - b.line);
 }
 
@@ -34,6 +36,7 @@ export interface ScriptReadsWarning {
   readonly line: number;
   readonly rule: "reads";
   readonly message: string;
+  readonly next?: string;
 }
 
 /**
@@ -54,14 +57,14 @@ export function readsWarnings(source: string, reads: ScriptReads): ScriptReadsWa
     const draws = /\bbuilding\.(walls|wall|elements)\s*\(|["']create_elements["']/.test(source);
     if (!read && !draws) {
       const [first] = rows;
-      out.push({ line: traces, rule: "reads", message: `Line ${traces} calls building.spaceInWalls, which traces the walls around a point, but you didn't read walls: add "${first?.kind ?? "wall"}" to reads.kinds, or draw the walls in the script first.` });
+      out.push({ line: traces, rule: "reads", message: `Line ${traces} calls building.spaceInWalls, which traces the walls around a point, but you didn't read walls: add "${first?.kind ?? "wall"}" to reads.kinds, or draw the walls in the script first.`, next: readKindNext(first?.kind ?? "wall") });
     }
   }
 
   if (!reads.all && !reads.levels && !/\bbuilding\.level\s*\(|["']create_level["']/.test(source)) {
     lines.forEach((l, i) => {
       const named = /\blevel\s*:\s*["']([^"']*\s[^"']*)["']/.exec(l);
-      if (named) out.push({ line: i + 1, rule: "reads", message: `Line ${i + 1} gives the level as "${named[1]}". A level argument is the level's id; to use its name instead, read the levels (reads.levels: true).` });
+      if (named) out.push({ line: i + 1, rule: "reads", message: `Line ${i + 1} gives the level as "${named[1]}". A level argument is the level's id; to use its name instead, read the levels (reads.levels: true).`, next: NEXT_STEP.readLevels });
     });
   }
   out.push(...sheetReadsWarnings(source, reads).map((w) => ({ line: w.line, rule: "reads" as const, message: w.message })));
@@ -73,6 +76,7 @@ export interface ScriptKitWarning {
   readonly line: number;
   readonly rule: "kit";
   readonly message: string;
+  readonly next?: string;
 }
 
 const KIT_NAMESPACE_MEMBER_RE = new RegExp(`(?<![.\\w$"'\\\`])(${Object.keys(KIT_NAMESPACES).join("|")})\\.([A-Za-z_$][\\w$]*)`, "g");
@@ -152,14 +156,14 @@ export function kitUseWarnings(source: string): ScriptKitWarning[] {
       seen.add(`ctx:${ns}.${member}`);
       const written = ctxFirstCallWords(call);
       const literal = ` write ${ns}.${member}(ctx${got.literal ? `, ${got.literal}` : ""}).`;
-      out.push({ line, rule: "kit", message: `Line ${line} calls ${ns}.${member} ${got.words} where the script context belongs. The namespace form takes ctx first, ${written}:${literal}` });
+      out.push({ line, rule: "kit", message: `Line ${line} calls ${ns}.${member} ${got.words} where the script context belongs. The namespace form takes ctx first, ${written}:${literal}`, next: ctxFirstNext(ns, member, got.literal) });
       continue;
     }
     if (!kit || !imported.has(ns) || member in Array.prototype || seen.has(`${ns}.${member}`) || declaresOwn(body, ns)) continue;
     const line = lineAt(m.index ?? 0);
     seen.add(`${ns}.${member}`);
     const near = nearNames(member, Object.keys(kit));
-    out.push({ line, rule: "kit", message: `Line ${line} calls ${ns}.${member}, but the kit's ${ns} has no ${member}.${near.length > 0 ? ` Near: ${near.map((n) => `${ns}.${n}`).join(", ")}.` : ""} bim_script_reference({ search: "${ns}" }) lists what it has.` });
+    out.push({ line, rule: "kit", message: `Line ${line} calls ${ns}.${member}, but the kit's ${ns} has no ${member}.${near.length > 0 ? ` Near: ${near.map((n) => `${ns}.${n}`).join(", ")}.` : ""} bim_script_reference({ search: "${ns}" }) lists what it has.`, next: referenceSearch(ns) });
   }
 
   let commands: readonly string[] | null = null;
@@ -170,7 +174,7 @@ export function kitUseWarnings(source: string): ScriptKitWarning[] {
     if (commands.includes(type) || seen.has(`edit.${type}`) || commented(line)) continue;
     seen.add(`edit.${type}`);
     const near = [...new Set([...searchCommands(type, 4).map((c) => c.type), ...nearNames(type, commands)])].slice(0, 4);
-    out.push({ line, rule: "kit", message: `Line ${line} sends ctx.edit a "${type}" command, and there is no such command.${near.length > 0 ? ` Near: ${near.join(", ")}.` : ""} bim_script_reference({ command: "<name>" }) gives one command's fields; ({ search }) finds one.` });
+    out.push({ line, rule: "kit", message: `Line ${line} sends ctx.edit a "${type}" command, and there is no such command.${near.length > 0 ? ` Near: ${near.join(", ")}.` : ""} bim_script_reference({ command: "<name>" }) gives one command's fields; ({ search }) finds one.`, next: referenceSearch(type) });
   }
   out.push(...disciplineLiteralWarnings(source, code, body, lineAt, imported));
   out.push(...sheetNameWarnings(source).map((w) => ({ line: w.line, rule: "kit" as const, message: w.message })));

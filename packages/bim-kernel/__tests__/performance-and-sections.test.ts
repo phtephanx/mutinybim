@@ -24,6 +24,8 @@ import {
   operatingScheduleIssues,
   operatingScheduleSchema,
   orderedPartSections,
+  sectionFlowTracer,
+  sectionFlowSteps,
   organizationOf,
   parsePerformanceCurve,
   partSectionBomLines,
@@ -414,6 +416,28 @@ describe("kernel OperatingSchedule primitives (#308)", () => {
 });
 
 describe("kernel PartSection & PartTypeDefinition sections/curves/scheduleKey (#308)", () => {
+  it("traces directed section flow without crossing streams, bypasses, cycles or the stopping section", () => {
+    const section = (sectionId: string) => ({ kind: "section" as const, sectionId });
+    const intake = { kind: "connector" as const, connectorId: "mix" };
+    const links = [
+      { id: "1", from: intake, to: section("hx"), stream: "a" },
+      { id: "2", from: section("hx"), to: section("wrong"), stream: "b" },
+      { id: "3", from: section("hx"), to: section("gate"), stream: "a" },
+      { id: "4", from: section("gate"), to: section("hx"), stream: "a" },
+      { id: "5", from: section("gate"), to: section("mix"), stream: "a", kind: "return" },
+      { id: "6", from: section("mix"), to: section("downstream"), stream: "a" },
+      { id: "7", from: section("hx"), to: section("bypass"), stream: "a", kind: "bypass" },
+    ] as const;
+    const step = sectionFlowSteps(links, true);
+    expect(step(intake).map((l) => l.id)).toEqual(["1"]);
+    expect(step(section("hx"), "a").map((l) => l.id)).toEqual(["3", "7"]);
+    expect(step(section("hx"), "b").map((l) => l.id)).toEqual(["2"]);
+    expect(step(section("hx"))).toEqual([]);
+    const trace = sectionFlowTracer(links);
+    expect(trace([intake], "mix")).toEqual(["hx", "gate", "mix"]);
+    expect(trace([section("mix")])).toEqual(["mix", "downstream"]);
+  });
+
   it("orders sections deterministically, computes BOM lines, validates connectors/curves, and emits PARTS_SECTIONS_FEATURE", () => {
     const sections: PartSection[] = [
       {

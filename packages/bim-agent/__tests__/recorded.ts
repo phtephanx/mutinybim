@@ -22,7 +22,15 @@ export interface Usage { readonly prompt_tokens: number; readonly completion_tok
 
 export type Turn =
   | { readonly text: string; readonly usage?: Usage }
-  | { readonly tool: string; readonly args: Record<string, unknown> | ((ctx: TurnContext) => Record<string, unknown>); readonly usage?: Usage };
+  | {
+    readonly tool: string;
+    /** The arguments; a string is sent as is, so a turn can end mid-argument the way a reply cut off at its limit does. */
+    readonly args: Record<string, unknown> | string | ((ctx: TurnContext) => Record<string, unknown>);
+    readonly usage?: Usage;
+    /** The vendor's finish_reason (default "tool_calls"). */
+    readonly finish?: string;
+    readonly secondCall?: { readonly name: string; readonly args: string };
+  };
 
 async function* bytes(text: string, size = 64): AsyncGenerator<Uint8Array> {
   const all = new TextEncoder().encode(text);
@@ -44,13 +52,16 @@ export function turnChunks(turn: Turn, ctx: TurnContext, n: number): unknown[] {
       { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage },
     ];
   }
-  const args = JSON.stringify(typeof turn.args === "function" ? turn.args(ctx) : turn.args);
+  const args = typeof turn.args === "string" ? turn.args : JSON.stringify(typeof turn.args === "function" ? turn.args(ctx) : turn.args);
   const cut = Math.ceil(args.length / 3);
   return [
     { model: "served-model", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: `call_${n}`, type: "function", function: { name: turn.tool, arguments: args.slice(0, cut) } }] } }] },
     { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(cut, 2 * cut) } }] } }] },
     { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(2 * cut) } }] } }] },
-    { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage },
+    ...(turn.secondCall ? [{ choices: [{ index: 0, delta: { tool_calls: [
+      { index: 1, id: `second_${n}`, type: "function", function: { name: turn.secondCall.name, arguments: turn.secondCall.args } },
+    ] } }] }] : []),
+    { choices: [{ index: 0, delta: {}, finish_reason: turn.finish ?? "tool_calls" }], usage },
   ];
 }
 
@@ -61,7 +72,9 @@ export function contextOf(body: Record<string, unknown>): TurnContext {
       const messages = (body.messages ?? []) as { role?: string; content?: unknown }[];
       const last = [...messages].reverse().find((m) => m.role === "tool");
       if (typeof last?.content !== "string") return null;
-      try { return JSON.parse(last.content) as Record<string, unknown>; } catch { return null; }
+      // The loop sends a tool's answer inside <tool-data> marks; the answer is between them.
+      const inside = /^<tool-data[^>]*>\n([\s\S]*)\n<\/tool-data>/.exec(last.content)?.[1] ?? last.content;
+      try { return JSON.parse(inside) as Record<string, unknown>; } catch { return null; }
     },
   };
 }

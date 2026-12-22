@@ -107,7 +107,7 @@ function layoutReport(model: ModelState, layout: ReturnType<typeof layoutSheet>)
 }
 
 export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBimCaller, stores: DrawingSetToolsHost) {
-  const { blockSnapshots, sheetTitle, setFiles, backgrounds, sheetImages, issueCheck, questionNotices } = stores;
+  const { blockSnapshots, sheetTitle, setFiles, backgrounds, sheetImages, issueCheck, questionNotices, drawings } = stores;
 
   // ── Save what was previewed ────────────────────────────────────────────────
 
@@ -344,12 +344,13 @@ export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBim
   // ── Print and issue the set ────────────────────────────────────────────────
   // The same path as Views & Sheets › Print set and Issue set (./set-printing).
 
-  const setContext = async (extra: Extra, projectId: string, modelId: string, write: boolean) => {
+  const setContext = async (extra: Extra & { readonly signal?: AbortSignal }, projectId: string, modelId: string, write: boolean) => {
     const noFiles = await stores.setFilesRefusal?.(extra, projectId, modelId);
     if (noFiles) throw new Error(noFiles);
     const who = await caller(extra, projectId, write);
     const ctx: DrawingSetContext = {
       extra,
+      ...(extra.signal ? { signal: extra.signal } : {}),
       who,
       projectId,
       modelId,
@@ -361,6 +362,7 @@ export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBim
       renderer: "mutinybim-mcp",
       noteFontsDir: NOTE_FONTS_DIR,
       blockSnapshots: await blockSnapshots(extra, projectId),
+      ...(drawings ? { drawings } : {}),
       ...(write && stores.verify ? { verify: await stores.verify(extra, projectId) } : {}),
     };
     const open: OpenSession = (work) => withSession(who, modelId, undefined, work);
@@ -372,7 +374,7 @@ export function registerBimDrawingSetTools(server: McpServer, caller: ResolveBim
     {
       title: "Print the drawing set to one PDF",
       description:
-        "Draw sheets from the last saved revision to one vector PDF (a page per sheet, true scale, binding order G, A, M, P, E… then number, or the order given); returns each sheet's page, the revision, sha256 and a 5-minute link. Records the print for bim_issue_set; print_notes as bim_print_sheet_pdf. Does not issue.",
+        "Draw sheets from the last saved revision to one vector PDF (a page per sheet, true scale, binding order G, A, M, P, E… then number, or the order given); returns each sheet's page, the revision, sha256 and a 5-minute link. Records the print for bim_issue_set; print_notes as bim_print_sheet_pdf. A call that is cancelled or times out stops the print and records nothing: choose fewer sheets. Does not issue.",
       inputSchema: { ...target, sheets: z.array(sheetRef).max(300).optional().describe("Sheet numbers or ids in print order; absent: every sheet."), title: z.string().trim().min(1).max(160).optional() },
     },
     async (args, extra) => {

@@ -133,7 +133,7 @@ export { type KeyLogCheckpoint, type UnsignedKeyLogCheckpoint, type CheckpointKe
 export { type QuestionForward, questionForwards, questionAddresseePeople, QUESTION_FORWARD_PERSON_FEATURE, answersMadeStaleByEdit, type AnswerMadeStale } from "@permitzip/bim-kernel";
 
 // Lint.
-export { LINT_RULE_POINT, type RuleContext, type RuleDef, type RuleScope, type Finding, type Severity } from "@permitzip/bim-lint";
+export { LINT_RULE_POINT, emitNotChecked, type RuleContext, type RuleDef, type RuleScope, type Finding, type Severity } from "@permitzip/bim-lint";
 // A rule's parameters in force (declared defaults, then the settings over them), for a rule that reads a sibling rule's settings (`RuleDef.limits`).
 export { effectiveRuleParams } from "@permitzip/bim-lint";
 // Lint geometry an add-on rule measures with: a body's convex pieces, the separating-axis overlap, a member's oriented box, and whether a solid passes a wall through an opening nothing fills.
@@ -152,7 +152,7 @@ export { declaredPoint, type KnownPoint } from "./known-point";
 export * from "@permitzip/bim-kernel/placement";
 export * from "@permitzip/bim-kernel/elements";
 
-export { CONNECTION_QUANTITY_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POINT, SERVICE_BRANCH_POINT, SERVICE_LINE_CODE_POINT, STARTER_CONNECTION_TYPE_POINT, SYSTEM_LABEL_POINT, type ConnectionQuantityCheckDef, type PipeRunCheckDef, type ServesRuleDef, type ServiceBranchDef, type ServiceLineCodeDef, type SystemLabelDef } from "@permitzip/bim-kernel";
+export { CONNECTION_QUANTITY_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POINT, SERVICE_BRANCH_POINT, SERVICE_OPEN_END_POINT, SERVICE_LINE_CODE_POINT, STARTER_CONNECTION_TYPE_POINT, SYSTEM_LABEL_POINT, type ConnectionQuantityCheckDef, type PipeRunCheckDef, type ServesRuleDef, type ServiceBranchDef, type ServiceOpenEndDef, type ServiceLineCodeDef, type SystemLabelDef } from "@permitzip/bim-kernel";
 // Contract 1.9.0 (round 11 wave 1): one record registry (K11), copies (L11), the problem list (F11), stages and confidence (G11).
 export { type PackCommandClaim, claimedCommandCase, type HostedPlacementFace, type KindRecordRead, kindRowOf, KERNEL_KIND_ROWS } from "@permitzip/bim-kernel";
 export { type FindingRef, dispositionFromLintAcceptance } from "@permitzip/bim-kernel";

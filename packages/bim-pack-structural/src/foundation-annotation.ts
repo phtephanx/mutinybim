@@ -3,6 +3,7 @@ import { outlineExtent, readFootingSteps } from "./footing-outline";
 import { drawnFootingThicknessMm } from "./bodies";
 import { frameSupportsOf, type FrameFooting } from "./frame";
 import { foundationCandidates, foundationPad } from "./load-path";
+import { foundationDisplayMark } from "./foundation-types";
 
 /**
  * What a column's foundation annotation reads, and from where. Nothing is copied: the footing's mark, size and
@@ -69,7 +70,8 @@ export function foundationCallout(model: Pick<ModelState, "elements">, column: B
     const f = model.elements[choice.footingId];
     const frame = foundationPad(frameSupportsOf(model).footings, choice.footingId);
     if (f && f.kind === "component") {
-      const mark = textOf(own(f, "mark")) || textOf((f as { readonly mark?: unknown }).mark);
+      // The type's mark when the footing names a foundation type; the mark typed on the footing otherwise, as before.
+      const mark = foundationDisplayMark(model.elements, f) ?? "";
       // A polygon's schedule dimensions describe its extents. The original
       // rectangular size can be stale, and stepped bottoms have no single depth.
       const extent = outlineExtent(f.values, f.size);

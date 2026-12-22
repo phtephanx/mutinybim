@@ -5,6 +5,7 @@ import {
   evaluateSchedule,
   linkedDetailStaleness,
   normalizeLevelName,
+  planHasModelLinework,
   scheduleEmptyRow,
   sheetPaper,
   sheetProof,
@@ -19,6 +20,7 @@ import {
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { p3 } from "../../geometry/convex";
 import { clip } from "../format";
+import { emitNotChecked } from "../not-checked";
 import { elementName } from "../../shapes";
 import type { RuleDef } from "../registry";
 
@@ -33,12 +35,6 @@ const VIEW_HEIGHT_MM = 4000;
 const MM_PER_FT = 304.8;
 
 const noAt = (level = "") => ({ level, x_ft: 0, y_ft: 0, z_ft: 0 });
-
-function placedViewports(model: ModelState, viewId: string): Viewport[] {
-  const out: Viewport[] = [];
-  for (const vps of documentIndex(model).viewportsBySheet.values()) for (const vp of vps) if (vp.viewId === viewId && !vp.deleted) out.push(vp);
-  return out;
-}
 
 function isPlan(v: ViewElement): boolean {
   return v.viewType === "floor_plan" || v.viewType === "ceiling_plan";
@@ -90,7 +86,7 @@ export const documentRules: readonly RuleDef[] = [
   },
   {
     id: "view-shows-nothing",
-    version: 1,
+    version: 2,
     pack: "documents",
     severity: "warning",
     title: "A plan whose crop holds no model or linked content",
@@ -113,7 +109,8 @@ export const documentRules: readonly RuleDef[] = [
         }
         return ctx.config.include_linked;
       });
-      if (any) return;
+      // Keep the spatial query as the fast path. Members without clash bodies can still print.
+      if (any || planHasModelLinework(ctx.model, el, (e) => !ctx.body(e.id))) return;
       ctx.emit({
         rule: "view-shows-nothing",
         severity: "warning",
@@ -129,30 +126,34 @@ export const documentRules: readonly RuleDef[] = [
     version: 1,
     pack: "documents",
     severity: "warning",
-    title: "A schedule placed on a sheet with no rows",
+    title: "A schedule placed on a sheet with no rows, or one that couldn't be checked",
     scope: "document",
     kinds: ["view"],
+    // Forms print their template regardless of row count. A placed schedule with a
+    // missing definition, on the other hand, needs a visible failure.
+    documentTarget: (model, el) => el.kind === "view" && !el.deleted && el.viewType === "schedule"
+      && !el.props?.formSchedule && el.props?.scheduleV2?.presentation?.kind !== "form"
+      && documentIndex(model).viewportByView.has(el.id),
     run: (ctx, el) => {
-      if (el.kind !== "view" || el.deleted || el.viewType !== "schedule") return;
-      // A v2 list schedule (what the builder and documents.schedule write) prints its emptyText ("NONE")
-      // when it has no rows, as a v1 one does (#1292). A form prints its template either way.
-      const v2 = el.props?.scheduleV2;
-      const v1 = v2 ? undefined : el.props?.schedule;
-      if (v2 ? v2.presentation.kind !== "list" : !v1) return;
-      if (placedViewports(ctx.model, el.id).length === 0) return;
-      let rows: number;
+      if (el.kind !== "view") return;
+      let placeholder: string | null;
       try {
-        rows = v2
-          ? openScheduleWithFallback(ctx.model, v2, { viewId: el.id, revision: Number(ctx.model.revision) }).rows().rowKeys.length
-          : v1
-            ? evaluateSchedule(ctx.model, v1).rows.length
-            : 0;
+        const v2 = el.props?.scheduleV2;
+        const v1 = el.props?.schedule;
+        if (v2) {
+          if (v2.presentation?.kind !== "list") throw new Error("Missing list presentation");
+          if (openScheduleWithFallback(ctx.model, v2, { viewId: el.id, revision: Number(ctx.model.revision) }).rows().rowKeys.length) return;
+          placeholder = scheduleEmptyRow(v2.display.emptyText);
+        } else {
+          if (!v1) throw new Error("Missing schedule definition");
+          if (evaluateSchedule(ctx.model, v1).rows.length) return;
+          placeholder = scheduleEmptyRow(v1.emptyText);
+        }
       } catch (err) {
         console.error("[bim-lint] a schedule could not be evaluated", { viewId: el.id, err });
+        emitNotChecked(ctx, "empty-schedule-on-sheet", el.id, `Schedule ${clip(el.name || el.id, 60)} not checked for rows`, err);
         return;
       }
-      if (rows > 0) return;
-      const placeholder = scheduleEmptyRow(v2 ? v2.display.emptyText : v1?.emptyText);
       ctx.emit({ rule: "empty-schedule-on-sheet", severity: "warning", elementIds: [el.id], at: noAt(), message: clip(`Schedule ${el.name} is on a sheet with no rows (it prints ${placeholder ?? "headings only"})`), fix: { tool: "bim_schedule_define", hint: "check its category and filters, or take it off the sheet" } });
     },
   },
@@ -161,7 +162,7 @@ export const documentRules: readonly RuleDef[] = [
     version: 1,
     pack: "documents",
     severity: "warning",
-    title: "A sheet field is set but the title block doesn't print it, or it prints the model id",
+    title: "A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked",
     scope: "document",
     kinds: ["sheet"],
     run: (ctx, el) => {
@@ -174,6 +175,7 @@ export const documentRules: readonly RuleDef[] = [
         texts = sheetTexts(ctx.model, el, projectName);
       } catch (err) {
         console.error("[bim-lint] a sheet's title block could not be drawn", { sheetId: el.id, err });
+        emitNotChecked(ctx, "title-field-not-printing", el.id, `Sheet ${clip(el.number || el.id, 60)}'s title block not checked`, err);
         return;
       }
       const printed = (v: string) => texts.some((t) => t.includes(v.toUpperCase().trim()));
@@ -229,7 +231,7 @@ export const documentRules: readonly RuleDef[] = [
     version: 1,
     pack: "documents",
     severity: "warning",
-    title: "Printed labels on a sheet land on top of each other",
+    title: "Printed labels on a sheet land on top of each other, or the sheet couldn't be checked",
     scope: "document",
     kinds: ["sheet"],
     run: (ctx, el) => {
@@ -239,6 +241,7 @@ export const documentRules: readonly RuleDef[] = [
         proof = sheetProof(ctx.model, el.id, { projectName: ctx.projectName ?? ctx.model.modelId, labelsOnly: true });
       } catch (err) {
         console.error("[bim-lint] a sheet could not be proofed for label collisions", { sheetId: el.id, err });
+        emitNotChecked(ctx, "labels-collide-on-sheet", el.id, `Sheet ${clip(el.number || el.id, 60)} not checked for label collisions`, err);
         return;
       }
       const hits = proof.findings.filter((f) => f.kind === "collision");

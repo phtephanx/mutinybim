@@ -1,6 +1,6 @@
 import { asCeiling } from "../ceilings/read";
 import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
-import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
+import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { BUILDING_ROLE } from "../drawing/solids";
 import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
@@ -952,7 +952,7 @@ function appendElementGeometry(
       const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
       // A column with its own section is that outline, upright over its span.
       const plan = columnSectionPlan(el);
-      const own = plan ? uprightSectionMesh(plan, span.baseZMm, span.topZMm) : null;
+      const own = plan ? uprightSectionMesh(plan, span.baseZMm, span.topZMm, columnSectionHolePlan(el)) : null;
       if (own) {
         appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
         return "handled";

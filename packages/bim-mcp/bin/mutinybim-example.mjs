@@ -54,6 +54,11 @@ try {
   }
   for (const file of run.exported ?? []) {
     process.stdout.write(`  exported ${file.target} "${file.label}": ${file.mime}, ${file.sizeBytes} bytes${file.filePath ? ` at ${file.filePath}` : ""}\n`);
+    if (typeof file.metadata?.summary === "string") process.stdout.write(`    ${file.metadata.summary}\n`);
+    // What the writer left out of the file, by kind, and why (metadata.skipped).
+    for (const s of Array.isArray(file.metadata?.skipped) ? file.metadata.skipped : []) {
+      process.stdout.write(`    left out: ${s.count} ${s.label} (${s.kind}): ${s.reason}\n`);
+    }
   }
   if (run.report) {
     process.stdout.write(`${name}: report (${elapsed} s)\n${JSON.stringify(run.report, null, 2)}\n`);

@@ -44,6 +44,14 @@ export function pointInOutline(q: Vec2, outline: readonly Vec2[]): boolean {
   return inside;
 }
 
+/** Plan distance to the finite segment, including a segment collapsed to one point. */
+export function pointSegmentDistanceMm(q: Vec2, a: Vec2, b: Vec2): number {
+  const d = sub(b, a);
+  const len = length(d);
+  const t = len < 1e-6 ? 0 : Math.min(Math.max(dot(sub(q, a), d) / (len * len), 0), 1);
+  return distance(q, { x: a.x + d.x * t, y: a.y + d.y * t });
+}
+
 /** Shortest distance from a point to a polygon's edges (0 inside is not special: the edge distance). */
 export function distanceToOutline(q: Vec2, outline: readonly Vec2[]): number {
   let best = Number.POSITIVE_INFINITY;
@@ -51,10 +59,7 @@ export function distanceToOutline(q: Vec2, outline: readonly Vec2[]): number {
     const a = outline[i];
     const b = outline[(i + 1) % outline.length];
     if (!a || !b) continue;
-    const d = sub(b, a);
-    const len = length(d);
-    const t = len < 1e-6 ? 0 : Math.min(Math.max(dot(sub(q, a), d) / (len * len), 0), 1);
-    best = Math.min(best, distance(q, { x: a.x + d.x * t, y: a.y + d.y * t }));
+    best = Math.min(best, pointSegmentDistanceMm(q, a, b));
   }
   return best;
 }

@@ -3,6 +3,9 @@ import {
   findLevelByName,
   normalizeLevelName,
   outlineAreaMm2,
+  pointInPolygon2D,
+  polygonOverlapAreaMm2,
+  spaceOutlines,
   type Level,
   type ModelState,
   type Opening,
@@ -11,6 +14,7 @@ import {
   type Space,
   type Vec2,
   type Wall,
+  spaceRoleOf,
 } from "@permitzip/bim-kernel";
 import { DEG, sampleCandelaDirection, sampleTiltFactor } from "./ies-parser";
 import {
@@ -437,22 +441,6 @@ function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-function pointInPolygon(px: number, py: number, outline: readonly Vec2[]): boolean {
-  const n = outline.length;
-  if (n < 3) return false;
-  let inside = false;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = outline[i]!.x;
-    const yi = outline[i]!.y;
-    const xj = outline[j]!.x;
-    const yj = outline[j]!.y;
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
 function polygonPerimeterMm(outline: readonly Vec2[]): number {
   let p = 0;
   for (let i = 0; i < outline.length; i++) {
@@ -645,6 +633,8 @@ export function collectModelSpaces(
     }
     if (space.origin.kind === "from_room") coveredRoomIds.add(space.origin.roomId);
     if (idSet && !idSet.has(space.id)) continue;
+    // A ceiling return plenum is no room to light.
+    if (spaceRoleOf(space) === "plenum") continue;
     const outline = spaceOutline(model, space);
     if (!outline) continue;
     const level = (space.levelId ? levels.byId.get(space.levelId) : undefined) ?? (space.partition?.level ? findLevelByName(levels.all, space.partition.level) : undefined) ?? levels.all[0];
@@ -724,13 +714,6 @@ function collectAutoEgressZones(model: ModelState, levelFilter?: string, exitDoo
 
   // Detect exterior exit doors (doors hosted on walls where one side is outside all spaces on that level)
   // and create a 6 ft wide × 6 ft deep exit discharge pad immediately outside the exterior exit door.
-  const spacesByLevel = new Map<string, readonly EvaluationPolygon[]>();
-  for (const sp of allSpaces) {
-    const arr = spacesByLevel.get(sp.levelId);
-    if (arr) (arr as EvaluationPolygon[]).push(sp);
-    else spacesByLevel.set(sp.levelId, [sp]);
-  }
-
   // Also include slab footprints to distinguish building interior vs exterior reliably
   const slabsByLevel = new Map<string, readonly (readonly Vec2[])[]>();
   for (const slab of elementsOfKind(model.elements, "slab")) {
@@ -750,13 +733,20 @@ function collectAutoEgressZones(model: ModelState, levelFilter?: string, exitDoo
   // Only add exterior exit discharge pads on ground level (lowest elevation level) where exterior exit doors exist
   const groundLevel = levels.all[0];
   if (groundLevel && matchesLevelFilter(groundLevel, levelFilter)) {
-    const groundSpaces = spacesByLevel.get(groundLevel.id) ?? [];
-    const groundSlabs = slabsByLevel.get(groundLevel.id) ?? [];
-    const isInsideBuilding = (x: number, y: number): boolean => {
-      for (const sp of groundSpaces) if (pointInPolygon(x, y, sp.outline)) return true;
-      for (const sl of groundSlabs) if (pointInPolygon(x, y, sl)) return true;
-      return false;
-    };
+    // Keep every room footprint for orientation and overlap, including the
+    // other rooms in a space represented by a single lighting grid.
+    const footprint = (outline: readonly Vec2[]) => ({ outline, ...boundingBoxOf(outline) });
+    const groundSpaces = allSpaces.flatMap((sp) => {
+      if (sp.levelId !== groundLevel.id) return [];
+      const space = model.elements[sp.id];
+      return space?.kind === "space" && space.bounds.kind === "rooms"
+        ? spaceOutlines(model.elements, space).map(footprint)
+        : [footprint(sp.outline)];
+    });
+    const footprints = groundSpaces.concat((slabsByLevel.get(groundLevel.id) ?? []).map(footprint));
+    const isInsideBuilding = (x: number, y: number): boolean => footprints.some((f) =>
+      x >= f.minX && x <= f.maxX && y >= f.minY && y <= f.maxY && pointInPolygon2D(x, y, f.outline),
+    );
 
     for (const op of elementsOfKind(model.elements, "opening") as Iterable<Opening>) {
       if (op.openingType !== "door") continue;
@@ -777,9 +767,21 @@ function collectAutoEgressZones(model: ModelState, levelFilter?: string, exitDoo
 
       // Probe 600 mm on both sides of the door to identify exterior side
       const probeMm = 600;
-      const sideAIn = isInsideBuilding(op.position.x + nx * probeMm, op.position.y + ny * probeMm);
+      let sideAIn = isInsideBuilding(op.position.x + nx * probeMm, op.position.y + ny * probeMm);
       const sideBIn = isInsideBuilding(op.position.x - nx * probeMm, op.position.y - ny * probeMm);
-      if (sideAIn === sideBIn) continue; // Interior door (both inside) or isolated wall (both outside)
+      if (sideAIn && sideBIn) continue; // Interior door, even if marked external.
+      const beyondFootprint = !sideAIn && !sideBIn;
+      if (beyondFootprint) {
+        // A shallow projecting entrance can put both 600 mm probes outside. Only
+        // extend the search for a selected exit with explicit envelope evidence.
+        // Require the same room at both distances. A detached slab cannot orient a door.
+        if (!exitDoors || op.values?.["architecture.is_external"] !== true || host.values?.["architecture.is_external"] !== true) continue;
+        const roomBehind = (side: number) => groundSpaces.some(({ outline }) =>
+          [900, 1200].every((mm) => pointInPolygon2D(op.position.x + side * nx * mm, op.position.y + side * ny * mm, outline)),
+        );
+        sideAIn = roomBehind(1);
+        if (sideAIn === roomBehind(-1)) continue;
+      }
 
       const outX = sideAIn ? -nx : nx;
       const outY = sideAIn ? -ny : ny;
@@ -799,6 +801,13 @@ function collectAutoEgressZones(model: ModelState, levelFilter?: string, exitDoo
         { x: c1x + tx * halfWidthMm, y: c1y + ty * halfWidthMm },
         { x: c1x - tx * halfWidthMm, y: c1y - ty * halfWidthMm },
       ];
+      if (exitDoors) {
+        // Even a one-sided probe can point back into the room when a detached
+        // slab touches the outside probe. Check the full designated pad.
+        const box = boundingBoxOf(padOutline);
+        if (footprints.some((f) => box.maxX > f.minX && box.minX < f.maxX && box.maxY > f.minY && box.minY < f.maxY &&
+            polygonOverlapAreaMm2(padOutline, f.outline) > 0)) continue;
+      }
       const padArea = outlineAreaMm2(padOutline) / SQMM_PER_SQFT;
 
       out.push({
@@ -1000,7 +1009,7 @@ function buildPolygonGrid(outline: readonly Vec2[], spacingMm: number): SampledG
     const y = originYMm + row * spacingMm;
     for (let col = 0; col < gridCols; col++) {
       const x = originXMm + col * spacingMm;
-      if (!pointInPolygon(x, y, outline)) continue;
+      if (!pointInPolygon2D(x, y, outline)) continue;
       if (distToPolygonEdges(x, y, outline) < wallInsetMm && widthMm > 600 && heightMm > 600) continue;
       points.push({ xMm: x, yMm: y, col, row });
     }
@@ -1315,7 +1324,7 @@ export function evaluateNormalPhotometrics(
 
     // Fixtures physically inside this space on this level (for LPD & inter-reflectance)
     const insideFixtures = candidates.filter(
-      (lum) => lum.levelId === poly.levelId && pointInPolygon(lum.xMm, lum.yMm, poly.outline),
+      (lum) => lum.levelId === poly.levelId && pointInPolygon2D(lum.xMm, lum.yMm, poly.outline),
     );
     let spaceWatts = 0;
     // Include assigned loads and actual spill light, not every fixture in the candidate radius.
@@ -1594,7 +1603,7 @@ export function evaluateNormalPhotometrics(
       const cx = (box.minX + box.maxX) * 0.5;
       const cy = (box.minY + box.maxY) * 0.5;
       const hostSpace = interReflectance
-        ? spaceRadiosityLookup.find((sp) => sp.levelId === surf.levelId && pointInPolygon(cx, cy, sp.outline))
+        ? spaceRadiosityLookup.find((sp) => sp.levelId === surf.levelId && pointInPolygon2D(cx, cy, sp.outline))
         : undefined;
 
       const surfRayOpts: RayQueryOptions = {
@@ -2003,7 +2012,7 @@ export function evaluateEgressPhotometrics(
 
     const insideFixtures = candidates.filter((lum) => {
       if (lum.levelId !== poly.levelId) return false;
-      if (pointInPolygon(lum.xMm, lum.yMm, poly.outline)) return true;
+      if (pointInPolygon2D(lum.xMm, lum.yMm, poly.outline)) return true;
       // Exterior wall packs sit on the exterior wall face right beside the exit discharge pad
       return poly.egressKind === "exit_discharge" && distToPolygonEdges(lum.xMm, lum.yMm, poly.outline) < 1200;
     });

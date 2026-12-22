@@ -11,7 +11,7 @@ import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Spinner } from '../../ui/spinner'
 import { newId, type SubmitCommand } from './types'
-import type { SheetImages } from './use-sheet-images'
+import { usePictureTarget, type SheetImages } from './use-sheet-images'
 
 // Chart kinds are registered when the Building Model installs its add-ons (`lib/building-model/add-ons.ts`).
 
@@ -54,7 +54,8 @@ function pictureSize(file: File): Promise<Vec2> {
  * the project's workspace first, so it is kept, shared and permissioned
  * like any other project file.
  */
-export function SheetFigureDialog({ mode, sheet, model, images, submit, onClose, onPlaced }: { mode: 'chart' | 'picture'; sheet: Sheet; model: ModelState; images: SheetImages; submit: SubmitCommand; onClose: () => void; onPlaced: (itemId: string) => void }) {
+export function SheetFigureDialog({ mode, sheet, model, images, canEdit = true, submit, onClose, onPlaced }: { mode: 'chart' | 'picture'; sheet: Sheet; model: ModelState; images: SheetImages; canEdit?: boolean; submit: SubmitCommand; onClose: () => void; onPlaced: (itemId: string) => void }) {
+  const stillOpen = usePictureTarget(images, sheet.id, canEdit)
   const kinds = chartKinds()
   const [chart, setChart] = useState(kinds[0]?.id ?? '')
   const [title, setTitle] = useState('')
@@ -68,7 +69,7 @@ export function SheetFigureDialog({ mode, sheet, model, images, submit, onClose,
 
   const place = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (blocked) return
+    if (blocked || busy || !stillOpen()) return
     setError(null)
     let figure: SheetFigureSpec
     let size = CHART_SIZE
@@ -77,6 +78,10 @@ export function SheetFigureDialog({ mode, sheet, model, images, submit, onClose,
       if (!file || !isMime(file.type)) return
       setBusy(true)
       const uploaded = await images.upload(file)
+      if (!stillOpen()) {
+        setBusy(false)
+        return
+      }
       if ('error' in uploaded) {
         setBusy(false)
         setError(uploaded.error)
@@ -84,6 +89,7 @@ export function SheetFigureDialog({ mode, sheet, model, images, submit, onClose,
       }
       size = await pictureSize(file)
       setBusy(false)
+      if (!stillOpen()) return
       figure = { kind: 'image', image: { fileId: uploaded.fileId, name: file.name.slice(0, 200), mime: file.type } }
     }
     const itemId = newId('fig')
@@ -146,7 +152,7 @@ export function SheetFigureDialog({ mode, sheet, model, images, submit, onClose,
             <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit" disabled={blocked !== null || busy} title={blocked ?? undefined} data-testid="sheet-figure-place">
+            <Button type="submit" disabled={!canEdit || blocked !== null || busy} title={blocked ?? undefined} data-testid="sheet-figure-place">
               {busy ? <Spinner data-icon="inline-start" /> : mode === 'chart' ? <ChartLine data-icon="inline-start" /> : <ImagePlus data-icon="inline-start" />}
               {busy ? 'Uploading…' : 'Place on the sheet'}
             </Button>

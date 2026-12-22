@@ -90,6 +90,23 @@ function approval(r: Responsibility, ref: string, digest: string | undefined, se
 }
 
 describe("m8 server merge", () => {
+  it("passes a removed opening's host to checks without proposing to change that host", async () => {
+    const branch = sides();
+    const wall = el("wall", "discipline_a", { kind: "wall" });
+    const cut = el("cut", "discipline_a", { kind: "opening", hostId: wall.id });
+    const base = { wall, cut };
+    const removal = { ...cs(11, []), removedIds: [cut.id] };
+    const out = await previewMerge({
+      ...branch,
+      mainHistory: history({ 10: base }, []),
+      branchHistory: history({ 10: base, 11: { wall } }, [removal]),
+      branchHead: { ...branch.branchHead, elements: { wall } },
+    }, source({}), avery);
+    if (!out.ok) throw new Error(out.message);
+    expect(out.preview.removedOpeningHostIds).toEqual(["wall"]);
+    expect(out.preview.parts.flatMap(p => p.elementIds)).toEqual(["cut"]);
+  });
+
   it("previews parts by who approves them, with the newest branch revision per part", async () => {
     const out = await previewMerge(sides(), source({}), avery);
     expect(out.ok).toBe(true);

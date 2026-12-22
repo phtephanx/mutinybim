@@ -13,11 +13,11 @@
  */
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { KIT_ENTRIES, SLICE_FORMAT, type ModelSlice } from "@permitzip/bim-script";
-import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { LocalScriptRunner } from "../../src/local";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
+// The test launches this fixture from its checkout, regardless of the bundle location.
+const REPO_ROOT = process.cwd();
 const EMPTY: ModelSlice = { format: SLICE_FORMAT, version: 1, modelId: "none", revision: 0, reads: {}, selection: [], elements: {}, connections: [], settings: DEFAULT_SETTINGS, features: [] };
 const PART = KIT_ENTRIES.find((e) => e.name === "PartBuilder.connector")?.example ?? "";
 const THROWS = 'import { defineScript } from "@permitzip/bim-script";\nexport default defineScript({ kind: "part", reads: {}, parameters: {}, run() { throw new Error("no part here"); } });\n';

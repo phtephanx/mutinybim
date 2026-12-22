@@ -26,6 +26,7 @@ const Y0 = 430_000;
 const at = (x: number, y: number) => ({ x: X0 + x * FT, y: Y0 + y * FT });
 
 export const FOUNDATION_ANCHORS_GROUP = "group-s520-foundation-anchors";
+export const EXCLUDE_FOUNDATION_ANCHORS = { path: "group_id", op: "not_equals", value: FOUNDATION_ANCHORS_GROUP } as const;
 export const FOUNDATION_ANCHORS_SHEET = "sheet-s520";
 export const FOUNDATION_ANCHORS_PLAN_VIEW = "view-s520-plan";
 export const FOUNDATION_ANCHORS_IDS = {

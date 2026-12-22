@@ -1,0 +1,46 @@
+# Opens one issue when CI fails on main, keeps it current, and closes it when
+# CI passes again. The rules and the text are in .github/scripts/main-ci-report.cjs.
+#
+# Security: this runs with issues: write, so it only runs for pushes to this
+# repository's own main, checks out only .github/scripts from main, and never
+# downloads or runs anything from the failed run. (A fork's branch can also be
+# called main, so the branch filter alone is not enough.)
+name: Main CI report
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read # the script, and the merges between two commits
+  actions: read # CI runs and their jobs
+  checks: read # the failing tests, from the jobs' annotations
+  issues: write
+
+# One at a time. A waiting run can be replaced by a newer one without losing
+# anything, because each run works the whole report out again.
+concurrency:
+  group: main-ci-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Report on main
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Update the issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/main-ci-report.cjs --publish

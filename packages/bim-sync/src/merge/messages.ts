@@ -52,6 +52,8 @@ export interface MergePreview {
   readonly branchHead: number;
   readonly mainHead: number;
   readonly parts: readonly PreviewPart[];
+  /** Surviving hosts to recheck after cuts were removed. Never part of the writes or approvals. */
+  readonly removedOpeningHostIds?: readonly string[];
   readonly conflicts: readonly MergeConflict[];
   /** Branch changes Main already has the same way (nothing to do). */
   readonly alreadyOnMain: number;

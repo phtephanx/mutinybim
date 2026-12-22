@@ -407,6 +407,8 @@ describe('branch approvals normalization, schedule pane resilience, and properti
     const jsonOk = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response
     const merges = jest.fn(async () =>
       jsonOk({
+        modelId: 'site-1',
+        powers: { canName: false, canApprove: true, canPropose: true },
         viewerId: 'user-1',
         proposals: [
           {
@@ -418,6 +420,7 @@ describe('branch approvals normalization, schedule pane resilience, and properti
             mainHead: 10,
             proposedBy: 'user-1',
             proposedByLabel: 'User 1',
+            createdAt: '2026-12-01T00:00:00Z',
             status: 'open',
             parts: [
               {
@@ -426,6 +429,8 @@ describe('branch approvals normalization, schedule pane resilience, and properti
                 elementIds: [MODEL_SETTINGS_MERGE_ID],
                 deltaDigest: 'a'.repeat(64),
                 lastChangedRevision: 11,
+                uncovered: true,
+                elementCount: 1,
                 waiting: null,
                 approvers: [],
               },
@@ -435,7 +440,7 @@ describe('branch approvals normalization, schedule pane resilience, and properti
         ],
       }),
     )
-    const recordLanded = jest.fn(async () => jsonOk({ ok: true }))
+    const recordLanded = jest.fn(async () => jsonOk({ id: 'prop-1', status: 'merged' }))
     const host = {
       ...local,
       data: {

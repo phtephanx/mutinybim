@@ -28,7 +28,7 @@ export function partSymbolLines(def: PartTypeDefinition, values: Readonly<Record
     }
   };
   const used = new Set(wanted.map((s) => s.sketch).filter((id): id is string => id !== undefined));
-  const sketches = used.size > 0 ? resolveSketchSet({ referencePlanes: model.referencePlanes, sketches: model.sketches.filter((s) => used.has(s.id)) }, safe, issues, notes) : new Map();
+  const sketches = used.size > 0 ? resolveSketchSet({ referencePlanes: model.referencePlanes, sketches: model.sketches.filter((s) => used.has(s.id)) }, safe, issues, notes) : undefined;
   const out: SymbolPrimitive[] = [];
   for (const symbol of wanted) {
     if (symbol.symbolId) {
@@ -41,7 +41,7 @@ export function partSymbolLines(def: PartTypeDefinition, values: Readonly<Record
       ...(symbol.pen !== undefined ? { pen: symbol.pen } : {}),
     };
     const shapeFill = symbol.filled ? ("solid" as const) : symbol.mask ? ("mask" as const) : undefined;
-    const rs = symbol.sketch ? sketches.get(symbol.sketch) : undefined;
+    const rs = symbol.sketch ? sketches?.get(symbol.sketch) : undefined;
     if (rs) {
       const at = (id: string): [number, number] | null => {
         const p = rs.solution.points.get(id);

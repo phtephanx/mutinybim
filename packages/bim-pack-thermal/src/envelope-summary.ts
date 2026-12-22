@@ -1086,7 +1086,7 @@ export function extractThermalEnvelopeAndAssumptions(
   const nonConvexSpaceNames: string[] = [];
 
   for (const sp of filteredSpaces) {
-    conditionedFloorM2 += sp.floorAreaM2;
+    if (sp.spaceRole !== "plenum") conditionedFloorM2 += sp.floorAreaM2;
     if (!sp.isConvex) {
       nonConvexSpaceNames.push(sp.spaceNumber ? `${sp.spaceNumber} ${sp.spaceName}`.trim() : sp.spaceName);
     }
@@ -1242,7 +1242,8 @@ export function extractThermalEnvelopeAndAssumptions(
     }
 
     const spaceEl = model.elements[sp.spaceId];
-    if (spaceEl?.kind === "space") {
+    // A return plenum's walls and roof are envelope, but it is no room with load assumptions.
+    if (spaceEl?.kind === "space" && sp.spaceRole !== "plenum") {
       const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure, infiltrationAch: compiled.infiltrationAch });
       const areaFt2 = sp.floorAreaM2 * M2_TO_FT2;
       const volumeFt3 = sp.volumeM3 * M3_TO_FT3;

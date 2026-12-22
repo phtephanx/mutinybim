@@ -10,7 +10,7 @@
  */
 import { ELEMENT_KIND_POINT, asElementId, type BimElement, type ElementKindItem } from "@permitzip/bim-kernel";
 import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
-import { entityCounts, exportIfc, readStep, type IfcExportResult } from "../src";
+import { entityCounts, exportIfc, readStep, skippedKinds, type IfcExportResult } from "../src";
 import { PROJECT_ID, TIME_STAMP, syntheticModel } from "./c5i-model";
 
 const project = { id: PROJECT_ID, name: "Synthetic kitchen" };
@@ -51,6 +51,17 @@ describe("records that are not built things", () => {
 
   it("are counted as left out, by kind", () => {
     expect(out.report.skipped).toEqual({ ...baseline.report.skipped, determination: 1, view_template: 1, reference_plane: 1, vertical_run: 1, "sample.target": 1 });
+  });
+
+  it("say why each kind was left out, most first, with the kind's own name", () => {
+    const why = withPackSet(PackSet.create([samplePack]), () => skippedKinds(out.report.skipped));
+    expect(why.reduce((n, s) => n + s.count, 0)).toBe(Object.values(out.report.skipped).reduce((n, c) => n + c, 0));
+    const of = (kind: string) => why.find((s) => s.kind === kind);
+    expect(of("view_template")).toMatchObject({ count: 1, reason: expect.stringMatching(/drawing or document/) });
+    expect(of("determination")).toMatchObject({ count: 1, reason: expect.stringMatching(/^A record/) });
+    expect(of("sample.target")).toMatchObject({ label: "Sample target", reason: expect.stringMatching(/design intent/) });
+    expect(of("vertical_run")).toMatchObject({ label: "vertical_run", reason: expect.stringMatching(/No kind row/) });
+    for (let i = 1; i < why.length; i++) expect(why[i - 1]!.count).toBeGreaterThanOrEqual(why[i]!.count);
   });
 
   it("leave an add-on's physical record written, with its name and placement", () => {

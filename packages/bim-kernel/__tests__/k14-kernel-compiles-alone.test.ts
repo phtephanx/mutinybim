@@ -9,8 +9,8 @@
  * to compile there.
  *
  * This file checks the config's shape and that no kernel source imports an
- * add-on. The compile itself (`tsc -p packages/tsconfig.k14-kernel-alone.json`,
- * ~10 s and ~1.5 GB) runs in CI typecheck, not in a Jest worker.
+ * add-on. The compile itself runs in `npm run typecheck:packages`, here and in
+ * CI, not in a Jest worker.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";

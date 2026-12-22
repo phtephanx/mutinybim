@@ -213,11 +213,15 @@ function viewerWith(entries: Record<string, ReturnType<typeof fakeModel>["model"
 describe("the viewer applies the tone to the linked model", () => {
   it("applies the current storey and plan filters when a replacement file arrives", async () => {
     const { model, calls } = fakeModel({ IFCROOF: [8], IFCSPACE: [9] });
+    const listeners: Array<() => void> = [];
+    const event = () => ({ add: (listener: () => void) => { listeners.push(listener); } });
     const storey = (id: number, ids: number[]) => ({ localId: id, children: ids.map((localId) => ({ localId })) });
     Object.assign(model, {
       getCoordinates: async () => [0, 0, 0],
       getSpatialStructure: async () => ({ category: "IFCBUILDINGSTOREY", children: [storey(1, [7, 8, 9]), storey(2, [10])] }),
       getItemsData: async () => [{ Name: { value: "Level 1" } }, { Name: { value: "Level 2" } }],
+      tiles: { onItemSet: event(), onItemUpdated: event(), onItemDeleted: event() },
+      onViewUpdated: event(),
     });
     const viewer = viewerWith({});
     Object.assign(viewer, {
@@ -229,6 +233,13 @@ describe("the viewer applies the tone to the linked model", () => {
       invalidateShadows: jest.fn(),
     });
     await viewer.addReference({ id: "arch", label: "New file", discipline: "architecture", bytes: new ArrayBuffer(8) });
+    // A piece of the link that arrives later, with nobody touching the page, is drawn too.
+    for (const arrived of listeners) {
+      Object.assign(viewer, { redrawAsked: false });
+      arrived();
+      expect(viewer).toMatchObject({ redrawAsked: true });
+    }
+    expect(listeners).toHaveLength(4);
     expect(calls).toEqual([
       ["setVisible", undefined, false],
       ["setVisible", [7, 8, 9], true],

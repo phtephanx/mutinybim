@@ -48,7 +48,7 @@ export function airLinkMembers(ctx: ScriptContext, sourceId: string, members: re
             `mechanical.linkSystems: ${name} (members[${idx}]) has no air duct connector, so ${sourceName} can't serve it. ` +
               `${sourceName} is an air source, and a link from an air source names the duct connector each member takes its air through; ${name}'s connectors: ${listed}. ` +
               `Give ${name}'s type a duct connector on the air it takes (supply_air, return_air, exhaust_air or outside_air), take it off this link, ` +
-              `or link it from a source that is not an air source (a controller, with design: { kind: "control" }) in a separate mechanical.linkSystems.`,
+              `or, for a control signal, link it with design: { kind: "control" } (or controls.link) in a separate mechanical.linkSystems.`,
           );
         }
         if (m.connector !== undefined && !air.includes(m.connector)) {
@@ -62,5 +62,15 @@ export function airLinkMembers(ctx: ScriptContext, sourceId: string, members: re
         );
       });
     }) ?? members
+  );
+}
+
+/** Whether a plain link from this source is an airflow: a control signal from it (a unit's own controller) needs the controls adapter instead. */
+export function isAirSource(ctx: ScriptContext, sourceId: string): boolean {
+  return (
+    onWorkingIfAny(ctx, (model) => {
+      const part = model.elements[sourceId];
+      return part?.kind === "part" && sourceTradeOf(model.elements, part)?.adapter.trade === "mechanical";
+    }) ?? false
   );
 }

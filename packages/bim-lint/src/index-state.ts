@@ -196,6 +196,9 @@ export function pointInPolygon(x: number, y: number, poly: ReadonlyArray<{ reado
   return inside;
 }
 
+/** Elements indexed between two pauses of `buildSteps`: a few milliseconds of ordinary parts. */
+const ELEMENTS_PER_STEP = 32;
+
 export class IndexState {
   readonly grid = new UniformGrid();
   readonly surfaceGrid = new UniformGrid(3048);
@@ -519,13 +522,24 @@ export class IndexState {
 
   /** Index every element of the model. */
   buildAll(): void {
-    this.bulkLoad(() => {
+    const steps = this.buildSteps();
+    while (!steps.next().done);
+  }
+
+  /** `buildAll` in small steps, for a caller that must let other work in between. Nothing may read the index before the last one. */
+  *buildSteps(): Generator<void, void> {
+    this.beginBulk();
+    try {
       this.levelElevations = this.elevationsIn(this.elements);
+      let n = 0;
       for (const el of elementValues(this.elements)) {
+        if (++n % ELEMENTS_PER_STEP === 0) yield;
         this.indexEndAttachments(el, true);
         this.put(el);
       }
-    });
+    } finally {
+      this.endBulk();
+    }
   }
 
   /** Refile the same hosted openings we include in an edit's scope.
@@ -1012,22 +1026,28 @@ export class IndexState {
    * one at a time. Nested calls join the outer load.
    */
   bulkLoad(load: () => void): void {
-    this.bulkDepth += 1;
-    if (this.bulkDepth === 1) {
-      this.grid.beginBulk();
-      this.surfaceGrid.beginBulk();
-      this.reachGrid.beginBulk();
-    }
+    this.beginBulk();
     try {
       load();
     } finally {
-      this.bulkDepth -= 1;
-      if (this.bulkDepth === 0) {
-        this.grid.endBulk();
-        this.surfaceGrid.endBulk();
-        this.reachGrid.endBulk();
-      }
+      this.endBulk();
     }
+  }
+
+  private beginBulk(): void {
+    this.bulkDepth += 1;
+    if (this.bulkDepth > 1) return;
+    this.grid.beginBulk();
+    this.surfaceGrid.beginBulk();
+    this.reachGrid.beginBulk();
+  }
+
+  private endBulk(): void {
+    this.bulkDepth -= 1;
+    if (this.bulkDepth > 0) return;
+    this.grid.endBulk();
+    this.surfaceGrid.endBulk();
+    this.reachGrid.endBulk();
   }
 
   /** Our element's level elevation (runs and parts carry a level id). */

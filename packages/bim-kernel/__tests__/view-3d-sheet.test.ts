@@ -23,7 +23,7 @@ import {
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { cameraProjector, clipPolygon3, clipSegment3, projectSolidInBox } from "../src/drawing/view3d-drawing";
 import { elementSolid } from "../src/drawing/solids";
-import { FaceIndex, cellFor, splitHidden } from "../src/drawing/projection";
+import { FaceIndex, splitHidden } from "../src/drawing/projection";
 import { boxKeepPlanes } from "../src/view3d";
 
 type RawCommand = { readonly type: string } & Record<string, unknown>;
@@ -103,9 +103,7 @@ describe("hidden lines from a 3D camera take the shortcuts only where they are e
       .map((sol) => projectSolidInBox(sol, cameraProjector(sw), planes));
     const faces = projected.flatMap((x) => x.faces);
     expect(faces.length).toBeGreaterThan(10);
-    const us = faces.flatMap((f) => f.poly.map((q) => q.u));
-    const vs = faces.flatMap((f) => f.poly.map((q) => q.v));
-    const index = new FaceIndex(cellFor(Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)));
+    const index = new FaceIndex();
     for (const f of faces) index.add(f);
     let back = 0;
     let front = 0;

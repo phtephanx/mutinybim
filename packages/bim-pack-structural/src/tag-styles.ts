@@ -48,4 +48,17 @@ export const STRUCTURAL_TAG_PRESETS: readonly TagStylePresetRow[] = [
       box: "none",
     },
   },
+  {
+    id: "structural.foundation_type_mark",
+    rank: 40,
+    preset: {
+      id: "structural.foundation_type_mark",
+      name: "Foundation type mark",
+      trade: "structural",
+      description: "The foundation type's mark (F5.0, F5.0A, CF5.0-2.5, PD1, P1). An element with no type prints the mark typed on it.",
+      lines: ["{fnd.tag_mark}"],
+      appliesTo: ["footing"],
+      box: "none",
+    },
+  },
 ];

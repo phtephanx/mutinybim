@@ -11,6 +11,7 @@ import {
   formatParam,
   paramValue,
   elementValues,
+  elementsById,
   evaluateEquipmentSchedule,
   evaluateRoutingZones,
   partitionKey,
@@ -724,14 +725,13 @@ function openEnd(model: ModelState, segmentId: string, end: "start" | "end"): st
 
 export function queryElements(model: ModelState, query: ElementQuery): { readonly revision: number; readonly total: number; readonly rows: readonly ElementRow[] } {
   const kinds = query.kinds ? new Set<string>(query.kinds) : null;
-  const ids = query.ids ? new Set(query.ids) : null;
+  const candidates = query.ids ? elementsById(model.elements, new Set(query.ids)) : elementValues(model.elements);
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 500);
   const matches: ElementRow[] = [];
   let total = 0;
-  for (const el of elementValues(model.elements)) {
+  for (const el of candidates) {
     if (!isLiveElement(el)) continue;
     if (kinds && !kinds.has(el.kind)) continue;
-    if (ids && !ids.has(el.id)) continue;
     const p = readPartition(el);
     if (query.level && p.level !== query.level) continue;
     if (query.zone && p.zone !== query.zone) continue;

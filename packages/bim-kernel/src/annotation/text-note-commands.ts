@@ -24,7 +24,7 @@ import {
 import { resolveNote } from "./text-note";
 import { view3dAnnotationProblem } from "./anchor3d";
 import { applyRichTextPatch, textReplaceOpsSchema } from "./text-patch";
-import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { DETAIL_GROUP_MAX_LENGTH, ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Commands for rich text notes on a sheet (paper mm) or in a detail view
@@ -76,6 +76,8 @@ export const textNoteCommandSchemas = [
     leader: vec2.nullable().optional(),
     /** Every leader (straight or with an elbow, any arrowhead); replaces `leader` when given. */
     leaders: z.array(noteLeaderSchema).max(9).optional(),
+    /** The detail group the note belongs to, so it is picked, moved, turned, copied and deleted with the rest of the detail. */
+    detailGroup: z.string().min(1).max(DETAIL_GROUP_MAX_LENGTH).optional(),
   }),
   z.object({
     type: z.literal("edit_text_note"),
@@ -299,6 +301,7 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
         points: [at],
         textSize: command.textSize ?? DEFAULT_NOTE_SIZE_MM,
         note,
+        ...(command.detailGroup ? { detailGroup: command.detailGroup } : {}),
         ...(owner.partition ? { partition: owner.partition } : {}),
       });
       return null;

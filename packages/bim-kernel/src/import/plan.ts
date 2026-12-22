@@ -22,6 +22,7 @@ import { importElementId, importedAngledWalls, importedPartPortId, importedUncla
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
 import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
@@ -453,6 +454,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     l.linked.set(reason, (l.linked.get(reason) ?? 0) + count);
   };
 
+  const depthFills = new Map<string, ImportProduct[]>();
   const chosen: Array<{ product: ImportProduct; choice: Extract<ReturnType<typeof map.choose>, { ok: true }>["choice"] }> = [];
   // Parts no class takes on their own (a stair's flights): they come in with their whole, or stay with the reason given here.
   const partIds = new Set(source.products.flatMap((p) => p.parts ?? []));
@@ -473,6 +475,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     if (answer.ok) {
       chosen.push({ product, choice: answer.choice });
+      // A host cannot convert as a solid when its displaced fill has no reproducible cut.
+      if (product.hostId && typeof answer.choice.options.fillDepthField === "string") {
+        const fills = depthFills.get(product.hostId);
+        if (fills) fills.push(product);
+        else depthFills.set(product.hostId, [product]);
+      }
       continue;
     }
     const leave = () => {
@@ -588,6 +596,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       note,
       hostFromShape,
       openingsIn,
+      depthFills: depthFills.get(product.sourceId),
     };
     let result;
     try {
@@ -911,6 +920,12 @@ function mappedValues(registry: Registry, classId: string, p: ImportProduct, not
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
     // A choice as the file spells it, when it is one of the field's choices but for letter case.
     else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) out[f.key] = v;
+  }
+  // A section the file gives with its own dimensions is none of the listed choices, but its catalogue can read it.
+  for (const f of registry.fieldsFor(classId)) {
+    if (!f.key || f.valueType !== "choice" || f.binding !== "instance" || out[f.key] !== undefined || !f.ifc || !("pset" in f.ifc)) continue;
+    const v = p.properties[f.ifc.pset]?.[f.ifc.property];
+    if (typeof v === "string" && namesCatalogueSection(f.key, v, out)) out[f.key] = v;
   }
   // Some classes store a catalogue section in the IFC type or object name. Only an exact choice
   // named by their own field is evidence, never a generic entity or an arbitrary description.

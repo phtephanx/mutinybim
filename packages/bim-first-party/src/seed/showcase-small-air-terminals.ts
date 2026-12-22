@@ -14,6 +14,8 @@ export const SMALL_AIR_TERMINALS_GROUP = "group-m403-small-air-terminals";
 export const SMALL_AIR_TERMINALS_SHEET = "sheet-m403";
 export const SMALL_AIR_TERMINALS_PLAN = "view-m403-small-air-terminals";
 export const SMALL_AIR_TERMINALS_SCHEDULE = "view-m403-air-devices";
+/** ERV-1 and the four devices its one link serves, each line in the direction the air runs. */
+export const SMALL_AIR_TERMINALS_SCHEMATIC = "view-m403-erv-schematic";
 /** The facade (south) wall: the wall caps and the intake hood sit on its outside face (side -1). */
 export const SMALL_AIR_TERMINALS_FACADE = "m403-wall-facade";
 export const SMALL_AIR_TERMINALS_ERV = "m403-erv";
@@ -82,11 +84,12 @@ function erv(): PartTypeDefinition {
       // It draws 100 CFM of outdoor air from the intake hood, the source of the outdoor air duct.
       collar("oa", "Outdoor air", "outside_air", [-15 * IN, -4 * IN, 6 * IN], [-1, 0, 0], "in", 100),
       collar("ea_in", "Exhaust from rooms", "exhaust_air", [-15 * IN, 4 * IN, 6 * IN], [-1, 0, 0], "in"),
-      collar("ea_out", "Exhaust to outdoors", "exhaust_air", [15 * IN, -4 * IN, 6 * IN], [1, 0, 0], "out"),
-      collar("sa", "Supply to rooms", "supply_air", [15 * IN, 4 * IN, 6 * IN], [1, 0, 0], "out"),
+      collar("ea_out", "To outdoors", "exhaust_air", [15 * IN, -4 * IN, 6 * IN], [1, 0, 0], "out"),
+      collar("sa", "To rooms", "supply_air", [15 * IN, 4 * IN, 6 * IN], [1, 0, 0], "out"),
     ],
     geometry: [{ kind: "box", center: [0, 0, 6 * IN], size: [30 * IN, 20 * IN, 12 * IN] }],
     symbol: [{ kind: "rect", center: [0, 0], size: [30 * IN, 20 * IN] }, { kind: "text", at: [0, 0], text: "ERV", heightMm: 3 }],
+    schematic: { mode: "auto", heightMm: 24 },
     tagFields: ["mark", "type_name"],
     source: { kind: "builtin", libraryVersion: "showcase" },
   };
@@ -234,9 +237,17 @@ export function showcaseSmallAirTerminalsSheet(model: ModelState): readonly Comm
         },
       },
     },
+    {
+      type: "create_view",
+      viewId: SMALL_AIR_TERMINALS_SCHEMATIC,
+      name: "ERV-1 air schematic",
+      viewType: "detail",
+      props: { discipline: "mechanical", diagram: { kind: "hvac_system_schematic", hints: { systemScope: "ERV-1", showControls: false } }, groupDisplay: { [groupId]: "show" } },
+    },
     { type: "create_sheet", sheetId: SMALL_AIR_TERMINALS_SHEET, number: "M-403", name: "SMALL AIR TERMINALS", discipline: "mechanical", group: "Mechanical", sortOrder: 414 },
     { type: "place_viewport", viewportId: "vp-m403-plan", sheetId: SMALL_AIR_TERMINALS_SHEET, viewId: SMALL_AIR_TERMINALS_PLAN, center: { x: 525, y: 295 }, scale: 24 },
     { type: "place_viewport", viewportId: "vp-m403-air-devices", sheetId: SMALL_AIR_TERMINALS_SHEET, viewId: SMALL_AIR_TERMINALS_SCHEDULE, center: { x: 150, y: 275 } },
+    { type: "place_viewport", viewportId: "vp-m403-erv-schematic", sheetId: SMALL_AIR_TERMINALS_SHEET, viewId: SMALL_AIR_TERMINALS_SCHEMATIC, center: { x: 150, y: 430 } },
     {
       type: "create_text_note",
       itemId: "note-m403-small-air-terminals",
@@ -247,6 +258,8 @@ export function showcaseSmallAirTerminalsSheet(model: ModelState): readonly Comm
         { runs: [{ text: "APARTMENT VENTILATION", bold: true }] },
         { runs: [{ text: "Match each plan mark to the air device schedule for neck size and design airflow. Check supply, return, intake and exhaust separately. Some devices share an air path." }] },
         { runs: [{ text: "The intake hood supplies outdoor air to ERV-1. The hood and two wall caps sit outside the facade. Their sleeves pass through openings WO-1 to WO-3." }] },
+        { runs: [{ text: "Schematic 3 follows the ducts and service link. Room exhaust and outdoor air enter ERV-1. Supply air and exhaust to WC-1 leave it." }] },
+        { runs: [{ text: "Airflow review: ", bold: true }, { text: "The outdoor terminals show twice the airflow of the room terminals in this example. Reconcile both paths before sizing." }] },
         { runs: [{ text: "Both exhaust caps have backdraft dampers. The dryer cap has no screen. Verify airflow, intake separation and dryer termination against the adopted code and equipment instructions." }] },
       ],
     },

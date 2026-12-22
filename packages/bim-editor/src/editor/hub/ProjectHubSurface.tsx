@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   AlertTriangle,
   BookOpen,
@@ -43,8 +43,11 @@ import { PriceWith } from '../schedules/PriceWith'
 import { newId, type ProjectHubSection, type SubmitCommand } from '../views-sheets/types'
 import { InteractiveGantt } from './InteractiveGantt'
 import { UnifiedStorybookBoard } from './UnifiedStorybookBoard'
-import { ChangeOrdersHubSection, type HubChangeOrderRow } from './ChangeOrdersHubSection'
+import { fetchResponsibilitiesFrom } from '../../contracts/bim/responsibilities/client'
+import type { ResponsibilityItem } from '../../contracts/bim/responsibilities/api'
+import { ChangeOrdersHubSection, fetchHubChangeOrders, type HubChangeOrderRow } from './ChangeOrdersHubSection'
 import { CodesGovernanceHubSection } from './CodesGovernanceHubSection'
+import { useHubRead } from './HubRead'
 import { BranchHistoryGraph } from './BranchHistoryGraph'
 import { PullRequestDesk, type PullRequestActions } from '../pull-requests/PullRequestDesk'
 import type { BranchChannel } from '../branches/useBranches'
@@ -108,13 +111,8 @@ interface DivergenceRecord {
   readonly elementIds: readonly string[]
 }
 
-interface LocalResponsibilityRow {
-  readonly id: string
-  readonly discipline: string
-  readonly assigneeLabel?: string
-  readonly scopeLabel?: string
-  readonly state?: string
-}
+const NO_ORDERS: readonly HubChangeOrderRow[] = []
+const NO_RESPONSIBILITIES: readonly ResponsibilityItem[] = []
 
 function readSubmittalsAndDivergences(model: ModelState | null): {
   readonly submittals: readonly SubmittalRecord[]
@@ -214,41 +212,11 @@ function ProjectRecords({
     [views],
   )
 
-  const [orderList, setOrderList] = useState<{ projectId: string; rows: readonly HubChangeOrderRow[] } | null>(null)
-  const changeOrders = orderList?.projectId === projectId && host.data.changeOrders ? orderList.rows : []
-  const [coReloadNonce, setCoReloadNonce] = useState(0)
-  const [responsibilities, setResponsibilities] = useState<readonly LocalResponsibilityRow[]>([])
-
-  useEffect(() => {
-    let live = true
-    const coPort = host.data.changeOrders
-    if (coPort) {
-      coPort
-        .list({ projectId }, {})
-        .then((r) => r.json())
-        .then((body) => {
-          if (!live || typeof body !== 'object' || body === null) return
-          const rows = (body as { readonly orders?: readonly HubChangeOrderRow[] }).orders ?? []
-          setOrderList({ projectId, rows })
-        })
-        .catch(() => {})
-    }
-    const respPort = host.data.responsibilities
-    if (respPort) {
-      respPort
-        .list({ projectId }, {})
-        .then((r) => r.json())
-        .then((body) => {
-          if (!live || typeof body !== 'object' || body === null) return
-          const rows = (body as { readonly responsibilities?: readonly LocalResponsibilityRow[] }).responsibilities ?? []
-          setResponsibilities(rows)
-        })
-        .catch(() => {})
-    }
-    return () => {
-      live = false
-    }
-  }, [host.data.changeOrders, host.data.responsibilities, projectId, coReloadNonce])
+  const { changeOrders: orderPort, responsibilities: responsibilityPort } = host.data
+  const orders = useHubRead(useMemo(() => (orderPort ? (signal: AbortSignal) => fetchHubChangeOrders(orderPort, projectId, signal) : null), [orderPort, projectId]))
+  const responsible = useHubRead(
+    useMemo(() => (responsibilityPort ? (signal: AbortSignal) => fetchResponsibilitiesFrom(responsibilityPort, projectId, signal) : null), [responsibilityPort, projectId]),
+  )
 
   const g721 = sheetByNumber('G-721')
   const g901 = sheetByNumber('G-901')
@@ -430,8 +398,10 @@ function ProjectRecords({
             projectId={projectId}
             model={model}
             port={host.data.changeOrders}
-            orders={changeOrders}
-            onOrdersChanged={() => setCoReloadNonce((n) => n + 1)}
+            orders={orders.data?.orders ?? NO_ORDERS}
+            canOpen={orders.data?.canOpen ?? false}
+            loadState={orders.state}
+            onOrdersChanged={orders.reload}
             onShowInModel={onShowInModel}
             onFocusRecord={handleFocusRecord}
           />
@@ -441,7 +411,9 @@ function ProjectRecords({
           <CodesGovernanceHubSection
             model={model}
             codes={codes}
-            responsibilities={responsibilities}
+            responsibilities={responsible.data?.responsibilities ?? NO_RESPONSIBILITIES}
+            responsibilitiesState={responsible.state}
+            onReloadResponsibilities={responsible.reload}
             selectedElementIds={selectedIds}
             canEdit={canEdit}
             blockedReason={blockedReason}

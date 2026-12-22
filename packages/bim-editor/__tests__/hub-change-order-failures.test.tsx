@@ -2,7 +2,7 @@
 import type { EditorChangeOrdersPort, EditorDataAnswer } from '@permitzip/bim-editor-host'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { ChangeOrdersHubSection, type HubChangeOrderRow } from '../src/editor/hub/ChangeOrdersHubSection'
-import { createLocalDataHost } from '../src/host/local-data'
+import { createLocalDataHost, jsonAnswer } from '../src/host/local-data'
 
 /**
  * A change-order button that fails must say so. Hosts fail in two ways: no answer at all (the port
@@ -20,17 +20,18 @@ const refused = async (): Promise<EditorDataAnswer> => ({
   text: async () => JSON.stringify({ error: REFUSAL }),
 })
 
-const row = (id: string, status: string): HubChangeOrderRow => ({ id, title: `Order ${id}`, status, statusWords: status, targetWords: 'Bulletin 1' })
+const row = (id: string, status: string): HubChangeOrderRow => ({ id, title: `Order ${id}`, iAmAddressee: true, status, statusWords: status, targetWords: 'Bulletin 1' })
 
 function localPort(overrides: Partial<EditorChangeOrdersPort> = {}): EditorChangeOrdersPort {
   const port = createLocalDataHost(undefined, undefined, { showcaseSeed: true }).changeOrders
   if (!port) throw new Error('The local host has change orders')
-  return { ...port, ...overrides }
+  // The rows these tests render aren't the Showcase's, so their history is answered here.
+  return { ...port, read: async ({ id }) => jsonAnswer({ order: { id }, events: [] }), ...overrides }
 }
 
 function renderHub(port: EditorChangeOrdersPort | undefined, orders: readonly HubChangeOrderRow[] = [row('a', 'sent'), row('b', 'sent')]) {
   const onOrdersChanged = jest.fn()
-  render(<ChangeOrdersHubSection projectId="demo" model={null} port={port} orders={orders} onOrdersChanged={onOrdersChanged} onShowInModel={() => {}} onFocusRecord={() => {}} />)
+  render(<ChangeOrdersHubSection projectId="demo" model={null} port={port} orders={orders} canOpen onOrdersChanged={onOrdersChanged} onShowInModel={() => {}} onFocusRecord={() => {}} />)
   return onOrdersChanged
 }
 

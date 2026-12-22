@@ -44,6 +44,8 @@ export interface PackParameter {
   readonly connectorLoad?: string;
   /** Existing instance parameter carrying the same quantity in a compatible unit, if the type defines it. */
   readonly connectorLoadParam?: string;
+  /** Explicit relationships to retarget on copy. Other text, even text matching an element id, is literal. */
+  readonly copyReference?: "elementId" | { readonly idsIn: string };
 }
 
 export interface PackParameterSet {
@@ -61,6 +63,16 @@ export const PARAMETER_SET_POINT = defineExtensionPoint<PackParameterSet>({
   idOf: (set) => set.id,
   builtins: () => [],
 });
+
+/** Pack parameters by key in the set in force (built once per set). */
+export function packParameterByKey(): ReadonlyMap<string, PackParameter> {
+  const set = activePackSet();
+  return set.memo("graph.parameters_by_key", () => {
+    const out = new Map<string, PackParameter>();
+    for (const ps of set.items(PARAMETER_SET_POINT)) for (const p of ps.parameters) out.set(p.key, p);
+    return out;
+  });
+}
 
 function storedValue(el: BimElement | undefined, key: string): unknown {
   if (!el || !("values" in el)) return undefined;

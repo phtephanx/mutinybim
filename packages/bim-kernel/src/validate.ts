@@ -1,7 +1,7 @@
 import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "./display-units";
 import { lineJoinRow } from "./joins/contract";
 import { distance, planWidth } from "./geometry";
-import { KernelError, anchorOf, connectorPointUnlessKept, wallLength } from "./model";
+import { KernelError, OPENING_FILL_OFFSET_KEY, anchorOf, connectorPointUnlessKept, wallLength } from "./model";
 import { deriveNetwork, establishedFacts, factsPackSet, knownConsistent, knownIssues, knownNetworkOf, knownValid, markKnownIssues, networkOf, registerColdFacts, registerFactsTranslation, sameTopology, sortBy, type NetworkIndex } from "./network";
 import { buildLedger, carryPointReads, detachedPointIndex, hasPointReads, hasUsablePointReads, installPointIndex, noteColdPass, recordInto, seedSparseLedger, settlePointReads, updateLedger, validLedger, withoutPackSetRecorder, type DetachedPointIndex, type Ledger, type UnitChecks } from "./validate-ledger";
 import { registerRevisionCarry } from "./revision-carry";
@@ -97,6 +97,10 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
       return;
     }
     case "opening": {
+      const across = el.values?.[OPENING_FILL_OFFSET_KEY];
+      if (across !== undefined && (typeof across !== "number" || !Number.isFinite(across))) {
+        issues.push({ code: "invalid_value", message: "The distance across the host must be a signed length in millimetres", elementIds: [el.id] });
+      }
       const host = get(el.hostId);
       if (!host || (host.kind !== "wall" && !lineJoinRow(host.kind))) {
         missing(issues, el, el.hostId, "is hosted on");

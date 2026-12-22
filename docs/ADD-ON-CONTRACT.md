@@ -81,7 +81,7 @@ from `@permitzip/bim-pack`. The most used ones:
 | Point | Constant | What you contribute |
 | --- | --- | --- |
 | `kernel.class` | `CLASS_POINT` | Object classes: how elements are recognised, where they draw, their IFC mapping. |
-| `kernel.element_kind` | `ELEMENT_KIND_POINT` | A whole element kind you own: its stored shape, values, ends, anchor, symbol, plan graphics and checks. |
+| `kernel.element_kind` | `ELEMENT_KIND_POINT` | A whole element kind you own: its stored shape, values, ends, anchor, symbol, plan graphics and checks. A record kind can name the elements its records are about (`describes`), so deleting one of them says which records it affects. |
 | `kernel.parameter_set` | `PARAMETER_SET_POINT` | Parameters on classes. Every quantity names a unit kind and a unit. The Inspector, schedules, agent tools and IFC export read them with no host code. |
 | `kernel.service` | `SERVICE_POINT` | What flows (storm water, gravity load), and which network adapter walks it. |
 | `kernel.network_adapter` | `NETWORK_ADAPTER_POINT` | Link rules and/or a network the kernel walks and totals. |

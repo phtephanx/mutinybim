@@ -37,6 +37,7 @@ export const SHOWCASE_PRECAST_BAY_IDS = {
   footings: ["pc-ftg-1", "pc-ftg-2", "pc-ftg-3", "pc-ftg-4"],
   girders: ["pc-it-1", "pc-it-2"],
   tees: ["pc-dt-1", "pc-dt-2"],
+  edge: "pc-edge",
   topping: "pc-topping",
   /** Existing, demolished in New Construction: never stands with the tees. */
   existingWall: "pc-existing-wall",
@@ -87,7 +88,7 @@ export function showcasePrecastBearing(): readonly Command[] {
     size: { widthMm: Math.round(widthIn * IN), depthMm: Math.round(depthIn * IN) }, values: { mark },
   });
   const pocketMembers = [ids.pocketGirder, ...ids.pocketWalls, ids.pocket, ids.pocketColumn, ids.pocketFooting];
-  const members = [...ids.footings, ...ids.columns, ...ids.girders, ...ids.tees, ids.topping, ids.existingWall, ...pocketMembers];
+  const members = [...ids.footings, ...ids.columns, ...ids.girders, ...ids.tees, ids.edge, ids.topping, ids.existingWall, ...pocketMembers];
   const pocketSectionId = "view-s601-pocket-section";
   /** A wall along y at `x` ft, `heightMm` tall, from `y0` to `y1` ft. */
   const wall = (elementId: string, mark: string, x: number, y0: number, y1: number, heightMm: number): Command => ({
@@ -125,6 +126,12 @@ export function showcasePrecastBearing(): readonly Command[] {
     ...columns,
     beam(ids.girders[0], "IT-1", [0, 0], [30, 0], 24, 46),
     beam(ids.girders[1], "IT-2", [0, 40], [30, 40], 24, 46),
+    // E-1 drops 12 in. between the girders. Its plumb cuts butt both faces with zero bearing.
+    {
+      type: "create_element", elementId: ids.edge, levelId: "L2", kind: "beam", label: "E-1",
+      placement: { kind: "line", start: at(2, 1), end: at(2, 39) }, endOffsetMm: -Math.round(FT),
+      size: { widthMm: Math.round(12 * IN), depthMm: Math.round(18 * IN) }, values: { mark: "E-1" },
+    },
     // The girder's face is 12 in. off its line; each tee starts `seat` inside it.
     beam(ids.tees[0], "DT-1", [9, 1 - seat], [9, 39 + seat], 144, 34),
     beam(ids.tees[1], "DT-2", [21, 1 - seat], [21, 39 + seat], 144, 34),
@@ -176,10 +183,10 @@ export function showcasePrecastBearing(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "STRUCTURE AGAINST STRUCTURE    NOMINAL DIMENSIONS IN INCHES [MM]", bold: true }] },
         { runs: [{ text: "1. MEMBER CLASH (struct.member_clash): BEAMS, COLUMNS AND WALLS OVERLAPPING AWAY FROM A JOINT, AND A BEAM ABOVE ITS SLAB. SEATS, FRAMED ENDS AND THE TOPPING OVER THE TEES ARE JOINTS." }] },
-        { runs: [{ text: `2. BEARING (struct.bearing_length). DT-1 AND DT-2 SIT ${dual(SHOWCASE_PRECAST_SEAT_IN)} ON THE IT LEDGES. IT-1 AND IT-2 SIT ${dual(17)} ON THE COLUMNS.` }] },
+        { runs: [{ text: `2. BEARING (struct.bearing_length). DT-1 AND DT-2 SIT ${dual(SHOWCASE_PRECAST_SEAT_IN)} ON THE IT LEDGES. IT-1 AND IT-2 SIT ${dual(17)} ON THE COLUMNS. THE SLOPED WEST EDGE BEAM E-1 FRAMES FLUSH INTO BOTH GIRDERS. ITS PLUMB ENDS HAVE NO SEAT.` }] },
         { runs: [{ text: `THIS EXAMPLE CHECKS THE GREATER OF CLEAR SPAN/180 AND ${dual(3)} (ACI 318-19 16.2.6.2). THE VIEW SHOWS ENVELOPES. VERIFY STEM AND PAD CONTACT, TOLERANCES AND CAPACITY SEPARATELY.` }] },
-        { runs: [{ text: "3. FREE END (struct.beam_end_unsupported): A BEAM END WITH NO SEAT, NO MEMBER IT FRAMES INTO AND NO COLUMN UNDER IT IS A WARNING UNDER ITS OWN RULE, SINCE IT MAY BE A CANTILEVER. THE S-202 RAMP SPANDRELS SP-N AND SP-S SHOW IT." }] },
-        { runs: [{ text: `4. RUN checks.clashReport(ctx, { types: ["structure"] }) TO CHECK THIS BAY. THE precast-bearing-check EXAMPLE SHOWS A ${dual(1)} SEAT AND A BEAM THROUGH A COLUMN.` }] },
+        { runs: [{ text: "3. FREE END (struct.beam_end_unsupported): VERIFY THE SEAT, CONNECTION OR CANTILEVER AT EACH FLAGGED END (S-202 RAMP SPANDRELS SP-N AND SP-S). A NEARBY STRUCTURAL PART ALONE CANNOT CONFIRM BEARING." }] },
+        { runs: [{ text: `4. RUN checks.clashReport(ctx, { types: ["structure"] }) TO CHECK THIS BAY. THE precast-bearing-check EXAMPLE SHOWS A ${dual(1)} SEAT AND A BEAM THROUGH A COLUMN. COMPARE THE TRIAL STEEL TUBE ON C-6 IN THAT EXAMPLE. VERIFY ITS CONNECTION SEPARATELY FROM THE PRECAST LIMIT.` }] },
         { runs: [{ text: "5. PHASES: EXISTING WALL EW-1 (DASHED IN THE SECTION) IS DEMOLISHED IN NEW CONSTRUCTION, BEFORE THE TEES ARE SET, SO IT IS NOT A CLASH. TEMPORARY WORK BUILT AND REMOVED IN ONE PHASE CAN STILL CLASH WITH NEW WORK IN THAT PHASE." }] },
         { runs: [{ text: `6. BEAM POCKET: IT-3 PASSES CMU-1 THROUGH POCKET BP-1, ${dual(36)} WIDE AND THE WALL'S FULL HEIGHT (building.wallOpening), AND PC-5 STANDS IN IT UNDER THE GIRDER. NEITHER CLASHES WITH THE WALL. A POCKET TOO SMALL FOR THE LEDGE STILL CLASHES AND SAYS SO (beam-pocket-check EXAMPLE).` }] },
       ],

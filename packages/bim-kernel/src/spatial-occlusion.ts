@@ -169,7 +169,13 @@ export function isGlazingMaterial(mat: MaterialDef | null | undefined): boolean 
   if (!mat) return false;
   if (mat.category === "glazing" || mat.pattern === "glass") return true;
   if (typeof mat.opacity === "number" && mat.opacity < 0.88) return true;
-  return /\b(glass|glazing|storefront|curtain)\b/i.test(`${mat.id} ${mat.name}`);
+  // A display colour's name says nothing of what the surface is ("Glass wool board").
+  return !mat.displayColorOnly && /\b(glass|glazing|storefront|curtain)\b/i.test(`${mat.id} ${mat.name}`);
+}
+
+/** Whether a material says how its surface reflects light: not when its colour is for display only and no `reflectance` is stated. */
+export function materialStatesSurface(mat: MaterialDef | null | undefined): mat is MaterialDef {
+  return !!mat && (mat.displayColorOnly !== true || mat.reflectance !== undefined);
 }
 
 /**
@@ -183,6 +189,7 @@ export function materialVisibleTransmittance(mat: MaterialDef | null | undefined
     return Math.max(0, Math.min(1, Number(mat.visibleTransmittance.toFixed(3))));
   }
   if (!isGlazingMaterial(mat)) return 0;
+  if (mat.displayColorOnly && typeof mat.opacity === "number") return Math.max(0, Math.min(1, Number((1 - mat.opacity).toFixed(3))));
   const idLower = `${mat.id} ${mat.name}`.toLowerCase();
   if (/low[-_\s]?e|curtain/.test(idLower)) return 0.68;
   if (/frost|translucent|etched|spandrel/.test(idLower)) return 0.42;
@@ -204,6 +211,7 @@ export function materialDiffuseReflectance(mat: MaterialDef | null | undefined, 
     return Math.max(0.04, Math.min(0.92, Number(mat.reflectance.toFixed(3))));
   }
   if (isGlazingMaterial(mat)) return 0.1;
+  if (!materialStatesSurface(mat)) return fallback;
   const base = hexColorToLrv(mat.color, fallback);
   const metalFactor = typeof mat.metalness === "number" ? 1 - 0.25 * Math.max(0, Math.min(1, mat.metalness)) : 1;
   return Math.max(0.04, Math.min(0.92, Number((base * metalFactor).toFixed(3))));

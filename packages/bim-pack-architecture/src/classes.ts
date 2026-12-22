@@ -1,3 +1,4 @@
+import { FRAME_DEPTH_KEY } from "./parameters";
 import type { PackClass } from "@permitzip/bim-pack/runtime";
 
 /**
@@ -17,7 +18,7 @@ export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
   { id: "arch.cased_opening", label: "Cased openings", discipline: "architecture", ifc: { entity: "IfcBuildingElementProxy", predefinedType: "USERDEFINED", objectType: "Cased openings" }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "cased_opening" }] } },
   { id: "arch.door", label: "Doors", discipline: "architecture", ifc: { entity: "IfcDoor", typeEntity: "IfcDoorType" }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "door" }] } },
   { id: "arch.sectional_door", label: "Sectional overhead doors", parent: "arch.door", discipline: "architecture", ifc: { entity: "IfcDoor", typeEntity: "IfcDoorType", exportOnly: true }, description: "A sectional overhead door with a fixed headroom, backroom, sideroom and operator service envelope. Generic planning values require project review." },
-  { id: "arch.window", label: "Windows", discipline: "architecture", ifc: { entity: "IfcWindow", typeEntity: "IfcWindowType" }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "window" }] } },
+  { id: "arch.window", label: "Windows", discipline: "architecture", ifc: { entity: "IfcWindow", typeEntity: "IfcWindowType", import: { rule: "kernel.opening", options: { fillDepthField: FRAME_DEPTH_KEY } } }, recognize: { elementKinds: ["opening"], where: [{ path: "openingType", op: "equals", value: "window" }] } },
   { id: "arch.room", label: "Rooms", discipline: "architecture", ifc: { entity: "IfcSpace", predefinedType: "INTERNAL" }, recognize: { elementKinds: ["room"] } },
   { id: "arch.component", label: "Components", discipline: "architecture", ifc: { entity: "IfcFurnishingElement", import: { rule: "kernel.component", options: { category: "furniture" } } }, recognize: { elementKinds: ["component"] } },
   {

@@ -4,6 +4,7 @@
  * property sets (type values), quantity sets, the systems it belongs to and
  * its connection ports. Reads Fragments item data; no three.js here.
  */
+import { ifcAuthoringTool, ifcHeaderProgram } from "@permitzip/bim-library/ifc-authoring-tools";
 import { linkedGlobalIdSchema } from "@permitzip/bim-kernel";
 import type { ItemAttribute, ItemData, ItemsDataConfig } from "@thatopen/fragments";
 
@@ -107,6 +108,46 @@ export async function readReferenceItem(read: ItemsDataReader, localId: number):
   }
 
   return assemble(element, (item, rel) => linked(item, rel).map((child) => expanded.get(localIdOf(child) ?? -1) ?? child));
+}
+
+/** The parts of a Fragments model (single-threaded or worker-backed) the authoring-tool read uses. */
+export interface AuthoringToolSource {
+  getMetadata(): unknown;
+  getItemsOfCategories(categories: RegExp[]): Record<string, number[]> | Promise<Record<string, number[]>>;
+  getItemsData(ids: number[], config: Partial<ItemsDataConfig>): ItemData[] | Promise<ItemData[]>;
+}
+
+/** A federated file names a handful of applications; more than this is not worth reading. */
+const MAX_APPLICATIONS = 20;
+
+/**
+ * The program that wrote a linked file (`ifcAuthoringTool`), from the
+ * IfcApplication rows the conversion keeps and, from the FILE_NAME header
+ * Fragments keeps as metadata (`names`), only the originating system
+ * (`ifcHeaderProgram`). Null when the file doesn't say.
+ */
+export async function readAuthoringTool(model: AuthoringToolSource): Promise<string | null> {
+  const rows = await model.getItemsOfCategories([/^IFCAPPLICATION$/]);
+  const ids = rows.IFCAPPLICATION ?? [];
+  // A sample cannot rule out a second program later in a federated file.
+  if (ids.length > MAX_APPLICATIONS) return null;
+  if (ids.length) {
+    const items = await model.getItemsData(ids, { attributesDefault: true, relationsDefault: { attributes: false, relations: false } });
+    if (items.length !== ids.length) return null;
+    const applications = items.map((item) => text(item, "ApplicationFullName"));
+    const tool = ifcAuthoringTool({ applications });
+    if (tool !== null) return tool;
+    // Recheck with the header so placeholders can fall back, but a conflict cannot.
+    return ifcAuthoringTool({ applications, ...await headerProgram(model) });
+  }
+  return ifcAuthoringTool(await headerProgram(model));
+}
+
+async function headerProgram(model: AuthoringToolSource) {
+  const meta: unknown = await model.getMetadata();
+  const names: unknown = typeof meta === "object" && meta !== null ? Reflect.get(meta, "names") : null;
+  // Filtering invalid fields would shift the preprocessor or authorization into the program slot.
+  return ifcHeaderProgram(Array.isArray(names) && names.length === 7 && names.every((n) => typeof n === "string") ? names : []);
 }
 
 type Related = (item: ItemData, relation: string) => ItemData[];

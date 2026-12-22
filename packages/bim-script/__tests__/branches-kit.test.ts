@@ -58,7 +58,7 @@ describe("bim-script branches kit (#672)", () => {
       scriptHash: "sha256:branch-read-branch",
     });
     expect(onBranch.report).toEqual([
-      { label: "current", value: KNOWN_BRANCHES[0] },
+      { label: "current", value: { ...KNOWN_BRANCHES[0], revision: 5 } },
       { label: "list", value: KNOWN_BRANCHES },
     ]);
   });

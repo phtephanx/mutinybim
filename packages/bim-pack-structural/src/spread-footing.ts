@@ -33,6 +33,7 @@ import {
   type CalcValue,
   type Check,
 } from "./aci-concrete";
+import { measure, say } from "./calc-words";
 
 /**
  * `struct.spread_footing`: an isolated, concentrically loaded rectangular
@@ -87,6 +88,14 @@ export const spreadFootingInputSchema = z
     /** Steel base plate size; needed with column_type steel_base_plate. */
     base_plate_x_in: z.number().finite().positive().max(240).optional(),
     base_plate_y_in: z.number().finite().positive().max(240).optional(),
+    /**
+     * For a steel column on a base plate: "code" puts the moment and shear
+     * sections halfway between the column face and the plate edge (13.2.7.1,
+     * 13.2.7.2); "column_face" puts them at the column face, as Tekla
+     * Structural Designer's pad base checks do (more conservative). Bearing
+     * on the footing stays on the plate either way.
+     */
+    critical_section: z.enum(["code", "column_face"]).default("code"),
     /** Service (unfactored) column load at the top of the footing. Fixed equipment counts as dead load. */
     dead_kip: z.number().finite().min(0).max(100_000),
     live_kip: z.number().finite().min(0).max(100_000).default(0),
@@ -187,8 +196,8 @@ function criticalSizes(i: Parsed): { readonly momentX: number; readonly momentY:
   if (i.column_type === "steel_base_plate") {
     const px = i.base_plate_x_in ?? i.column_x_in;
     const py = i.base_plate_y_in ?? i.column_y_in;
-    const mx = (i.column_x_in + px) / 2;
-    const my = (i.column_y_in + py) / 2;
+    const mx = i.critical_section === "column_face" ? i.column_x_in : (i.column_x_in + px) / 2;
+    const my = i.critical_section === "column_face" ? i.column_y_in : (i.column_y_in + py) / 2;
     return { momentX: mx, momentY: my, shearX: mx, shearY: my, bearingX: px, bearingY: py };
   }
   if (i.column_type === "masonry") return { momentX: i.column_x_in / 2, momentY: i.column_y_in / 2, shearX: i.column_x_in, shearY: i.column_y_in, bearingX: i.column_x_in, bearingY: i.column_y_in };
@@ -301,20 +310,20 @@ export function spreadFooting(i: Parsed): SpreadFootingResult {
   const dirChecks = (r: FootingDirection): Check[] => {
     const need = Math.max(r.asRequired ?? Infinity, r.asMin);
     return [
-      { key: `one_way_shear_${r.direction}`, label: `One-way shear, ${r.direction} direction`, utilisation: r.oneWay.vu / r.oneWay.phiVc, cite: [aci("22.5.5.1", "Vc of a member without shear reinforcement, row (c)"), aci("13.2.7.2", "critical section d from the face")], words: `Vu ${fmt(r.oneWay.vu / 1000, 1)} kip vs φVc ${fmt(r.oneWay.phiVc / 1000, 1)} kip` },
-      { key: `flexure_${r.direction}`, label: `Flexure, ${r.direction} direction`, utilisation: r.phiMn > 0 ? r.mu / r.phiMn : Infinity, cite: [aci("13.2.7.1", "moment at the critical section"), aci("22.2", "flexural strength")], words: `Mu ${fmt(r.mu / 12000, 1)} kip·ft vs φMn ${fmt(r.phiMn / 12000, 1)} kip·ft` },
-      { key: `steel_${r.direction}`, label: `Bottom steel, ${r.direction} direction`, utilisation: need / r.asProvided, cite: [aci("13.3.3.1", "two-way isolated footing designed to 8.6.1.1"), aci("8.6.1.1", "minimum steel on the gross section")], words: `As needed ${fmt(need)} in² (strength ${r.asRequired === null ? "—" : fmt(r.asRequired)}, minimum ${fmt(r.asMin)}) vs ${fmt(r.asProvided)} in² provided (${r.bars.count} ${r.bars.size})` },
-      { key: `spacing_${r.direction}`, label: `Bar spacing, ${r.direction} direction`, utilisation: Math.max(r.spacing / r.maxSpacing, r.minClear / r.clearSpacing), cite: [aci("8.7.2.2", "maximum spacing the lesser of 2h and 18 in."), aci("25.2.1", "minimum clear spacing")], words: `${fmt(r.spacing, 1)} in. on centre (at most ${fmt(r.maxSpacing, 1)}), ${fmt(r.clearSpacing, 2)} in. clear (at least ${fmt(r.minClear, 2)})` },
-      { key: `development_${r.direction}`, label: `Bar development, ${r.direction} direction`, utilisation: r.ld / r.ldAvailable, cite: [aci("13.2.8.1", "development past the critical section"), aci("25.4.2.4", "straight tension development, Ktr = 0")], words: `ld ${fmt(r.ld, 1)} in. vs ${fmt(r.ldAvailable, 1)} in. available` },
+      { key: `one_way_shear_${r.direction}`, label: `One-way shear, ${r.direction} direction`, utilisation: r.oneWay.vu / r.oneWay.phiVc, cite: [aci("22.5.5.1", "Vc of a member without shear reinforcement, row (c)"), aci("13.2.7.2", "critical section d from the face")], ...say((w) => w`Vu ${measure(r.oneWay.vu / 1000, "kip", 1)} kip vs φVc ${measure(r.oneWay.phiVc / 1000, "kip", 1)} kip`) },
+      { key: `flexure_${r.direction}`, label: `Flexure, ${r.direction} direction`, utilisation: r.phiMn > 0 ? r.mu / r.phiMn : Infinity, cite: [aci("13.2.7.1", "moment at the critical section"), aci("22.2", "flexural strength")], ...say((w) => w`Mu ${measure(r.mu / 12000, "kip·ft", 1)} kip·ft vs φMn ${measure(r.phiMn / 12000, "kip·ft", 1)} kip·ft`) },
+      { key: `steel_${r.direction}`, label: `Bottom steel, ${r.direction} direction`, utilisation: need / r.asProvided, cite: [aci("13.3.3.1", "two-way isolated footing designed to 8.6.1.1"), aci("8.6.1.1", "minimum steel on the gross section")], ...say((w) => w`As needed ${measure(need, "in²")} in² (strength ${r.asRequired === null ? "—" : measure(r.asRequired, "in²")}, minimum ${measure(r.asMin, "in²")}) vs ${measure(r.asProvided, "in²")} in² provided (${r.bars.count} ${r.bars.size})`) },
+      { key: `spacing_${r.direction}`, label: `Bar spacing, ${r.direction} direction`, utilisation: Math.max(r.spacing / r.maxSpacing, r.minClear / r.clearSpacing), cite: [aci("8.7.2.2", "maximum spacing the lesser of 2h and 18 in."), aci("25.2.1", "minimum clear spacing")], ...say((w) => w`${measure(r.spacing, "in", 1)} in. on centre (at most ${measure(r.maxSpacing, "in", 1)}), ${measure(r.clearSpacing, "in", 2)} in. clear (at least ${measure(r.minClear, "in", 2)})`) },
+      { key: `development_${r.direction}`, label: `Bar development, ${r.direction} direction`, utilisation: r.ld / r.ldAvailable, cite: [aci("13.2.8.1", "development past the critical section"), aci("25.4.2.4", "straight tension development, Ktr = 0")], ...say((w) => w`ld ${measure(r.ld, "in", 1)} in. vs ${measure(r.ldAvailable, "in", 1)} in. available`) },
     ];
   };
   const checks: Check[] = [
-    { key: "bearing", label: "Soil bearing (service)", utilisation: bearingPressurePsf / i.allowable_bearing_psf, cite: [aci("13.3.1.1", "base area from unfactored loads and the allowable bearing pressure")], words: `q ${fmt(bearingPressurePsf, 0)} psf vs ${fmt(i.allowable_bearing_psf, 0)} psf allowable` },
-    { key: "two_way_shear", label: "Two-way (punching) shear", utilisation: vu2 / phiVc2, cite: [aci("22.6.5.2", "vc the least of (a), (b), (c), αs = 40"), aci("22.6.4.1", "critical perimeter d/2 from the column")], words: `Vu ${fmt(vu2 / 1000, 1)} kip vs φVc ${fmt(phiVc2 / 1000, 1)} kip` },
+    { key: "bearing", label: "Soil bearing (service)", utilisation: bearingPressurePsf / i.allowable_bearing_psf, cite: [aci("13.3.1.1", "base area from unfactored loads and the allowable bearing pressure")], ...say((w) => w`q ${measure(bearingPressurePsf, "psf", 0)} psf vs ${measure(i.allowable_bearing_psf, "psf", 0)} psf allowable`) },
+    { key: "two_way_shear", label: "Two-way (punching) shear", utilisation: vu2 / phiVc2, cite: [aci("22.6.5.2", "vc the least of (a), (b), (c), αs = 40"), aci("22.6.4.1", "critical perimeter d/2 from the column")], ...say((w) => w`Vu ${measure(vu2 / 1000, "kip", 1)} kip vs φVc ${measure(phiVc2 / 1000, "kip", 1)} kip`) },
     ...dirChecks(x),
     ...dirChecks(y),
-    { key: "min_depth", label: "Depth above the bottom bars", utilisation: 6 / Math.min(dX, dY), cite: [aci("13.3.1.2", "at least 6 in. above the bottom reinforcement")], words: `${fmt(Math.min(dX, dY), 2)} in. vs 6 in.` },
-    { key: "column_bearing", label: "Column bearing on the footing", utilisation: pu / Math.min(phiBn, phiBnColumn ?? Infinity), cite: [aci("22.8.3.2", "bearing strength, √(A2/A1) at most 2"), aci("21.2.1", "φ = 0.65 for bearing")], words: `Pu ${fmt(pu / 1000, 1)} kip vs φBn ${fmt(Math.min(phiBn, phiBnColumn ?? Infinity) / 1000, 1)} kip` },
+    { key: "min_depth", label: "Depth above the bottom bars", utilisation: 6 / Math.min(dX, dY), cite: [aci("13.3.1.2", "at least 6 in. above the bottom reinforcement")], ...say((w) => w`${measure(Math.min(dX, dY), "in", 2)} in. vs ${measure(6, "in", 0)} in.`) },
+    { key: "column_bearing", label: "Column bearing on the footing", utilisation: pu / Math.min(phiBn, phiBnColumn ?? Infinity), cite: [aci("22.8.3.2", "bearing strength, √(A2/A1) at most 2"), aci("21.2.1", "φ = 0.65 for bearing")], ...say((w) => w`Pu ${measure(pu / 1000, "kip", 1)} kip vs φBn ${measure(Math.min(phiBn, phiBnColumn ?? Infinity) / 1000, "kip", 1)} kip`) },
   ];
   return {
     mark: i.mark ?? "Footing",

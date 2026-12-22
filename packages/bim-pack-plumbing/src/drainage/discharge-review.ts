@@ -3,7 +3,7 @@ import { drainSystemKinds, pipeDims, resolveConnectors, runOpenEnds, type ModelS
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { z } from "zod";
-import { INDIRECT_WASTE_KIND } from "./indirect";
+import { INDIRECT_DISCHARGE_SERVICES } from "../services";
 
 const length = z.object({ kind: z.literal("length"), value: z.number().finite() }).strict();
 const positive = length.refine(m => m.value > 0);
@@ -31,7 +31,7 @@ export function dischargeProjection(section: {
 
 // A condensate drain can terminate indirectly without being an indirect waste system.
 // Keep the service check local to this measurement, separate from IPC 802 lint.
-const dischargeService = (kind: string) => kind === INDIRECT_WASTE_KIND || kind === "condensate";
+const dischargeService = (kind: string) => INDIRECT_DISCHARGE_SERVICES.some(row => row.serviceId === kind);
 
 /** Inspect one explicitly chosen outlet. An open end alone says nothing about where the waste lands. */
 export function reviewIndirectWaste(model: ModelState, input: unknown, scope?: PackReadScope) {
@@ -47,7 +47,7 @@ export function reviewIndirectWaste(model: ModelState, input: unknown, scope?: P
     return { refused: "Select an indirect waste or condensate pipe segment and include its system in the read." };
   const level = elements[pipe.levelId];
   if (level?.kind !== "level") return { refused: "Read the pipe level to locate the outlet." };
-  const outlet = runOpenEnds(elements, pipe).find(p => p.port === end);
+  const outlet = runOpenEnds(elements, pipe, { includeIntentional: true }).find(p => p.port === end);
   if (!outlet) return { refused: "Select an open end. For indirect waste, check solid connections with indirect-waste-no-air-gap." };
   const selection = { segment, end, receptor: receptor ?? null };
   const part = receptor ? elements[receptor] : undefined;

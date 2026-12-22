@@ -4,6 +4,7 @@
  * Room names on the Showcase plans stay readable: no fixture symbol or duct prints over them.
  */
 import { buildSheetSceneFor, sheetProof, buildViewScene, paperTextWidth, planAutoPartMarks, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { showcaseCooling } from "./fixtures/showcase-cooling";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 
 type Of<K extends Primitive["kind"]> = Extract<Primitive, { kind: K }>;
@@ -130,10 +131,31 @@ describe("room names on the Showcase plans", () => {
     expect(hidden).toEqual([]);
   });
 
+  it("does not claim a typed load includes outdoor air on M-302", () => {
+    const point = model.elements["lp-thermal-sp-105"];
+    if (point?.kind !== "load_point") throw new Error("Missing print room load");
+    const { primitives } = buildSheetSceneFor({
+      ...model,
+      elements: { ...model.elements, [point.id]: { ...point, basis: "lump" } },
+    }, "sheet-m302", { projectName: "Showcase" });
+    const labels = primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+    // The other plan on this sheet shows Level 2, whose calculated records are unchanged.
+    expect(labels.filter((text) => text.includes("outdoor air"))).toEqual([
+      "Saved loads. Verify whether outdoor air is included",
+      "Room + outdoor air. Verify delivery and treatment",
+    ]);
+  });
+
   it("prints both the load density and the nearby flex size on M-302", () => {
     const { primitives } = buildSheetSceneFor(model, "sheet-m302", { projectName: "Showcase" });
     const labels = primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
-    expect(labels).toEqual(expect.arrayContaining(['12"Ø FLEX', "53.3 Btu/h·ft²"]));
+    const expected = showcaseCooling(model).map(({ density }) => `${density.toFixed(1)} Btu/h·ft²`);
+    expect(labels.filter((label) => /^\d+\.\d Btu\/h·ft²$/.test(label)).sort()).toEqual(expected.sort());
+    // 105 Print / Plotter by hand: 590.15 W × 3.412 = 2,014 Btu/h over 2.743 m × 2.286 m = 67.5 ft² is 29.8 Btu/h·ft².
+    // The 590.15 W is its combined design-day load: lights 7 W/m² × 6.27 m² = 44, plug 26.9 × 6.27 = 169,
+    // people 44, envelope and sun 166, infiltration 42, outdoor air 125.
+    expect(labels).toEqual(expect.arrayContaining(['12"Ø FLEX', "29.8 Btu/h·ft²"]));
+    expect(labels).toContain("Room + outdoor air. Verify delivery and treatment");
     // The PDF and SVG knockout extends above the cap. A clean Print Proof
     // alone did not catch that white margin cutting off room number 105.
     const text = primitives.filter((p): p is Of<"text"> => p.kind === "text");

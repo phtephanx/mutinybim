@@ -1,4 +1,4 @@
-import { FaceIndex, cellFor, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "@permitzip/bim-kernel";
+import { FaceIndex, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "@permitzip/bim-kernel";
 import type { Vec3 } from "./plan-geometry";
 
 /**
@@ -84,18 +84,7 @@ export class LinkedHiddenLines {
       for (const e of this.edges) out(e.owner).push(e.a[0], e.a[1], e.b[0], e.b[1]);
       return { visible, hiddenStretches: 0 };
     }
-    let minU = Infinity;
-    let minV = Infinity;
-    let maxU = -Infinity;
-    let maxV = -Infinity;
-    for (const f of this.faces) {
-      minU = Math.min(minU, f.minU);
-      minV = Math.min(minV, f.minV);
-      maxU = Math.max(maxU, f.maxU);
-      maxV = Math.max(maxV, f.maxV);
-    }
-    // A finer grid than the kernel's view default: linked furniture is small next to a whole floor.
-    const index = new FaceIndex(Math.max(100, cellFor(minU, minV, maxU, maxV) / 4));
+    const index = new FaceIndex();
     for (const f of this.faces) index.add(f);
     let hiddenStretches = 0;
     for (const e of this.edges) {

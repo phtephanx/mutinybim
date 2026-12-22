@@ -243,7 +243,7 @@ export const photometricsNormalCalc = defineCalc({
 
 export const photometricsEgressCalc = defineCalc({
   id: "electrical.photometrics_egress",
-  version: "1.2.0",
+  version: "1.3.0",
   domain: "electrical",
   title: "Modeled egress lighting against configured criteria (NFPA 101 / IBC basis)",
   summary:
