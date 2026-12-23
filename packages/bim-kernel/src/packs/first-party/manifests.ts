@@ -40,6 +40,7 @@ export const FIRST_PARTY_PACK_IDS: readonly string[] = FIRST_PARTY_MANIFESTS.map
 const E: FirstPartyPackId = "electrical";
 const P: FirstPartyPackId = "plumbing_gas";
 const M: FirstPartyPackId = "mechanical";
+const A = ARCHITECTURE_MANIFEST.id as FirstPartyPackId;
 
 const BY_DISCIPLINE: Readonly<Record<string, FirstPartyPackId>> = { electrical: "electrical", plumbing: "plumbing_gas", mechanical: "mechanical", [`${M}.automation`]: M };
 
@@ -78,7 +79,7 @@ const STORED_OWNERS: Readonly<Record<StoredNameKind, ReadonlyMap<string, FirstPa
   /** Built-in pipe materials whose products (sizes, joints) a first-party add-on supplies. */
   pipe_material: new Map(["copper", "pex", "cpvc", "cast_iron", "pvc", "abs", "steel", "black_steel", "galvanized", "pp_r", "csst", "pe"].map((m) => [m, P])),
   /** Stored catalog record types (`CATALOG_ENTRY_POINT`) a first-party add-on registers (round 12, E12). */
-  catalog: new Map([["feeder_type", E], ["circuit_template", E], ["photometric_profile", E], ["demand_profile", E], ["energy_code", M], ["pipe_type", P], ["plumbing_settings", P]]),
+  catalog: new Map([["feeder_type", E], ["circuit_template", E], ["photometric_profile", E], ["demand_profile", E], ["energy_code", M], ["pipe_type", P], ["plumbing_settings", P], ["floor_finish_coverage", A]]),
   /** Stored fitting family ids by their first word (`pipe.…`): the kernel draws no pipe family of its own (round 12). */
   fitting_family: new Map([["pipe", P]]),
 };

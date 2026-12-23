@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.sprinklered`](#checkssprinklered): Read the model sprinklered decision and inherit its evidence state on dependent code notes.
 - [`checks.move`](#checksmove): Check the whole straight translation of one placed box part in its local axes.
 - [`checks.exitWidth`](#checksexitwidth): Compare assigned occupants per exit with supplied width factors, physical minima and a per-exit credit cap.
+- [`checks.confirmFloorFinishCoverage`](#checksconfirmfloorfinishcoverage): Guard a floor finish before applying edits.
 - [`checks.floorFinishCoverage`](#checksfloorfinishcoverage): Find gaps in a floor finish before staging edits.
 - [`checks.insulationPenetration`](#checksinsulationpenetration): Check one selected insulation proxy against one solid of any material.
 - [`checks.insulationFit`](#checksinsulationfit): Check a selected insulation and lining pair over a convex plan outline on the insulation top or underside.
@@ -172,6 +173,56 @@ export default defineScript({
     });
     ctx.report("Station 0 exit widths", review);
     ctx.label("Review two stair exits with one unverified riser");
+  },
+});
+```
+
+</details>
+
+## checks.confirmFloorFinishCoverage
+
+Guard a floor finish before applying edits. Ask the person for a room or closed zone, phaseId and finishIds. Never infer a target from fixtures. With reads.all, call last to propose setting or replacing the project's confirmed target. A manager must approve. Preview shows the final union and highlights gaps. An uncovered area over 1 mm² blocks the save. Slivers from saved corners rounded to 0.001 mm don't count. Restore coverage or provide explicitly approved polygons in confirmedExclusions for this proposal only. A changed target or proposal requires fresh confirmation. Undo restores the earlier target but never an exclusion. A branch merge keeps both only for the geometry confirmed there. For a read-only check use checks.floorFinishCoverage.
+
+```ts
+confirmFloorFinishCoverage(ctx: ScriptContext, spec: FloorFinishConfirmation): void
+```
+
+Topics: confirm floor finish, coverage requirement, prevent flooring gaps, finish zone, guard, before apply, exclusions, finish phase
+
+Search phrases: confirm floor finish coverage, floor finish guard, finish exclusions, prevent flooring gaps
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * npm run example -- floor-finish-guard --showcase
+ * A-101's paver apron covers this independently specified strip on Level 1.
+ * This example proposes a project requirement. Review it before applying.
+ * For an intentional border, stage the finish edits first and include only
+ * the reviewed strip in confirmedExclusions on that same proposal.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find("slab-l1-apron")) {
+      ctx.report("Floor finish", "Choose the intended room or zone, phase and finish pieces before confirming coverage.");
+      return;
+    }
+    ctx.label("Confirm coverage of the A-101 paver strip");
+    ctx.note({ publicNote: "Keep the 3 m² south strip of the A-101 paver apron covered in the new phase." });
+    checks.confirmFloorFinishCoverage(ctx, {
+      confirmed: true, phaseId: "phase-new", finishIds: ["slab-l1-apron"],
+      target: { zone: { levelId: "L1", outline: [
+        point(6000, -1676), point(9000, -1676), point(9000, -676), point(6000, -676),
+      ] } },
+    });
   },
 });
 ```

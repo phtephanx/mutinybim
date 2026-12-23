@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { withTypeInstances, DEFAULT_SETTINGS, DISCARD_ON_MAIN, GLOBAL_LEVEL, branchApprovalsOf, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, summarizeMergeConflicts, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type MergeConflict, type ModelState } from "@permitzip/bim-kernel";
-import { renderNeedsLinked3d } from "./render-images";
+import { renderCoveragePlan, renderNeedsLinked3d } from "./render-images";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { installedFirstPartyPacks, activePackSet, PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import {
@@ -35,6 +35,9 @@ import {
   commandNamed,
   evaluateClashReport,
   previewPlacementReport,
+  originOf,
+  reviewFloorFinishChange,
+  type FloorFinishReview,
   evaluateSelfClashes,
   formatKitNamespaceLine,
   jsonBytes,
@@ -1505,7 +1508,9 @@ async function checked(
     check,
     change,
     // The commands can stay identical while the storey they reach changes.
-    hash: outputHash(reported, change.resolvedStoreys),
+    hash: change.floorFinish
+      ? hashApprovalPreview({ output: outputHash(reported, change.resolvedStoreys), coverage: change.floorFinish.result, revision: run.head.revision })
+      : outputHash(reported, change.resolvedStoreys),
     ...(clashes ? { clashes } : {}),
     ...(placement ? { placement } : {}),
     ...(clashLinkedNote ? { linkedNote: clashLinkedNote } : {}),
@@ -2350,7 +2355,7 @@ async function staleIdsSince(session: AgentSession, proposal: ApprovalProposal, 
  * because its request went stale (`outdated`) gets the same answer.
  */
 async function gate(helpers: ScriptToolHost, server: McpServer, extra: unknown, proposal: ApprovalProposal, deniedBody = {}, fresh?: GateFreshness, approved?: { by?: string }): Promise<ToolResult | null> {
-  const approvals = gateFor(helpers.approvals, { exportsFiles: Boolean(proposal.exportDetails?.length), changesBranchApprovals: Boolean(proposal.changesBranchApprovals) });
+  const approvals = gateFor(helpers.approvals, { exportsFiles: Boolean(proposal.exportDetails?.length), changesBranchApprovals: Boolean(proposal.changesBranchApprovals), changesCoverage: Boolean(proposal.changesCoverage) });
   setApplyPhase("approval");
   const decision = await approvals.decide(extra, proposal, { ...approvalIo(server), ...applyApprovalHooks() });
   if (decision.approved) {
@@ -3240,10 +3245,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             if (args.output) {
               const output = withModelStatePacks(head, () => parseScriptOutput(args.output));
               if (output.kind === "part_types") await drawingEngine(helpers);
-              const check = withModelStatePacks(head, () => checkScriptOutput(head, output, { features, ...(slice ? { slice } : {}) }));
+              let coverage: FloorFinishReview | undefined;
+              const check = withModelStatePacks(head, () => checkScriptOutput(head, output, {
+                features, ...(slice ? { slice } : {}),
+                onAfterEdits: (after, ids) => { coverage = reviewFloorFinishChange(head, after, new Set(ids), output.kind === "edits" ? originOf(output.batches) : "edit"); },
+              }));
               const outWarnings = check.kind === "edits" && check.warnings ? check.warnings : [];
               body.output = {
-                status: check.ok ? "ok" : "has_issues",
+                status: check.ok && !coverage?.problem ? "ok" : "has_issues",
+                ...(coverage ? { floor_finish_coverage: coverage.result, message: coverage.problem ?? coverage.approval } : {}),
                 revision: head.revision,
                 checks: checkLines(check),
                 ...(outWarnings.length > 0 ? { warnings: capped(outWarnings, MAX_FINDINGS).shown } : {}),
@@ -3254,7 +3264,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                 Object.assign(body, { kernel_code: refused.kernel_code, ...cappedElementIds(refused.element_ids) });
                 kernelNext = refused.next ?? kernelRefusalNext(refused.kernel_code, refused.element_ids);
               }
-              ok = ok && check.ok;
+              ok = ok && check.ok && !coverage?.problem;
             }
           });
         } else if (args.output) {
@@ -3414,7 +3424,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const plannedExports = !readOnly && exportRequests.length > 0 && got.output.kind !== "branch_action"
           ? scriptExportManifest(exportTarget ?? args, got.output.kind, run.slice.revision, exportRequests) : undefined;
         // What this server does on apply (the gate the apply asks), beside `approval`, the result's risk tier.
-        const approvalAsked = { approval_asks: approvalAsks(helpers.approvals, { exportsFiles: Boolean(plannedExports) }) };
+        const approvalAsked = { approval_asks: approvalAsks(helpers.approvals, { exportsFiles: Boolean(plannedExports), changesCoverage: Boolean(got.change.floorFinish?.approval) }) };
         const plannedAnalyses = !readOnly && analysisRequests.length > 0
           ? {
               dry_run: true,
@@ -3820,7 +3830,13 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (got.output.kind === "edits") {
           const one = got.output.batches.length === 1;
           const actionSupported = !action || (store !== null && run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview));
-          const status = got.check.ok && one && !exportIssue && actionSupported ? "previewed" : "has_issues";
+          const coverage = got.change.floorFinish;
+          if (coverage?.plan) {
+            const image = await renderCoveragePlan(coverage.plan, run.slice.revision).catch(() => undefined);
+            if (image) renderedImages = [...renderedImages, image];
+            else renderNote = [renderNote, "Coverage plan unavailable. See floor_finish_coverage for the measured area and gap outlines."].filter(Boolean).join(" ");
+          }
+          const status = got.check.ok && one && !exportIssue && actionSupported && !coverage?.problem ? "previewed" : "has_issues";
           const receipt = action ? actionReceipt(reviewInput(args, resolved.script.seed, values, run.slice, run.branch),
             got.output, got.hash, { ...got.change.summary, changedIds: got.change.changedIds }, status === "previewed" ? "staged" : "unattempted") : undefined;
           const previewWarnings = (() => {
@@ -3850,6 +3866,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             // What applying it really does, by family, from the staged steps and the checked model diff (never the label).
             ...(got.change.consequences ? { consequences: consequencePreview(got.change.consequences) } : {}),
             checks: checkLines(got.check),
+            ...(coverage ? { floor_finish_coverage: coverage.result, nothing_changed: true,
+              ...(coverage.problem || coverage.approval ? { message: coverage.problem ?? coverage.approval } : {}) } : {}),
             ...(got.change.resolvedStoreys ? { resolved_storeys: capped(got.change.resolvedStoreys, MAX_FINDINGS).shown } : {}),
             ...(previewWarnings.length > 0 ? { warnings: previewWarnings } : {}),
             ...(got.change.unreadRecords ? { unread_records_about_deleted: capped(got.change.unreadRecords, MAX_FINDINGS).shown } : {}),
@@ -3886,6 +3904,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ms: run.result.ok ? run.result.ms : 0,
           };
           if (body.status !== "previewed" || !effectiveModelId) return withImages(body);
+          if (coverage && !run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
+            return withImages({ ...body, status: "has_issues", message: "The model server cannot pin coverage to the reviewed revision." });
+          }
           if (got.change.resolvedStoreys && !run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
             return withImages({ ...body, message: STOREY_PIN_REQUIRED });
           }
@@ -4047,7 +4068,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         // approval. Keep owner policy changes exact even when bundled with other edits.
         const touches = got.output.kind === "edits" && !got.change.branchApprovalChange && !got.output.reviewActions && !got.output.exports?.length && !got.output.analyses?.length
           ? touchedIdsOf(got.change.changedIds, resolved.script.reads, run.slice.selection) : null;
-        const exact = strictRevision || Boolean(helpers.approvals.pinBaseRevision &&
+        const exact = strictRevision || !!got.change.floorFinish || Boolean(helpers.approvals.pinBaseRevision &&
           (!touches?.length || (run.slice.revision > args.base_revision && !run.interveningChangedIds)));
         if (args.branch_creation_id && (got.output.kind !== "branch_action" || got.output.branchAction.action !== "create")) {
           return json({ status: "refused", message: "Only a branch creation preview carries a branch creation ID.", nothing_changed: true });
@@ -4058,6 +4079,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           ...(differs.conflicting_element_ids ? conflictFields(differs.conflicting_element_ids) : {}),
           nothing_changed: true, ...unattempted,
         });
+        const coverage = got.change.floorFinish;
+        if (coverage && (coverage.problem || !run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview))) {
+          return json({ status: "refused", message: coverage.problem ?? "The model server cannot pin coverage to the reviewed revision.",
+            floor_finish_coverage: coverage.result, nothing_changed: true, ...unattempted });
+        }
         const rebasedFrom = !strictRevision && run.slice.revision > args.base_revision ? args.base_revision : undefined;
         if (got.output.kind === "branch_action") {
           const liveProblem = validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers);
@@ -4509,7 +4535,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           const attemptCommand = undoStep ?? {
             ...batchForAttempt,
             ...(pin ? { expectedRevision: pin.revision } : {}),
-            ...(receipt || got.change.resolvedStoreys ? { expectedHeadRevision: revisionForAttempt } : {}),
+            ...(receipt || got.change.resolvedStoreys || coverage ? { expectedHeadRevision: revisionForAttempt } : {}),
           };
           let mismatchObserved: { readonly currentRevision: number; readonly modelChanged: boolean } | null = null;
           // A grant from a previous invocation or an earlier attempt cannot
@@ -4572,7 +4598,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           }
           const retryRun = await runScriptInput(helpers, extra, target, resolved.script, bound.values, retryInput);
           const retryGot = await checked(helpers, retryRun);
-          if ("stopped" in retryGot || "refused" in retryGot || retryGot.output.kind !== "edits" || retryGot.output.reviewActions === true) {
+          if ("stopped" in retryGot || "refused" in retryGot || retryGot.output.kind !== "edits" || retryGot.output.reviewActions === true || retryGot.change.floorFinish) {
             return staleBaseToolResult(activeRevision, retryRun.slice.revision, false, {
               retry_attempted: true,
               ...("refused" in retryGot ? { retry_refusal: clip(retryGot.refused) } : {}),
@@ -4906,6 +4932,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
         if (!check.ok || "refused" in change || differingFields(args, output.label, output.steps, change.summary).length > 0) {
           return { stale: `The model advanced from Rev ${args.base_revision} to Rev ${head.revision} and this output no longer applies cleanly with the same changes.`, currentRevision: head.revision } as const;
         }
+        if (change.floorFinish) return { stale: "Review the floor finish target and proposal on the current revision.", currentRevision: head.revision } as const;
         // External outputs have no preview binding for a resolved storey.
         if (change.resolvedStoreys) return { stale: "The output depends on the rise between storeys. Preview again on the current revision.", currentRevision: head.revision } as const;
         const conflicts = conflictingElementsSinceBase(head, args.base_revision, change.changedIds, interveningChangedIds);
@@ -4916,6 +4943,9 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
             currentRevision: head.revision,
           } as const;
         }
+      }
+      if (!("refused" in change) && change.floorFinish && !features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
+        return { refuse: "The model server cannot pin coverage to the reviewed revision." } as const;
       }
       return { head, output, batch, check, change, branch: session.branch?.()?.branchId ?? null, branchRef: session.branch?.() ?? null } as const;
     });
@@ -4938,7 +4968,9 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     return json({ status: "refused", message: "The kernel refuses this output.", checks, ...(refused ? { kernel_code: refused.kernel_code, ...cappedElementIds(refused.element_ids), ...nextField(refused.next ?? kernelRefusalNext(refused.kernel_code, refused.element_ids)) } : {}), ...blockingDecisionFields(refusalText, verdict.head), nothing_changed: true });
   }
   if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, ...cappedElementIds(verdict.change.element_ids), ...blockingDecisionFields(verdict.change.refused, verdict.head), ...nextField(verdict.change.next ?? kernelRefusalNext(verdict.change.kernel_code, verdict.change.element_ids)), nothing_changed: true });
-  const pinStoreys = verdict.change.resolvedStoreys !== undefined;
+  const coverage = verdict.change.floorFinish;
+  if (coverage?.problem) return json({ status: "refused", message: coverage.problem, floor_finish_coverage: coverage.result, nothing_changed: true });
+  const pinRevision = !!coverage || verdict.change.resolvedStoreys !== undefined;
   const s = verdict.change.summary;
   const differs = differingFields(args, output.label, output.steps, s);
   if (differs.length > 0) return json({ status: "refused", message: `What this call says it does isn't what the output does: ${differs.join("; ")}.`, nothing_changed: true });
@@ -4966,7 +4998,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       editArgs,
       (model) => {
         if (model.revision === revForAttempt && model.modelId === headForAttempt.modelId) {
-          return { ok: true, command: pinStoreys ? { ...batch, expectedHeadRevision: revForAttempt } : batch };
+          return { ok: true, command: pinRevision ? { ...batch, expectedHeadRevision: revForAttempt } : batch };
         }
         mismatchObserved = {
           currentRevision: model.revision,
@@ -4991,7 +5023,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
   };
   let { savedResult: saved, mismatchObserved } = await attemptOutsideEdit(activeHead, activeRevision, verificationAfterSave(helpers, extra, args, outsideAccess(), { base: verdict.head, after: verdict.change.after, changedIds: verdict.change.changedIds, alternate: verdict.change.alternate }));
   if (mismatchObserved) {
-    if (helpers.approvals.pinBaseRevision || mismatchObserved.modelChanged || mismatchObserved.currentRevision <= activeRevision) {
+    if (coverage || helpers.approvals.pinBaseRevision || mismatchObserved.modelChanged || mismatchObserved.currentRevision <= activeRevision) {
       return staleBaseToolResult(activeRevision, mismatchObserved.currentRevision, mismatchObserved.modelChanged);
     }
     const retryVerdict = await evaluateOutside(activeHead.modelId);
@@ -5212,7 +5244,8 @@ function editsProposal(
     projectId: args.project_id,
     modelId: args.model_id,
     ...(change.branchApprovalChange ? { changesBranchApprovals: true as const } : {}),
-    summary: (change.branchApprovalChange === "none"
+    ...(change.floorFinish?.approval ? { changesCoverage: true as const } : {}),
+    summary: (change.floorFinish?.approval ? change.floorFinish.approval + " " : "") + (change.branchApprovalChange === "none"
       ? "Allow unattended agent edits, deletes, merges and rebases on eligible development branches of this model. Main still requires approval. "
       : change.branchApprovalChange === "each_step" ? "Require approval for every agent edit on this model’s branches. " : "") +
       `land "${label}" (the agent's description) in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted${postSteps.length ? `, then ${postSteps.join(" and ")}` : ""}`,

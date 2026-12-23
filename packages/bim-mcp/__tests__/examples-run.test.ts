@@ -1115,6 +1115,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("floor-finish-guard confirms the Showcase A-101 paver strip through the core tools", async () => {
+    const start = freshShowcase();
+    const result = await runExample(KIT_EXAMPLE_SOURCES["floor-finish-guard"] ?? "", { repoRoot: REPO_ROOT, start });
+    expect(result.steps).toBe(2); // Project record and the required Storybook note.
+    expect(result.model.elements["etype:finish_coverage:PROJECT"]).toMatchObject({
+      entry: { type: "floor_finish_coverage", revision: start.revision, confirmed: true, phaseId: "phase-new", finishIds: ["slab-l1-apron"] },
+    });
+  }, 120_000);
+
   it("ifc-kept reads what the imported partition on Showcase G-912 kept from its IFC file, without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-kept"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),

@@ -19,7 +19,8 @@ import {
 import { knownConsistent, markKnownIssues, shareNetwork } from "./network";
 import { isFullyDerived } from "./derived";
 import { issuesOf } from "./validate";
-import { withModelStatePacks } from "./packs/scope";
+import { activePackSet, withModelStatePacks } from "./packs/scope";
+import { CATALOG_ENTRY_POINT, commitOrigin } from "./catalog/entry-point";
 import { shareLoadIndex } from "./requirements/load-index";
 import { shareRequirementsEngine } from "./requirements/model-engine";
 import { sharePartitionIndex } from "./partition";
@@ -264,6 +265,17 @@ export function planCommit(
       }
     }
   }
+
+  // Review the fully derived transaction, including removals and propagated
+  // edits. The sequencer has already resolved any replay of a saved request.
+  const refusal = withModelStatePacks(head, () => {
+    for (const row of activePackSet().items(CATALOG_ENTRY_POINT)) {
+      const problem = row.validateCommit?.(head, exec.model, writtenIds, commitOrigin(request.command));
+      if (problem) return problem;
+    }
+    return undefined;
+  });
+  if (refusal) return { ok: false, error: refusal };
 
   const revision = asRevision(head.revision + 1);
   const authoredByElement = new Map<ElementId, string[]>();

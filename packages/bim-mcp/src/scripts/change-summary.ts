@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { branchApprovalsOf, type BranchApprovals, canonicalJson, describedRecordWords, executeCommand, isLiveElement, recordsDescribing, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { applyConsequences, landingOf, type ApplyConsequences, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
+import { applyConsequences, landingOf, originOf, reviewFloorFinishChange, type ApplyConsequences, type FloorFinishReview, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
 
 /**
@@ -50,6 +50,7 @@ export interface ScriptEditChangeReport extends ScriptChangeReport {
 export interface ScriptChangeReport {
   /** Derived from the checked model transition, independently of the script label. */
   readonly branchApprovalChange?: BranchApprovals;
+  readonly floorFinish?: FloorFinishReview;
   readonly resolvedStoreys?: readonly StoryRead[];
   /** Records about something a step deletes that the script did not read, so its own report couldn't name them. */
   readonly unreadRecords?: readonly string[];
@@ -138,7 +139,8 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
     }
     const nextRule = branchApprovalsOf(model.settings);
     const policyChanged = nextRule !== branchApprovalsOf(head.settings);
-    const touchesSignoffs = policyChanged || output.batches.some((b) => b.commands.some((c) => isSignoffStep(c.type)));
+    const floorFinish = reviewFloorFinishChange(head, model, changed, originOf(output.batches));
+    const touchesSignoffs = Boolean(floorFinish?.approval) || policyChanged || output.batches.some((b) => b.commands.some((c) => isSignoffStep(c.type)));
     const summary: ScriptChangeSummary = { creates, edits, deletes, crossSystem: false, touchesSignoffs, insidePreviewedScope: !outside };
     const alternate = () => {
       const other = editsChange(head, output, slice, branchBase, ALTERNATE_CONTEXT);
@@ -148,6 +150,6 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
       before: head, after: model, changedIds: changed, previewedElements: slice.elements, exports: output.exports ?? [],
       operations: output.batches.flatMap((b) => b.commands.map((c) => c.type)),
     });
-    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], consequences, after: model, alternate, ...(unreadRecords.size > 0 ? { unreadRecords: [...unreadRecords] } : {}), ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
+    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], consequences, after: model, alternate, ...(floorFinish ? { floorFinish } : {}), ...(unreadRecords.size > 0 ? { unreadRecords: [...unreadRecords] } : {}), ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
   });
 }

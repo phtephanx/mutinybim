@@ -13,7 +13,7 @@
  *   MCP elicitation, which the client shows to the person and the agent
  *   cannot answer. A client without elicitation is refused in words.
  * - `autoApproval`: yes in a local demo on your own computer only
- *   (`--approve auto`). Script edits that export files still ask.
+ *   (`--approve auto`). File exports, branch rule changes and coverage confirmations still ask.
  */
 
 import { parseBranchModelId } from "@permitzip/bim-kernel";
@@ -83,6 +83,8 @@ export interface ApprovalProposal {
    * diff, never from the agent's words. Every gate shows it (`proposalLines`).
    */
   readonly consequences?: ApplyConsequences;
+  /** Setting, removing or granting an exception to a confirmed project target. */
+  readonly changesCoverage?: true;
 }
 
 /**
@@ -118,7 +120,7 @@ export function branchRuleApplies(proposal: ApprovalProposal): boolean {
   const on = proposal.modelId ? parseBranchModelId(proposal.modelId) : null;
   return !!on && grant?.approvals === "none" && grant.projectId === proposal.projectId &&
     grant.baseModelId === on.baseModelId && grant.branchId === on.branchId &&
-    !proposal.changesBranchApprovals && !proposal.pullComment && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
+    !proposal.changesBranchApprovals && !proposal.changesCoverage && !proposal.pullComment && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
 }
 
 /** Said on a result that landed under the branch rule. */
@@ -204,6 +206,9 @@ export function elicitationApproval(): ApprovalGate {
         return { approved: false, message: `Not applied: asking you to approve failed (${err instanceof Error ? err.message : String(err)}). Nothing changed.` };
       }
       if (answer === "approved") return { approved: true, by: "person" };
+      if (answer === "unsupported" && proposal.changesCoverage) return {
+        approved: false, message: "Floor finish coverage changes require explicit approval. Use an agent client with MCP elicitation. Nothing changed.",
+      };
       if (answer === "unsupported") return { approved: false, message: proposal.exportDetails?.length
         ? "Not applied: exporting files from a script with changes requires explicit approval. Use an agent client with MCP elicitation. Nothing changed."
         : ELICITATION_UNSUPPORTED };
@@ -231,16 +236,17 @@ export interface GateCall {
   readonly exportsFiles: boolean;
   /** The result changes the model's branch approval rule (#1402). */
   readonly changesBranchApprovals?: boolean;
+  readonly changesCoverage?: boolean;
 }
 
 /**
  * The gate that decides one apply. `--approve auto` lands changes without
- * asking, except a result that exports files or changes the branch approval
- * rule: that one asks the person. The apply asks this gate and the preview
+ * asking, except file exports, branch rule changes and coverage confirmations.
+ * These ask the person. The apply asks this gate and the preview
  * reports it (`approvalAsks`), so the two can't disagree.
  */
 export function gateFor(gate: ApprovalGate, call: GateCall): ApprovalGate {
-  return (call.exportsFiles || call.changesBranchApprovals) && gate.mode === "auto" ? elicitationApproval() : gate;
+  return (call.exportsFiles || call.changesBranchApprovals || call.changesCoverage) && gate.mode === "auto" ? elicitationApproval() : gate;
 }
 
 /**

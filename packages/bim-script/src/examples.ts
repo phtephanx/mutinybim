@@ -1673,6 +1673,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "import", "imported", "room", "space", "IfcSpace", "room height", "ceiling height", "floor offset", "sunken room", "mezzanine", "round trip"],
   },
   {
+    name: "floor-finish-guard",
+    title: "Confirm a floor finish target",
+    builds: "Proposes a coverage requirement for the limestone pavers on Showcase A-101. Later edits must cover the confirmed strip.",
+    fixture: "showcase",
+    topics: ["floor finish coverage", "confirm floor finish", "guard", "uncovered area", "flooring gaps", "exclusions"],
+  },
+  {
     name: "floor-finish-coverage",
     title: "Check floor finish coverage",
     builds: "Checks the saved limestone pavers on Showcase A-101. Finds a 0.30 m² gap and checks the same zone with a planned border.",

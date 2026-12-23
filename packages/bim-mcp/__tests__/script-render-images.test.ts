@@ -4,9 +4,22 @@
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { buildSheetSceneFor, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision, sheetViewports, type SheetReference, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import { defineScript, documents, markups, parseScriptOutput, runScript, sliceModel } from "@permitzip/bim-script";
-import { renderScriptRequests, resolveRenderFontFiles } from "../src/scripts/render-images";
+import { renderCoveragePlan, renderScriptRequests, resolveRenderFontFiles } from "../src/scripts/render-images";
 
 const freshShowcase = withShowcaseFixture();
+
+it("locates a 0.40 m² gap in a 10 m² plan and distinguishes an intentional exclusion", async () => {
+  const strip = (y: number, height: number) => [{ x: 0, y }, { x: 5000, y }, { x: 5000, y: y + height }, { x: 0, y: y + height }];
+  const outline = strip(0, 2000), south = strip(0, 80), north = strip(1920, 80);
+  const preview = (gaps: typeof outline[], exclusions: typeof outline[] = []) => renderCoveragePlan({ outline, gaps, exclusions }, 7);
+  const gap = await preview([south]);
+  expect(gap?.revision).toBe(7);
+  expect(gap?.png.subarray(1, 4).toString("ascii")).toBe("PNG");
+  expect(gap!.png.equals((await preview([north]))!.png)).toBe(false);
+  const excluded = await preview([], [south]);
+  expect(gap!.png.equals(excluded!.png)).toBe(false);
+  expect(excluded!.png.equals((await preview([]))!.png)).toBe(false);
+});
 
 describe("bim_run_script sheet markup PNG rendering", () => {
   it("keeps a displaced note inside a partial-read auto crop and leaves a manual crop untouched", async () => {

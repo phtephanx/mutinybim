@@ -22324,6 +22324,46 @@ export default defineScript({
 });
 ```
 
+## Confirm a floor finish target
+
+Proposes a coverage requirement for the limestone pavers on Showcase A-101. Later edits must cover the confirmed strip.
+
+Run it: `npm run example -- floor-finish-guard --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/floor-finish-guard.ts`](../../packages/bim-script/examples/floor-finish-guard.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * npm run example -- floor-finish-guard --showcase
+ * A-101's paver apron covers this independently specified strip on Level 1.
+ * This example proposes a project requirement. Review it before applying.
+ * For an intentional border, stage the finish edits first and include only
+ * the reviewed strip in confirmedExclusions on that same proposal.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find("slab-l1-apron")) {
+      ctx.report("Floor finish", "Choose the intended room or zone, phase and finish pieces before confirming coverage.");
+      return;
+    }
+    ctx.label("Confirm coverage of the A-101 paver strip");
+    ctx.note({ publicNote: "Keep the 3 m² south strip of the A-101 paver apron covered in the new phase." });
+    checks.confirmFloorFinishCoverage(ctx, {
+      confirmed: true, phaseId: "phase-new", finishIds: ["slab-l1-apron"],
+      target: { zone: { levelId: "L1", outline: [
+        point(6000, -1676), point(9000, -1676), point(9000, -676), point(6000, -676),
+      ] } },
+    });
+  },
+});
+```
+
 ## Check floor finish coverage
 
 Checks the saved limestone pavers on Showcase A-101. Finds a 0.30 m² gap and checks the same zone with a planned border.

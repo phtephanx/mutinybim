@@ -327,6 +327,57 @@ export async function loadResvg(): Promise<ResvgModule | null> {
   return resvgLoader;
 }
 
+/** A transient plan of the checked target. Only projected coordinates enter the SVG. */
+export async function renderCoveragePlan(plan: {
+  readonly outline: readonly Vec2[];
+  readonly holes?: readonly (readonly Vec2[])[];
+  readonly gaps: readonly (readonly Vec2[])[];
+  readonly exclusions: readonly (readonly Vec2[])[];
+}, revision: number): Promise<ScriptRenderedImage | undefined> {
+  const renderer = await loadResvg();
+  const box = unionPaperBoxes(plan.outline.map(p => ({ min: p, max: p })));
+  if (!renderer || !box) return undefined;
+  const width = 840, height = 480, header = 56, margin = 24;
+  const dx = box.max.x - box.min.x, dy = box.max.y - box.min.y;
+  const scale = Math.min((width - 2 * margin) / dx, (height - header - 2 * margin) / dy);
+  if (!(dx > 0 && dy > 0 && scale > 0 && Number.isFinite(scale))) return undefined;
+  // Subtract the model origin before scaling. Model Y increases upwards.
+  const ring = (points: readonly Vec2[]) => "M" + points.map(p => {
+    const x = width / 2 + (p.x - box.min.x - dx / 2) * scale;
+    const y = (height + header) / 2 - (p.y - box.min.y - dy / 2) * scale;
+    return `${x.toFixed(3)} ${y.toFixed(3)}`;
+  }).join("L") + "Z";
+  const target = [plan.outline, ...(plan.holes ?? [])].map(ring).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+    <defs>
+      <clipPath id="target"><path d="${target}" clip-rule="evenodd"/></clipPath>
+      <pattern id="excluded" patternUnits="userSpaceOnUse" width="8" height="8">
+        <rect width="8" height="8" fill="white"/><path d="M0 8L8 0" stroke="slategray" stroke-width="2"/>
+      </pattern>
+    </defs>
+    <g font-family="Liberation Sans" font-size="18">
+      <text x="24" y="37" font-weight="bold">Proposed finish coverage</text>
+      <rect x="410" y="21" width="18" height="18" fill="powderblue"/><text x="436" y="37">Covered</text>
+      <rect x="544" y="21" width="18" height="18" fill="crimson"/><text x="570" y="37">Uncovered</text>
+      <rect x="696" y="21" width="18" height="18" fill="url(#excluded)"/><text x="722" y="37">Excluded</text>
+    </g>
+    <path d="${target}" fill-rule="evenodd" fill="powderblue" stroke="black" stroke-width="3"/>
+    <g clip-path="url(#target)">
+      ${plan.exclusions.map(r => `<path d="${ring(r)}" fill="url(#excluded)"/>`).join("")}
+      ${plan.gaps.map(r => `<path d="${ring(r)}" fill="crimson" stroke="crimson"/>`).join("")}
+    </g>
+  </svg>`;
+  const fontFiles = resolveRenderFontFiles();
+  const image = new renderer.Resvg(svg, { background: "white", font: { fontFiles, loadSystemFonts: !fontFiles.length } }).render();
+  const mmPerPx = MM_PER_IN / DEFAULT_DPI;
+  return {
+    kind: "view", targetId: "floor-finish-coverage", targetName: "Proposed finish coverage", revision,
+    label: "Proposed finish coverage (red gaps, hatched exclusions)",
+    widthPx: image.width, heightPx: image.height, dpi: DEFAULT_DPI, png: Buffer.from(image.asPng()),
+    regionMm: { min: { x: 0, y: 0 }, max: { x: image.width * mmPerPx, y: image.height * mmPerPx } },
+  };
+}
+
 async function rasterizeScene(
   scene: SheetScene,
   req: ScriptRenderRequest,

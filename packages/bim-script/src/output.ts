@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
-import { MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, type CommitOrigin, commandIssueMessage, commandSchema, commitOrigin, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { presentationRenderSchema, renderExportIssue, type PresentationRenderJob } from "./render-job";
 
@@ -483,6 +483,12 @@ export function discardOfBatch(batch: { readonly commands: readonly { readonly t
 /** The bare command a script's one-step undo or discard batch lands as (the kernel batches neither), or null. */
 export function bareOfBatch(batch: { readonly commands: readonly { readonly type: string }[] }): Command | null {
   return (undoOfBatch(batch) ?? discardOfBatch(batch)) as Command | null;
+}
+
+/** How these batches land (`CommitOrigin`): a one-step undo or discard puts saved records back. */
+export function originOf(batches: readonly { readonly commands: readonly { readonly type: string }[] }[]): CommitOrigin {
+  const [only] = batches;
+  return commitOrigin((batches.length === 1 && only ? bareOfBatch(only) : null) ?? { type: "batch_edits" });
 }
 
 /** What the host read for a batch that lands bare: the history an undo is decided on, Main's base a discard is decided on. */

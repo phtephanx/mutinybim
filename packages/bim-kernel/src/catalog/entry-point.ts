@@ -2,8 +2,8 @@ import type { z } from "zod";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import type { BimElement, ElementId } from "../types";
-import type { AuthoredWrite } from "../command-core";
+import type { BimElement, ElementId, ModelState } from "../types";
+import type { AuthoredWrite, CommandError } from "../command-core";
 import { KERNEL_CATALOG_ROWS } from "./kernel-rows";
 
 /**
@@ -16,6 +16,18 @@ import { KERNEL_CATALOG_ROWS } from "./kernel-rows";
  * line of it prints is the add-on's row. The stored type id and the id prefix
  * are frozen once records exist, so a row keeps both byte for byte.
  */
+
+/**
+ * How a commit came about. `restore`: an undo or a discard puts saved records
+ * back. `merge`: the model server carries a branch's records over (a merge or
+ * a rebase). Neither can name the revision it lands on. `edit`: anything else.
+ */
+export type CommitOrigin = "edit" | "restore" | "merge";
+
+export function commitOrigin(command: { readonly type: string }): CommitOrigin {
+  if (command.type === "undo" || command.type === "discard_branch_changes") return "restore";
+  return command.type === "merge_branch_part" ? "merge" : "edit";
+}
 
 /** One heading a picker groups a record type's fields under ("Construction", "Rating"). */
 export interface CatalogEntrySection {
@@ -53,6 +65,10 @@ export interface CatalogEntryTypeRow {
    * edit the model. (Additive.)
    */
   readonly managedOnly?: boolean;
+  /** A project standard may refuse the final state of an atomic edit. Called
+   * once per commit on the current head, never on individual steps. Look up
+   * opt-in records by ID. Don't answer `stale_base`: clients reload on it. */
+  validateCommit?(before: ModelState, after: ModelState, writtenIds: ReadonlySet<string>, origin: CommitOrigin): CommandError | undefined;
 }
 
 /** An element that names a catalog record. */
@@ -103,6 +119,7 @@ export function catalogEntryRowProblems(rows: readonly CatalogEntryTypeRow[], re
     prefixes.add(row.idPrefix);
     if (row.label.trim().length === 0) out.push(`catalog record type ${row.type} has no label`);
     if (typeof row.nameOf !== "function") out.push(`catalog record type ${row.type}: nameOf must be a function`);
+    if (row.validateCommit !== undefined && typeof row.validateCommit !== "function") out.push(`catalog record type ${row.type}: validateCommit must be a function`);
     if (row.summary !== undefined && typeof row.summary !== "function") out.push(`catalog record type ${row.type}: summary must be a function`);
     if (typeof row.schema?.safeParse !== "function") out.push(`catalog record type ${row.type} has no schema`);
   }

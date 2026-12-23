@@ -4297,6 +4297,13 @@ export interface FloorFinishCoverageSpec {
   readonly exclusions?: readonly (readonly PlanPoint[])[];
   readonly tolerance?: Measure;
 }
+export interface FloorFinishConfirmation {
+  readonly confirmed: true;
+  readonly phaseId: string;
+  readonly target: FloorFinishCoverageSpec["target"];
+  readonly finishIds: readonly string[];
+  readonly confirmedExclusions?: readonly (readonly PlanPoint[])[];
+}
 export type FloorFinishCoverage =
   | { readonly status: "not_verified"; readonly reason: string }
   | {

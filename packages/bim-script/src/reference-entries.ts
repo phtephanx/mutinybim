@@ -4172,6 +4172,14 @@ export default defineScript({
     topics: ["exit width", "egress width", "stair factors", "occupant scenarios", "per exit cap", "credited width", "verified rise and run"],
   },
   {
+    name: "checks.confirmFloorFinishCoverage",
+    summary: "Guard a floor finish before applying edits. Ask the person for a room or closed zone, phaseId and finishIds. Never infer a target from fixtures. With reads.all, call last to propose setting or replacing the project's confirmed target. A manager must approve. Preview shows the final union and highlights gaps. An uncovered area over 1 mm² blocks the save. Slivers from saved corners rounded to 0.001 mm don't count. Restore coverage or provide explicitly approved polygons in confirmedExclusions for this proposal only. A changed target or proposal requires fresh confirmation. Undo restores the earlier target but never an exclusion. A branch merge keeps both only for the geometry confirmed there. For a read-only check use checks.floorFinishCoverage.",
+    signature: "confirmFloorFinishCoverage(ctx: ScriptContext, spec: FloorFinishConfirmation): void",
+    example: kitExampleSource("floor-finish-guard"),
+    searchPhrases: ["confirm floor finish coverage", "floor finish guard", "finish exclusions", "prevent flooring gaps"],
+    topics: ["confirm floor finish", "coverage requirement", "prevent flooring gaps", "finish zone", "guard", "before apply", "exclusions", "finish phase"],
+  },
+  {
     name: "checks.floorFinishCoverage",
     summary: "Find gaps in a floor finish before staging edits. Give target { roomId } for a saved room or closed space, or { zone: { levelId, outline, offset? } } for an open plan. List only known finish pieces from one phase in finishIds. Supports flat arch.slab finish slabs and floor_finish components with a saved top area on the same level and plane. The zone offset defaults to zero above its level. No slab selection, phase filtering or box fallback. Supply implicitly closed PlanPoint rings for the zone and optional exclusions such as a stair opening. The check preserves saved holes, counts overlaps once, and reports disjoint uncovered polygons and areas. Pass if total uncovered area is within tolerance (default 1 mm² for numerical noise), fail otherwise. The area tolerance never changes the floor plane. Missing reads, slopes, hosted cuts or invalid geometry return not_verified with a reason. Read the IDs, all levels and registered cutter kinds. Limit 64 finish IDs, 64 exclusions, 512 corners in total, 2048 sweep lines and 128 gap pieces.",
     signature: "floorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverageSpec): FloorFinishCoverage",
